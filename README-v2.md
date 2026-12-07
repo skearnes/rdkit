@@ -1,6 +1,21 @@
 # RDKit v2
 
-The `rdkit-v2` branch of [skearnes/rdkit](https://github.com/skearnes/rdkit) moves RDKit onto a new base molecule type, `RDMol`, from NVIDIA's RDMol work. The plan is skearnes/rdkit#3, and `CLAUDE.md` describes how the work proceeds. This file tracks what to keep in mind when the branch's work goes upstream to rdkit/rdkit.
+The `rdkit-v2` branch of [skearnes/rdkit](https://github.com/skearnes/rdkit) moves RDKit onto a new base molecule type, `RDMol`, from NVIDIA's RDMol work. The plan is skearnes/rdkit#3, and `CLAUDE.md` describes how the work proceeds. This file summarizes what v2 adds and tracks what to keep in mind when the branch's work goes upstream to rdkit/rdkit.
+
+## What v2 adds
+
+Everything is in new files, in the `RDKit::v2` namespace; v1 code is unchanged.
+
+- `RDMol` (`Code/GraphMol/RDMol.{h,cpp}`): a molecule stored in flat arrays rather than as a graph of `Atom` and `Bond` objects.
+  - Atoms and bonds are `AtomData` and `BondData` records addressed by index, with each atom's bonds and neighbors in compressed adjacency arrays.
+  - Conformer coordinates share one buffer. Conformer IDs and 2D flags are stored only once some conformer's ID differs from its index or a conformer is 2D.
+  - Atom and bond properties are per-property arrays, typed for scalars, named by `PropToken`; molecule properties hold one value each.
+  - It also holds ring information (`RingInfoCache`), stereo groups (`StereoGroups`), substance groups, monomer information, bookmarks, and atom and bond queries.
+- `RDKit::v2::SubstanceGroup` (`Code/GraphMol/RDMolSubstanceGroup.{h,cpp}`): substance groups owned by an `RDMol`.
+- `PropToken` (`Code/RDGeneral/PropToken.{h,cpp}`): a property name with a precomputed hash, so comparisons check the hash before the text, plus tokens for common property names.
+- `AtomEnums` and `BondEnums` (`Code/GraphMol/GraphMolEnums.h`): the atom and bond enums, outside `Atom` and `Bond`.
+- `eraseMultipleIndices` (`Code/RDGeneral/vector_utils.h`): removes several indices from a vector in one pass.
+- `toRDMol` and `toRWMol` (`Code/GraphMol/RDMolConversion.{h,cpp}`): conversions between `ROMol` and `RDMol` that keep atom, bond, and conformer order, so v1 functions can run on an `RDMol` until they accept one. They throw for query molecules.
 
 ## Branch-only files
 
@@ -30,7 +45,16 @@ Existing v1 code is unchanged; these files only build the new ones:
 - `RDKit::v2::AtomEnums` and `RDKit::v2::BondEnums` (`GraphMolEnums.h`) repeat the enums nested in v1's `Atom` and `Bond`. NVIDIA's branch defines `Atom`'s and `Bond`'s enumerators from them.
 - `RDKit::v2::PropToken` and its tokens (`RDGeneral/PropToken.{h,cpp}`) live in `types.h` and `types.cpp` on NVIDIA's branch.
 
+## Temporary code
+
+Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
+
+- `Code/GraphMol/RDMolConversion.{h,cpp}` and `Code/GraphMol/catch_rdmol_conversion.cpp`.
+- `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks`, unless other code has come to use them.
+
 ## Changes to NVIDIA's code
+
+`RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks` are additions, for the conversions.
 
 Fixes that NVIDIA's `rietmann-nv/rdkit:rdmol_upload` branch (a superset of rdkit/rdkit#9059's) does not have, each with a test in `catch_rdmol.cpp`:
 
