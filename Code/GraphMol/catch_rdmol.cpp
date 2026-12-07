@@ -13,6 +13,9 @@
 
 #include <GraphMol/RDMol.h>
 
+#include <string>
+#include <type_traits>
+
 using namespace RDKit;
 using namespace RDKit::v2;
 
@@ -1952,6 +1955,34 @@ TEST_CASE("Batch edits") {
     mol.commitBatchEdit();
     CHECK(mol.getNumAtoms() == 3);
     CHECK(mol.getNumBonds() == 2);
+  }
+}
+
+TEST_CASE("PropToken") {
+  SECTION("Unaligned text hashes like aligned text") {
+    alignas(8) char buffer[32] = "x_MolFileBondEndPts";
+    const PropToken unaligned(buffer + 1);
+    const PropToken aligned("_MolFileBondEndPts");
+    CHECK(PropToken::computeHash(buffer + 1) ==
+          PropToken::computeHash("_MolFileBondEndPts"));
+    CHECK(unaligned == aligned);
+    CHECK(unaligned == v2::common_properties::_MolFileBondEndPtsToken);
+  }
+  SECTION("Null tokens compare unequal to non-null ones") {
+    const PropToken null;
+    const PropToken name("name");
+    CHECK(null.isNull());
+    CHECK(null == PropToken());
+    CHECK(null != name);
+    CHECK(name != null);
+    CHECK(null != std::string("name"));
+    CHECK(null != "name");
+  }
+  SECTION("Conversion to bool is explicit") {
+    STATIC_CHECK(!std::is_convertible_v<PropToken, bool>);
+    STATIC_CHECK(std::is_constructible_v<bool, PropToken>);
+    CHECK(static_cast<bool>(PropToken("name")));
+    CHECK(!PropToken());
   }
 }
 

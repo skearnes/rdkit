@@ -44,7 +44,9 @@ class PropToken {
     size_t length = strlen(text);
     uint64_t hash = 0;
     while (length >= 8) {
-      uint64_t v = *reinterpret_cast<const uint64_t*>(text);
+      // Copy the bytes: text need not be 8-byte aligned.
+      uint64_t v;
+      std::memcpy(&v, text, sizeof(v));
       // The large magic number is the golden ratio minus 1, times 2^64,
       // which is good for a simple low discrepancy sequence.
       // 12345 is arbitrary.
@@ -87,6 +89,9 @@ class PropToken {
     if (p0 == p1) {
       return true;
     }
+    if (p0 == nullptr || p1 == nullptr) {
+      return false;
+    }
     if (p0->hash != p1->hash) {
       return false;
     }
@@ -97,13 +102,13 @@ class PropToken {
     return !(*this == other);
   }
   bool operator==(const std::string &other) const {
-    return (impl->text == other);
+    return impl != nullptr && impl->text == other;
   }
   bool operator!=(const std::string &other) const {
     return !(*this == other);
   }
   bool operator==(const char *other) const {
-    return (impl->text == other);
+    return impl != nullptr && impl->text == other;
   }
   bool operator!=(const char *other) const {
     return !(*this == other);
@@ -115,7 +120,7 @@ class PropToken {
     return impl->text.c_str();
   }
   bool isNull() const { return impl.get() == nullptr; }
-  operator bool() const { return impl.get() != nullptr; }
+  explicit operator bool() const { return impl.get() != nullptr; }
   bool operator!() const { return impl.get() == nullptr; }
 };
 
