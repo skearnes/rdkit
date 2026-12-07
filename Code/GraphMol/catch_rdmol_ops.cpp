@@ -13,6 +13,8 @@
 #include <catch2/catch_all.hpp>
 
 #include <GraphMol/MolOps.h>
+#include <GraphMol/QueryBond.h>
+#include <GraphMol/QueryOps.h>
 #include <GraphMol/RDMol.h>
 #include <GraphMol/RDMolConversion.h>
 #include <GraphMol/RDMolOps.h>
@@ -22,6 +24,7 @@
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/rdmol_test_molecules.h>
 #include <GraphMol/test_fixtures.h>
+#include <Query/OrQuery.h>
 
 #include <algorithm>
 #include <exception>
@@ -31,6 +34,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -435,5 +439,551 @@ TEST_CASE("Ring finding matches v1 for bonds that may not close rings") {
         rdmol, rings, SymmetrizeSSSRAlgorithm::LEGACY, true, includeDativeBonds,
         includeHydrogenBonds);
     CHECK(numRings == (closesRings ? 2 : 1));
+  }
+}
+
+namespace {
+using SanitizeFlags = RDKit::MolOps::SanitizeFlags;
+
+//! A sanitization step's v1 and v2 functions, and how to prepare a molecule
+//! for it.
+struct SanitizationStep {
+  std::string name;
+  std::function<void(RWMol &)> v1;
+  std::function<void(RDMol &)> v2;
+  //! Brings a molecule from the parser to the state sanitizeMol leaves it in
+  //! before this step.
+  std::function<void(RWMol &)> prepare;
+  //! For adjustHs, the perception steps that follow the property cache. The
+  //! conversions recompute valences, so they run on a v1 copy after the
+  //! conversion, and the bonds and flags they set are copied to both
+  //! molecules, which keep their older valences.
+  std::function<void(RWMol &)> perceive;
+  //! Whether the step can change how an atom's hydrogens are stored without
+  //! changing their number.
+  bool movesHydrogens = false;
+};
+
+//! Runs the sanitizeMol operations in \c ops, with a non-strict property
+//! cache so that molecules with valence errors still reach later steps.
+std::function<void(RWMol &)> sanitizeWith(unsigned int ops) {
+  return [ops](RWMol &mol) {
+    unsigned int failed = 0;
+    RDKit::MolOps::sanitizeMol(mol, failed,
+                               ops & ~SanitizeFlags::SANITIZE_PROPERTIES);
+  };
+}
+
+const std::vector<SanitizationStep> &sanitizationSteps() {
+  constexpr unsigned int beforeRadicals =
+      SanitizeFlags::SANITIZE_CLEANUP |
+      SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS |
+      SanitizeFlags::SANITIZE_KEKULIZE | SanitizeFlags::SANITIZE_SYMMRINGS;
+  constexpr unsigned int beforeConjugation =
+      beforeRadicals | SanitizeFlags::SANITIZE_FINDRADICALS |
+      SanitizeFlags::SANITIZE_SETAROMATICITY;
+  constexpr unsigned int beforeHybridization =
+      beforeConjugation | SanitizeFlags::SANITIZE_SETCONJUGATION;
+  constexpr unsigned int perceptionBeforeAdjustHs =
+      (beforeHybridization | SanitizeFlags::SANITIZE_SETHYBRIDIZATION |
+       SanitizeFlags::SANITIZE_CLEANUPATROPISOMERS |
+       SanitizeFlags::SANITIZE_CLEANUPCHIRALITY) &
+      ~(SanitizeFlags::SANITIZE_CLEANUP |
+        SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS);
+  static const std::vector<SanitizationStep> steps = {
+      {"cleanUp", RDKit::MolOps::cleanUp, v2::MolOps::cleanUp,
+       [](RWMol &) {}, {}, false},
+      {"cleanUpOrganometallics", RDKit::MolOps::cleanUpOrganometallics,
+       v2::MolOps::cleanUpOrganometallics, RDKit::MolOps::cleanUp, {}, false},
+      {"assignRadicals", RDKit::MolOps::assignRadicals,
+       v2::MolOps::assignRadicals, sanitizeWith(beforeRadicals), {}, false},
+      {"setConjugation", RDKit::MolOps::setConjugation,
+       v2::MolOps::setConjugation, sanitizeWith(beforeConjugation), {}, false},
+      {"setHybridization", RDKit::MolOps::setHybridization,
+       v2::MolOps::setHybridization, sanitizeWith(beforeHybridization), {},
+       false},
+      {"adjustHs",
+       [](RWMol &mol) { RDKit::MolOps::adjustHs(mol); },
+       v2::MolOps::adjustHs,
+       sanitizeWith(SanitizeFlags::SANITIZE_CLEANUP |
+                    SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS),
+       sanitizeWith(perceptionBeforeAdjustHs), true},
+  };
+  return steps;
+}
+
+const SanitizationStep &step(const char *name) {
+  const auto &steps = sanitizationSteps();
+  const auto it =
+      std::ranges::find(steps, std::string_view(name), &SanitizationStep::name);
+  REQUIRE(it != steps.end());
+  return *it;
+}
+
+//! Describes the atom and bond fields the sanitization steps set, one string
+//! per atom or bond.
+/*!
+  Hydrogen counts are totals from a copy with an updated property cache. With
+  \c exactStoredHs, the description says how each atom stores its hydrogens;
+  without it, only whether it stores any, since v1's adjustHs raises the
+  explicit-hydrogen count where v2's fixes the count.
+*/
+std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
+  RWMol copy(mol);
+  copy.updatePropertyCache(false);
+  std::vector<std::string> res;
+  for (const auto atom : copy.atoms()) {
+    const auto stored = mol.getAtomWithIdx(atom->getIdx());
+    std::ostringstream out;
+    out << "atom " << atom->getIdx() << ": Z " << atom->getAtomicNum()
+        << " charge " << atom->getFormalCharge() << " radicals "
+        << atom->getNumRadicalElectrons() << " hybridization "
+        << atom->getHybridization() << " Hs " << atom->getTotalNumHs()
+        << " cached " << !stored->needsUpdatePropertyCache();
+    if (exactStoredHs) {
+      out << " noImplicit " << stored->getNoImplicit() << " explicit Hs "
+          << stored->getNumExplicitHs();
+    } else {
+      out << " stored Hs "
+          << (stored->getNoImplicit() || stored->getNumExplicitHs() > 0);
+    }
+    res.push_back(out.str());
+  }
+  for (const auto bond : copy.bonds()) {
+    std::ostringstream out;
+    out << "bond " << bond->getIdx() << ": " << bond->getBeginAtomIdx()
+        << "-" << bond->getEndAtomIdx() << " type " << bond->getBondType()
+        << " dir " << bond->getBondDir() << " conjugated "
+        << bond->getIsConjugated();
+    res.push_back(out.str());
+  }
+  return res;
+}
+
+//! Copies \c from's bond types, aromaticity flags, and radical counts onto
+//! both molecules. Setting them leaves valence caches as they are.
+void copyPerception(const ROMol &from, RWMol &v1Mol, RDMol &v2Mol) {
+  for (const auto bond : from.bonds()) {
+    v1Mol.getBondWithIdx(bond->getIdx())->setBondType(bond->getBondType());
+    v1Mol.getBondWithIdx(bond->getIdx())->setIsAromatic(bond->getIsAromatic());
+    v2Mol.getBond(bond->getIdx())
+        .setBondType(static_cast<v2::BondEnums::BondType>(bond->getBondType()));
+    v2Mol.getBond(bond->getIdx()).setIsAromatic(bond->getIsAromatic());
+  }
+  for (const auto atom : from.atoms()) {
+    v1Mol.getAtomWithIdx(atom->getIdx())->setIsAromatic(atom->getIsAromatic());
+    v1Mol.getAtomWithIdx(atom->getIdx())
+        ->setNumRadicalElectrons(atom->getNumRadicalElectrons());
+    v2Mol.getAtom(atom->getIdx()).setIsAromatic(atom->getIsAromatic());
+    v2Mol.getAtom(atom->getIdx())
+        .setNumRadicalElectrons(atom->getNumRadicalElectrons());
+  }
+}
+
+//! Runs a step's v1 function on \c mol and its v2 port on toRDMol of it, and
+//! checks that the results match. Returns whether v1 changed the molecule.
+bool checkStep(const SanitizationStep &step, const ROMol &mol) {
+  INFO(step.name);
+  // The v1 molecule goes through RDMol first, so that both store hydrogens
+  // the same way.
+  RDMol v2Mol = toRDMol(mol);
+  RWMol v1Mol = v2::toRWMol(v2Mol);
+  if (step.perceive) {
+    RWMol perceived(v1Mol);
+    try {
+      step.perceive(perceived);
+    } catch (const MolSanitizeException &) {
+      return false;
+    }
+    copyPerception(perceived, v1Mol, v2Mol);
+  }
+  const auto before = describe(v1Mol, !step.movesHydrogens);
+  const auto v1Error = errorFrom([&] { step.v1(v1Mol); });
+  const auto v2Error = errorFrom([&] { step.v2(v2Mol); });
+  CHECK(v2Error == v1Error);
+  const auto after = describe(v1Mol, !step.movesHydrogens);
+  CHECK(describe(v2::toRWMol(v2Mol), !step.movesHydrogens) == after);
+  return after != before;
+}
+
+//! Parses \c smiles without sanitization and prepares it for \c step.
+//! Returns null if the steps before it fail.
+std::unique_ptr<RWMol> prepare(const std::string &smiles,
+                               const SanitizationStep &step) {
+  SmilesParserParams params;
+  params.sanitize = false;
+  std::unique_ptr<RWMol> mol(SmilesToMol(smiles, params));
+  REQUIRE(mol);
+  try {
+    step.prepare(*mol);
+  } catch (const MolSanitizeException &) {
+    return nullptr;
+  }
+  return mol;
+}
+
+//! Molecules for the branches of the sanitization steps.
+const std::vector<std::string> &sanitizationSmiles() {
+  static const std::vector<std::string> smiles = {
+      // cleanUp: nitro, azide, and charged nitrogens; P=O beside P=C or P=N;
+      // halogen oxides; and atoms whose fixed hydrogens make them
+      // hypervalent.
+      "CN(=O)=O",
+      "C[N+](=O)=O",
+      "CN(=[O+]C)=O",
+      "C1=CC=CN(=O)=C1",
+      "CN=N#N",
+      "O=[n+]1occcc1",
+      "[NH](=O)=O",
+      "CC=P(=O)O",
+      "C=P(=O)O",
+      "CN=P(=O)O",
+      "CC=[PH]=O",
+      "CP(=O)(=O)O",
+      "OCl(=O)(=O)=O",
+      "OCl(=O)=O",
+      "OCl=O",
+      "CCl(=O)=O",
+      "[ClH](=O)=O",
+      "OBr(=O)=O",
+      "OI(=O)(=O)=O",
+      // cleanUpOrganometallics: hypervalent atoms bonded to one metal, to
+      // two, or to a metal that already has a dative bond; hydrogens that
+      // make an atom hypervalent; and atoms that take no dative bonds.
+      "CN(C)(C)[Fe]",
+      "CN(C)([Fe])[Co]",
+      "CN(C)([Co])[Co]",
+      "CN(C)(C)->[Co]N(C)(C)[Fe]",
+      "CN(C)([Co])[Fe]N(C)(C)C",
+      "[NH3][Fe]",
+      "[NH3+][Fe]",
+      "c1cccc[n+]1[Fe]",
+      "c1cccn1[Fe]",
+      "[Fe]C1=CC=C[CH]1",
+      "[Fe][cH]1cccc1",
+      "C[Al](C)(C)[Fe]",
+      "[Fe][H][Fe]",
+      "[Fe]F[Fe]",
+      "C[Fe](C)(C)(C)(C)C",
+      "F[Fe]",
+      "[H][Fe]",
+      "[Fe][Fe]",
+      // assignRadicals: fixed counts with and without radicals, metals with
+      // and without bonds, and an unusual charge.
+      "[CH3]",
+      "[CH2]",
+      "[CH]",
+      "[O]",
+      "[N]",
+      "[NH]",
+      "[SH3]",
+      "[PH4]",
+      "[B]",
+      "[He]",
+      "[H]",
+      "C[C]C",
+      "[Fe]",
+      "[Fe]C",
+      "[Na]",
+      "[Na+]",
+      "[Fe+9]",
+      "[CoH2]",
+      // CXSMILES radicals on a plain dummy make it a query atom; an isotope
+      // keeps it a plain atom.
+      "[1*] |^1:0|",
+      "[1*]C |^1:0|",
+      "[C]1=CC=CC=C1",
+      "C |^1:0|",
+      // adjustHs: the disappearing hydrogen.
+      "O=C1NC=CC2=C1C=CC=C2",
+      "O=c1[nH]ccc2ccccc12",
+      "C1=CC=CN1",
+      // setConjugation and setHybridization: chiral tags with matching and
+      // mismatched degrees, dummy atoms, heavy elements, hypervalent and
+      // dative cases, and conjugated systems.
+      "F[C@H](Cl)Br",
+      "F[C@@H](Cl)Br",
+      "F[C@](Cl)Br",
+      "F[C@](Cl)=C",
+      "F[Pt@SP1H]",
+      "F[Pt@SP1](F)(F)(F)F",
+      "F[As@TB1H]",
+      "F[S@OH1H]",
+      "F[Pt@SP1](Cl)(Br)I",
+      "F[Pt@SP1]Cl",
+      "F[Pt@SP1]",
+      "F[As@TB1](Cl)(Br)(I)C",
+      "F[As@TB1]",
+      "F[S@TB1](F)(F)(F)(F)F",
+      "F[S@OH1](F)(F)(F)(F)F",
+      "F[S@OH1]",
+      "*C",
+      "[U](F)(F)F",
+      "[UH3]",
+      "[U]",
+      "F[Np](F)(F)(F)(F)F",
+      "[Fe]<-[nH]1cccc1",
+      "FP(F)(F)(F)F",
+      "FS(F)(F)(F)(F)F",
+      "F[Xe](F)(F)(F)(F)(F)F",
+      "CC(=O)O->[Cu]",
+      "N->[Fe]",
+      "O=CO",
+      "C=CC=C",
+      "C=CC=O",
+      "C#CC=C",
+      "Pc1ccccc1",
+      "CP1(C)=CC=CN=C1C",
+      "C=C[NH2+]C",
+      "C=CS(=O)(=O)C",
+      "C=C[SH]C",
+      "C=COC=C",
+      "C=C[O-]",
+      "C=C[CH2+]",
+      "C=C[CH2]",
+      "[NH]=C",
+      "C=C[NH]=C",
+      "C=C[N]C",
+  };
+  return smiles;
+}
+
+//! Runs every step on \c smiles prepared for it, and on the sanitized
+//! molecule. Preparing goes through the conversions, which recompute
+//! valences that sanitizeMol leaves stale between its steps, so the sanitized
+//! molecule adds hydrogen counts that only adjustHs restores.
+void checkSteps(const std::string &smiles, std::vector<int> &changed) {
+  INFO(smiles);
+  const auto &steps = sanitizationSteps();
+  const auto sanitized = parse(smiles);
+  REQUIRE(sanitized);
+  for (size_t i = 0; i < steps.size(); ++i) {
+    if (const auto mol = prepare(smiles, steps[i]); mol) {
+      changed[i] += checkStep(steps[i], *mol);
+    }
+    checkStep(steps[i], *sanitized);
+  }
+}
+
+//! Checks that every step changed at least one molecule.
+void checkAllChanged(const std::vector<int> &changed) {
+  const auto &steps = sanitizationSteps();
+  for (size_t i = 0; i < steps.size(); ++i) {
+    INFO(steps[i].name);
+    CHECK(changed[i] > 0);
+  }
+}
+
+}  // namespace
+
+TEST_CASE("Sanitization steps match v1 on their branch examples") {
+  std::vector<int> changed(sanitizationSteps().size());
+  for (const auto &smiles : sanitizationSmiles()) {
+    checkSteps(smiles, changed);
+  }
+  checkAllChanged(changed);
+}
+
+TEST_CASE("Sanitization steps match v1 on the corpus and ring examples") {
+  std::vector<std::string> smiles = corpus();
+  smiles.insert(smiles.end(), ringSmiles().begin(), ringSmiles().end());
+  std::vector<int> changed(sanitizationSteps().size());
+  for (const auto &s : smiles) {
+    checkSteps(s, changed);
+  }
+}
+
+TEST_CASE("Sanitization steps match v1 on the benchmark sets") {
+  std::vector<int> changed(sanitizationSteps().size());
+  for (const auto &[smiles, label] : benchSmiles()) {
+    INFO(label);
+    checkSteps(smiles, changed);
+  }
+}
+
+TEST_CASE("Sanitization steps match v1 on an empty molecule") {
+  for (const auto &step : sanitizationSteps()) {
+    checkStep(step, RWMol());
+  }
+}
+
+TEST_CASE("assignRadicals keeps the radicals of atoms with computed counts") {
+  // A computed count leaves room for the radicals, so assignRadicals would
+  // find the same number for most counts; it would not find this one.
+  const auto mol = parse("CC");
+  REQUIRE(mol);
+  mol->getAtomWithIdx(0)->setNumRadicalElectrons(4);
+  REQUIRE(!mol->getAtomWithIdx(0)->getNoImplicit());
+  RDMol rdmol = toRDMol(*mol);
+  REQUIRE(!rdmol.getAtom(0).getImplicitHsFixed());
+  v2::MolOps::assignRadicals(rdmol);
+  CHECK(rdmol.getAtom(0).getNumRadicalElectrons() == 4);
+  checkStep(step("assignRadicals"), *mol);
+}
+
+TEST_CASE("Conjugation and hybridization match v1 across bonds that add no "
+          "valence") {
+  // Such bonds don't count toward an atom's coordination in countAtomElec, so
+  // an atom with one can be a conjugation candidate with four substituents.
+  // A zero-order bond and the begin atom of a dative bond take no orbital.
+  const auto [bondType, swap] =
+      GENERATE(std::make_tuple(Bond::ZERO, false),
+               std::make_tuple(Bond::DATIVE, false),
+               std::make_tuple(Bond::DATIVE, true),
+               std::make_tuple(Bond::DATIVEONE, false),
+               std::make_tuple(Bond::DATIVEL, false),
+               std::make_tuple(Bond::HYDROGEN, false));
+  CAPTURE(bondType, swap);
+  const auto smiles = GENERATE(std::string("CN(C)C.[Fe]"),
+                               std::string("C=CC=C.[Fe]"));
+  INFO(smiles);
+  const auto mol = parse(smiles);
+  REQUIRE(mol);
+  mol->addBond(1u, 4u, bondType);
+  if (swap) {
+    auto bond = mol->getBondBetweenAtoms(1, 4);
+    bond->setBeginAtomIdx(4);
+    bond->setEndAtomIdx(1);
+  }
+  mol->updatePropertyCache(false);
+  checkStep(step("setConjugation"), *mol);
+  RDKit::MolOps::setConjugation(*mol);
+  checkStep(step("setHybridization"), *mol);
+}
+
+TEST_CASE("Hybridization matches v1 for each chiral tag and degree") {
+  const auto tag = GENERATE(
+      Atom::CHI_UNSPECIFIED, Atom::CHI_TETRAHEDRAL, Atom::CHI_TETRAHEDRAL_CW,
+      Atom::CHI_TETRAHEDRAL_CCW, Atom::CHI_SQUAREPLANAR,
+      Atom::CHI_TRIGONALBIPYRAMIDAL, Atom::CHI_OCTAHEDRAL, Atom::CHI_OTHER);
+  const auto smiles = GENERATE(
+      std::string("[Pt]"), std::string("[Pt]F"), std::string("[Pt](F)F"),
+      std::string("[PtH2](F)F"), std::string("[Pt](F)(F)F"),
+      std::string("[Pt](F)(F)(F)F"), std::string("[Pt](F)(F)(F)(F)F"),
+      std::string("[Pt](F)(F)(F)(F)(F)F"),
+      std::string("[Pt](F)(F)(F)(F)(F)(F)F"), std::string("C(=C)F"),
+      std::string("C(F)(Cl)Br"));
+  CAPTURE(tag, smiles);
+  const auto &hybridization = step("setHybridization");
+  const auto mol = prepare(smiles, hybridization);
+  REQUIRE(mol);
+  mol->getAtomWithIdx(0)->setChiralTag(tag);
+  checkStep(hybridization, *mol);
+}
+
+TEST_CASE("cleanUpOrganometallics counts every kind of dative bond") {
+  // The nitrogen's bond goes to the metal with fewer dative bonds; another
+  // ligand's dative bond to one metal sends it to the other.
+  const auto bondType =
+      GENERATE(Bond::DATIVE, Bond::DATIVEONE, Bond::DATIVEL, Bond::DATIVER);
+  const unsigned int metal = GENERATE(4u, 5u);
+  CAPTURE(bondType, metal);
+  SmilesParserParams params;
+  params.sanitize = false;
+  const std::unique_ptr<RWMol> mol(
+      SmilesToMol("CN(C)(C)[Fe].[Co].C", params));
+  REQUIRE(mol);
+  mol->addBond(1u, 5u, Bond::SINGLE);
+  mol->addBond(6u, metal, bondType);
+  const auto &organometallics = step("cleanUpOrganometallics");
+  RWMol v1Mol(*mol);
+  organometallics.v1(v1Mol);
+  const auto dative = v1Mol.getBondBetweenAtoms(1, metal == 4 ? 5 : 4);
+  REQUIRE(dative);
+  CHECK(dative->getBondType() == Bond::DATIVE);
+  CHECK(checkStep(organometallics, *mol));
+}
+
+TEST_CASE("countAtomElec matches v1") {
+  std::vector<std::string> smiles = corpus();
+  smiles.insert(smiles.end(), sanitizationSmiles().begin(),
+                sanitizationSmiles().end());
+  for (const auto &[s, label] : benchSmiles()) {
+    smiles.push_back(s);
+  }
+  for (const auto &s : smiles) {
+    INFO(s);
+    const auto parsed = parse(s);
+    REQUIRE(parsed);
+    parsed->updatePropertyCache(false);
+    const RDMol rdmol = toRDMol(*parsed);
+    const RWMol mol = v2::toRWMol(rdmol);
+    for (const auto atom : mol.atoms()) {
+      INFO("atom " << atom->getIdx());
+      CHECK(v2::MolOps::countAtomElec(rdmol, atom->getIdx()) ==
+            RDKit::MolOps::countAtomElec(atom));
+    }
+  }
+}
+
+TEST_CASE("countAtomElec counts bonds without valence that have order queries") {
+  // The carbon has three single bonds and an unspecified one, so whether the
+  // unspecified bond counts decides whether it is more than 3-coordinated.
+  enum class BondQuery { None, BondOrder, ComplexBondOrder, Other };
+  const auto query = GENERATE(BondQuery::None, BondQuery::BondOrder,
+                              BondQuery::ComplexBondOrder, BondQuery::Other);
+  CAPTURE(int(query));
+  const auto parsed = parse("[C](C)(C)(C)C");
+  REQUIRE(parsed);
+  parsed->getBondWithIdx(3)->setBondType(Bond::UNSPECIFIED);
+  RDMol rdmol = toRDMol(*parsed);
+  RWMol mol = v2::toRWMol(rdmol);
+
+  QueryBond queryBond(Bond::UNSPECIFIED);
+  std::unique_ptr<RDMol::QUERYBOND_QUERY> rdQuery;
+  switch (query) {
+    case BondQuery::None:
+      break;
+    case BondQuery::BondOrder:
+      queryBond.setQuery(makeBondOrderEqualsQuery(Bond::SINGLE));
+      rdQuery = std::make_unique<RDMol::QUERYBOND_QUERY>();
+      rdQuery->setDescription("BondOrder");
+      rdQuery->setTypeLabel("BondOrder");
+      break;
+    case BondQuery::ComplexBondOrder: {
+      queryBond.setQuery(makeBondOrderEqualsQuery(Bond::SINGLE));
+      queryBond.expandQuery(makeBondOrderEqualsQuery(Bond::DOUBLE),
+                            Queries::COMPOSITE_OR);
+      auto orQuery =
+          std::make_unique<Queries::OrQuery<int, v2::ConstRDMolBond, true>>();
+      for (int i = 0; i < 2; ++i) {
+        auto child = std::make_shared<RDMol::QUERYBOND_QUERY>();
+        child->setDescription("BondOrder");
+        child->setTypeLabel("BondOrder");
+        orQuery->addChild(child);
+      }
+      rdQuery = std::move(orQuery);
+      break;
+    }
+    case BondQuery::Other:
+      queryBond.setQuery(makeBondIsInRingQuery());
+      rdQuery = std::make_unique<RDMol::QUERYBOND_QUERY>();
+      rdQuery->setDescription("BondInRing");
+      break;
+  }
+  if (query != BondQuery::None) {
+    mol.replaceBond(3, &queryBond);
+    rdmol.setBondQuery(3, std::move(rdQuery));
+  }
+  const auto v1Bond = mol.getBondWithIdx(3);
+  REQUIRE(v1Bond->hasQuery() == rdmol.hasBondQuery(3));
+  if (v1Bond->hasQuery()) {
+    REQUIRE(v1Bond->getQuery()->getTypeLabel() ==
+            rdmol.getBondQuery(3)->getTypeLabel());
+  }
+  const int expected = RDKit::MolOps::countAtomElec(mol.getAtomWithIdx(0));
+  CHECK(v2::MolOps::countAtomElec(rdmol, 0) == expected);
+  CHECK(expected == ((query == BondQuery::None || query == BondQuery::Other)
+                         ? 1
+                         : -1));
+}
+
+TEST_CASE("isMetal matches v1") {
+  for (unsigned int atomicNum = 0; atomicNum <= 118; ++atomicNum) {
+    INFO(atomicNum);
+    const Atom atom(atomicNum);
+    v2::AtomData data;
+    data.setAtomicNum(atomicNum);
+    CHECK(v2::QueryOps::isMetal(data) == QueryOps::isMetal(atom));
   }
 }
