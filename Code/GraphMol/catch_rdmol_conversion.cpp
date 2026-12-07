@@ -33,6 +33,7 @@
 using namespace RDKit;
 using Catch::Matchers::ContainsSubstring;
 using RDKit::v2::PropToken;
+using RDKit::v2::AtomEnums::NeighborType;
 using RDKit::v2::RDMol;
 using RDKit::v2::toRDMol;
 using RDKit::v2::toRWMol;
@@ -106,8 +107,8 @@ void checkSame(const ROMol &expected, const RDMol &actual) {
     INFO("atom " << index);
     const v2::AtomData &data = actual.getAtom(index);
     CHECK(static_cast<int>(data.getAtomicNum()) == atom->getAtomicNum());
-    CHECK(data.getNumExplicitHs() == atom->getNumExplicitHs());
-    CHECK(data.getNoImplicit() == atom->getNoImplicit());
+    CHECK(data.getImplicitHsFixed() ==
+          (atom->getNoImplicit() || atom->getNumExplicitHs() > 0));
     CHECK(data.getFormalCharge() == atom->getFormalCharge());
     CHECK(data.getIsotope() == atom->getIsotope());
     CHECK(static_cast<int>(data.getChiralTag()) ==
@@ -121,10 +122,24 @@ void checkSame(const ROMol &expected, const RDMol &actual) {
     REQUIRE(data.needsUpdatePropertyCache() ==
             atom->needsUpdatePropertyCache());
     if (!atom->needsUpdatePropertyCache()) {
-      CHECK(data.getExplicitValence() ==
-            atom->getValence(Atom::ValenceType::EXPLICIT));
-      CHECK(data.getImplicitValence() ==
-            atom->getValence(Atom::ValenceType::IMPLICIT));
+      // v1's hydrogens outside the graph, stored and computed, are RDMol's
+      // implicit ones.
+      const unsigned int implicitHs = atom->getTotalNumHs();
+      CHECK(actual.getAtomNumHs(index, NeighborType::IMPLICIT) == implicitHs);
+      CHECK(actual.getAtomNumHs(index, NeighborType::EXPLICIT) ==
+            atom->getTotalNumHs(true) - implicitHs);
+      CHECK(actual.getAtomNumHs(index) == atom->getTotalNumHs(true));
+      CHECK(actual.getAtomDegree(index, NeighborType::EXPLICIT) ==
+            atom->getDegree());
+      CHECK(actual.getAtomDegree(index, NeighborType::IMPLICIT) == implicitHs);
+      CHECK(actual.getAtomDegree(index) == atom->getTotalDegree());
+      CHECK(actual.getAtomValence(index, NeighborType::EXPLICIT) ==
+            atom->getTotalValence() - implicitHs);
+      CHECK(actual.getAtomValence(index, NeighborType::IMPLICIT) ==
+            implicitHs);
+      CHECK(actual.getAtomValence(index) == atom->getTotalValence());
+    } else if (atom->getNoImplicit()) {
+      CHECK(data.getNumImplicitHs() == atom->getNumExplicitHs());
     }
 
     std::vector<uint32_t> expectedBonds;
@@ -344,7 +359,9 @@ TEST_CASE("Round trips through RDMol keep the molecule") {
       "[Na+].[Cl-]", "C[C@H](F)Cl |&1:1|",
       "C[C@@H](O)[C@H](C)F |a:1,o1:3|", "CO |(0,0,0;1.4,0,0)|",
       "CCO |(0,0,0;1.5,0,0;2,1.2,0.5)|", "CCN |$C_a;;N_b$|",
-      "C[C@](F)(Cl)Br", "OC[C@H]1OC(O)[C@H](O)[C@@H](O)[C@@H]1O");
+      "C[C@](F)(Cl)Br", "OC[C@H]1OC(O)[C@H](O)[C@@H](O)[C@@H]1O",
+      "c1cc[nH]c1", "[H]n1cccc1", "[H][C@](C)(F)Cl", "CS(C)(=O)=O",
+      "C[SH3]", "[H]C([H])([H])[H]");
   INFO(smiles);
   const std::unique_ptr<RWMol> mol(SmilesToMol(smiles));
   REQUIRE(mol);
@@ -366,6 +383,54 @@ TEST_CASE("Unset valence caches and ring information stay unset") {
   CHECK(!converted.getAtom(1).needsUpdatePropertyCache());
   CHECK(!converted.getRingInfo().isInitialized());
   roundTrip(*mol);
+}
+
+TEST_CASE("Explicit hydrogens on v1 atoms become fixed counts") {
+  // Removing the hydrogen from an aromatic nitrogen leaves it one explicit
+  // hydrogen, without noImplicit.
+  const std::unique_ptr<RWMol> mol(SmilesToMol("[H]n1cccc1"));
+  REQUIRE(mol);
+  Atom *center = mol->getAtomWithIdx(0);
+  REQUIRE(center->getNumExplicitHs() == 1);
+  REQUIRE(!center->getNoImplicit());
+
+  auto check = [&mol]() {
+    const RDMol converted = toRDMol(*mol);
+    CHECK(converted.getAtom(0).getImplicitHsFixed());
+    CHECK(converted.getAtom(0).getNumImplicitHs() == 1);
+    const RWMol back = toRWMol(converted);
+    CHECK(back.getAtomWithIdx(0)->getNoImplicit());
+    CHECK(back.getAtomWithIdx(0)->getNumExplicitHs() == 1);
+    CHECK(back.getAtomWithIdx(0)->getTotalNumHs() == 1);
+    // Atoms without stored hydrogens stay computed.
+    CHECK(!converted.getAtom(1).getImplicitHsFixed());
+    CHECK(!back.getAtomWithIdx(1)->getNoImplicit());
+  };
+
+  SECTION("With a valence cache") { check(); }
+
+  SECTION("Without one") {
+    center->clearPropertyCache();
+    REQUIRE(center->needsUpdatePropertyCache());
+    check();
+    CHECK(center->needsUpdatePropertyCache());
+  }
+}
+
+TEST_CASE("Computed v1 hydrogens join the fixed count") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("CC"));
+  REQUIRE(mol);
+  Atom *atom = mol->getAtomWithIdx(0);
+  atom->setNumExplicitHs(1);
+  mol->updatePropertyCache(false);
+  REQUIRE(atom->getTotalNumHs() == 3);
+
+  const RDMol converted = toRDMol(*mol);
+  CHECK(converted.getAtom(0).getImplicitHsFixed());
+  CHECK(converted.getAtom(0).getNumImplicitHs() == 3);
+  const RWMol back = toRWMol(converted);
+  CHECK(back.getAtomWithIdx(0)->getNoImplicit());
+  CHECK(back.getAtomWithIdx(0)->getNumExplicitHs() == 3);
 }
 
 TEST_CASE("Ring families are kept") {

@@ -11,11 +11,26 @@ Everything is in new files, in the `RDKit::v2` namespace; v1 code is unchanged.
   - Conformer coordinates share one buffer. Conformer IDs and 2D flags are stored only once some conformer's ID differs from its index or a conformer is 2D.
   - Atom and bond properties are per-property arrays, typed for scalars, named by `PropToken`; molecule properties hold one value each.
   - It also holds ring information (v1's `RingInfo`), stereo groups (`StereoGroups`), substance groups, monomer information, bookmarks, and atom and bond queries.
+  - It counts hydrogens as [Hydrogens](#hydrogens) describes, not as v1 does.
 - `RDKit::v2::SubstanceGroup` (`Code/GraphMol/RDMolSubstanceGroup.{h,cpp}`): substance groups owned by an `RDMol`.
 - `PropToken` (`Code/RDGeneral/PropToken.{h,cpp}`): a property name with a precomputed hash, so comparisons check the hash before the text, plus tokens for common property names.
 - `AtomEnums` and `BondEnums` (`Code/GraphMol/GraphMolEnums.h`): the atom and bond enums, outside `Atom` and `Bond`.
 - `eraseMultipleIndices` (`Code/RDGeneral/vector_utils.h`): removes several indices from a vector in one pass.
 - `toRDMol` and `toRWMol` (`Code/GraphMol/RDMolConversion.{h,cpp}`): conversions between `ROMol` and `RDMol` that keep atom, bond, and conformer order, so v1 functions can run on an `RDMol` until they accept one. They throw for query molecules.
+
+## Hydrogens
+
+`RDMol` follows the hydrogen model in skearnes/rdkit#2:
+
+- Explicit hydrogens are atoms in the graph; implicit hydrogens are the ones that are not. v1's stored explicit-hydrogen count has no counterpart.
+- Each atom holds one implicit-hydrogen count, either computed or fixed.
+  - A computed count comes from the valence model and is cached by `updatePropertyCache`.
+  - `setNumImplicitHs(n)` fixes the count at `n`; `setImplicitHsFixed(true)` fixes it at its current value; `setImplicitHsFixed(false)` makes it computed again.
+  - A fixed count stays as set when the atom's bonds change, as a bracket atom's hydrogen count does in v1.
+- Explicit valence counts graph bonds only. A computed atom gets the implicit count v1 gives an atom with no explicit hydrogens; a fixed atom's bonds plus its count must make an allowed valence, as for v1's `noImplicit` atoms.
+- `RDMol::getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take one `AtomEnums::NeighborType`: `EXPLICIT` (graph neighbors), `IMPLICIT`, or `ALL`. `ALL` is the default for all three, so `getAtomDegree()` counts implicit hydrogens, unlike v1's `Atom::getDegree()`.
+- Where v1 raises an atom's explicit count so that a hydrogen it removes is not lost (`removeHs` on stereocenters, on aromatic N or P, and on atoms outside their default valence), v2 fixes the atom's count instead.
+- The conversions map v1's `noImplicit` to and from a fixed count. A v1 atom with explicit hydrogens and without `noImplicit` becomes fixed at its total implicit count, so a round trip through `RDMol` changes that atom.
 
 ## Branch-only files
 
@@ -56,6 +71,8 @@ Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 
 `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks` are additions, for the conversions.
 
+`RDMol` counts hydrogens as [Hydrogens](#hydrogens) describes. `AtomData` has no `numExplicitHs`; `noImplicit` is `implicitHsFixed`; `getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take `NeighborType` in place of `getAtomTotalNumHs`, `getAtomTotalDegree`, and `AtomData`'s valence getters. NVIDIA's ported code that reads those goes through the new API.
+
 `RDMol` holds v1's `RingInfo` (flattened in rdkit/rdkit#9477) where NVIDIA's branch has `RingInfoCache`, so both molecule types share one ring type and the conversions copy it whole, ring families included. NVIDIA's code that reads `RingInfoCache`'s vectors (`FindRings.cpp`, `Aromaticity.cpp`, `Kekulize.cpp`, `QueryOps.cpp`) goes through `RingInfo`'s API when it is ported. Differences to watch:
 
 - `RingInfo` stores indices as `int` and keeps separate ring starts for atoms and bonds; ring finding fills it with `initialize` and `addRings`, and `RingInfoCache`'s scratch vectors become locals.
@@ -70,6 +87,7 @@ Fixes that NVIDIA's `rietmann-nv/rdkit:rdmol_upload` branch (a superset of rdkit
 - Copying one conformer by ID keeps its ID when the source's conformer IDs are their indices.
 - Removing an atom or bond removes every instance of its index from a bookmark.
 - Removing an atom without monomer info shifts later atoms' monomer info.
+- The implicit-valence calculation uses the explicit valence it computes when the atom's cache is unset, rather than the unset cache, so `hasAtomValenceViolation` accepts valid atoms that have no cache. v1's `calculateImplicitValence` in `Atom.cpp` reads its cache the same way.
 - `PropToken::computeHash` copies bytes instead of reading through a misaligned `uint64_t` pointer; null tokens compare unequal to non-null ones and to strings; the conversion to `bool` is explicit.
 
 ## Merging

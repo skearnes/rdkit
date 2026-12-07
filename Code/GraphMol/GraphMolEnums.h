@@ -11,6 +11,8 @@
 
 #include <RDGeneral/export.h>
 
+#include <cstdint>
+
 namespace RDKit::v2 {
 
 namespace AtomEnums {
@@ -38,6 +40,16 @@ enum ChiralType {
   CHI_SQUAREPLANAR,         //!< square planar, use permutation flag
   CHI_TRIGONALBIPYRAMIDAL,  //!< trigonal bipyramidal, use permutation flag
   CHI_OCTAHEDRAL            //!< octahedral, use permutation flag
+};
+
+//! Which of an atom's neighbors a count includes.
+enum class NeighborType : std::uint8_t {
+  //! Atoms in the graph.
+  EXPLICIT,
+  //! Implicit hydrogens, which are not in the graph.
+  IMPLICIT,
+  //! Both.
+  ALL
 };
 }  // namespace AtomEnums
 

@@ -914,8 +914,10 @@ int RDMol::calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
 
   // FIX: contributions of bonds to valence are being done at best
   // approximately
-  uint32_t accumx2 = 0;
-  accumx2 += 2 * atom.getNumExplicitHs();
+  // A fixed hydrogen count joins the bonds in the sum below, so aromatic
+  // rounding treats the two together, and is taken back out at the end.
+  const uint32_t fixedHs = atom.implicitHsFixed ? atom.numImplicitHs : 0;
+  uint32_t accumx2 = 2 * fixedHs;
   if (getNumBonds() > 0) {
     auto [atomBondBegin, atomBondEnd] = getAtomBonds(atomIndex);
     for (; atomBondBegin != atomBondEnd; ++atomBondBegin) {
@@ -1019,7 +1021,9 @@ int RDMol::calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
       }
     }
   }
-  return res;
+  // Aromatic rounding can leave the sum below the fixed count when the bonds
+  // contribute little; the explicit valence is then 0.
+  return res >= fixedHs ? res - fixedHs : 0;
 }
 
 // NOTE: this uses the explicitValence, so it will call
@@ -1027,11 +1031,11 @@ int RDMol::calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
 int RDMol::calculateAtomImplicitValence(atomindex_t atomIndex, bool strict,
                                         bool checkIt) const {
   const AtomData &atom = getAtom(atomIndex);
-  if (atom.noImplicit) {
-    return 0;
+  if (atom.implicitHsFixed) {
+    return atom.numImplicitHs;
   }
-  auto explicitValence = atom.explicitValence;
-  if (explicitValence == AtomData::unsetValenceVal) {
+  int explicitValence = atom.explicitValence;
+  if (atom.explicitValence == AtomData::unsetValenceVal) {
     explicitValence = calculateAtomExplicitValence(atomIndex, strict, checkIt);
   }
   // special cases
@@ -1066,7 +1070,7 @@ int RDMol::calculateAtomImplicitValence(atomindex_t atomIndex, bool strict,
       }
     }
   }
-  int explicitPlusRadV = atom.explicitValence + atom.getNumRadicalElectrons();
+  int explicitPlusRadV = explicitValence + atom.getNumRadicalElectrons();
 
   const auto &ovalens = PeriodicTable::getTable()->getValenceList(atomicNum);
   // if we start with an atom that doesn't have specified valences, we stick
@@ -1199,9 +1203,8 @@ uint32_t RDMol::calcAtomImplicitValence(atomindex_t atomIndex, bool strict) {
     calcAtomExplicitValence(atomIndex, strict);
   }
   bool checkIt = false;
-  atom.implicitValence =
-      calculateAtomImplicitValence(atomIndex, strict, checkIt);
-  return atom.implicitValence;
+  atom.numImplicitHs = calculateAtomImplicitValence(atomIndex, strict, checkIt);
+  return atom.numImplicitHs;
 }
 
 bool RDMol::hasAtomValenceViolation(atomindex_t atomIndex) const {

@@ -23,6 +23,11 @@
   assigned. An atom's valence cache is recomputed, without strict checking,
   when the source atom's cache is set.
 
+  A v1 atom with noImplicit, or with explicit hydrogens, becomes an atom whose
+  implicit hydrogen count is fixed at its v1 total; toRWMol writes a fixed
+  count as explicit hydrogens with noImplicit. A v1 atom with explicit
+  hydrogens and without noImplicit therefore comes back with noImplicit.
+
   Query atoms and bonds, and atoms with macro atom information, have no
   RDMol counterpart here; converting a molecule that has them throws
   ValueErrorException.

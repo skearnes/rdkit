@@ -48,11 +48,11 @@ class AtomData {
       std::numeric_limits<uint8_t>::max();
 
   uint8_t atomicNum = 0;
-  uint8_t numExplicitHs = 0;
   uint8_t explicitValence = unsetValenceVal;
-  uint8_t implicitValence = unsetValenceVal;
+  // The fixed count, or the computed count's cache; always set when fixed.
+  uint8_t numImplicitHs = unsetValenceVal;
   bool isAromatic = false;
-  bool noImplicit = false;
+  bool implicitHsFixed = false;
   int8_t formalCharge = 0;
   uint8_t chiralTag = AtomEnums::ChiralType::CHI_UNSPECIFIED;
   uint64_t d_flags = 0;
@@ -66,54 +66,47 @@ class AtomData {
  public:
   uint32_t getAtomicNum() const { return atomicNum; }
   void setAtomicNum(uint32_t num) { atomicNum = num; }
-  uint32_t getNumExplicitHs() const { return numExplicitHs; }
-  void setNumExplicitHs(uint32_t num) {
-    PRECONDITION(num <= unsetValenceVal,
-                 "setNumExplicitHs called with too large number");
-    numExplicitHs = num;
-  }
-  uint32_t getExplicitValence() const {
-    PRECONDITION(explicitValence != unsetValenceVal,
-                 "getExplicitValence() called without preceding call to "
-                 "calcExplicitValence()");
-    return explicitValence;
-  }
-  uint32_t getImplicitValence() const {
-    // TODO: This PRECONDITION check was added to Atom::getValence, in the
-    // commit adding Atom::getValence, but there's code in Chirality.cpp and
-    // Atropisomers.cpp that checks for Atom::getImplicitValence returning -1,
-    // which can only happen if the PRECONDITION check fails.
-    // Is this correct?  Should the code checking for -1 be updated?
-    PRECONDITION(noImplicit || implicitValence != unsetValenceVal,
-                 "getImplicitValence() called without preceding call to "
-                 "calcImplicitValence()");
-    return noImplicit ? 0 : implicitValence;
-  }
-  uint32_t getTotalValence() const {
-    return getExplicitValence() + getImplicitValence();
-  }
-
-  enum class ValenceType : std::uint8_t {
-    IMPLICIT = 0,
-    EXPLICIT
-  };
-
-  uint32_t getValence(ValenceType which) const {
-    if (which == ValenceType::EXPLICIT) {
-      return getExplicitValence();
-    }
-    return getImplicitValence();
-  }
-
-  bool getNoImplicit() const { return noImplicit; }
-  void setNoImplicit(bool value) { noImplicit = value; }
-
-  // This is just a synonym of getImplicitValence
+  //! Returns the number of implicit hydrogens, which are not in the graph.
+  /*!
+    A computed count needs a preceding call to
+    RDMol::calcAtomImplicitValence or RDMol::updatePropertyCache.
+  */
   uint32_t getNumImplicitHs() const {
-    PRECONDITION(noImplicit || (implicitValence != unsetValenceVal),
+    PRECONDITION(numImplicitHs != unsetValenceVal,
                  "getNumImplicitHs() called without preceding call to "
                  "calcImplicitValence()");
-    return getImplicitValence();
+    return numImplicitHs;
+  }
+  //! Fixes the number of implicit hydrogens at \c num.
+  void setNumImplicitHs(uint32_t num) {
+    PRECONDITION(num < unsetValenceVal,
+                 "setNumImplicitHs called with too large number");
+    numImplicitHs = num;
+    implicitHsFixed = true;
+    explicitValence = unsetValenceVal;
+  }
+  //! Returns whether the number of implicit hydrogens is fixed rather than
+  //! computed from the valence model.
+  bool getImplicitHsFixed() const { return implicitHsFixed; }
+  //! Fixes the number of implicit hydrogens at its current value, or makes it
+  //! computed again.
+  /*!
+    Fixing needs the current count: a fixed count, or a computed count after
+    RDMol::calcAtomImplicitValence or RDMol::updatePropertyCache.
+  */
+  void setImplicitHsFixed(bool fixed) {
+    if (fixed == implicitHsFixed) {
+      return;
+    }
+    if (fixed) {
+      PRECONDITION(numImplicitHs != unsetValenceVal,
+                   "setImplicitHsFixed(true) called without preceding call to "
+                   "calcImplicitValence()");
+    } else {
+      numImplicitHs = unsetValenceVal;
+    }
+    implicitHsFixed = fixed;
+    explicitValence = unsetValenceVal;
   }
   int8_t getFormalCharge() const { return formalCharge; }
   void setFormalCharge(int8_t charge) { formalCharge = charge; }
@@ -141,11 +134,14 @@ class AtomData {
 
   bool needsUpdatePropertyCache() const {
     return explicitValence == unsetValenceVal ||
-           (!noImplicit && implicitValence == unsetValenceVal);
+           numImplicitHs == unsetValenceVal;
   }
+  //! Clears the cached valences; a fixed count of implicit hydrogens stays.
   void clearPropertyCache() {
     explicitValence = unsetValenceVal;
-    implicitValence = unsetValenceVal;
+    if (!implicitHsFixed) {
+      numImplicitHs = unsetValenceVal;
+    }
   }
 
   double getMass() const;
@@ -1005,7 +1001,7 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
     uint32_t res = numAtoms;
     if (!onlyExplicit) {
       for (uint32_t atom = 0; atom < numAtoms; ++atom) {
-        res += getAtomTotalNumHs(atom, false);
+        res += getAtomNumHs(atom, AtomEnums::NeighborType::IMPLICIT);
       }
     }
     return res;
@@ -1038,33 +1034,63 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
     return bondData[bondIndex];
   }
 
-  uint32_t getAtomTotalNumHs(uint32_t atomIndex,
-                             bool includeNeighbors = false) const {
-    PRECONDITION(
-        atomIndex < getNumAtoms(),
-        "RDMol::getAtomTotalNumHs called with out of bounds atomIndex");
-    const AtomData &atom = atomData[atomIndex];
-    uint32_t res = atom.getNumExplicitHs() + atom.getNumImplicitHs();
-    if (includeNeighbors) {
-      uint32_t atomBegin = atomBondStarts[atomIndex];
-      const uint32_t atomEnd = atomBondStarts[atomIndex + 1];
-      for (; atomBegin < atomEnd; ++atomBegin) {
-        const AtomData &nbr = atomData[otherAtomIndices[atomBegin]];
-        if (nbr.getAtomicNum() == 1) {
+  //! Returns the number of hydrogens on an atom: hydrogen atoms bonded to it
+  //! (\c EXPLICIT), its implicit hydrogens (\c IMPLICIT), or both.
+  uint32_t getAtomNumHs(
+      uint32_t atomIndex,
+      AtomEnums::NeighborType which = AtomEnums::NeighborType::ALL) const {
+    URANGE_CHECK(atomIndex, getNumAtoms());
+    uint32_t res = 0;
+    if (which != AtomEnums::NeighborType::EXPLICIT) {
+      res += atomData[atomIndex].getNumImplicitHs();
+    }
+    if (which != AtomEnums::NeighborType::IMPLICIT) {
+      for (uint32_t pos = atomBondStarts[atomIndex];
+           pos < atomBondStarts[atomIndex + 1]; ++pos) {
+        if (atomData[otherAtomIndices[pos]].getAtomicNum() == 1) {
           ++res;
         }
       }
     }
     return res;
   }
-  uint32_t getAtomDegree(uint32_t atomIndex) const {
+  //! Returns an atom's degree: its neighbors in the graph (\c EXPLICIT), its
+  //! implicit hydrogens (\c IMPLICIT), or both.
+  uint32_t getAtomDegree(
+      uint32_t atomIndex,
+      AtomEnums::NeighborType which = AtomEnums::NeighborType::ALL) const {
     URANGE_CHECK(atomIndex, getNumAtoms());
-    uint32_t atomBegin = atomBondStarts[atomIndex];
-    uint32_t atomEnd = atomBondStarts[atomIndex + 1];
-    return atomEnd - atomBegin;
+    uint32_t res = 0;
+    if (which != AtomEnums::NeighborType::EXPLICIT) {
+      res += atomData[atomIndex].getNumImplicitHs();
+    }
+    if (which != AtomEnums::NeighborType::IMPLICIT) {
+      res += atomBondStarts[atomIndex + 1] - atomBondStarts[atomIndex];
+    }
+    return res;
   }
-  uint32_t getAtomTotalDegree(uint32_t atomIndex) const {
-    return getAtomTotalNumHs(atomIndex, false) + getAtomDegree(atomIndex);
+  //! Returns an atom's valence: from its bonds (\c EXPLICIT), from its
+  //! implicit hydrogens (\c IMPLICIT), or both.
+  /*!
+    Needs a preceding call to updatePropertyCache, or to calcAtomExplicitValence
+    and calcAtomImplicitValence, for the parts it includes.
+  */
+  uint32_t getAtomValence(
+      uint32_t atomIndex,
+      AtomEnums::NeighborType which = AtomEnums::NeighborType::ALL) const {
+    URANGE_CHECK(atomIndex, getNumAtoms());
+    const AtomData &atom = atomData[atomIndex];
+    uint32_t res = 0;
+    if (which != AtomEnums::NeighborType::EXPLICIT) {
+      res += atom.getNumImplicitHs();
+    }
+    if (which != AtomEnums::NeighborType::IMPLICIT) {
+      PRECONDITION(atom.explicitValence != AtomData::unsetValenceVal,
+                   "getAtomValence() called without preceding call to "
+                   "calcAtomExplicitValence()");
+      res += atom.explicitValence;
+    }
+    return res;
   }
   uint32_t getNumBonds(bool onlyHeavy = true) const {
     // By default return the bonds that connect only the heavy atoms
@@ -1074,7 +1100,7 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
       // If we need hydrogen connecting bonds add them up
       for (uint32_t atom = 0, numAtoms = getNumAtoms(); atom < numAtoms;
            ++atom) {
-        numBonds += getAtomTotalNumHs(atom, false);
+        numBonds += getAtomNumHs(atom, AtomEnums::NeighborType::IMPLICIT);
       }
     }
     return numBonds;
