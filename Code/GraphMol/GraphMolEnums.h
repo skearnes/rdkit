@@ -96,7 +96,4 @@ enum BondStereo {  // stereochemistry of double bonds
 };
 }  // namespace BondEnums
 
-//! returns true if the atom is to the left of C
-RDKIT_GRAPHMOL_EXPORT bool isEarlyAtom(int atomicNum);
-
 }  // namespace RDKit

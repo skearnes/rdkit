@@ -13,24 +13,22 @@
 #include "GraphMolEnums.h"
 
 #include "details.h"
-#include "RingInfo.h"
-#include "StereoGroup.h"
 #include "SubstanceGroup.h"
 
 #include <RDGeneral/export.h>
 #include <RDGeneral/types.h>
 #include <RDGeneral/Invariant.h>
-#include <GraphMol/rdmol_throw.h>
 #include <GraphMol/MonomerInfo.h>
 #include <Query/Query.h>
 
 #include <boost/dynamic_bitset.hpp>
 
-#include <atomic>
 #include <cstdint>
+#include <exception>
 #include <limits>
-#include <mutex>
-#include <stdint.h>
+#include <memory>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace RDKit {
@@ -41,11 +39,36 @@ class RDMolAtom;
 class ConstRDMolBond;
 class RDMolBond;
 
-class Atom;
-class Bond;
-class Conformer;
-class ROMol;
-class RWMol;
+//! used to indicate errors from incorrect conformer access
+class RDKIT_GRAPHMOL_EXPORT ConformerException : public std::exception {
+ public:
+  //! construct with an error message
+  ConformerException(const char *msg) : _msg(msg) {}
+  //! construct with an error message
+  ConformerException(std::string msg) : _msg(std::move(msg)) {}
+  //! get the error message
+  const char *what() const noexcept override { return _msg.c_str(); }
+  ~ConformerException() noexcept override = default;
+
+ private:
+  std::string _msg;
+};
+
+//! The algorithm used to find a molecule's rings
+typedef enum {
+  FIND_RING_TYPE_FAST,
+  FIND_RING_TYPE_SSSR,
+  FIND_RING_TYPE_SYMM_SSSR,
+  FIND_RING_TYPE_OTHER_OR_UNKNOWN
+} FIND_RING_TYPE;
+
+// OR means that it is known to be one or the other, but not both
+// AND means that it is known to be a mix.
+enum class StereoGroupType {
+  STEREO_ABSOLUTE = 0,
+  STEREO_OR = 1,
+  STEREO_AND = 2
+};
 
 class AtomData {
   static constexpr uint8_t unsetValenceVal =
@@ -66,7 +89,6 @@ class AtomData {
 
   friend class RDMol;
   friend class MolPickler;
-  friend class Atom;
 
  public:
   uint32_t getAtomicNum() const { return atomicNum; }
@@ -219,7 +241,6 @@ class BondData {
   uint64_t d_flags = 0;
 
   friend class RDMol;
-  friend class Bond;
 
  public:
   BondEnums::BondType getBondType() const {
@@ -1022,12 +1043,10 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   std::vector<uint32_t> atomBondStarts = {0u};
   std::vector<uint32_t> otherAtomIndices;
   std::vector<uint32_t> bondDataIndices;
-  // Mutable only for compatibility synchronization in getBondStereoAtoms below
-  mutable std::vector<BondData> bondData;
+  std::vector<BondData> bondData;
 
   std::unique_ptr<StereoGroups> stereoGroups;
-  // Mutable only for compatibility synchronization while locked.
-  mutable RingInfoCache ringInfo;
+  RingInfoCache ringInfo;
 
   // FIXME: Sort out a more efficient representation for substance groups.
   std::vector<SubstanceGroup> substanceGroups;
@@ -1039,13 +1058,11 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   // numConformers x conformerAtomCapacity x 3 doubles.
   // It's resized when adding conformers or when the number of atoms exceeds
   // conformerAtomCapacity.
-  // Mutable only for compatibility synchronization while locked.
-  mutable std::vector<double> conformerPositionData;
+  std::vector<double> conformerPositionData;
 
   // This is unused if all conformer IDs are equal to their index and
   // all conformers are 3D.
-  // Mutable only for compatibility synchronization while locked.
-  mutable std::vector<ConformerIdAndFlags> conformerIdsAndFlags;
+  std::vector<ConformerIdAndFlags> conformerIdsAndFlags;
 
  public:
   using QUERYATOM_QUERY = Queries::Query<int, ConstRDMolAtom, true>;
@@ -1062,15 +1079,6 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   //! Bond tracker for batch edits. A batch edit is in progress if non-null.
   std::unique_ptr<boost::dynamic_bitset<>> dp_delBonds;
 
-  struct CompatibilityData;
-  // CompatibilityData needs private access to Conformer for setOwningMol,
-  // but CompatibilityData itself is private, so Conformer needs private access
-  // here.
-  friend class Conformer;
-  mutable std::mutex compatibilityMutex;
-  mutable std::atomic<CompatibilityData *> compatibilityData = nullptr;
-
- private:
   std::vector<RDProperties::Property> properties;
 
   //! Map of bookmarks to atom indices associated with that bookmark
@@ -1079,12 +1087,6 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   std::unordered_map<int, std::vector<int>> bondBookmarks;
 
   std::unordered_map<int, std::unique_ptr<AtomMonomerInfo>> monomerInfo;
-  friend class ROMol;
-  friend class RWMol;
-  friend class Atom;
-  friend class Bond;
-  friend class QueryAtom;
-  friend class QueryBond;
 
  public:
   using ADJ_ITER_PAIR = std::pair<const uint32_t *, const uint32_t *>;
@@ -1099,14 +1101,12 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   ~RDMol();
   void clear();
 
-  //! Returns the molecule itself; provided for parity with ROMol::getTopology()
-  //! so VF2 / Boost-graph-style algorithms can use a single accessor.
+  //! Returns the molecule itself, as the graph that VF2 and Boost-graph-style
+  //! algorithms traverse.
   const RDMol &getTopology() const { return *this; }
 
-  // Boost-graph descriptor / iterator concept aliases used by the substruct
-  // VF2 implementation. ROMol has equivalents around its CSR helper classes
-  // and RDMol shares the same wire format, so we declare matching trivial
-  // wrappers here without a header dependency on ROMol.h.
+  // Boost-graph descriptor and iterator concept aliases for the substructure
+  // VF2 implementation.
   using vertex_descriptor = std::size_t;
   class edge_descriptor {
     uint32_t index;
@@ -1279,27 +1279,15 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   }
 
   // These bond stereo atoms functions are on RDMol instead of BondData so that
-  // it has access to the compatibility fallback.  This fallback is necessary
-  // because the original interface returns references to INT_VECT, and the
-  // compatibility interface needs to still provide that without breaking
-  // the access to values via this new interface.
+  // they can check the atom indices against the molecule.
 
   void clearBondStereoAtoms(uint32_t bondIndex) {
     URANGE_CHECK(bondIndex, getNumBonds());
-    BondData &bond = bondData[bondIndex];
-    bond.stereoAtoms[0] = atomindex_t(-1);
-    bond.stereoAtoms[1] = atomindex_t(-1);
-    if (hasCompatibilityData()) {
-      clearBondStereoAtomsCompat(bondIndex);
-    }
+    bondData[bondIndex].clearStereoAtoms();
   }
   bool hasBondStereoAtoms(uint32_t bondIndex) const {
     URANGE_CHECK(bondIndex, getNumBonds());
-    if (!hasCompatibilityData()) {
-      const BondData &bond = bondData[bondIndex];
-      return bond.hasStereoAtoms();
-    }
-    return hasBondStereoAtomsCompat(bondIndex);
+    return bondData[bondIndex].hasStereoAtoms();
   }
   void setBondStereoAtoms(uint32_t bondIndex, atomindex_t a, atomindex_t b,
                           bool checkAtomIndices = true) {
@@ -1308,39 +1296,11 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
       URANGE_CHECK(a, getNumAtoms());
       URANGE_CHECK(b, getNumAtoms());
     }
-    BondData &bond = bondData[bondIndex];
-    bond.setStereoAtoms(a, b, checkAtomIndices);
-    if (hasCompatibilityData()) {
-      auto *compatStereo = getBondStereoAtomsCompat(bondIndex);
-      CHECK_INVARIANT(compatStereo, "No stereo atoms in compatibility data");
-      compatStereo->clear();
-      compatStereo->push_back(a);
-      compatStereo->push_back(b);
-    }
+    bondData[bondIndex].setStereoAtoms(a, b, checkAtomIndices);
   }
   const atomindex_t *getBondStereoAtoms(uint32_t bondIndex) const {
     URANGE_CHECK(bondIndex, getNumBonds());
-    if (hasCompatibilityData()) {
-      const INT_VECT *data = getBondStereoAtomsCompat(bondIndex);
-      PRECONDITION(data, "bond stereo compat data not initialized");
-      if (data->size() > 0) {
-        PRECONDITION(data->size() == 2, "bond stereo compat data not size 2");
-        static_assert(sizeof(atomindex_t) == sizeof((*data)[0]));
-        return reinterpret_cast<const atomindex_t *>(data->data());
-      }
-
-      // If the non-const overload of Bond::getStereoAtoms is called and the
-      // caller clears the vector, this will fall back to BondData::stereoAtoms,
-      // but it must be set to -1 to indicate being empty.  This should be
-      // threadsdafe for reading cases, because all threads will write the same
-      // values here and won't return until they've written the values.
-      BondData &bond = bondData[bondIndex];
-      bond.stereoAtoms[0] = atomindex_t(-1);
-      bond.stereoAtoms[1] = atomindex_t(-1);
-      return bond.stereoAtoms;
-    }
-    const BondData &bond = bondData[bondIndex];
-    return bond.getStereoAtoms();
+    return bondData[bondIndex].getStereoAtoms();
   }
 
   uint32_t calcAtomExplicitValence(atomindex_t atomIndex, bool strict);
@@ -1418,13 +1378,6 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
       RDProperties::Scope scope = RDProperties::Scope::MOL,
       uint32_t index = RDProperties::PropIterator::anyIndexMarker) const;
 
- private:
-  // This is used by ROMol, Atom, and Bond to get the "__computedProps" prop
-  void getComputedPropList(
-      STR_VECT &res, RDProperties::Scope scope = RDProperties::Scope::MOL,
-      uint32_t index = RDProperties::PropIterator::anyIndexMarker) const;
-
- public:
   RDProperties::PropIterator beginProps(
       bool includeComputed = true,
       RDProperties::Scope scope = RDProperties::Scope::MOL,
@@ -1813,14 +1766,8 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   bool hasBondBookmark(int mark) const;
 
   const StereoGroups *getStereoGroups() const { return stereoGroups.get(); }
-  StereoGroups *getStereoGroups() {
-    clearStereoGroupsCompat();
-    return stereoGroups.get();
-  }
+  StereoGroups *getStereoGroups() { return stereoGroups.get(); }
   void setStereoGroups(std::unique_ptr<StereoGroups> &&groups);
-  //! Manually tell rdmol that the compat data conformers may have been
-  //! modified.
-  void markStereoGroupsAsCompatModified() const;
 
   std::vector<SubstanceGroup> &getSubstanceGroups() { return substanceGroups; }
   const std::vector<SubstanceGroup> &getSubstanceGroups() const {
@@ -1893,6 +1840,29 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
     return getBondQuery(bondIndex) != nullptr;
   }
 
+  //! Returns the atom's monomer info, or nullptr if it has none.
+  const AtomMonomerInfo *getAtomMonomerInfo(atomindex_t atomIndex) const {
+    URANGE_CHECK(atomIndex, getNumAtoms());
+    auto it = monomerInfo.find(atomIndex);
+    return (it == monomerInfo.end()) ? nullptr : it->second.get();
+  }
+  //! \overload
+  AtomMonomerInfo *getAtomMonomerInfo(atomindex_t atomIndex) {
+    URANGE_CHECK(atomIndex, getNumAtoms());
+    auto it = monomerInfo.find(atomIndex);
+    return (it == monomerInfo.end()) ? nullptr : it->second.get();
+  }
+  //! Sets the atom's monomer info; a null info clears it.
+  void setAtomMonomerInfo(atomindex_t atomIndex,
+                          std::unique_ptr<AtomMonomerInfo> info) {
+    URANGE_CHECK(atomIndex, getNumAtoms());
+    if (info == nullptr) {
+      monomerInfo.erase(atomIndex);
+    } else {
+      monomerInfo[atomIndex] = std::move(info);
+    }
+  }
+
   //! Add a new atom to the molecule.
   AtomData &addAtom();
   //! Add a new bond to the molecule between the atoms with the given indices.
@@ -1937,39 +1907,12 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   //! \overload
   void allocateConformers(size_t newNumConformers, size_t newNumAtoms);
 
-  const RingInfoCache &getRingInfo() const;
-  RingInfoCache &getRingInfo();
+  const RingInfoCache &getRingInfo() const { return ringInfo; }
+  RingInfoCache &getRingInfo() { return ringInfo; }
 
   void setAtomQuery(atomindex_t atomIndex,
                     std::unique_ptr<QUERYATOM_QUERY> query);
   void setBondQuery(uint32_t bondIndex, std::unique_ptr<QUERYBOND_QUERY> query);
-
-  // Compatibity interface access
-  ROMol &asROMol();
-  const ROMol &asROMol() const;
-  RWMol &asRWMol();
-  const RWMol &asRWMol() const;
-
-  //! Releases the internal compatibility data (compat ROMol/RWMol shell and
-  //! per-atom/per-bond Atom/Bond wrappers) so the next operation that needs
-  //! them allocates afresh. Useful for callers that touched the compat path
-  //! during setup (e.g. sanitization in SmilesToMol(RDMol&, ...)) but want
-  //! subsequent native operations to run without the compat overhead.
-  //!
-  //! \pre No external ROMol or RWMol may own this RDMol; throws
-  //! ValueErrorException if it does. Self-owned compat shells (created by
-  //! asROMol()/asRWMol()/sanitization on a default-constructed RDMol) are
-  //! always safe to clear.
-  void clearCompatibilityData();
-
-  //! True if a compatibility ROMol / RWMol shell has been allocated for this
-  //! RDMol. Lets caller code skip compat-aware fallbacks (e.g. compat ring
-  //! info sync, compat StereoGroup mirror) when no compat shell exists.
-  //! \warning the result can change in another thread; only use this in
-  //! places where a false negative is acceptable.
-  bool hasCompatData() const {
-    return compatibilityData.load(std::memory_order_relaxed) != nullptr;
-  }
 
   Ranges::IndexRange<false, false> atoms();
   Ranges::IndexRange<false, true> atoms() const;
@@ -1981,20 +1924,6 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   Ranges::IndirectRange<true, true> atomBonds(atomindex_t atomIndex) const;
 
  private:
-  //! Instantiate an RDMol with a stable ROMol pointer.
-  RDMol(ROMol *existingPtr);
-  //! Copy constructor with stable ROMol pointer.
-  RDMol(const RDMol &other, ROMol *existingPtr);
-  //! \overload
-  RDMol(const RDMol &other, bool quickCopy, int confId, ROMol *existingPtr);
-
-  void initFromOther(const RDMol &other, bool quickCopy, int confId,
-                     ROMol *existingPtr);
-
-  //! Used by Bond to initialize single-bond non-owning molecule. Avoids atom
-  //! index bounds checking.
-  void addUnconnectedBond() { bondData.resize(1); }
-
   //! Returns handle to property if found, else nullptr
   const RDProperties::Property *findProp(const PropToken &name,
                                          RDProperties::Scope scope) const {
@@ -2212,103 +2141,11 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   //! Gets the index of a conformer based on its ID, or throws
   //! ConformerException if not found. Negative id returns index 0.
   uint32_t findConformerIndex(int32_t id) const;
-  //! Pushes positions and metadata from conformers to compatibility data.
-  //! If confId is -1, all conformers are copied.
-  //! If confId is positive, only the conformer with that id is copied,
-  //! or none, if no conformer exists with that id.
-  void copyConformersFromCompatibilityData(const CompatibilityData *compatData,
-                                           int confId = -1) const;
-  //! Pulls positions and metadata from compatibility data to conformers.
-  void copyConformersToCompatibilityData(CompatibilityData *compatData) const;
-  //! Manually tell rdmol that the compat data conformers may have been
-  //! modified.
-  void markConformersAsCompatModified() const;
 
   int calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
                                    bool checkIt) const;
   int calculateAtomImplicitValence(atomindex_t atomIndex, bool strict,
                                    bool checkIt) const;
-
-  // NOTE: This can change in another thread, so only use it in situations where
-  // the caller is planning to modify data or where the result changing would
-  // only be relevant conditional upon data being modified.
-  bool hasCompatibilityData() const {
-    return compatibilityData.load(std::memory_order_relaxed) != nullptr;
-  }
-  CompatibilityData *getCompatibilityDataIfPresent() {
-    return compatibilityData.load(std::memory_order_relaxed);
-  }
-  const CompatibilityData *getCompatibilityDataIfPresent() const {
-    return compatibilityData.load(std::memory_order_relaxed);
-  }
-  CompatibilityData *ensureCompatInit() const;
-  void clearBondStereoAtomsCompat(uint32_t bondIndex);
-  bool hasBondStereoAtomsCompat(uint32_t bondIndex) const;
-  const INT_VECT *getBondStereoAtomsCompat(uint32_t bondIndex) const;
-  INT_VECT *getBondStereoAtomsCompat(uint32_t bondIndex);
-  Atom *getAtomCompat(uint32_t atomIndex);
-  const Atom *getAtomCompat(uint32_t atomIndex) const;
-  Bond *getBondCompat(uint32_t bondIndex);
-  const Bond *getBondCompat(uint32_t bondIndex) const;
-  void releaseCompatMolOwnership();
-  //! Set atom, bond, conformer pointers to be owned by this RDMol. Required for
-  //! move operation ownership transfer.
-  void setCompatPointersToSelf();
-  //! Sets the compatibililty data ROMol pointer.
-  void setROMolPointerCompat(ROMol *ptr);
-
-  std::list<Atom *> &getAtomBookmarksCompat(int mark);
-  std::list<Bond *> &getBondBookmarksCompat(int mark);
-
-  std::map<int, std::list<Atom *>> *getAtomBookmarksCompat();
-  std::map<int, std::list<Bond *>> *getBondBookmarksCompat();
-
-  std::list<boost::shared_ptr<Conformer>> &getConformersCompat();
-  const std::list<boost::shared_ptr<Conformer>> &getConformersCompat() const;
-
-  RingInfo &getRingInfoCompat();
-  const RingInfo &getRingInfoCompat() const;
-
-  const std::vector<StereoGroup> &getStereoGroupsCompat();
-  void clearStereoGroupsCompat();
-
-  // Replaces an atom handle in compatibility data. Cleans up previous data mol.
-  // Does not copy any data, but replaces pointers in compatibility structures.
-  void replaceAtomPointerCompat(Atom *atom, uint32_t index);
-  // Replaces a bond handle in compatibility data. Cleans up previous data mol.
-  // Does not copy any data, but replaces pointers in compatibility structures.
-  void replaceBondPointerCompat(Bond *atom, uint32_t index);
-
-  // source can be owned by a different RDMol, but null means to copy from
-  // this RDMol's compatibilityData.
-  // If quickCopy is true, bookmarks and conformers are cleared and not copied.
-  // If confId is -1, all conformers are copied.
-  // If confId is positive, only the conformer with that id is copied,
-  // or none, if no conformer exists with that id.
-  void copyFromCompatibilityData(const CompatibilityData *source,
-                                 bool quickCopy = false, int confId = -1);
-
-  // This only wraps query and sets the wrapper into atomQueries.
-  // Called from QueryAtom, which must have already updated its Query
-  void setAtomQueryCompat(atomindex_t atomIndex,
-                          Queries::Query<int, const Atom *, true> *query);
-
-  // This only wraps query and sets the wrapper into bondQueries.
-  // Called from QueryBond, which must have already updated its Query
-  void setBondQueryCompat(uint32_t bondIndex,
-                          Queries::Query<int, const Bond *, true> *query);
-
-  // This forces the specified atom to be a QueryAtom, sets its query to this,
-  // taking ownership, and then also wraps it and sets the wrapper into
-  // atomQueries.
-  void setAtomQueryCompatFull(atomindex_t atomIndex,
-                              Queries::Query<int, const Atom *, true> *query);
-
-  // This forces the specified bond to be a QueryBond, sets its query to this,
-  // taking ownership, and then also wraps it and sets the wrapper into
-  // bondQueries.
-  void setBondQueryCompatFull(uint32_t bondIndex,
-                              Queries::Query<int, const Bond *, true> *query);
 };
 
 template <bool ISCONST>
@@ -2347,7 +2184,7 @@ class RDMolAtomBase : public RDMolWrapperBase<ISCONST> {
 
 class ConstRDMolAtom : public RDMolAtomBase<true> {
  private:
-  const AtomData *const d_data = nullptr;
+  const AtomData *d_data = nullptr;
 
  public:
   ConstRDMolAtom() = delete;
@@ -2390,7 +2227,7 @@ class RDMolBondBase : public RDMolWrapperBase<ISCONST> {
 };
 
 class ConstRDMolBond : public RDMolBondBase<true> {
-  const BondData *const d_data = nullptr;
+  const BondData *d_data = nullptr;
 
  public:
   ConstRDMolBond() = delete;
