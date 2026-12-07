@@ -21,6 +21,7 @@ using namespace RDKit::v2;
 
 namespace {
 
+using AtomEnums::NeighborType;
 using BondEnums::BondType;
 
 // Builds an unbranched chain in which bond i joins atoms i and i + 1.
@@ -1136,8 +1137,10 @@ TEST_CASE("Atom valence") {
   SECTION("Neither implicit nor explicit set") {
     RDMol mol;
     mol.addAtom().setAtomicNum(6);
-    CHECK_THROWS_AS(mol.getAtom(0).getExplicitValence(), Invar::Invariant);
-    CHECK_THROWS_AS(mol.getAtom(0).getImplicitValence(), Invar::Invariant);
+    CHECK_THROWS_AS(mol.getAtomValence(0, NeighborType::EXPLICIT),
+                    Invar::Invariant);
+    CHECK_THROWS_AS(mol.getAtomValence(0, NeighborType::IMPLICIT),
+                    Invar::Invariant);
     CHECK(mol.getAtom(0).needsUpdatePropertyCache());
   }
 
@@ -1145,21 +1148,22 @@ TEST_CASE("Atom valence") {
     RDMol mol;
     mol.addAtom().setAtomicNum(6);
     mol.calcAtomExplicitValence(0, false);
-    CHECK(mol.getAtom(0).getExplicitValence() == 0);
-    CHECK_THROWS_AS(mol.getAtom(0).getImplicitValence(), Invar::Invariant);
+    CHECK(mol.getAtomValence(0, NeighborType::EXPLICIT) == 0);
+    CHECK_THROWS_AS(mol.getAtomValence(0, NeighborType::IMPLICIT),
+                    Invar::Invariant);
 
     // Still needs implicit.
     CHECK(mol.getAtom(0).needsUpdatePropertyCache());
   }
 
-  SECTION("No implicit set") {
+  SECTION("Fixed implicit hydrogens set") {
     RDMol mol;
     AtomData &atom = mol.addAtom();
     atom.setAtomicNum(6);
-    atom.setNoImplicit(true);
-    CHECK(atom.getImplicitValence() == 0);
+    atom.setNumImplicitHs(0);
+    CHECK(mol.getAtomValence(0, NeighborType::IMPLICIT) == 0);
 
-    // Check that no implicit means no need to update implicit.
+    // A fixed count needs only the explicit valence.
     CHECK(atom.needsUpdatePropertyCache());
     mol.calcAtomExplicitValence(0, false);
     CHECK(!atom.needsUpdatePropertyCache());
@@ -1176,16 +1180,153 @@ TEST_CASE("Atom valence") {
 
     CHECK(!mol.getAtom(0).needsUpdatePropertyCache());
 
-    CHECK(mol.getAtom(0).getExplicitValence() == 1);
-    CHECK(mol.getAtom(1).getExplicitValence() == 2);
-    CHECK(mol.getAtom(2).getExplicitValence() == 3);  // Double bond to 3
-    CHECK(mol.getAtom(3).getExplicitValence() == 2);
+    CHECK(mol.getAtomValence(0, NeighborType::EXPLICIT) == 1);
+    CHECK(mol.getAtomValence(1, NeighborType::EXPLICIT) == 2);
+    // Atom 2 has a double bond to atom 3.
+    CHECK(mol.getAtomValence(2, NeighborType::EXPLICIT) == 3);
+    CHECK(mol.getAtomValence(3, NeighborType::EXPLICIT) == 2);
 
-    CHECK(mol.getAtom(0).getImplicitValence() == 3);
-    CHECK(mol.getAtom(1).getImplicitValence() == 2);
-    CHECK(mol.getAtom(2).getImplicitValence() == 1);
-    CHECK(mol.getAtom(3).getImplicitValence() == 2);
+    CHECK(mol.getAtomValence(0, NeighborType::IMPLICIT) == 3);
+    CHECK(mol.getAtomValence(1, NeighborType::IMPLICIT) == 2);
+    CHECK(mol.getAtomValence(2, NeighborType::IMPLICIT) == 1);
+    CHECK(mol.getAtomValence(3, NeighborType::IMPLICIT) == 2);
+
+    for (uint32_t atom = 0; atom < mol.getNumAtoms(); ++atom) {
+      CHECK(mol.getAtomValence(atom) == 4);
+    }
   }
+
+  SECTION("Valence violations without a cache") {
+    auto molPtr = basicMol();
+    RDMol &mol = *molPtr;
+    REQUIRE(mol.getAtom(0).needsUpdatePropertyCache());
+    for (uint32_t atom = 0; atom < mol.getNumAtoms(); ++atom) {
+      CHECK(!mol.hasAtomValenceViolation(atom));
+    }
+    mol.getAtom(0).setFormalCharge(1);
+    mol.getAtom(0).setAtomicNum(7);
+    mol.addAtom().setAtomicNum(6);
+    mol.addAtom().setAtomicNum(6);
+    mol.addAtom().setAtomicNum(6);
+    mol.addBond(0, 4, BondType::DOUBLE);
+    mol.addBond(0, 5, BondType::DOUBLE);
+    CHECK(mol.hasAtomValenceViolation(0));
+  }
+}
+
+TEST_CASE("Fixed implicit hydrogen counts") {
+  // In basicMol(), atom 0 has three computed implicit hydrogens.
+  auto molPtr = basicMol();
+  RDMol &mol = *molPtr;
+  mol.updatePropertyCache(false);
+  REQUIRE(mol.getAtomNumHs(0, NeighborType::IMPLICIT) == 3);
+
+  SECTION("Setting a count fixes it") {
+    mol.getAtom(0).setNumImplicitHs(1);
+    CHECK(mol.getAtom(0).getImplicitHsFixed());
+    // The fixed count takes part in aromatic rounding, so the explicit
+    // valence is computed again.
+    CHECK(mol.getAtom(0).needsUpdatePropertyCache());
+    mol.updatePropertyCache(false);
+    CHECK(mol.getAtomNumHs(0, NeighborType::IMPLICIT) == 1);
+    CHECK(mol.getAtomValence(0, NeighborType::EXPLICIT) == 1);
+    mol.getAtom(0).clearPropertyCache();
+    CHECK(mol.getAtom(0).getNumImplicitHs() == 1);
+  }
+
+  SECTION("A fixed count stays when bonds change") {
+    mol.getAtom(0).setNumImplicitHs(3);
+    mol.addAtom().setAtomicNum(6);
+    mol.addBond(0, 4, BondType::SINGLE);
+    mol.updatePropertyCache(false);
+    CHECK(mol.getAtomNumHs(0, NeighborType::IMPLICIT) == 3);
+    CHECK(mol.getAtomValence(0) == 5);
+    CHECK(mol.hasAtomValenceViolation(0));
+  }
+
+  SECTION("Fixing at the current count") {
+    mol.getAtom(0).setImplicitHsFixed(true);
+    CHECK(mol.getAtom(0).getImplicitHsFixed());
+    CHECK(mol.getAtom(0).getNumImplicitHs() == 3);
+    mol.addAtom().setAtomicNum(6);
+    mol.addBond(0, 4, BondType::SINGLE);
+    mol.updatePropertyCache(false);
+    CHECK(mol.getAtomNumHs(0, NeighborType::IMPLICIT) == 3);
+  }
+
+  SECTION("Fixing needs a current count") {
+    mol.getAtom(0).clearPropertyCache();
+    CHECK_THROWS_AS(mol.getAtom(0).setImplicitHsFixed(true), Invar::Invariant);
+  }
+
+  SECTION("Aromatic rounding below the fixed count") {
+    // Rounds the sum of 5 down to carbon's valence of 4.
+    RDMol single;
+    AtomData &atom = single.addAtom();
+    atom.setAtomicNum(6);
+    atom.setIsAromatic(true);
+    atom.setNumImplicitHs(5);
+    CHECK(single.calcAtomExplicitValence(0, false) == 0);
+    CHECK(!atom.needsUpdatePropertyCache());
+  }
+
+  SECTION("Unfixing computes the count again") {
+    mol.getAtom(0).setNumImplicitHs(1);
+    mol.getAtom(0).setImplicitHsFixed(false);
+    CHECK(!mol.getAtom(0).getImplicitHsFixed());
+    CHECK(mol.getAtom(0).needsUpdatePropertyCache());
+    CHECK_THROWS_AS(mol.getAtom(0).getNumImplicitHs(), Invar::Invariant);
+    mol.updatePropertyCache(false);
+    CHECK(mol.getAtomNumHs(0, NeighborType::IMPLICIT) == 3);
+  }
+}
+
+TEST_CASE("Fixed counts in aromatic rounding") {
+  // Pyrrole, with the nitrogen at index 0.
+  RDMol mol;
+  for (uint32_t atomicNum : {7, 6, 6, 6, 6}) {
+    AtomData &atom = mol.addAtom();
+    atom.setAtomicNum(atomicNum);
+    atom.setIsAromatic(true);
+  }
+  for (uint32_t atom = 0; atom < 5; ++atom) {
+    mol.addBond(atom, (atom + 1) % 5, BondType::AROMATIC).setIsAromatic(true);
+  }
+  mol.getAtom(0).setNumImplicitHs(1);
+  mol.updatePropertyCache(false);
+  // Rounding takes the bonds and hydrogen together to nitrogen's valence.
+  CHECK(mol.getAtomValence(0) == 3);
+  CHECK(mol.getAtomValence(0, NeighborType::EXPLICIT) == 2);
+
+  // A computed count starts from the bonds alone.
+  mol.getAtom(0).setImplicitHsFixed(false);
+  mol.calcAtomImplicitValence(0, false);
+  CHECK(mol.getAtomValence(0, NeighborType::EXPLICIT) == 3);
+  CHECK(mol.getAtomNumHs(0, NeighborType::IMPLICIT) == 0);
+}
+
+TEST_CASE("Hydrogens, degree, and valence by neighbor type") {
+  // A carbon bonded to one hydrogen atom, with three implicit hydrogens.
+  RDMol mol;
+  mol.addAtom().setAtomicNum(6);
+  mol.addAtom().setAtomicNum(1);
+  mol.addBond(0, 1, BondType::SINGLE);
+  mol.updatePropertyCache(false);
+
+  CHECK(mol.getAtomNumHs(0, NeighborType::EXPLICIT) == 1);
+  CHECK(mol.getAtomNumHs(0, NeighborType::IMPLICIT) == 3);
+  CHECK(mol.getAtomNumHs(0) == 4);
+  CHECK(mol.getAtomDegree(0, NeighborType::EXPLICIT) == 1);
+  CHECK(mol.getAtomDegree(0, NeighborType::IMPLICIT) == 3);
+  CHECK(mol.getAtomDegree(0) == 4);
+  CHECK(mol.getAtomValence(0, NeighborType::EXPLICIT) == 1);
+  CHECK(mol.getAtomValence(0, NeighborType::IMPLICIT) == 3);
+  CHECK(mol.getAtomValence(0) == 4);
+
+  CHECK(mol.getAtomNumHs(1) == 0);
+  CHECK(mol.getAtomDegree(1) == 1);
+  CHECK(mol.getNumAtoms(false) == 2 + 3);
+  CHECK(mol.getNumBonds(false) == 1 + 3);
 }
 
 TEST_CASE("Conformers") {
@@ -1419,8 +1560,9 @@ TEST_CASE("Remove bond") {
       atomIdx2 = bondToRemove.getEndAtomIdx();
     }
 
-    uint32_t degree1 = mol.getAtomDegree(atomIdx1);
-    uint32_t degree2 = mol.getAtomDegree(atomIdx2);
+    // The valence caches are unset, so count graph neighbors only.
+    uint32_t degree1 = mol.getAtomDegree(atomIdx1, NeighborType::EXPLICIT);
+    uint32_t degree2 = mol.getAtomDegree(atomIdx2, NeighborType::EXPLICIT);
 
     mol.removeBond(1);
     CHECK(mol.getNumBonds() == 2);
@@ -1428,8 +1570,8 @@ TEST_CASE("Remove bond") {
     CHECK(mol.getBond(0).getBondType() == BondEnums::BondType::SINGLE);
     CHECK(mol.getBond(1).getBondType() == BondEnums::BondType::DOUBLE);
 
-    CHECK(mol.getAtomDegree(atomIdx1) == degree1 - 1);
-    CHECK(mol.getAtomDegree(atomIdx2) == degree2 - 1);
+    CHECK(mol.getAtomDegree(atomIdx1, NeighborType::EXPLICIT) == degree1 - 1);
+    CHECK(mol.getAtomDegree(atomIdx2, NeighborType::EXPLICIT) == degree2 - 1);
 
     auto neighbors0 = mol.getAtomNeighbors(0);
     auto neighbors1 = mol.getAtomNeighbors(1);

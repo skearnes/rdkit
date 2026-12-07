@@ -7,6 +7,7 @@ This branch moves RDKit onto a new base molecule type, `RDMol`, taken from NVIDI
 - `rdkit-v2` on skearnes/rdkit is cut from rdkit/rdkit `master` and protected: changes reach it by pull request from feature branches.
 - Pull requests go upstream to rdkit/rdkit from here. `README-v2.md` tracks what to keep in mind when they do, such as the branch-only files to leave out; add to it whenever a change creates something new to remember.
 - `.github/workflows/rdkit-v2.yml` builds and tests only the RDMol targets, with a ccache seeded from `rdkit-v2`. Add new v2 tests to it.
+- Plans live as issues on skearnes/rdkit, not as files in the repository: one issue per piece of work, with its tasks as checkboxes, linked from skearnes/rdkit#3. Tick tasks and edit the issue as the work proceeds and the plan changes.
 
 ## Code
 
@@ -14,6 +15,7 @@ This branch moves RDKit onto a new base molecule type, `RDMol`, taken from NVIDI
 - Leave existing v1 code alone, apart from the CMake lines that build the new files, until v1 is ready to accept `RDMol`.
 - Where v2 needs its own version of a v1 type, define it in `RDKit::v2` (as `RDKit::v2::SubstanceGroup` does) rather than editing v1's.
 - Reuse v1 definitions that need no change, such as `RingInfo`, `StereoGroupType`, and `ConformerException`, by including their headers, so `RDMol` and `ROMol` share them.
+- `RDMol` counts hydrogens as `README-v2.md`'s "Hydrogens" section describes, not as v1 does: one implicit-hydrogen count per atom, computed or fixed, and `NeighborType` on `getAtomNumHs`, `getAtomDegree`, and `getAtomValence`. Ported v1 code that raises an atom's explicit-hydrogen count fixes the atom's count instead.
 - `RDMol` carries no `ROMol` compatibility layer. `toRDMol` and `toRWMol` (`Code/GraphMol/RDMolConversion.h`) convert between the two until v1 functions accept both; then `ROMol` is retired. Keep them carrying everything `RDMol` holds, and extend `catch_rdmol_conversion.cpp` when `RDMol` gains something new.
 
 ## Why not the alternatives

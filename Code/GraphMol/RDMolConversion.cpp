@@ -226,6 +226,9 @@ RDMol toRDMol(const ROMol &mol) {
 
   auto &atomData = result.getAtomDataVector();
   atomData.resize(numAtoms);
+  // A copy with valence caches, made only for an atom whose implicit hydrogen
+  // total is needed and whose own cache is unset.
+  std::unique_ptr<RWMol> withCaches;
   for (const Atom *atom : mol.atoms()) {
     if (atom->hasQuery()) {
       throw ValueErrorException("toRDMol does not support query atoms");
@@ -237,8 +240,21 @@ RDMol toRDMol(const ROMol &mol) {
     // Atom stores these fields in the same widths as AtomData.
     AtomData &data = atomData[atom->getIdx()];
     data.setAtomicNum(atom->getAtomicNum());
-    data.setNumExplicitHs(atom->getNumExplicitHs());
-    data.setNoImplicit(atom->getNoImplicit());
+    if (atom->getNoImplicit()) {
+      data.setNumImplicitHs(atom->getNumExplicitHs());
+    } else if (atom->getNumExplicitHs() > 0) {
+      // v1 computes hydrogens on top of the stored count; RDMol fixes the
+      // total.
+      const Atom *cached = atom;
+      if (atom->needsUpdatePropertyCache()) {
+        if (!withCaches) {
+          withCaches = std::make_unique<RWMol>(mol);
+          withCaches->updatePropertyCache(false);
+        }
+        cached = withCaches->getAtomWithIdx(atom->getIdx());
+      }
+      data.setNumImplicitHs(cached->getTotalNumHs());
+    }
     data.setFormalCharge(static_cast<int8_t>(atom->getFormalCharge()));
     data.setIsotope(atom->getIsotope());
     data.setChiralTag(
@@ -404,8 +420,10 @@ RWMol toRWMol(const RDMol &mol) {
     }
     const AtomData &data = mol.getAtom(index);
     auto atom = std::make_unique<Atom>(data.getAtomicNum());
-    atom->setNumExplicitHs(data.getNumExplicitHs());
-    atom->setNoImplicit(data.getNoImplicit());
+    if (data.getImplicitHsFixed()) {
+      atom->setNumExplicitHs(data.getNumImplicitHs());
+      atom->setNoImplicit(true);
+    }
     atom->setFormalCharge(data.getFormalCharge());
     atom->setIsotope(data.getIsotope());
     atom->setChiralTag(static_cast<Atom::ChiralType>(data.getChiralTag()));
