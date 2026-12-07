@@ -10,7 +10,7 @@ Everything is in new files, in the `RDKit::v2` namespace; v1 code is unchanged.
   - Atoms and bonds are `AtomData` and `BondData` records addressed by index, with each atom's bonds and neighbors in compressed adjacency arrays.
   - Conformer coordinates share one buffer. Conformer IDs and 2D flags are stored only once some conformer's ID differs from its index or a conformer is 2D.
   - Atom and bond properties are per-property arrays, typed for scalars, named by `PropToken`; molecule properties hold one value each.
-  - It also holds ring information (`RingInfoCache`), stereo groups (`StereoGroups`), substance groups, monomer information, bookmarks, and atom and bond queries.
+  - It also holds ring information (v1's `RingInfo`), stereo groups (`StereoGroups`), substance groups, monomer information, bookmarks, and atom and bond queries.
 - `RDKit::v2::SubstanceGroup` (`Code/GraphMol/RDMolSubstanceGroup.{h,cpp}`): substance groups owned by an `RDMol`.
 - `PropToken` (`Code/RDGeneral/PropToken.{h,cpp}`): a property name with a precomputed hash, so comparisons check the hash before the text, plus tokens for common property names.
 - `AtomEnums` and `BondEnums` (`Code/GraphMol/GraphMolEnums.h`): the atom and bond enums, outside `Atom` and `Bond`.
@@ -55,6 +55,13 @@ Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 ## Changes to NVIDIA's code
 
 `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks` are additions, for the conversions.
+
+`RDMol` holds v1's `RingInfo` (flattened in rdkit/rdkit#9477) where NVIDIA's branch has `RingInfoCache`, so both molecule types share one ring type and the conversions copy it whole, ring families included. NVIDIA's code that reads `RingInfoCache`'s vectors (`FindRings.cpp`, `Aromaticity.cpp`, `Kekulize.cpp`, `QueryOps.cpp`) goes through `RingInfo`'s API when it is ported. Differences to watch:
+
+- `RingInfo` stores indices as `int` and keeps separate ring starts for atoms and bonds; ring finding fills it with `initialize` and `addRings`, and `RingInfoCache`'s scratch vectors become locals.
+- `minAtomRingSize` and `minBondRingSize` return 0 for an atom or bond in no ring, where `RingInfoCache` returns `UINT32_MAX`.
+- `numFusedBonds` counts each shared bond once per ring, where `RingInfoCache` counts it once per other ring sharing it; the two differ for a bond in three or more rings.
+- `areRingsFused` and `numFusedBonds` compute fused-ring information on first use, so they are not `const`.
 
 Fixes that NVIDIA's `rietmann-nv/rdkit:rdmol_upload` branch (a superset of rdkit/rdkit#9059's) does not have, each with a test in `catch_rdmol.cpp`:
 

@@ -21,7 +21,7 @@
 #include <RDGeneral/Invariant.h>
 #include <GraphMol/Conformer.h>  // ConformerException
 #include <GraphMol/MonomerInfo.h>
-#include <GraphMol/RingInfo.h>  // FIND_RING_TYPE
+#include <GraphMol/RingInfo.h>
 #include <GraphMol/StereoGroup.h>  // StereoGroupType
 #include <Query/Query.h>
 
@@ -299,157 +299,6 @@ class BondData {
   void setFlags(std::uint64_t flags) { d_flags = flags; }
   std::uint64_t getFlags() const { return d_flags; }
   std::uint64_t &getFlags() { return d_flags; }
-};
-
-class RingInfoCache {
- public:
-  // Indices into atomsInRings and bondsInRings where each ring begins
-  // Size is numRings+1
-  std::vector<uint32_t> ringBegins;
-  // Size is the combined size of all rings (ringBegins.back())
-  // Each ring starts at ringBegins[ringIndex]
-  std::vector<uint32_t> atomsInRings;
-  // Size is the combined size of all rings (ringBegins.back())
-  // Each ring starts at ringBegins[ringIndex]
-  // TODO: Consider combining bondsInRings with atomsInRings, since they're
-  // always kept the same length.
-  std::vector<uint32_t> bondsInRings;
-  // Size is numAtoms+1
-  std::vector<uint32_t> atomMembershipBegins;
-  // Size is the combined size of all rings (atomMembershipBegins.back())
-  // Each atom's list of rings starts at atomMembershipBegins[atomIndex]
-  std::vector<uint32_t> atomMemberships;
-  // Size is numBonds+1
-  std::vector<uint32_t> bondMembershipBegins;
-  // Size is the combined size of all rings (bondMembershipBegins.back())
-  // Each bond's list of rings starts at bondMembershipBegins[bondIndex]
-  std::vector<uint32_t> bondMemberships;
-
-  // 2D bit vector representing whether each pair of rings shares at least one
-  // bond. Size is numRings x numRings, in one contiguous bit vector
-  std::vector<bool> areRingsFused;
-  // The number of bonds in each ring that are shared with any other rings.
-  // Size is numRings
-  std::vector<uint32_t> numFusedBonds;
-
-  // TODO: Add support for ring families
-
-  INT_VECT tempPerAtomInts;
-  std::vector<std::pair<uint32_t, uint32_t>> tempPerAtomPairs;
-
-  RDKit::FIND_RING_TYPE findRingType = FIND_RING_TYPE_OTHER_OR_UNKNOWN;
-
-  bool isInit = false;
-
-  bool isInitialized() const { return isInit; }
-
-  void reset() {
-    ringBegins.resize(0);
-    atomsInRings.resize(0);
-    bondsInRings.resize(0);
-    atomMembershipBegins.resize(0);
-    atomMemberships.resize(0);
-    bondMembershipBegins.resize(0);
-    bondMemberships.resize(0);
-    areRingsFused.resize(0);
-    numFusedBonds.resize(0);
-    tempPerAtomInts.resize(0);
-    tempPerAtomPairs.resize(0);
-    findRingType = FIND_RING_TYPE_OTHER_OR_UNKNOWN;
-    isInit = false;
-  }
-
-  bool isFindFastOrBetter() const {
-    return isInit && (findRingType == FIND_RING_TYPE_FAST ||
-                      findRingType == FIND_RING_TYPE_SSSR ||
-                      findRingType == FIND_RING_TYPE_SYMM_SSSR);
-  }
-
-  bool isSssrOrBetter() const {
-    return isInit && (findRingType == FIND_RING_TYPE_SSSR ||
-                      findRingType == FIND_RING_TYPE_SYMM_SSSR);
-  }
-
-  bool isSymmSssr() const {
-    return isInit && findRingType == FIND_RING_TYPE_SYMM_SSSR;
-  }
-
-  uint32_t numRings() const {
-    return (ringBegins.size() == 0) ? 0 : (ringBegins.size() - 1);
-  }
-
-  uint32_t ringSize(uint32_t ringIndex) const {
-    URANGE_CHECK(ringIndex, numRings());
-    return ringBegins[ringIndex + 1] - ringBegins[ringIndex];
-  }
-
-  uint32_t numAtomRings(atomindex_t atomIndex) const {
-    return atomMembershipBegins[atomIndex + 1] -
-           atomMembershipBegins[atomIndex];
-  }
-
-  uint32_t numBondRings(uint32_t bondIndex) const {
-    return bondMembershipBegins[bondIndex + 1] -
-           bondMembershipBegins[bondIndex];
-  }
-
-  bool isAtomInRingOfSize(atomindex_t atomIndex, uint32_t size) const {
-    const uint32_t *atomMembershipBegin =
-        atomMemberships.data() + atomMembershipBegins[atomIndex];
-    const uint32_t *atomMembershipEnd =
-        atomMemberships.data() + atomMembershipBegins[atomIndex + 1];
-    for (; atomMembershipBegin != atomMembershipEnd; ++atomMembershipBegin) {
-      const uint32_t ring = *atomMembershipBegin;
-      if (ringBegins[ring + 1] - ringBegins[ring] == size) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  bool isBondInRingOfSize(uint32_t bondIndex, uint32_t size) const {
-    const uint32_t *bondMembershipBegin =
-        bondMemberships.data() + bondMembershipBegins[bondIndex];
-    const uint32_t *bondMembershipEnd =
-        bondMemberships.data() + bondMembershipBegins[bondIndex + 1];
-    for (; bondMembershipBegin != bondMembershipEnd; ++bondMembershipBegin) {
-      const uint32_t ring = *bondMembershipBegin;
-      if (ringBegins[ring + 1] - ringBegins[ring] == size) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  uint32_t minAtomRingSize(atomindex_t atomIndex) const {
-    uint32_t minSize = std::numeric_limits<uint32_t>::max();
-    const uint32_t *atomMembershipBegin =
-        atomMemberships.data() + atomMembershipBegins[atomIndex];
-    const uint32_t *atomMembershipEnd =
-        atomMemberships.data() + atomMembershipBegins[atomIndex + 1];
-    for (; atomMembershipBegin != atomMembershipEnd; ++atomMembershipBegin) {
-      const uint32_t ring = *atomMembershipBegin;
-      const uint32_t size = ringBegins[ring + 1] - ringBegins[ring];
-      minSize = std::min(minSize, size);
-    }
-    return minSize;
-  }
-
-  uint32_t minBondRingSize(uint32_t bondIndex) const {
-    uint32_t minSize = std::numeric_limits<uint32_t>::max();
-    const uint32_t *bondMembershipBegin =
-        bondMemberships.data() + bondMembershipBegins[bondIndex];
-    const uint32_t *bondMembershipEnd =
-        bondMemberships.data() + bondMembershipBegins[bondIndex + 1];
-    for (; bondMembershipBegin != bondMembershipEnd; ++bondMembershipBegin) {
-      const uint32_t ring = *bondMembershipBegin;
-      const uint32_t size = ringBegins[ring + 1] - ringBegins[ring];
-      minSize = std::min(minSize, size);
-    }
-    return minSize;
-  }
-
-  void initFusedInfoFromBondMemberships();
 };
 
 struct RDKIT_GRAPHMOL_EXPORT StereoGroups {
@@ -1019,7 +868,7 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   std::vector<BondData> bondData;
 
   std::unique_ptr<StereoGroups> stereoGroups;
-  RingInfoCache ringInfo;
+  RingInfo ringInfo;
 
   // FIXME: Sort out a more efficient representation for substance groups.
   std::vector<SubstanceGroup> substanceGroups;
@@ -1895,8 +1744,8 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   //! \overload
   void allocateConformers(size_t newNumConformers, size_t newNumAtoms);
 
-  const RingInfoCache &getRingInfo() const { return ringInfo; }
-  RingInfoCache &getRingInfo() { return ringInfo; }
+  const RingInfo &getRingInfo() const { return ringInfo; }
+  RingInfo &getRingInfo() { return ringInfo; }
 
   void setAtomQuery(atomindex_t atomIndex,
                     std::unique_ptr<QUERYATOM_QUERY> query);

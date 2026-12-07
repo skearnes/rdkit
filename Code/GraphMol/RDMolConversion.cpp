@@ -217,74 +217,6 @@ void copyElementProps(const RDMol &mol, RDProperties::Scope scope,
   }
 }
 
-void copyRingInfo(const RingInfo &source, uint32_t numAtoms, uint32_t numBonds,
-                  RingInfoCache &dest) {
-  dest.reset();
-  if (!source.isInitialized()) {
-    return;
-  }
-  const auto atomRings = source.atomRings();
-  const auto bondRings = source.bondRings();
-  dest.ringBegins.push_back(0);
-  for (size_t ring = 0; ring < atomRings.size(); ++ring) {
-    for (const int atom : atomRings[ring]) {
-      dest.atomsInRings.push_back(atom);
-    }
-    for (const int bond : bondRings[ring]) {
-      dest.bondsInRings.push_back(bond);
-    }
-    dest.ringBegins.push_back(dest.atomsInRings.size());
-  }
-
-  // Lists the rings each atom or bond is in, in ring order.
-  auto buildMemberships = [&dest](const std::vector<uint32_t> &members,
-                                  uint32_t numElements,
-                                  std::vector<uint32_t> &begins,
-                                  std::vector<uint32_t> &memberships) {
-    begins.assign(numElements + 1, 0);
-    for (const uint32_t element : members) {
-      ++begins[element + 1];
-    }
-    for (uint32_t element = 0; element < numElements; ++element) {
-      begins[element + 1] += begins[element];
-    }
-    memberships.resize(members.size());
-    std::vector<uint32_t> next(begins.begin(), begins.end() - 1);
-    for (uint32_t ring = 0; ring < dest.numRings(); ++ring) {
-      for (uint32_t i = dest.ringBegins[ring]; i < dest.ringBegins[ring + 1];
-           ++i) {
-        memberships[next[members[i]]++] = ring;
-      }
-    }
-  };
-  buildMemberships(dest.atomsInRings, numAtoms, dest.atomMembershipBegins,
-                   dest.atomMemberships);
-  buildMemberships(dest.bondsInRings, numBonds, dest.bondMembershipBegins,
-                   dest.bondMemberships);
-  dest.initFusedInfoFromBondMemberships();
-  dest.findRingType = source.getRingType();
-  dest.isInit = true;
-}
-
-void copyRingInfo(const RingInfoCache &source, RingInfo &dest) {
-  dest.reset();
-  if (!source.isInitialized()) {
-    return;
-  }
-  VECT_INT_VECT atomRings(source.numRings());
-  VECT_INT_VECT bondRings(source.numRings());
-  for (uint32_t ring = 0; ring < source.numRings(); ++ring) {
-    const uint32_t begin = source.ringBegins[ring];
-    const uint32_t end = source.ringBegins[ring + 1];
-    atomRings[ring].assign(source.atomsInRings.begin() + begin,
-                           source.atomsInRings.begin() + end);
-    bondRings[ring].assign(source.bondsInRings.begin() + begin,
-                           source.bondsInRings.begin() + end);
-  }
-  dest.initialize(source.findRingType);
-  dest.addRings(atomRings, bondRings);
-}
-
 }  // namespace
 
 RDMol toRDMol(const ROMol &mol) {
@@ -430,7 +362,7 @@ RDMol toRDMol(const ROMol &mol) {
     addSubstanceGroup(result, std::move(dest));
   }
 
-  copyRingInfo(*mol.getRingInfo(), numAtoms, numBonds, result.getRingInfo());
+  result.getRingInfo() = *mol.getRingInfo();
 
   for (const Atom *atom : mol.atoms()) {
     if (const AtomMonomerInfo *info = atom->getMonomerInfo();
@@ -600,7 +532,7 @@ RWMol toRWMol(const RDMol &mol) {
     RDKit::addSubstanceGroup(result, std::move(dest));
   }
 
-  copyRingInfo(mol.getRingInfo(), *result.getRingInfo());
+  *result.getRingInfo() = mol.getRingInfo();
 
   for (uint32_t index = 0; index < numAtoms; ++index) {
     if (const AtomMonomerInfo *info = mol.getAtomMonomerInfo(index);

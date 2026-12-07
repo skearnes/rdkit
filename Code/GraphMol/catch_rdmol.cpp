@@ -1094,8 +1094,17 @@ TEST_CASE("Clear") {
 TEST_CASE("Reuse after move") {
   auto molPtr = basicMol();
   RDMol &mol = *molPtr;
+  mol.getRingInfo().initialize(FIND_RING_TYPE_FAST);
 
   auto checkReusable = [](RDMol &movedFrom) {
+    // Checked first, since adding a bond resets the ring information.
+    RingInfo &rings = movedFrom.getRingInfo();
+    CHECK(!rings.isInitialized());
+    rings.initialize(FIND_RING_TYPE_OTHER_OR_UNKNOWN);
+    rings.addRing(std::vector<int>{0, 1, 2}, std::vector<int>{0, 1, 2});
+    CHECK(rings.numRings() == 1);
+    CHECK(rings.numAtomRings(2) == 1);
+
     movedFrom.addAtom().setAtomicNum(6);
     movedFrom.addAtom().setAtomicNum(8);
     movedFrom.addBond(0, 1, BondType::DOUBLE);
@@ -1110,6 +1119,7 @@ TEST_CASE("Reuse after move") {
   SECTION("Move constructor") {
     RDMol mol2(std::move(mol));
     CHECK(mol2.getNumAtoms() == 4);
+    CHECK(mol2.getRingInfo().isInitialized());
     checkReusable(mol);
   }
 
@@ -1117,6 +1127,7 @@ TEST_CASE("Reuse after move") {
     RDMol mol2;
     mol2 = std::move(mol);
     CHECK(mol2.getNumAtoms() == 4);
+    CHECK(mol2.getRingInfo().isInitialized());
     checkReusable(mol);
   }
 }
