@@ -12,7 +12,7 @@ Leave these out of pull requests to rdkit/rdkit:
 
 ## Fork settings
 
-- `rdkit-v2` is protected by a ruleset: changes arrive by pull request, and the branch cannot be force-pushed or deleted.
+- `rdkit-v2` is protected by a ruleset: changes arrive by pull request, the `rdmol` job in `rdkit-v2.yml` must pass, and the branch cannot be force-pushed or deleted. The ruleset names the check by its job name, so renaming the job leaves pull requests waiting on a check that never reports until the ruleset is updated to match.
 - The `Build and test` workflow (`build_and_test.yml`, the full matrix) is disabled on the fork, so pull requests into `rdkit-v2` run only `rdkit-v2.yml`. Re-enable it with `gh workflow enable "Build and test" --repo skearnes/rdkit` to run the full matrix on the fork.
 - Issues are enabled on the fork for the guiding principles (skearnes/rdkit#2) and the plan.
 
