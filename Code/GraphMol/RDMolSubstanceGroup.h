@@ -20,6 +20,7 @@
 #ifndef RD_RDMOL_SGROUP_H
 #define RD_RDMOL_SGROUP_H
 
+#include <string_view>
 #include <utility>
 #include <unordered_map>
 
