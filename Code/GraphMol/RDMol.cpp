@@ -1026,8 +1026,8 @@ int RDMol::calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
   return res >= fixedHs ? res - fixedHs : 0;
 }
 
-// NOTE: this uses the explicitValence, so it will call
-// calculateExplicitValence if it is not set on the given atom
+// Returns a fixed count as is. Otherwise uses the atom's explicit valence,
+// computing it with calculateAtomExplicitValence when the cache is unset.
 int RDMol::calculateAtomImplicitValence(atomindex_t atomIndex, bool strict,
                                         bool checkIt) const {
   const AtomData &atom = getAtom(atomIndex);
