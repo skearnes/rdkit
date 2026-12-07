@@ -161,6 +161,7 @@ inline uint32_t getTwiceBondType(BondEnums::BondType type) {
     case BondType::UNSPECIFIED:
     case BondType::IONIC:
     case BondType::ZERO:
+    case BondType::OTHER:
       return 0;
     case BondType::SINGLE:
       return 2;
@@ -189,8 +190,11 @@ inline uint32_t getTwiceBondType(BondEnums::BondType type) {
     case BondType::DATIVEONE:
       return 2;  // FIX: this should probably be different
     case BondType::DATIVE:
+    case BondType::DATIVEL:
+    case BondType::DATIVER:
       return 2;  // FIX: again probably wrong
     case BondType::HYDROGEN:
+    case BondType::THREECENTER:
       return 0;
     default:
       UNDER_CONSTRUCTION("Bad bond type");
