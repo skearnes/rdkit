@@ -14,7 +14,7 @@ This branch moves RDKit onto a new base molecule type, `RDMol`, taken from NVIDI
 - Leave existing v1 code alone, apart from the CMake lines that build the new files, until v1 is ready to accept `RDMol`.
 - Where v2 needs its own version of a v1 type, define it in `RDKit::v2` (as `RDKit::v2::SubstanceGroup` does) rather than editing v1's.
 - Reuse v1 definitions that need no change, such as `StereoGroupType`, `ConformerException`, and `FIND_RING_TYPE`, by including their headers, so `RDMol` and `ROMol` share them.
-- `RDMol` carries no `ROMol` compatibility layer. Temporary shims convert between the two until v1 functions accept both; then `ROMol` is retired.
+- `RDMol` carries no `ROMol` compatibility layer. `toRDMol` and `toRWMol` (`Code/GraphMol/RDMolConversion.h`) convert between the two until v1 functions accept both; then `ROMol` is retired. Keep them carrying everything `RDMol` holds, and extend `catch_rdmol_conversion.cpp` when `RDMol` gains something new.
 
 ## Why not the alternatives
 

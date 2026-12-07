@@ -65,7 +65,7 @@ jobs:
           -DRDK_INSTALL_INTREE=OFF
       - name: Build
         id: build
-        run: cmake --build build --target rdmolCatch
+        run: cmake --build build --target rdmolCatch rdmolConversionCatch
       # Keep only the entries this build used, so the cache does not grow
       # with every change. A failed build still stores what it compiled.
       - name: Trim ccache
@@ -82,4 +82,4 @@ jobs:
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^rdmolCatch$'
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^(rdmolCatch|rdmolConversionCatch)$'
