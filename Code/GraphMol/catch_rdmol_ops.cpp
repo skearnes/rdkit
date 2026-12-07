@@ -749,9 +749,9 @@ const std::vector<std::string> &sanitizationSmiles() {
 }
 
 //! Runs every step on \c smiles prepared for it, and on the sanitized
-//! molecule. Preparing goes through the conversions, which recompute
-//! valences that sanitizeMol leaves stale between its steps, so the sanitized
-//! molecule adds hydrogen counts that only adjustHs restores.
+//! molecule. The conversions recompute the valences that sanitizeMol leaves
+//! stale between its steps, so a prepared molecule can lose hydrogens that
+//! sanitizeMol keeps with adjustHs; the sanitized molecule has them.
 void checkSteps(const std::string &smiles, std::vector<int> &changed) {
   INFO(smiles);
   const auto &steps = sanitizationSteps();
