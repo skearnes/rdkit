@@ -22,9 +22,11 @@
 #include <GraphMol/SubstanceGroup.h>
 
 #include <algorithm>
+#include <future>
 #include <map>
 #include <memory>
 #include <span>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -50,7 +52,9 @@ std::tuple<int, std::string, bool> describe(const RDValue &value,
   return {static_cast<int>(value.getTag()), text, computed};
 }
 
-PropMap propsOf(const RDProps &props, bool skipStereochemDone = false) {
+// Props is v1's RDProps or v2::SubstanceGroup, which has RDProps's readers.
+template <typename Props>
+PropMap propsOf(const Props &props, bool skipStereochemDone = false) {
   STR_VECT computedNames;
   props.getPropIfPresent(RDKit::detail::computedPropName, computedNames);
   PropMap result;
@@ -349,10 +353,9 @@ std::unique_ptr<RWMol> roundTrip(const ROMol &mol) {
   return back;
 }
 
-}  // namespace
-
-TEST_CASE("Round trips through RDMol keep the molecule") {
-  const std::string smiles = GENERATE(
+//! SMILES for molecules that cover what RDMol holds.
+const std::vector<std::string> &corpus() {
+  static const std::vector<std::string> smiles = {
       "CC(=O)O", "c1ccccc1O", "C1=CC=CC=C1", "c1ccc2ccccc2c1",
       "C1CCC2(CC1)CCC2", "C[C@H](N)C(=O)O", "F/C=C/F", "F/C=C\\Cl",
       "[13CH3][NH3+].[O-]C(=O)C", "[CH2]C", "[CH3:1][OH:2]", "N->[Fe]",
@@ -361,7 +364,14 @@ TEST_CASE("Round trips through RDMol keep the molecule") {
       "CCO |(0,0,0;1.5,0,0;2,1.2,0.5)|", "CCN |$C_a;;N_b$|",
       "C[C@](F)(Cl)Br", "OC[C@H]1OC(O)[C@H](O)[C@@H](O)[C@@H]1O",
       "c1cc[nH]c1", "[H]n1cccc1", "[H][C@](C)(F)Cl", "CS(C)(=O)=O",
-      "C[SH3]", "[H]C([H])([H])[H]");
+      "C[SH3]", "[H]C([H])([H])[H]"};
+  return smiles;
+}
+
+}  // namespace
+
+TEST_CASE("Round trips through RDMol keep the molecule") {
+  const std::string smiles = GENERATE(from_range(corpus()));
   INFO(smiles);
   const std::unique_ptr<RWMol> mol(SmilesToMol(smiles));
   REQUIRE(mol);
@@ -636,6 +646,74 @@ TEST_CASE("Converting a molecule RDMol cannot hold throws") {
                       ContainsSubstring("bonds to be in index order"));
   }
 }
+
+#ifdef RDK_BUILD_THREADSAFE_SSS
+namespace {
+
+//! Returns what const RDMol methods report about \c mol, as text.
+std::string describeConst(const RDMol &mol) {
+  using v2::RDProperties::Scope;
+  std::ostringstream out;
+  auto write = [&out](const PropMap &props) {
+    for (const auto &[name, value] : props) {
+      const auto &[tag, text, computed] = value;
+      out << name << '=' << tag << ':' << text << ':' << computed << ' ';
+    }
+    out << '\n';
+  };
+  write(propsOf(mol, Scope::MOL));
+  for (uint32_t atom = 0; atom < mol.getNumAtoms(); ++atom) {
+    out << mol.hasAtomValenceViolation(atom);
+    if (!mol.getAtom(atom).needsUpdatePropertyCache()) {
+      out << ' ' << mol.getAtomNumHs(atom) << ' ' << mol.getAtomDegree(atom)
+          << ' ' << mol.getAtomValence(atom);
+    }
+    out << ' ';
+    write(propsOf(mol, Scope::ATOM, atom));
+  }
+  for (uint32_t bond = 0; bond < mol.getNumBonds(); ++bond) {
+    write(propsOf(mol, Scope::BOND, bond));
+  }
+  for (const auto &group : mol.getSubstanceGroups()) {
+    write(propsOf(group));
+  }
+  // The conversion reads atoms, bonds, conformers, rings, and groups.
+  out << MolToCXSmiles(toRWMol(mol));
+  return out.str();
+}
+
+}  // namespace
+
+TEST_CASE("Const RDMol methods can run on several threads at once") {
+  std::vector<std::unique_ptr<RWMol>> sources;
+  for (const auto &smiles : corpus()) {
+    sources.emplace_back(SmilesToMol(smiles));
+  }
+  auto &withGroup = sources.emplace_back(SmilesToMol("CCO"));
+  REQUIRE(withGroup);
+  SubstanceGroup group(withGroup.get(), "DAT");
+  group.setProp("FIELDNAME", std::string("label"));
+  group.addAtomWithIdx(2);
+  addSubstanceGroup(*withGroup, group);
+
+  constexpr int numThreads = 4;
+  for (const auto &source : sources) {
+    REQUIRE(source);
+    INFO(MolToCXSmiles(*source));
+    const RDMol mol = toRDMol(*source);
+    const std::string expected = describeConst(mol);
+    std::vector<std::future<std::string>> results;
+    for (int thread = 0; thread < numThreads; ++thread) {
+      results.push_back(
+          std::async(std::launch::async, describeConst, std::cref(mol)));
+    }
+    // Catch2 assertions are not thread-safe, so they run here.
+    for (auto &result : results) {
+      CHECK(result.get() == expected);
+    }
+  }
+}
+#endif
 
 TEST_CASE("Empty molecules convert") {
   const RWMol empty;

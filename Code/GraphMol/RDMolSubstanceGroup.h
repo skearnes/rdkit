@@ -41,11 +41,29 @@ using RDKit::SubstanceGroupException;
   - Implementation is based on 2010 MDL SD specification:
     http://infochim.u-strasbg.fr/recherche/Download/Fragmentor/MDL_SDF.pdf
   - See SGroups.md for further, more comprehensive notes.
+  - Properties change only through a non-const group. RDProps, whose setters
+    are const, is a private base, so a const group exposes its readers only.
 
 */
 
-class RDKIT_GRAPHMOL_EXPORT SubstanceGroup : public RDProps {
+class RDKIT_GRAPHMOL_EXPORT SubstanceGroup : private RDProps {
  public:
+  using RDProps::getDict;
+  using RDProps::getProp;
+  using RDProps::getPropIfPresent;
+  using RDProps::getPropList;
+  using RDProps::hasProp;
+
+  //! Sets a property; \c computed marks it for clearComputedProps.
+  template <typename T>
+  void setProp(std::string_view key, T val, bool computed = false) {
+    RDProps::setProp(key, std::move(val), computed);
+  }
+  //! Removes a property.
+  void clearProp(std::string_view key) { RDProps::clearProp(key); }
+  //! Removes the properties set as computed.
+  void clearComputedProps() { RDProps::clearComputedProps(); }
+
   //! Bond type (see V3000 spec)
   enum class BondType {
     XBOND,  // External/Crossing bond
@@ -122,7 +140,11 @@ class RDKIT_GRAPHMOL_EXPORT SubstanceGroup : public RDProps {
   bool hasOwningMol() const { return dp_mol != nullptr; }
 
   //! Get the molecule that owns this instance
-  RDMol &getOwningMol() const {
+  const RDMol &getOwningMol() const {
+    PRECONDITION(dp_mol, "no owner");
+    return *dp_mol;
+  }
+  RDMol &getOwningMol() {
     PRECONDITION(dp_mol, "no owner");
     return *dp_mol;
   }

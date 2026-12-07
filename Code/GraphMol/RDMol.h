@@ -508,13 +508,13 @@ struct RDKIT_GRAPHMOL_EXPORT PropArray {
     if constexpr (TypeToPropertyType<RawType>::family == PropertyType::ANY) {
       // Case where we need an RDValue and have one already.
       if (family == PropertyType::ANY) {
-        RDValue &caster = static_cast<RDValue *>(data)[index];
+        const RDValue &caster = static_cast<const RDValue *>(data)[index];
         if constexpr (std::is_same_v<RawType, std::string>) {
           std::string res;
           // Check if the RDValue contains a PropToken and handle it specially
           if (caster.getTag() == RDTypeTag::AnyTag) {
             try {
-              auto &anyVal = rdvalue_cast<std::any &>(caster);
+              const auto &anyVal = rdvalue_cast<const std::any &>(caster);
               if (anyVal.type() == typeid(PropToken)) {
                 return std::any_cast<PropToken>(anyVal).getString();
               }
@@ -555,7 +555,7 @@ struct RDKIT_GRAPHMOL_EXPORT PropArray {
     } else {
       // Case where we need a scalar but have an RDValue.
       if (family == PropertyType::ANY) {
-        RDValue &caster = static_cast<RDValue *>(data)[index];
+        const RDValue &caster = static_cast<const RDValue *>(data)[index];
         return from_rdvalue<T>(caster);
       }
       // Case where we have a scalar and need a scalar.
@@ -856,6 +856,13 @@ class RDKIT_GRAPHMOL_EXPORT PropIterator {
 };
 }  // namespace RDProperties
 
+//! A molecule stored in flat arrays.
+/*!
+  Any number of threads may call const methods on one RDMol at once, as long
+  as no thread calls a non-const method. Nothing behind a const method is
+  computed lazily: caches such as the valence counts are filled only by
+  non-const calls like updatePropertyCache.
+*/
 class RDKIT_GRAPHMOL_EXPORT RDMol {
   std::vector<AtomData> atomData;
   std::vector<uint32_t> atomBondStarts = {0u};

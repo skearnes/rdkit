@@ -24,6 +24,25 @@ namespace {
 using AtomEnums::NeighborType;
 using BondEnums::BondType;
 
+// Whether a substance group of type T accepts each property writer.
+template <typename T>
+concept SetsProp = requires(T &group) {
+  group.setProp(std::string_view("x"), 1);
+};
+template <typename T>
+concept ClearsProp = requires(T &group) {
+  group.clearProp(std::string_view("x"));
+};
+template <typename T>
+concept ClearsComputedProps = requires(T &group) {
+  group.clearComputedProps();
+};
+
+// Whether T, a pointer or reference type, refers to a const object.
+template <typename T>
+constexpr bool refersToConst =
+    std::is_const_v<std::remove_pointer_t<std::remove_reference_t<T>>>;
+
 // Builds an unbranched chain in which bond i joins atoms i and i + 1.
 std::unique_ptr<RDMol> makeChain(const std::vector<uint32_t> &atomicNums,
                                  const std::vector<BondType> &bondTypes) {
@@ -602,6 +621,14 @@ TEST_CASE("RDMol Atom/bond properties") {
     CHECK(res1 == 3);
     CHECK(res2 == 4);
     CHECK(!mol.getAtomPropIfPresent<int>(unusedToken, 2, res1));
+  }
+
+  SECTION("PropToken values read as their strings") {
+    mol.setSingleAtomProp(signedIntToken, 1, PropToken("label"));
+    const RDMol &constMol = mol;
+    std::string res;
+    REQUIRE(constMol.getAtomPropIfPresent<std::string>(signedIntToken, 1, res));
+    CHECK(res == "label");
   }
 
   SECTION("Atom single access/set new property") {
@@ -1327,6 +1354,62 @@ TEST_CASE("Hydrogens, degree, and valence by neighbor type") {
   CHECK(mol.getAtomDegree(1) == 1);
   CHECK(mol.getNumAtoms(false) == 2 + 3);
   CHECK(mol.getNumBonds(false) == 1 + 3);
+}
+
+TEST_CASE("Const substance groups and molecules are read-only") {
+  SECTION("Substance-group properties change only through non-const groups") {
+    STATIC_REQUIRE(SetsProp<v2::SubstanceGroup>);
+    STATIC_REQUIRE(ClearsProp<v2::SubstanceGroup>);
+    STATIC_REQUIRE(ClearsComputedProps<v2::SubstanceGroup>);
+    STATIC_REQUIRE(!SetsProp<const v2::SubstanceGroup>);
+    STATIC_REQUIRE(!ClearsProp<const v2::SubstanceGroup>);
+    STATIC_REQUIRE(!ClearsComputedProps<const v2::SubstanceGroup>);
+    // RDProps's setters are const, so a group must not convert to one.
+    STATIC_REQUIRE(
+        !std::is_convertible_v<const v2::SubstanceGroup &, const RDProps &>);
+  }
+
+  SECTION("A const substance group's molecule is const") {
+    STATIC_REQUIRE(
+        std::is_same_v<
+            decltype(std::declval<v2::SubstanceGroup &>().getOwningMol()),
+            RDMol &>);
+    STATIC_REQUIRE(
+        std::is_same_v<
+            decltype(std::declval<const v2::SubstanceGroup &>().getOwningMol()),
+            const RDMol &>);
+  }
+
+  SECTION("A const molecule's accessors return const objects") {
+    using ConstMol = const RDMol &;
+    STATIC_REQUIRE(
+        refersToConst<decltype(std::declval<ConstMol>().getStereoGroups())>);
+    STATIC_REQUIRE(
+        refersToConst<decltype(std::declval<ConstMol>().getAtomQuery(0))>);
+    STATIC_REQUIRE(
+        refersToConst<decltype(std::declval<ConstMol>().getBondQuery(0))>);
+    STATIC_REQUIRE(refersToConst<
+                   decltype(std::declval<ConstMol>().getAtomMonomerInfo(0))>);
+    STATIC_REQUIRE(
+        refersToConst<decltype(std::declval<ConstMol>().getRingInfo())>);
+    STATIC_REQUIRE(
+        refersToConst<decltype(std::declval<ConstMol>().getSubstanceGroups())>);
+    STATIC_REQUIRE(refersToConst<
+                   decltype(std::declval<ConstMol>().getConformerPositions())>);
+  }
+
+  SECTION("Computed substance-group properties clear") {
+    RDMol mol;
+    v2::SubstanceGroup group(&mol, "DAT");
+    group.setProp("kept", 1);
+    group.setProp("computed", 2, true);
+    group.clearComputedProps();
+    CHECK(group.hasProp("kept"));
+    CHECK(!group.hasProp("computed"));
+    group.clearProp("kept");
+    CHECK(!group.hasProp("kept"));
+    CHECK(group.getProp<std::string>("TYPE") == "DAT");
+  }
 }
 
 TEST_CASE("Conformers") {

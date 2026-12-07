@@ -30,6 +30,21 @@ jobs:
       CCACHE_SLOPPINESS: time_macros
     steps:
       - uses: actions/checkout@v7
+      # Const RDMol methods stay safe to call from several threads at once
+      # only while nothing behind them writes, so the core v2 files hold no
+      # mutable members and cast no const away.
+      - name: Check for writes behind const
+        run: |
+          if grep -nwE 'mutable|const_cast' \
+              Code/GraphMol/RDMol.h Code/GraphMol/RDMol.cpp \
+              Code/GraphMol/RDMolSubstanceGroup.h \
+              Code/GraphMol/RDMolSubstanceGroup.cpp \
+              Code/GraphMol/GraphMolEnums.h \
+              Code/RDGeneral/PropToken.h Code/RDGeneral/PropToken.cpp \
+              Code/RDGeneral/vector_utils.h; then
+            echo "::error::mutable or const_cast in a core v2 file"
+            exit 1
+          fi
       - name: Install dependencies
         run: |
           sudo apt-get update
@@ -82,4 +97,75 @@ jobs:
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^(rdmolCatch|rdmolConversionCatch)$'
+
+  # Runs the same tests under ThreadSanitizer, which reports any write that
+  # races with the reads in the threaded test.
+  rdmol-tsan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: "yes"
+      CCACHE_MAXSIZE: 500M
+      CCACHE_SLOPPINESS: time_macros
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache catch2 libboost-dev \
+            libboost-iostreams-dev libboost-serialization-dev
+          echo "JOB_START_TIMESTAMP=$(date +%s)" >> "$GITHUB_ENV"
+      # ThreadSanitizer cannot place its shadow memory under the runner
+      # kernel's default address-space randomization.
+      - name: Reduce address-space randomization
+        run: sudo sysctl vm.mmap_rnd_bits=28
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-rdkit-v2-tsan-${{ github.sha }}
+          restore-keys: |
+            ccache-rdkit-v2-tsan-
+      # Warnings are the rdmol job's to check, so -Werror stays off here.
+      - name: Configure
+        env:
+          CFLAGS: -fsanitize=thread -fno-omit-frame-pointer
+          CXXFLAGS: -fsanitize=thread -fno-omit-frame-pointer
+          LDFLAGS: -fsanitize=thread
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DRDK_BUILD_CPP_TESTS=ON
+          -DRDK_BUILD_PYTHON_WRAPPERS=OFF
+          -DRDK_BUILD_CHEMDRAW_SUPPORT=OFF
+          -DRDK_BUILD_COORDGEN_SUPPORT=OFF
+          -DRDK_BUILD_DESCRIPTORS3D=OFF
+          -DRDK_BUILD_FREETYPE_SUPPORT=OFF
+          -DRDK_BUILD_MAEPARSER_SUPPORT=OFF
+          -DRDK_BUILD_PUBCHEMSHAPE_SUPPORT=OFF
+          -DRDK_INSTALL_INTREE=OFF
+      - name: Build
+        id: build
+        run: cmake --build build --target rdmolCatch rdmolConversionCatch
+      - name: Trim ccache
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        run: ccache --evict-older-than "$(( $(date +%s) - JOB_START_TIMESTAMP ))s"
+      - name: Store ccache
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-rdkit-v2-tsan-${{ github.sha }}
+      - name: Show ccache stats
+        run: ccache -s
+      - name: Test
+        env:
+          RDBASE: ${{ github.workspace }}
+          TSAN_OPTIONS: halt_on_error=1
         run: ctest --test-dir build --output-on-failure --no-tests=error -R '^(rdmolCatch|rdmolConversionCatch)$'
