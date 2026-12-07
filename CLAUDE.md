@@ -5,7 +5,8 @@ This branch moves RDKit onto a new base molecule type, `RDMol`, taken from NVIDI
 ## Branches
 
 - `rdkit-v2` on skearnes/rdkit is cut from rdkit/rdkit `master` and protected: changes reach it by pull request from feature branches.
-- Pull requests go upstream to rdkit/rdkit from here. Leave this file out of them.
+- Pull requests go upstream to rdkit/rdkit from here. `README-v2.md` tracks what to keep in mind when they do, such as the branch-only files to leave out; add to it whenever a change creates something new to remember.
+- `.github/workflows/rdkit-v2.yml` builds and tests only the RDMol targets, with a ccache seeded from `rdkit-v2`. Add new v2 tests to it.
 
 ## Code
 

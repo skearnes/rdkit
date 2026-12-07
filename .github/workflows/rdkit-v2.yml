@@ -1,0 +1,85 @@
+name: RDKit v2
+
+# Builds and tests the RDKit v2 targets alone, with a ccache seeded from
+# rdkit-v2.
+on:
+  pull_request:
+    branches:
+      - rdkit-v2
+  push:
+    branches:
+      - rdkit-v2
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rdmol:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: "yes"
+      CCACHE_MAXSIZE: 500M
+      CCACHE_SLOPPINESS: time_macros
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache catch2 libboost-dev \
+            libboost-iostreams-dev libboost-serialization-dev
+          echo "JOB_START_TIMESTAMP=$(date +%s)" >> "$GITHUB_ENV"
+      # Pull requests restore the newest cache saved by a push to rdkit-v2,
+      # or by an earlier run of the same pull request.
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-rdkit-v2-${{ github.sha }}
+          restore-keys: |
+            ccache-rdkit-v2-
+      - name: Configure
+        env:
+          CXXFLAGS: -Wall -Wextra -Werror
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DRDK_BUILD_CPP_TESTS=ON
+          -DRDK_BUILD_PYTHON_WRAPPERS=OFF
+          -DRDK_BUILD_CHEMDRAW_SUPPORT=OFF
+          -DRDK_BUILD_COORDGEN_SUPPORT=OFF
+          -DRDK_BUILD_DESCRIPTORS3D=OFF
+          -DRDK_BUILD_FREETYPE_SUPPORT=OFF
+          -DRDK_BUILD_MAEPARSER_SUPPORT=OFF
+          -DRDK_BUILD_PUBCHEMSHAPE_SUPPORT=OFF
+          -DRDK_INSTALL_INTREE=OFF
+      - name: Build
+        id: build
+        run: cmake --build build --target rdmolCatch
+      # Keep only the entries this build used, so the cache does not grow
+      # with every change. A failed build still stores what it compiled.
+      - name: Trim ccache
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        run: ccache --evict-older-than "$(( $(date +%s) - JOB_START_TIMESTAMP ))s"
+      - name: Store ccache
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-rdkit-v2-${{ github.sha }}
+      - name: Show ccache stats
+        run: ccache -s
+      - name: Test
+        env:
+          RDBASE: ${{ github.workspace }}
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^rdmolCatch$'
