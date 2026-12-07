@@ -1738,6 +1738,15 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   //! Returns whether a bookmark exists.
   bool hasBondBookmark(int mark) const;
 
+  //! Returns the atom indices associated with each bookmark.
+  const std::unordered_map<int, std::vector<int>> &getAtomBookmarks() const {
+    return atomBookmarks;
+  }
+  //! Returns the bond indices associated with each bookmark.
+  const std::unordered_map<int, std::vector<int>> &getBondBookmarks() const {
+    return bondBookmarks;
+  }
+
   const StereoGroups *getStereoGroups() const { return stereoGroups.get(); }
   StereoGroups *getStereoGroups() { return stereoGroups.get(); }
   void setStereoGroups(std::unique_ptr<StereoGroups> &&groups);
@@ -1856,6 +1865,12 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
 
   //! Returns the number of conformers.
   uint32_t getNumConformers() const;
+  //! Returns the ID of the conformer at the given index.
+  uint32_t getConformerId(uint32_t index) const {
+    URANGE_CHECK(index, getNumConformers());
+    return conformerIdsAndFlags.empty() ? index
+                                        : conformerIdsAndFlags[index].id;
+  }
   //! Return the coordinates of the conformer with the given ID.
   const double *getConformerPositions(int32_t id = -1) const;
   //! Return the coordinates of the conformer with the given ID.
