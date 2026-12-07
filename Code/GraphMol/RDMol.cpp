@@ -874,14 +874,6 @@ bool hasComplexBondTypeQueryHelper(const RDMol::QUERYBOND_QUERY &qry,
   return false;
 }
 
-//! Returns whether the query constrains bond order beyond a single bond type.
-bool hasComplexBondTypeQuery(const RDMol::QUERYBOND_QUERY *query) {
-  if (query == nullptr) {
-    return false;
-  }
-  return hasComplexBondTypeQueryHelper(*query, false);
-}
-
 unsigned int getEffectiveAtomicNum(const AtomData &atom, bool checkValue,
                                    const atomindex_t atomIndex) {
   auto effectiveAtomicNum =
@@ -907,6 +899,23 @@ bool canBeHypervalent(const AtomData &atom, unsigned int effectiveAtomicNum) {
 }
 
 }  // namespace
+
+namespace QueryOps {
+bool hasComplexBondTypeQuery(const RDMol::QUERYBOND_QUERY *query) {
+  if (query == nullptr) {
+    return false;
+  }
+  return hasComplexBondTypeQueryHelper(*query, false);
+}
+
+bool isMetal(const AtomData &atom) {
+  // The elements v1's M query excludes, from Marvin Sketch's definition.
+  static constexpr std::array<uint32_t, 23> nonMetals{
+      0,  1,  2,  5,  6,  7,  8,  9,  10, 14, 15, 16,
+      17, 18, 33, 34, 35, 36, 52, 53, 54, 85, 86};
+  return std::ranges::find(nonMetals, atom.getAtomicNum()) == nonMetals.end();
+}
+}  // namespace QueryOps
 
 int RDMol::calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
                                         bool checkIt) const {
@@ -1044,7 +1053,7 @@ int RDMol::calculateAtomImplicitValence(atomindex_t atomIndex, bool strict,
     return 0;
   }
   for (auto [begin, end] = getAtomBonds(atomIndex); begin != end; ++begin) {
-    if (hasComplexBondTypeQuery(getBondQuery(*begin))) {
+    if (QueryOps::hasComplexBondTypeQuery(getBondQuery(*begin))) {
       return 0;
     }
   }

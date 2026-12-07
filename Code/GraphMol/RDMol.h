@@ -2284,4 +2284,15 @@ inline Ranges::IndirectRange<true, true> RDMol::atomBonds(
   return Ranges::IndirectRange<true, true>(this, begin, end);
 }
 
+namespace QueryOps {
+//! Returns whether a bond query constrains bond order beyond a single bond
+//! type, as v1's \c RDKit::QueryOps::hasComplexBondTypeQuery does. False for
+//! a null query.
+RDKIT_GRAPHMOL_EXPORT bool hasComplexBondTypeQuery(
+    const RDMol::QUERYBOND_QUERY *query);
+//! Returns whether an atom is a metal by the definition of v1's \c M query,
+//! as v1's \c RDKit::QueryOps::isMetal does. Dummy atoms are not metals.
+RDKIT_GRAPHMOL_EXPORT bool isMetal(const AtomData &atom);
+}  // namespace QueryOps
+
 }  // namespace RDKit::v2
