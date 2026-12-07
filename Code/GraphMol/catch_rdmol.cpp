@@ -12,26 +12,40 @@
 #include <catch2/catch_session.hpp>
 
 #include <GraphMol/RDMol.h>
-#include <GraphMol/SmilesParse/SmilesParse.h>
 
 using namespace RDKit;
 
 namespace {
 
-std::unique_ptr<RDMol> parseSmiles(const char *smiles, bool sanitize = false,
-                                   bool removeHs = false) {
-  auto mol = std::make_unique<RDMol>();
-  RDKit::SmilesParseTemp temp;
-  SmilesParserParams params;
-  params.sanitize = sanitize;
-  params.removeHs = removeHs;
+using BondEnums::BondType;
 
-  REQUIRE(RDKit::SmilesToMol(smiles, params, *mol, temp) == true);
+// Builds an unbranched chain in which bond i joins atoms i and i + 1.
+std::unique_ptr<RDMol> makeChain(const std::vector<uint32_t> &atomicNums,
+                                 const std::vector<BondType> &bondTypes) {
+  REQUIRE(bondTypes.size() + 1 == atomicNums.size());
+  auto mol = std::make_unique<RDMol>();
+  for (uint32_t atomicNum : atomicNums) {
+    mol->addAtom().setAtomicNum(atomicNum);
+  }
+  for (uint32_t i = 0; i < bondTypes.size(); ++i) {
+    mol->addBond(i, i + 1, bondTypes[i]);
+  }
   return mol;
 }
 
+// Butane, CCCC.
+std::unique_ptr<RDMol> butane() {
+  auto mol = makeChain({6, 6, 6, 6},
+                       {BondType::SINGLE, BondType::SINGLE, BondType::SINGLE});
+  REQUIRE(mol->getNumAtoms() == 4);
+  REQUIRE(mol->getNumBonds() == 3);
+  return mol;
+}
+
+// 1-Butene, CCC=C.
 std::unique_ptr<RDMol> basicMol() {
-  auto mol = parseSmiles("CCC=C");
+  auto mol = makeChain({6, 6, 6, 6},
+                       {BondType::SINGLE, BondType::SINGLE, BondType::DOUBLE});
   REQUIRE(mol->getNumAtoms() == 4);
   REQUIRE(mol->getNumBonds() == 3);
   REQUIRE(mol->getBond(2).getBondType() == BondEnums::BondType::DOUBLE);
@@ -73,7 +87,7 @@ void checkPropsAndGroups(const RDMol &mol) {
   const auto &substanceGroups = mol.getSubstanceGroups();
   REQUIRE(substanceGroups.size() == 1);
   CHECK(substanceGroups[0].getProp<std::string>("TYPE") == "TEST");
-  CHECK(&substanceGroups[0].getOwningMol() == &mol.asROMol());
+  CHECK(&substanceGroups[0].getOwningMol() == &mol);
 }
 
 void checkConformers(const RDMol &mol) {
@@ -108,7 +122,7 @@ TEST_CASE("RDMol Constructors") {
 
   // Substance groups
   std::vector<SubstanceGroup> &sgs = mol.getSubstanceGroups();
-  sgs.emplace_back(&mol.asROMol(), "TEST");
+  sgs.emplace_back(&mol, "TEST");
 
   // Stereo groups
   auto stereoGroups = std::make_unique<StereoGroups>();
@@ -228,11 +242,10 @@ TEST_CASE("RDMol Constructors") {
     checkConformers(mol2);
   }
 
-  SECTION("Copy constructor with compat data copies back") {
-    auto &romol = mol.asROMol();
-    romol.setAtomBookmark(romol.getAtomWithIdx(1), 5);
-    romol.setBondBookmark(romol.getBondWithIdx(2), 6);
-    romol.getBondWithIdx(2)->setStereoAtoms(1, 2);
+  SECTION("Copy constructor copies bond bookmarks and stereo atoms") {
+    mol.setAtomBookmark(1, 5);
+    mol.setBondBookmark(2, 6);
+    mol.setBondStereoAtoms(2, 1, 2);
 
     RDMol mol2(mol);
 
@@ -245,20 +258,64 @@ TEST_CASE("RDMol Constructors") {
     CHECK(stereoAtoms[0] == 1);
     CHECK(stereoAtoms[1] == 2);
   }
+
+  SECTION("Copy and move carry queries") {
+    auto atomQuery = std::make_unique<RDMol::QUERYATOM_QUERY>();
+    atomQuery->setDescription("AtomQuery");
+    mol.setAtomQuery(1, std::move(atomQuery));
+    auto bondQuery = std::make_unique<RDMol::QUERYBOND_QUERY>();
+    bondQuery->setDescription("BondQuery");
+    mol.setBondQuery(2, std::move(bondQuery));
+
+    auto checkQueries = [](const RDMol &m) {
+      CHECK(!m.hasAtomQuery(0));
+      REQUIRE(m.hasAtomQuery(1));
+      CHECK(m.getAtomQuery(1)->getDescription() == "AtomQuery");
+      CHECK(!m.hasBondQuery(0));
+      REQUIRE(m.hasBondQuery(2));
+      CHECK(m.getBondQuery(2)->getDescription() == "BondQuery");
+    };
+
+    RDMol copied(mol);
+    checkQueries(copied);
+    CHECK(copied.getAtomQuery(1) != mol.getAtomQuery(1));
+
+    RDMol assigned;
+    assigned = mol;
+    checkQueries(assigned);
+    CHECK(assigned.getAtomQuery(1) != mol.getAtomQuery(1));
+
+    RDMol moved(std::move(copied));
+    checkQueries(moved);
+
+    RDMol moveAssigned;
+    moveAssigned = std::move(assigned);
+    checkQueries(moveAssigned);
+  }
+
+  SECTION("Copy assignment replaces monomer info") {
+    mol.setAtomMonomerInfo(
+        0, std::make_unique<AtomMonomerInfo>(AtomMonomerInfo::OTHER, "A"));
+
+    RDMol copied(mol);
+    REQUIRE(copied.getAtomMonomerInfo(0) != nullptr);
+    CHECK(copied.getAtomMonomerInfo(0)->getName() == "A");
+    CHECK(copied.getAtomMonomerInfo(0) != mol.getAtomMonomerInfo(0));
+
+    auto otherPtr = basicMol();
+    RDMol &other = *otherPtr;
+    other.setAtomMonomerInfo(
+        3, std::make_unique<AtomMonomerInfo>(AtomMonomerInfo::OTHER, "B"));
+    other = mol;
+    REQUIRE(other.getAtomMonomerInfo(0) != nullptr);
+    CHECK(other.getAtomMonomerInfo(0)->getName() == "A");
+    CHECK(other.getAtomMonomerInfo(3) == nullptr);
+  }
 }
 
 TEST_CASE("RDMol Bookmarks") {
-  RDMol mol;
-  RDKit::SmilesParseTemp temp;
-  static const char *basicSmiles = "CCCC";
-
-  SmilesParserParams params;
-  params.sanitize = false;
-  params.removeHs = false;
-
-  REQUIRE(RDKit::SmilesToMol(basicSmiles, params, mol, temp) == true);
-  REQUIRE(mol.getNumAtoms() == 4);
-  REQUIRE(mol.getNumBonds() == 3);
+  auto molPtr = butane();
+  RDMol &mol = *molPtr;
 
   SECTION("Basic bookmarking") {
     mol.setAtomBookmark(1, 0);
@@ -495,17 +552,8 @@ TEST_CASE("RDMol Mol properties") {
 }
 
 TEST_CASE("RDMol Atom/bond properties") {
-  RDMol mol;
-  RDKit::SmilesParseTemp temp;
-  static const char *basicSmiles = "CCCC";
-
-  SmilesParserParams params;
-  params.sanitize = false;
-  params.removeHs = false;
-
-  REQUIRE(RDKit::SmilesToMol(basicSmiles, params, mol, temp) == true);
-  REQUIRE(mol.getNumAtoms() == 4);
-  REQUIRE(mol.getNumBonds() == 3);
+  auto molPtr = butane();
+  RDMol &mol = *molPtr;
 
   SECTION("Atom properties access and override") {
     int *atomProps = mol.addAtomProp(signedIntToken, 3);
@@ -778,17 +826,8 @@ void checkCast(RDMol &mol) {
 
 TEMPLATE_TEST_CASE("Property default type conversions", "", bool, char, int16_t,
                    int, unsigned int, int64_t, uint64_t, float, double) {
-  RDMol mol;
-  RDKit::SmilesParseTemp temp;
-  static const char *basicSmiles = "CCCC";
-
-  SmilesParserParams params;
-  params.sanitize = false;
-  params.removeHs = false;
-
-  REQUIRE(RDKit::SmilesToMol(basicSmiles, params, mol, temp) == true);
-  REQUIRE(mol.getNumAtoms() == 4);
-  REQUIRE(mol.getNumBonds() == 3);
+  auto molPtr = butane();
+  RDMol &mol = *molPtr;
   SECTION("Cast to char") { checkCast<TestType, char>(mol); }
   SECTION("Cast to bool") { checkCast<TestType, bool>(mol); }
   SECTION("Cast to int16") { checkCast<TestType, int16_t>(mol); }
@@ -828,31 +867,13 @@ TEST_CASE("Bond stereo atoms") {
     CHECK(!mol.hasBondStereoAtoms(1));
   }
 
-  SECTION("Get, populated from ROMol API") {
-    ROMol &romol = mol.asROMol();
-    romol.getBondWithIdx(1)->setStereoAtoms(0, 3);
-    const auto *stereoAtoms = mol.getBondStereoAtoms(1);
-    REQUIRE(stereoAtoms != nullptr);
-    CHECK(stereoAtoms[0] == 0);
-    CHECK(stereoAtoms[1] == 3);
-    CHECK(mol.hasBondStereoAtoms(1));
-
-    CHECK(!mol.hasBondStereoAtoms(2));
-    auto *stereoAtoms2 = mol.getBondStereoAtoms(2);
-    CHECK(stereoAtoms2 != nullptr);
-    CHECK(stereoAtoms2[0] == atomindex_t(-1));
-  }
 }
 
 TEST_CASE("RDMol add atom") {
-  RDMol mol;
-  RDKit::SmilesParseTemp temp;
-  static const char *basicSmiles = "CNPO";
-  SmilesParserParams params;
-  params.sanitize = false;
-  params.removeHs = false;
-
-  REQUIRE(RDKit::SmilesToMol(basicSmiles, params, mol, temp) == true);
+  // CNPO
+  auto molPtr = makeChain(
+      {6, 7, 15, 8}, {BondType::SINGLE, BondType::SINGLE, BondType::SINGLE});
+  RDMol &mol = *molPtr;
   REQUIRE(mol.getNumAtoms() == 4);
   REQUIRE(mol.getNumBonds() == 3);
 
@@ -1022,6 +1043,29 @@ TEST_CASE("Add Bond") {
     mol.setSingleBondProp(signedIntToken, 3, 5);
     CHECK(mol.hasBondProp(signedIntToken, 3));
   }
+}
+
+TEST_CASE("Clear") {
+  auto molPtr = basicMol();
+  RDMol &mol = *molPtr;
+  mol.setAtomBookmark(0, 1);
+
+  mol.clear();
+  CHECK(mol.getNumAtoms() == 0);
+  CHECK(mol.getNumBonds() == 0);
+  CHECK(!mol.hasAtomBookmark(1));
+
+  mol.addAtom().setAtomicNum(6);
+  mol.addAtom().setAtomicNum(8);
+  mol.addBond(0, 1, BondType::DOUBLE);
+  CHECK(mol.getNumAtoms() == 2);
+  CHECK(mol.getNumBonds() == 1);
+  CHECK(iteratorToIndexVector(mol.getAtomNeighbors(0)) ==
+        std::vector<uint32_t>{1});
+  CHECK(iteratorToIndexVector(mol.getAtomNeighbors(1)) ==
+        std::vector<uint32_t>{0});
+  CHECK(iteratorToIndexVector(mol.getAtomBonds(1)) ==
+        std::vector<uint32_t>{0});
 }
 
 TEST_CASE("Atom valence") {
@@ -1386,18 +1430,16 @@ TEST_CASE("Remove bond") {
     auto &sgs = mol.getSubstanceGroups();
     REQUIRE(sgs.size() == 0);
 
-    ROMol &romol = mol.asROMol();
-
-    SubstanceGroup &sg = sgs.emplace_back(&romol, "A");
+    SubstanceGroup &sg = sgs.emplace_back(&mol, "A");
     sg.addAtomWithIdx(0);
     sg.addBondWithIdx(1);
     sg.addBondWithIdx(2);
     sg.setProp("index", 0);
-    SubstanceGroup &sg2 = sgs.emplace_back(&romol, "B");
+    SubstanceGroup &sg2 = sgs.emplace_back(&mol, "B");
     sg2.addAtomWithIdx(1);
     sg2.addBondWithIdx(0);
     sg2.setProp("PARENT", 0);
-    SubstanceGroup &sg3 = sgs.emplace_back(&romol, "C");
+    SubstanceGroup &sg3 = sgs.emplace_back(&mol, "C");
     sg3.addAtomWithIdx(2);
     sg3.addBondWithIdx(2);
 
@@ -1412,21 +1454,14 @@ TEST_CASE("Remove bond") {
 }
 
 TEST_CASE("Remove bond with stereo") {
-  // RDKit::SmilesParseTemp temp;
-
-  // The middle bond is trans, so the stereo atoms are 0 and 3, on the far ends
-  // of the double bond respectively. The other 2 ends of the 4 bonds that
-  // determine the cis/trans stereo are hydrogens.
-  static const char *basicSmiles = "C/C=C/C";
-
-  RDKit::v2::SmilesParse::SmilesParserParams params;
-  params.sanitize = true;
-  params.removeHs = true;
-
-  // REQUIRE(RDKit::SmilesToMol(basicSmiles, params, mol, temp) == true);
-  std::unique_ptr<RWMol> molOwner =
-      RDKit::v2::SmilesParse::MolFromSmiles(basicSmiles, params);
-  RDMol &mol = molOwner->asRDMol();
+  // C/C=C/C: the middle bond is trans, so the stereo atoms are 0 and 3, on the
+  // far ends of the double bond respectively. The other 2 ends of the 4 bonds
+  // that determine the cis/trans stereo are hydrogens.
+  auto molPtr = makeChain(
+      {6, 6, 6, 6}, {BondType::SINGLE, BondType::DOUBLE, BondType::SINGLE});
+  RDMol &mol = *molPtr;
+  mol.getBond(0).setBondDir(BondEnums::BondDir::ENDUPRIGHT);
+  mol.getBond(2).setBondDir(BondEnums::BondDir::ENDUPRIGHT);
   REQUIRE(mol.getNumAtoms() == 4);
   REQUIRE(mol.getNumBonds() == 3);
 
@@ -1583,6 +1618,28 @@ TEST_CASE("Remove Atom") {
     CHECK(bondBookmarks2 == std::vector<int>{0});
   }
 
+  SECTION("Duplicate bookmarks") {
+    mol.setAtomBookmark(1, 7);
+    mol.setAtomBookmark(1, 7);
+    mol.setAtomBookmark(2, 7);
+    mol.removeAtom(1);
+    CHECK(mol.getAllAtomsWithBookmarks(7) == std::vector<int>{1});
+  }
+
+  SECTION("Monomer info") {
+    mol.setAtomMonomerInfo(
+        2, std::make_unique<AtomMonomerInfo>(AtomMonomerInfo::OTHER, "C2"));
+    mol.setAtomMonomerInfo(
+        3, std::make_unique<AtomMonomerInfo>(AtomMonomerInfo::OTHER, "C3"));
+    // Atom 1 has no monomer info; the entries after it still shift down.
+    mol.removeAtom(1);
+    CHECK(mol.getAtomMonomerInfo(0) == nullptr);
+    REQUIRE(mol.getAtomMonomerInfo(1) != nullptr);
+    CHECK(mol.getAtomMonomerInfo(1)->getName() == "C2");
+    REQUIRE(mol.getAtomMonomerInfo(2) != nullptr);
+    CHECK(mol.getAtomMonomerInfo(2)->getName() == "C3");
+  }
+
   SECTION("Properties") {
     {
       int *atomProps = mol.addAtomProp(signedIntToken, 0);
@@ -1659,7 +1716,10 @@ void checkBasicEdit(const RDMol &mol) {
 }
 
 TEST_CASE("Batch edits") {
-  auto molPtr = parseSmiles("OCC=NC");
+  // OCC=NC
+  auto molPtr = makeChain({8, 6, 6, 7, 6},
+                          {BondType::SINGLE, BondType::SINGLE, BondType::DOUBLE,
+                           BondType::SINGLE});
   RDMol &mol = *molPtr;
   mol.setAtomBookmark(0, 0);
   mol.setAtomBookmark(1, 1);
@@ -1843,40 +1903,6 @@ TEST_CASE("Batch edits") {
     CHECK(mol.getNumAtoms() == 3);
     CHECK(mol.getNumBonds() == 2);
   }
-}
-
-TEST_CASE("benchmarking construction from smiles") {
-  // from hanoittest.cpp
-  std::vector<std::string> smileses = {
-      "C[C@@H]1CCC[C@H](C)[C@H]1C",
-      "N[C@@]1(C[C@H]([18F])C1)C(=O)O",
-      "CC12CCCC1C1CCC3CC(O)CCC3(C)C1CC2",
-      "CC(C)CCCC[C@@H]1C[C@H](/C=C/[C@]2(C)CC[C@H](O)CC2)[C@@H](O)[C@H]1O",
-      "C[C@@]12CCC[C@H]1[C@@H]1CC[C@H]3C[C@@H](O)CC[C@]3(C)[C@H]1CC2",
-      "CCCN[C@H]1CC[C@H](NC)CC1",
-      "O=S(=O)(NC[C@H]1CC[C@H](CNCc2ccc3ccccc3c2)CC1)c1ccc2ccccc2c1",
-      "CC(C)[C@H]1CC[C@H](C(=O)N[C@H](Cc2ccccc2)C(=O)O)CC1",
-      "O=[N+]([O-])c1ccccc1S(=O)(=O)NC[C@H]1CC[C@H](CNCC2Cc3ccccc3CC2)CC1",
-      "Oc1ccc2c(Cc3ccc(OCCN4CCCCC4)cc3)c([C@H]3CC[C@H](O)CC3)sc2c1",
-      "O=C(c1ccc(OCCN2CCCCC2)cc1)c1c2ccc(O)cc2sc1[C@H]1CC[C@H](O)CC1",
-      "N#Cc1ccc2c(c1)CCN(CC[C@@H]1CC[C@@H](NC(=O)c3ccnc4ccccc34)CC1)C2",
-      "COCCOC[C@H](CC1(C(=O)N[C@H]2CC[C@@H](C(=O)O)CC2)CCCC1)C(=O)O",
-      "c1ccc(CN[C@H]2CC[C@H](Nc3ccc4[nH]ncc4c3)CC2)cc1",
-      "[CH]12=[CH]3[CH]4=[CH]5[CH-]16.[Fe]23456",
-      "[CH]12=[CH]3[CH]4=[CH]5[CH]6=[CH]17.[Fe]234567",
-      "[cH]12[cH]3[cH]4[cH]5[cH]6[cH]17.[Fe]234567",
-      "[cH]12[cH]3[cH]4[cH]5[nH]16.[Fe]23456",
-      "[CH]12=[CH]3[CH]4=[CH]5[NH]16.[Fe]23456",
-  };
-  std::uint64_t total = 0;
-  for (auto i = 0u; i < 100; ++i) {
-    for (const auto &smiles : smileses) {
-      auto molPtr = v2::SmilesParse::MolFromSmiles(smiles);
-      REQUIRE(molPtr);
-      total += molPtr->getNumAtoms();
-    }
-  }
-  REQUIRE(total > 100);
 }
 
 // Explicit main needed as Catch returns odd exit codes by default and messes
