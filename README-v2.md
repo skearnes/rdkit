@@ -12,6 +12,7 @@ Everything is in new files, in the `RDKit::v2` namespace; v1 code is unchanged.
   - Atom and bond properties are per-property arrays, typed for scalars, named by `PropToken`; molecule properties hold one value each.
   - It also holds ring information (v1's `RingInfo`), stereo groups (`StereoGroups`), substance groups, monomer information, bookmarks, and atom and bond queries.
   - It counts hydrogens as [Hydrogens](#hydrogens) describes, not as v1 does.
+  - Its `const` methods are safe to call from several threads at once, as [Threads](#threads) describes.
 - `RDKit::v2::SubstanceGroup` (`Code/GraphMol/RDMolSubstanceGroup.{h,cpp}`): substance groups owned by an `RDMol`.
 - `PropToken` (`Code/RDGeneral/PropToken.{h,cpp}`): a property name with a precomputed hash, so comparisons check the hash before the text, plus tokens for common property names.
 - `AtomEnums` and `BondEnums` (`Code/GraphMol/GraphMolEnums.h`): the atom and bond enums, outside `Atom` and `Bond`.
@@ -32,6 +33,16 @@ Everything is in new files, in the `RDKit::v2` namespace; v1 code is unchanged.
 - Where v1 raises an atom's explicit count so that a hydrogen it removes is not lost (`removeHs` on stereocenters, on aromatic N or P, and on atoms outside their default valence), v2 fixes the atom's count instead.
 - The conversions map v1's `noImplicit` to and from a fixed count. A v1 atom with explicit hydrogens and without `noImplicit` becomes fixed at its total implicit count, so a round trip through `RDMol` changes that atom.
 
+## Threads
+
+`const` means safe to share across threads (skearnes/rdkit#2):
+
+- Any number of threads may call `const` methods on one `RDMol` at once, as long as no thread calls a non-`const` method.
+- Nothing behind a `const` method is computed lazily. Caches such as the valence counts are filled only by non-`const` calls like `updatePropertyCache`, and `const` accessors return `const` pointers and references.
+- A substance group's properties change only through a non-`const` group.
+- CI checks this. The `rdmol` job fails on `mutable` or `const_cast` in the core v2 files, and the `rdmol-tsan` job runs the tests under ThreadSanitizer, including one that reads each test molecule from four threads at once.
+- Ported v1 code that stores results on a `const` molecule (computed properties, lazily found rings) takes a non-`const` `RDMol` or returns the result.
+
 ## Branch-only files
 
 Leave these out of pull requests to rdkit/rdkit:
@@ -42,9 +53,9 @@ Leave these out of pull requests to rdkit/rdkit:
 
 ## Fork settings
 
-- `rdkit-v2` is protected by a ruleset: changes arrive by pull request, the `rdmol` job in `rdkit-v2.yml` must pass, and the branch cannot be force-pushed or deleted. The ruleset names the check by its job name, so renaming the job leaves pull requests waiting on a check that never reports until the ruleset is updated to match.
+- `rdkit-v2` is protected by a ruleset: changes arrive by pull request, the `rdmol` and `rdmol-tsan` jobs in `rdkit-v2.yml` must pass, and the branch cannot be force-pushed or deleted. The ruleset names each check by its job name, so renaming either job leaves pull requests waiting on a check that never reports until the ruleset is updated to match.
 - The `Build and test` workflow (`build_and_test.yml`, the full matrix) is disabled on the fork, so pull requests into `rdkit-v2` run only `rdkit-v2.yml`. Re-enable it with `gh workflow enable "Build and test" --repo skearnes/rdkit` to run the full matrix on the fork.
-- Auto-merge is allowed on the fork, so a pull request into `rdkit-v2` can be set to merge once `rdmol` passes.
+- Auto-merge is allowed on the fork, so a pull request into `rdkit-v2` can be set to merge once both checks pass.
 - Issues are enabled on the fork for the guiding principles (skearnes/rdkit#2) and the plan.
 
 ## v1 files the branch changes
@@ -72,6 +83,8 @@ Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks` are additions, for the conversions.
 
 `RDMol` counts hydrogens as [Hydrogens](#hydrogens) describes. `AtomData` has no `numExplicitHs`; `noImplicit` is `implicitHsFixed`; `getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take `NeighborType` in place of `getAtomTotalNumHs`, `getAtomTotalDegree`, and `AtomData`'s valence getters. NVIDIA's ported code that reads those goes through the new API.
+
+`RDKit::v2::SubstanceGroup` inherits `RDProps` privately, so its properties are set and cleared only through non-`const` methods, and `getOwningMol` returns a `const RDMol &` from a `const` group. See [Threads](#threads).
 
 `RDMol` holds v1's `RingInfo` (flattened in rdkit/rdkit#9477) where NVIDIA's branch has `RingInfoCache`, so both molecule types share one ring type and the conversions copy it whole, ring families included. NVIDIA's code that reads `RingInfoCache`'s vectors (`FindRings.cpp`, `Aromaticity.cpp`, `Kekulize.cpp`, `QueryOps.cpp`) goes through `RingInfo`'s API when it is ported. Differences to watch:
 
