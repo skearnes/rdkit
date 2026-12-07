@@ -11,7 +11,7 @@
 
 #include <RDGeneral/export.h>
 
-namespace RDKit {
+namespace RDKit::v2 {
 
 namespace AtomEnums {
 //! store hybridization
@@ -96,4 +96,4 @@ enum BondStereo {  // stereochemistry of double bonds
 };
 }  // namespace BondEnums
 
-}  // namespace RDKit
+}  // namespace RDKit::v2

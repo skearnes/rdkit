@@ -14,7 +14,7 @@
 
 #include <RDGeneral/Invariant.h>
 
-namespace RDKit {
+namespace RDKit::v2 {
 
 //! Erases multiple indices from an iterable source. Indices must be in ascending order.
 //! Uses only one copy per element in vec, and one vector resize. Does not use
@@ -48,6 +48,6 @@ template <typename T, typename indexT>
 void eraseMultipleIndices(std::vector<T> &vec, const std::vector<indexT> indices) {
   eraseMultipleIndices(vec, indices.data(), indices.size());
 }
-}  // namespace RDKit
+}  // namespace RDKit::v2
 
 #endif // RD_VEC_UTILS_H
