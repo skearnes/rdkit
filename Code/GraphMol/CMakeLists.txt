@@ -14,7 +14,7 @@ rdkit_library(GraphMol
         NontetrahedralStereo.cpp Atropisomers.cpp
         WedgeBonds.cpp MolProps.cpp Subset.cpp Bridgeheads.cpp
         JointRing.cpp
-        RDMol.cpp RDMolSubstanceGroup.cpp RDMolConversion.cpp
+        RDMol.cpp RDMolSubstanceGroup.cpp RDMolConversion.cpp RDMolFindRings.cpp
         SHARED
         LINK_LIBRARIES RDGeometryLib RDGeneral)
 target_compile_definitions(GraphMol PRIVATE RDKIT_GRAPHMOL_BUILD)
@@ -65,6 +65,7 @@ rdkit_headers(Atom.h
         GraphMolEnums.h
         RDMol.h
         RDMolConversion.h
+        RDMolOps.h
         RDMolSubstanceGroup.h
         DEST GraphMol)
 
@@ -223,6 +224,9 @@ rdkit_catch_test(graphmolSGroupCatch catch_sgroups.cpp
 rdkit_catch_test(rdmolCatch catch_rdmol.cpp LINK_LIBRARIES GraphMol)
 
 rdkit_catch_test(rdmolConversionCatch catch_rdmol_conversion.cpp
+        LINK_LIBRARIES SmilesParse GraphMol)
+
+rdkit_catch_test(rdmolOpsCatch catch_rdmol_ops.cpp
         LINK_LIBRARIES SmilesParse GraphMol)
 
 rdkit_catch_test(graphmolAdjustQueryCatch catch_adjustquery.cpp
