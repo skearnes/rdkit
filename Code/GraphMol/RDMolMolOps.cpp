@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2001-2023 Greg Landrum and other RDKit contributors
+//  Copyright (C) 2001-2026 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -7,49 +7,55 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-#include <GraphMol/GraphMol.h>
-#include <GraphMol/MolOps.h>
-#include <GraphMol/Atom.h>
-#include <GraphMol/AtomIterators.h>
-#include <GraphMol/BondIterators.h>
-#include <GraphMol/PeriodicTable.h>
-#include <GraphMol/Chirality.h>
-#include <GraphMol/Atropisomers.h>
-#include <GraphMol/RDKitQueries.h>
+#include <GraphMol/RDMolOps.h>
 #include <GraphMol/RDMol.h>
-
-#include <vector>
-#include <algorithm>
-
-#include <RDGeneral/BoostStartInclude.h>
-
-#include <boost/graph/connected_components.hpp>
-#include <boost/graph/kruskal_min_spanning_tree.hpp>
-#include <boost/graph/johnson_all_pairs_shortest.hpp>
-#include <boost/version.hpp>
-#if BOOST_VERSION >= 104000
-#include <boost/property_map/property_map.hpp>
-#else
-#include <boost/property_map.hpp>
-#endif
-
-#include <RDGeneral/BoostEndInclude.h>
-
-#include <boost/config.hpp>
-#include <boost/graph/adjacency_list.hpp>
-#include <boost/tokenizer.hpp>
-#include <Geometry/point.h>
-#include <GraphMol/QueryOps.h>
-#include <GraphMol/ROMol.h>
+#include <GraphMol/RDMolConversion.h>
+#include <GraphMol/PeriodicTable.h>
+#include <GraphMol/RWMol.h>
 #include <GraphMol/new_canon.h>
-#include <GraphMol/FileParsers/MolSGroupParsing.h>
-#include "Subset.h"
+#include <RDGeneral/Invariant.h>
+#include <RDGeneral/RDLog.h>
 
-const int ci_LOCAL_INF = static_cast<int>(1e8);
+#include <boost/dynamic_bitset.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <limits>
+#include <set>
+#include <span>
+#include <utility>
+#include <vector>
 
 namespace RDKit {
-namespace MolOps {
+namespace v2 {
 namespace {
+using AtomEnums::NeighborType;
+using BondEnums::BondType;
+
+constexpr uint32_t noBond = std::numeric_limits<uint32_t>::max();
+
+std::span<const uint32_t> atomNeighbors(const RDMol &mol, uint32_t atomIdx) {
+  auto [begin, end] = mol.getAtomNeighbors(atomIdx);
+  return {begin, end};
+}
+
+std::span<const uint32_t> atomBonds(const RDMol &mol, uint32_t atomIdx) {
+  auto [begin, end] = mol.getAtomBonds(atomIdx);
+  return {begin, end};
+}
+
+//! Counts the atom's neighbors in the graph, as v1's Atom::getDegree does.
+unsigned int graphDegree(const RDMol &mol, uint32_t atomIdx) {
+  return mol.getAtomDegree(atomIdx, NeighborType::EXPLICIT);
+}
+
+//! Recalculates the atom's explicit valence and returns it with any fixed
+//! hydrogen count, as v1's Atom::calcExplicitValence does.
+unsigned int calcExplicitValenceWithFixedHs(RDMol &mol, uint32_t atomIdx) {
+  mol.calcAtomExplicitValence(atomIdx, false);
+  return MolOps::details::explicitValenceWithFixedHs(mol, atomIdx);
+}
+
 void nitrogensCleanup(RDMol &mol) {
   // conversions here:
   // - neutral 5 coordinate Ns with double bonds to Os to the
@@ -61,11 +67,9 @@ void nitrogensCleanup(RDMol &mol) {
   //   zwitterionic form.  e.g.:
   //   C-N=N#N -> C-N=[N+]=[N-]
 
-  auto &atomVec = mol.getAtomDataVector();
-  boost::dynamic_bitset<> nitrogensToConsider(atomVec.size());
-  for (uint32_t aid = 0, numAtoms = uint32_t(atomVec.size()); aid < numAtoms;
-       ++aid) {
-    AtomData &atom = atomVec[aid];
+  boost::dynamic_bitset<> nitrogensToConsider(mol.getNumAtoms());
+  for (uint32_t aid = 0; aid < mol.getNumAtoms(); ++aid) {
+    AtomData &atom = mol.getAtom(aid);
     if (atom.getAtomicNum() != 7) {
       continue;
     }
@@ -81,7 +85,7 @@ void nitrogensCleanup(RDMol &mol) {
     // this because we cannot be sure that it has already been
     // called on the atom (cleanUp() gets called pretty early in
     // the sanitization process):
-    if (mol.calcAtomExplicitValence(aid, false) != 5) {
+    if (calcExplicitValenceWithFixedHs(mol, aid) != 5) {
       continue;
     }
     nitrogensToConsider.set(aid);
@@ -91,22 +95,17 @@ void nitrogensCleanup(RDMol &mol) {
     auto aromHolder = atom.getIsAromatic();
     atom.setIsAromatic(false);
     bool updateNeeded = false;
-    auto &bondVec = mol.getBondDataVector();
-    auto [nbrBegin, nbrEnd] = mol.getAtomNeighbors(aid);
-    for (auto nbrIt = nbrBegin; nbrIt != nbrEnd; ++nbrIt) {
-      uint32_t nbrIdx = *nbrIt;
-      AtomData &nbr = atomVec[nbrIdx];
-      if (nbr.getAtomicNum() == 8 && nbr.getFormalCharge() == 0) {
-        uint32_t bondIdx = mol.getBondIndexBetweenAtoms(aid, nbrIdx);
-        BondData &bond = bondVec[bondIdx];
-        if (bond.getBondType() == BondEnums::BondType::DOUBLE) {
-          // here's the double bonded oxygen
-          bond.setBondType(BondEnums::BondType::SINGLE);
-          atom.setFormalCharge(1);
-          nbr.setFormalCharge(-1);
-          updateNeeded = true;
-          break;
-        }
+    for (const auto nbrIdx : atomNeighbors(mol, aid)) {
+      AtomData &nbr = mol.getAtom(nbrIdx);
+      BondData &bond = mol.getBond(mol.getBondIndexBetweenAtoms(aid, nbrIdx));
+      if (nbr.getAtomicNum() == 8 && nbr.getFormalCharge() == 0 &&
+          bond.getBondType() == BondType::DOUBLE) {
+        // here's the double bonded oxygen
+        bond.setBondType(BondType::SINGLE);
+        atom.setFormalCharge(1);
+        nbr.setFormalCharge(-1);
+        updateNeeded = true;
+        break;
       }
     }
     // force a recalculation of the explicit valence if we changed anything
@@ -117,48 +116,42 @@ void nitrogensCleanup(RDMol &mol) {
   }
 
   // now repeat for the weird N#N case:
-  auto &bondVec = mol.getBondDataVector();
   for (auto aid = nitrogensToConsider.find_first();
        aid != boost::dynamic_bitset<>::npos;
        aid = nitrogensToConsider.find_next(aid)) {
-    AtomData &atom = atomVec[aid];
+    const auto atomIdx = uint32_t(aid);
+    AtomData &atom = mol.getAtom(atomIdx);
     auto aromHolder = atom.getIsAromatic();
     atom.setIsAromatic(false);
     bool updateNeeded = false;
-    auto [nbrBegin, nbrEnd] = mol.getAtomNeighbors(uint32_t(aid));
-    for (auto nbrIt = nbrBegin; nbrIt != nbrEnd; ++nbrIt) {
-      uint32_t nbrIdx = *nbrIt;
-      AtomData &nbr = atomVec[nbrIdx];
-      if (nbr.getAtomicNum() == 7 && nbr.getFormalCharge() == 0) {
-        uint32_t bondIdx =
-            mol.getBondIndexBetweenAtoms(uint32_t(aid), nbrIdx);
-        BondData &bond = bondVec[bondIdx];
-        if (bond.getBondType() == BondEnums::BondType::TRIPLE) {
-          // here's the triple bonded nitrogen
-          bond.setBondType(BondEnums::BondType::DOUBLE);
-          atom.setFormalCharge(1);
-          nbr.setFormalCharge(-1);
-          updateNeeded = true;
-          break;
-        }
+    for (const auto nbrIdx : atomNeighbors(mol, atomIdx)) {
+      AtomData &nbr = mol.getAtom(nbrIdx);
+      BondData &bond =
+          mol.getBond(mol.getBondIndexBetweenAtoms(atomIdx, nbrIdx));
+      if (nbr.getAtomicNum() == 7 && nbr.getFormalCharge() == 0 &&
+          bond.getBondType() == BondType::TRIPLE) {
+        // here's the triple bonded nitrogen
+        bond.setBondType(BondType::DOUBLE);
+        atom.setFormalCharge(1);
+        nbr.setFormalCharge(-1);
+        updateNeeded = true;
+        break;
       }
     }
     // force a recalculation of the explicit valence here
     atom.setIsAromatic(aromHolder);
     if (updateNeeded) {
-      mol.calcAtomExplicitValence(uint32_t(aid), false);
+      mol.calcAtomExplicitValence(atomIdx, false);
     }
   }
 }
 
-void phosphorusCleanup(RDMol &mol, atomindex_t aid) {
+void phosphorusCleanup(RDMol &mol, uint32_t aid) {
   // conversions here:
   // - neutral 5 coordinate Ps with one double bonds to an Os
   //   and one to a C or N to the zwitterionic form.  e.g.:
   //   C=P(=O)X -> C=[P+]([O-])X
-  auto &atomVec = mol.getAtomDataVector();
-  auto &bondVec = mol.getBondDataVector();
-  AtomData &atom = atomVec[aid];
+  AtomData &atom = mol.getAtom(aid);
 
   // we only want to do neutrals
   if (atom.getFormalCharge()) {
@@ -169,32 +162,29 @@ void phosphorusCleanup(RDMol &mol, atomindex_t aid) {
   // this because we cannot be sure that it has already been
   // called on the atom (cleanUp() gets called pretty early in
   // the sanitization process):
-  if (mol.calcAtomExplicitValence(aid, false) == 5 &&
-      mol.getAtomDegree(aid) == 3) {
-    uint32_t dblToO = std::numeric_limits<uint32_t>::max();
-    atomindex_t oAtomIdx = atomindex_t(-1);
+  if (calcExplicitValenceWithFixedHs(mol, aid) == 5 &&
+      graphDegree(mol, aid) == 3) {
+    uint32_t dblToO = noBond;
+    uint32_t oAtomIdx = 0;
     bool hasDoubleToCorN = false;
-    auto [nbrBegin, nbrEnd] = mol.getAtomNeighbors(aid);
-    for (auto nbrIt = nbrBegin; nbrIt != nbrEnd; ++nbrIt) {
-      uint32_t nbrIdx = *nbrIt;
-      const AtomData &nbr = atomVec[nbrIdx];
-      uint32_t bondIdx = mol.getBondIndexBetweenAtoms(aid, nbrIdx);
-      const BondData &bond = bondVec[bondIdx];
+    for (const auto nbrIdx : atomNeighbors(mol, aid)) {
+      const AtomData &nbr = mol.getAtom(nbrIdx);
+      const uint32_t bondIdx = mol.getBondIndexBetweenAtoms(aid, nbrIdx);
+      const BondData &bond = mol.getBond(bondIdx);
       if (nbr.getAtomicNum() == 8 && nbr.getFormalCharge() == 0 &&
-          bond.getBondType() == BondEnums::BondType::DOUBLE) {
+          bond.getBondType() == BondType::DOUBLE) {
         // here's the double bonded oxygen
         dblToO = bondIdx;
-        oAtomIdx = atomindex_t(nbrIdx);
+        oAtomIdx = nbrIdx;
       } else if ((nbr.getAtomicNum() == 6 || nbr.getAtomicNum() == 7) &&
-                 mol.getAtomDegree(nbrIdx) >= 2 &&
-                 bond.getBondType() == BondEnums::BondType::DOUBLE) {
+                 graphDegree(mol, nbrIdx) >= 2 &&
+                 bond.getBondType() == BondType::DOUBLE) {
         hasDoubleToCorN = true;
       }
     }
-    if (hasDoubleToCorN && dblToO != std::numeric_limits<uint32_t>::max()) {
-      TEST_ASSERT(oAtomIdx != atomindex_t(-1));
-      atomVec[oAtomIdx].setFormalCharge(-1);
-      bondVec[dblToO].setBondType(BondEnums::BondType::SINGLE);
+    if (hasDoubleToCorN && dblToO != noBond) {
+      mol.getAtom(oAtomIdx).setFormalCharge(-1);
+      mol.getBond(dblToO).setBondType(BondType::SINGLE);
       atom.setFormalCharge(1);
     }
   }
@@ -202,34 +192,28 @@ void phosphorusCleanup(RDMol &mol, atomindex_t aid) {
   mol.calcAtomExplicitValence(aid, false);
 }
 
-void halogenCleanup(RDMol &mol, atomindex_t aid) {
+void halogenCleanup(RDMol &mol, uint32_t aid) {
   // Conversions done:
   //    X(=O)(=O)(=O)O -> [X+3]([O-])([O-])([O-])O
   //    X(=O)(=O)O -> [X+2]([O-])([O-])O
   //    X(=O)O -> [X+]([O-])O
-  auto &atomVec = mol.getAtomDataVector();
-  auto &bondVec = mol.getBondDataVector();
-  AtomData &atom = atomVec[aid];
-  int ev = mol.calcAtomExplicitValence(aid, false);
+  AtomData &atom = mol.getAtom(aid);
+  const auto ev = calcExplicitValenceWithFixedHs(mol, aid);
   if (atom.getFormalCharge() == 0 && (ev == 7 || ev == 5 || ev == 3)) {
-    bool neighborsAllO = true;
-    auto [nbrBegin, nbrEnd] = mol.getAtomNeighbors(aid);
-    for (auto nbrIt = nbrBegin; nbrIt != nbrEnd; ++nbrIt) {
-      if (atomVec[*nbrIt].getAtomicNum() != 8) {
-        neighborsAllO = false;
-        break;
-      }
-    }
+    const auto neighbors = atomNeighbors(mol, aid);
+    const bool neighborsAllO =
+        std::ranges::all_of(neighbors, [&mol](uint32_t nbrIdx) {
+          return mol.getAtom(nbrIdx).getAtomicNum() == 8;
+        });
     if (neighborsAllO) {
       int formalCharge = 0;
-      auto [bondBegin, bondEnd] = mol.getAtomBonds(aid);
-      for (auto bondIt = bondBegin; bondIt != bondEnd; ++bondIt) {
-        BondData &bond = bondVec[*bondIt];
-        if (bond.getBondType() == BondEnums::BondType::DOUBLE) {
-          bond.setBondType(BondEnums::BondType::SINGLE);
-          atomindex_t otherIdx = bond.getOtherAtomIdx(aid);
+      for (const auto bondIdx : atomBonds(mol, aid)) {
+        BondData &bond = mol.getBond(bondIdx);
+        if (bond.getBondType() == BondType::DOUBLE) {
+          bond.setBondType(BondType::SINGLE);
+          const auto otherIdx = bond.getOtherAtomIdx(aid);
           formalCharge++;
-          atomVec[otherIdx].setFormalCharge(-1);
+          mol.getAtom(otherIdx).setFormalCharge(-1);
           mol.calcAtomExplicitValence(otherIdx, false);
         }
       }
@@ -239,14 +223,13 @@ void halogenCleanup(RDMol &mol, atomindex_t aid) {
   }
 }
 
-bool isHypervalentNonMetal(RDMolAtom &rdatom) {
-  if (QueryOps::isMetal(rdatom)) {
+bool isHypervalentNonMetal(RDMol &mol, uint32_t atomIdx) {
+  const AtomData &atom = mol.getAtom(atomIdx);
+  if (QueryOps::isMetal(atom)) {
     return false;
   }
-  auto &rdmol = rdatom.mol();
-  auto &atom = rdatom.data();
-  rdmol.updateAtomPropertyCache(rdatom.index(), false);
-  int ev = atom.getValence(AtomData::ValenceType::EXPLICIT);
+  mol.updateAtomPropertyCache(atomIdx, false);
+  const int ev = MolOps::details::explicitValenceWithFixedHs(mol, atomIdx);
   // Check the explicit valence of the non-metal against the allowed
   // valences of the atom, adjusted by its formal charge.  This means that
   // N+ is treated the same as C, O+ the same as N.  This allows for,
@@ -268,36 +251,41 @@ bool isHypervalentNonMetal(RDMolAtom &rdatom) {
   const auto &otherValens =
       PeriodicTable::getTable()->getValenceList(effAtomicNum);
   auto maxV = otherValens.back();
-  if (maxV > 0 &&
-      (ev > maxV || (ev == maxV && atom.getIsAromatic() &&
-                     rdmol.getAtomTotalDegree(rdatom.index()) == 4))) {
-    return true;
-  }
-
-  return false;
+  return maxV > 0 && (ev > maxV || (ev == maxV && atom.getIsAromatic() &&
+                                    mol.getAtomDegree(atomIdx) == 4));
 }
 
-int numDativeBonds(const RDMolAtom &atom) {
-  int numDatives = 0;
-  auto &mol = atom.mol();
-  for (auto bond : mol.atomBonds(atom.index())) {
-    if (bond.data().getBondType() == BondEnums::BondType::DATIVE ||
-        bond.data().getBondType() == BondEnums::BondType::DATIVEONE ||
-        bond.data().getBondType() == BondEnums::BondType::DATIVEL ||
-        bond.data().getBondType() == BondEnums::BondType::DATIVER) {
-      ++numDatives;
-    }
-  }
-  return numDatives;
+int numDativeBonds(const RDMol &mol, uint32_t atomIdx) {
+  return int(std::ranges::count_if(
+      atomBonds(mol, atomIdx), [&mol](uint32_t bondIdx) {
+        const auto bondType = mol.getBond(bondIdx).getBondType();
+        return bondType == BondType::DATIVE ||
+               bondType == BondType::DATIVEONE ||
+               bondType == BondType::DATIVEL || bondType == BondType::DATIVER;
+      }));
 }
 
 // Returns true if the atom shouldn't do dative bonds.
 bool noDative(const AtomData &a) {
   static const std::set<int> noD{1, 2, 9, 10};
   return (noD.find(a.getAtomicNum()) != noD.end());
-};
+}
 
-void metalBondCleanup(RDMol &mol, atomindex_t atomIdx,
+//! Returns the metals bonded to the atom by single bonds.
+std::vector<uint32_t> singleBondedMetals(const RDMol &mol, uint32_t atomIdx) {
+  std::vector<uint32_t> metals;
+  for (const auto bondIdx : atomBonds(mol, atomIdx)) {
+    const BondData &bond = mol.getBond(bondIdx);
+    const auto otherIdx = bond.getOtherAtomIdx(atomIdx);
+    if (bond.getBondType() == BondType::SINGLE &&
+        QueryOps::isMetal(mol.getAtom(otherIdx))) {
+      metals.push_back(otherIdx);
+    }
+  }
+  return metals;
+}
+
+void metalBondCleanup(RDMol &mol, uint32_t atomIdx,
                       const std::vector<unsigned int> &ranks) {
   // The IUPAC recommendation for ligand->metal coordination bonds is that
   // they be single.  This upsets the RDKit valence model, as seen in
@@ -307,49 +295,44 @@ void metalBondCleanup(RDMol &mol, atomindex_t atomIdx,
   // If the atom is bonded to more than 1 metal atom, choose the one
   // with the fewer dative bonds incident on it, with the canonical
   // rank of the atoms as a tie-breaker.
-  RDMolAtom atom(&mol, atomIdx);
-  if (isHypervalentNonMetal(atom) && !noDative(atom.data())) {
-    std::vector<RDMolAtom> metals;
-    // see if there are any metals bonded to it by a single bond
-    for (auto bond : mol.atomBonds(atom.index())) {
-      if (bond.data().getBondType() == BondEnums::BondType::SINGLE) {
-        auto otherAtom =
-            RDMolAtom(&mol, bond.data().getOtherAtomIdx(atom.index()));
-        if (QueryOps::isMetal(otherAtom)) {
-          metals.push_back(otherAtom);
-        }
-      }
-    }
-    if (!metals.empty()) {
-      std::sort(metals.begin(), metals.end(),
-                [&](const RDMolAtom &a1, const RDMolAtom &a2) -> bool {
-                  int nda1 = numDativeBonds(a1);
-                  int nda2 = numDativeBonds(a2);
-                  if (nda1 == nda2) {
-                    return ranks[a1.index()] > ranks[a2.index()];
-                  } else {
-                    return nda1 < nda2;
-                  }
-                });
-      auto bondIdx =
-          mol.getBondIndexBetweenAtoms(atom.index(), metals.front().index());
-      if (bondIdx != std::numeric_limits<std::uint32_t>::max()) {
-        auto &bond = mol.getBondDataVector()[bondIdx];
-        bond.setBondType(BondEnums::BondType::DATIVE);
-        bond.setBeginAtomIdx(atom.index());
-        bond.setEndAtomIdx(metals.front().index());
-      }
-    }
+  if (!isHypervalentNonMetal(mol, atomIdx) || noDative(mol.getAtom(atomIdx))) {
+    return;
   }
+  auto metals = singleBondedMetals(mol, atomIdx);
+  if (metals.empty()) {
+    return;
+  }
+  std::ranges::sort(metals, [&](uint32_t a1, uint32_t a2) -> bool {
+    int nda1 = numDativeBonds(mol, a1);
+    int nda2 = numDativeBonds(mol, a2);
+    if (nda1 == nda2) {
+      return ranks[a1] > ranks[a2];
+    } else {
+      return nda1 < nda2;
+    }
+  });
+  BondData &bond =
+      mol.getBond(mol.getBondIndexBetweenAtoms(atomIdx, metals.front()));
+  bond.setBondType(BondType::DATIVE);
+  bond.setBeginAtomIdx(atomIdx);
+  bond.setEndAtomIdx(metals.front());
 }
 }  // namespace
 
+namespace MolOps {
+namespace details {
+unsigned int explicitValenceWithFixedHs(const RDMol &mol,
+                                        unsigned int atomIdx) {
+  const AtomData &atom = mol.getAtom(atomIdx);
+  return mol.getAtomValence(atomIdx, NeighborType::EXPLICIT) +
+         (atom.getImplicitHsFixed() ? atom.getNumImplicitHs() : 0);
+}
+}  // namespace details
+
 void cleanUp(RDMol &mol) {
   nitrogensCleanup(mol);
-  auto &atomVec = mol.getAtomDataVector();
-  for (uint32_t aid = 0, numAtoms = uint32_t(atomVec.size()); aid < numAtoms;
-       ++aid) {
-    switch (atomVec[aid].getAtomicNum()) {
+  for (uint32_t aid = 0; aid < mol.getNumAtoms(); ++aid) {
+    switch (mol.getAtom(aid).getAtomicNum()) {
       case 15:
         phosphorusCleanup(mol, aid);
         break;
@@ -362,33 +345,17 @@ void cleanUp(RDMol &mol) {
   }
 }
 
-void cleanUp(RWMol &mol) { cleanUp(mol.asRDMol()); }
-
 void cleanUpOrganometallics(RDMol &mol) {
   // At present all this does is look for single bonds between
   // non-metals and metals where the non-metal exceeds one of
   // its normal valence states, and replaces that bond with
   // a dative one from the non-metal to the metal.
-  //
-  // The outer iteration is pure flat-array work; we only bridge to the
-  // compat ROMol when needsFixing is true, because the canonical
-  // ranking module (Canon::rankMolAtoms) is still ROMol-shaped (deferred
-  // port; see EDGE_CASES.md). For inputs without metals (the canonical
-  // bench set), this function never allocates compat data.
   bool needsFixing = false;
-  for (auto atom : mol.atoms()) {
-    if (isHypervalentNonMetal(atom) && !noDative(atom.data())) {
-      // see if there are any metals bonded to it by a single bond
-      for (auto bond : mol.atomBonds(atom.index())) {
-        if (bond.data().getBondType() == BondEnums::BondType::SINGLE &&
-            QueryOps::isMetal(
-                RDMolAtom(&mol, bond.data().getOtherAtomIdx(atom.index())))) {
-          needsFixing = true;
-          break;
-        }
-      }
-    }
-    if (needsFixing) {
+  for (uint32_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
+    if (isHypervalentNonMetal(mol, atomIdx) &&
+        !noDative(mol.getAtom(atomIdx)) &&
+        !singleBondedMetals(mol, atomIdx).empty()) {
+      needsFixing = true;
       break;
     }
   }
@@ -397,10 +364,9 @@ void cleanUpOrganometallics(RDMol &mol) {
   }
 
   mol.updatePropertyCache(false);
+  // Canonical ranking is not ported, so v1 ranks a copy of the molecule.
   std::vector<unsigned int> ranks(mol.getNumAtoms());
-  // Canon::rankMolAtoms takes ROMol; the canonical ranking module is the
-  // deferred Canon port. Bridge only on the actually-organometallic path.
-  RDKit::Canon::rankMolAtoms(mol.asROMol(), ranks);
+  RDKit::Canon::rankMolAtoms(toRWMol(mol), ranks);
   std::vector<std::pair<int, int>> atom_ranks;
   for (size_t i = 0; i < ranks.size(); ++i) {
     atom_ranks.push_back(std::make_pair(i, ranks[i]));
@@ -414,10 +380,6 @@ void cleanUpOrganometallics(RDMol &mol) {
   }
 }
 
-void cleanUpOrganometallics(RWMol &mol) {
-  cleanUpOrganometallics(mol.asRDMol());
-}
-
 void adjustHs(RDMol &mol) {
   //
   //  Go through and adjust the number of implicit and explicit Hs
@@ -429,15 +391,11 @@ void adjustHs(RDMol &mol) {
   //  sanitized, aromaticity has been perceived, and the implicit
   //  valence of everything has been calculated.
   //
-  auto &atomVec = mol.getAtomDataVector();
-  for (uint32_t atomIdx = 0, numAtoms = uint32_t(atomVec.size());
-       atomIdx < numAtoms; ++atomIdx) {
-    AtomData &atom = atomVec[atomIdx];
-    int origImplicitV = atom.getValence(AtomData::ValenceType::IMPLICIT);
+  for (uint32_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
+    AtomData &atom = mol.getAtom(atomIdx);
+    const auto origImplicitHs = atom.getNumImplicitHs();
     mol.calcAtomExplicitValence(atomIdx, false);
-    int origExplicitV = atom.getNumExplicitHs();
-
-    int newImplicitV = mol.calcAtomImplicitValence(atomIdx, false);
+    const auto newImplicitHs = mol.calcAtomImplicitValence(atomIdx, false);
     //
     //  Case 1: The disappearing Hydrogen
     //    Smiles:  O=C1NC=CC2=C1C=CC=C2
@@ -449,28 +407,21 @@ void adjustHs(RDMol &mol) {
     //    it, giving it a valence of 3).  Also: this SMILES is bogus
     //    (un-kekulizable).  The correct SMILES would be:
     //    [nH]1ccc2ccccc2c1=O.  So we need to loop through the atoms
-    //    and find those that have lost implicit H; we'll add those
-    //    back as explicit Hs.
-    //
-    //    <phew> that takes way longer to comment than it does to
-    //    write:
-    if (newImplicitV < origImplicitV) {
-      atom.setNumExplicitHs(origExplicitV + (origImplicitV - newImplicitV));
+    //    and find those that have lost implicit H; we fix their
+    //    counts at the old values.
+    if (newImplicitHs < origImplicitHs) {
+      atom.setNumImplicitHs(origImplicitHs);
       mol.calcAtomExplicitValence(atomIdx, false);
     }
   }
 }
 
-void adjustHs(RWMol &mol) { adjustHs(mol.asRDMol()); }
-
 void assignRadicals(RDMol &mol) {
-  auto &atomVec = mol.getAtomDataVector();
-  for (uint32_t atomIdx = 0, numAtoms = uint32_t(atomVec.size());
-       atomIdx < numAtoms; ++atomIdx) {
-    AtomData &atom = atomVec[atomIdx];
-    // we only automatically assign radicals to atoms that
-    // don't have implicit Hs:
-    if (!atom.getNoImplicit() || !atom.getAtomicNum()) {
+  for (uint32_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
+    AtomData &atom = mol.getAtom(atomIdx);
+    // we only automatically assign radicals to atoms with a fixed
+    // hydrogen count, which v1 marks noImplicit:
+    if (!atom.getImplicitHsFixed() || !atom.getAtomicNum()) {
       continue;
     }
     const auto &valens =
@@ -480,12 +431,10 @@ void assignRadicals(RDMol &mol) {
         PeriodicTable::getTable()->getNouterElecs(atom.getAtomicNum());
     if (valens.size() != 1 || valens[0] != -1) {
       double accum = 0.0;
-      const auto &bondVec = mol.getBondDataVector();
-      auto [beg, end] = mol.getAtomBonds(atomIdx);
-      for (; beg != end; ++beg) {
-        accum += bondVec[*beg].getValenceContrib(atomIdx);
+      for (const auto bondIdx : atomBonds(mol, atomIdx)) {
+        accum += mol.getBond(bondIdx).getValenceContrib(atomIdx);
       }
-      accum += atom.getNumExplicitHs();
+      accum += atom.getNumImplicitHs();
       int totalValence = static_cast<int>(accum + 0.1);
       int baseCount = 8;
       if (atom.getAtomicNum() == 1 || atom.getAtomicNum() == 2) {
@@ -497,10 +446,8 @@ void assignRadicals(RDMol &mol) {
       if (numRadicals < 0) {
         numRadicals = 0;
         // can the atom be "hypervalent"?  (was github #447)
-        const INT_VECT &valensInner =
-            PeriodicTable::getTable()->getValenceList(atom.getAtomicNum());
-        if (valensInner.size() > 1) {
-          for (auto val : valensInner) {
+        if (valens.size() > 1) {
+          for (auto val : valens) {
             if (val - totalValence + chg >= 0) {
               numRadicals = val - totalValence + chg;
               break;
@@ -517,7 +464,7 @@ void assignRadicals(RDMol &mol) {
     } else {
       // #7122: if there's a bond to the metal center, then don't assign
       // radicals:
-      if (mol.getAtomDegree(atomIdx) > 0) {
+      if (graphDegree(mol, atomIdx) > 0) {
         atom.setNumRadicalElectrons(0);
       } else {
         auto nValence = nOuter - chg;
@@ -536,5 +483,6 @@ void assignRadicals(RDMol &mol) {
     }
   }
 }
-
-void assignRadicals(RWMol &mol) { assignRadicals(mol.asRDMol()); }
+}  // namespace MolOps
+}  // namespace v2
+}  // namespace RDKit

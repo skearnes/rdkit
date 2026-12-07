@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2001-2024 Greg Landrum and other RDKit contributors
+//  Copyright (C) 2001-2026 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -7,28 +7,46 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-#include "GraphMol/RDMol.h"
-#include "ROMol.h"
-#include "RWMol.h"
-#include "Atom.h"
-#include "Bond.h"
-#include "MolOps.h"
-#include "PeriodicTable.h"
-#include "AtomIterators.h"
-#include "BondIterators.h"
+#include <GraphMol/RDMolOps.h>
+#include <GraphMol/RDMol.h>
+#include <GraphMol/PeriodicTable.h>
+
+#include <cstdint>
+#include <span>
+#include <vector>
 
 namespace RDKit {
+namespace v2 {
 // local utility namespace:
 namespace {
-bool isAtomConjugCand(const RDMol &mol, std::uint32_t atomIdx,
-                      const AtomData &at) {
+using AtomEnums::ChiralType;
+using AtomEnums::HybridizationType;
+using BondEnums::BondType;
+
+struct ConjAtomInfo {
+  unsigned int numSubstituents;
+  bool isCandidate;
+};
+
+std::span<const uint32_t> atomBonds(const RDMol &mol, uint32_t atomIdx) {
+  auto [begin, end] = mol.getAtomBonds(atomIdx);
+  return {begin, end};
+}
+
+bool isDative(BondType bt) {
+  return bt == BondType::DATIVE || bt == BondType::DATIVEL ||
+         bt == BondType::DATIVER || bt == BondType::DATIVEONE;
+}
+
+bool isAtomConjugCand(const RDMol &mol, uint32_t atomIdx) {
+  const AtomData &at = mol.getAtom(atomIdx);
   // return false for neutral atoms where the current valence exceeds the
   // minimal valence for the atom. logic: if we're hypervalent we aren't
   // conjugated
   const auto &vals =
       PeriodicTable::getTable()->getValenceList(at.getAtomicNum());
   if (!at.getFormalCharge() && vals.front() >= 0 &&
-      at.getTotalValence() > static_cast<unsigned int>(vals.front())) {
+      mol.getAtomValence(atomIdx) > static_cast<unsigned int>(vals.front())) {
     return false;
   }
   // the second check here is for Issue211, where the c-P bonds in
@@ -38,47 +56,40 @@ bool isAtomConjugCand(const RDMol &mol, std::uint32_t atomIdx,
   // the first row of the periodic table.  (Conjugation in aromatic rings
   // has already been attended to, so this is safe.)
   int nouter = PeriodicTable::getTable()->getNouterElecs(at.getAtomicNum());
-  auto res = ((at.getAtomicNum() <= 10) || (nouter != 5 && nouter != 6) ||
-              (nouter == 6 && mol.getAtomTotalDegree(atomIdx) < 2u)) &&
-    MolOps::countAtomElec(ConstRDMolAtom(&mol, atomIdx)) > 0;
-
-  return res;
+  return ((at.getAtomicNum() <= 10) || (nouter != 5 && nouter != 6) ||
+          (nouter == 6 && mol.getAtomDegree(atomIdx) < 2u)) &&
+         MolOps::countAtomElec(mol, atomIdx) > 0;
 }
 
-void markConjAtomBonds(RDMol &mol, std::uint32_t atomIdx) {
-  const auto &atomVec = mol.getAtomDataVector();
-  auto &bondVec = mol.getBondDataVector();
-  const AtomData &at = atomVec[atomIdx];
-  if (!isAtomConjugCand(mol, atomIdx, at)) {
+void markConjAtomBonds(RDMol &mol, uint32_t atomIdx,
+                       const std::span<const ConjAtomInfo> atomInfo) {
+  const auto &info = atomInfo[atomIdx];
+  if (!info.isCandidate) {
     return;
   }
 
   // make sure that have either 2 or 3 substitutions on this atom
-  int sbo = mol.getAtomTotalDegree(atomIdx);
-  if ((sbo < 2) || (sbo > 3)) {
+  if ((info.numSubstituents < 2) || (info.numSubstituents > 3)) {
     return;
   }
-  auto [beg1, end1] = mol.getAtomBonds(atomIdx);
-  for (; beg1 != end1; ++beg1) {
-    uint32_t bondIdx = *beg1;
-    BondData &bnd1 = bondVec[bondIdx];
-    const atomindex_t otherIdx1 = bnd1.getOtherAtomIdx(atomIdx);
+
+  const auto bonds = atomBonds(mol, atomIdx);
+  for (const auto bondIdx1 : bonds) {
+    BondData &bnd1 = mol.getBond(bondIdx1);
     if (bnd1.getTwiceValenceContrib(atomIdx) < 3 ||
-        !isAtomConjugCand(mol, otherIdx1, atomVec[otherIdx1])) {
+        !atomInfo[bnd1.getOtherAtomIdx(atomIdx)].isCandidate) {
       continue;
     }
-    auto [beg2, end2] = mol.getAtomBonds(atomIdx);
-    for (; beg2 != end2; ++beg2) {
-      if (beg1 == beg2) {
+    for (const auto bondIdx2 : bonds) {
+      if (bondIdx1 == bondIdx2) {
         continue;
       }
-      BondData &bnd2 = bondVec[*beg2];
-      auto atomIdx2 = bnd2.getOtherAtomIdx(atomIdx);
-      sbo = mol.getAtomTotalDegree(atomIdx2);
-      if (sbo > 3) {
+      BondData &bnd2 = mol.getBond(bondIdx2);
+      const auto &at2Info = atomInfo[bnd2.getOtherAtomIdx(atomIdx)];
+      if (at2Info.numSubstituents > 3) {
         continue;
       }
-      if (isAtomConjugCand(mol, atomIdx2, atomVec[atomIdx2])) {
+      if (at2Info.isCandidate) {
         bnd1.setIsConjugated(true);
         bnd2.setIsConjugated(true);
       }
@@ -86,15 +97,13 @@ void markConjAtomBonds(RDMol &mol, std::uint32_t atomIdx) {
   }
 }
 
-int numBondsPlusLonePairs(const RDMol &mol, std::uint32_t atomIdx,
-                          const AtomData &atom) {
-  int deg = mol.getAtomTotalDegree(atomIdx);
+int numBondsPlusLonePairs(const RDMol &mol, uint32_t atomIdx) {
+  const AtomData &atom = mol.getAtom(atomIdx);
+  int deg = mol.getAtomDegree(atomIdx);
 
-  const auto &bondVec = mol.getBondDataVector();
-  auto [beg, end] = mol.getAtomBonds(atomIdx);
-  for (; beg != end; ++beg) {
-    const BondData &bond = bondVec[*beg];
-    if (bond.getBondType() == BondEnums::BondType::ZERO ||
+  for (const auto bondIdx : atomBonds(mol, atomIdx)) {
+    const BondData &bond = mol.getBond(bondIdx);
+    if (bond.getBondType() == BondType::ZERO ||
         (isDative(bond.getBondType()) && atomIdx != bond.getEndAtomIdx())) {
       --deg;
     }
@@ -104,7 +113,7 @@ int numBondsPlusLonePairs(const RDMol &mol, std::uint32_t atomIdx,
     return deg;
   }
   int nouter = PeriodicTable::getTable()->getNouterElecs(atom.getAtomicNum());
-  int totalValence = atom.getTotalValence();
+  int totalValence = mol.getAtomValence(atomIdx);
   int chg = atom.getFormalCharge();
 
   int numFreeElectrons = nouter - (totalValence + chg);
@@ -122,22 +131,9 @@ int numBondsPlusLonePairs(const RDMol &mol, std::uint32_t atomIdx,
 }  // namespace
 
 namespace MolOps {
-bool atomHasConjugatedBond(const Atom *at) {
-  PRECONDITION(at, "bad atom");
-
-  auto &mol = at->getOwningMol();
-  for (const auto bnd : mol.atomBonds(at)) {
-    if (bnd->getIsConjugated()) {
-      return true;
-    }
-  }
-  return false;
-}
-bool atomHasConjugatedBond(const RDMol &mol, std::uint32_t atomIdx) {
-  const auto &bondVec = mol.getBondDataVector();
-  auto [beg, end] = mol.getAtomBonds(atomIdx);
-  for (; beg != end; ++beg) {
-    if (bondVec[*beg].getIsConjugated()) {
+bool atomHasConjugatedBond(const RDMol &mol, unsigned int atomIdx) {
+  for (const auto bondIdx : atomBonds(mol, atomIdx)) {
+    if (mol.getBond(bondIdx).getIsConjugated()) {
       return true;
     }
   }
@@ -151,112 +147,111 @@ void setConjugation(RDMol &mol) {
     bond.setIsConjugated(bond.getIsAromatic());
   }
 
+  std::vector<ConjAtomInfo> atomInfo;
+  atomInfo.reserve(mol.getNumAtoms());
+  for (uint32_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
+    const auto isCandidate = isAtomConjugCand(mol, atomIdx);
+    atomInfo.push_back(
+        {isCandidate ? mol.getAtomDegree(atomIdx) : 0u, isCandidate});
+  }
+
   // loop over each atom and check if the bonds connecting to it can
-  // be conjugated. markConjAtomBonds needs the atom index, so iterate
-  // by index here.
-  for (uint32_t atomIdx = 0, numAtoms = mol.getNumAtoms(); atomIdx < numAtoms;
-       ++atomIdx) {
-    markConjAtomBonds(mol, atomIdx);
+  // be conjugated
+  for (uint32_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
+    markConjAtomBonds(mol, atomIdx, atomInfo);
   }
 }
 
-void setConjugation(ROMol &mol) { setConjugation(mol.asRDMol()); }
-
 void setHybridization(RDMol &mol) {
-  auto &atomVec = mol.getAtomDataVector();
-  for (uint32_t atomIdx = 0, numAtoms = uint32_t(atomVec.size());
-       atomIdx < numAtoms; ++atomIdx) {
-    AtomData &atom = atomVec[atomIdx];
+  for (uint32_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
+    AtomData &atom = mol.getAtom(atomIdx);
     if (atom.getAtomicNum() == 0) {
-      atom.setHybridization(AtomEnums::HybridizationType::UNSPECIFIED);
+      atom.setHybridization(HybridizationType::UNSPECIFIED);
+      continue;
+    }
+    // if the stereo spec matches the coordination number, this is easy
+    const auto totalDegree = mol.getAtomDegree(atomIdx);
+    switch (atom.getChiralTag()) {
+      case ChiralType::CHI_TETRAHEDRAL:
+      case ChiralType::CHI_TETRAHEDRAL_CW:
+      case ChiralType::CHI_TETRAHEDRAL_CCW:
+        if (totalDegree == 4) {
+          atom.setHybridization(HybridizationType::SP3);
+          continue;
+        }
+        break;
+      case ChiralType::CHI_SQUAREPLANAR:
+        if (totalDegree <= 4 && totalDegree >= 2) {
+          atom.setHybridization(HybridizationType::SP2D);
+          continue;
+        }
+        break;
+      case ChiralType::CHI_TRIGONALBIPYRAMIDAL:
+        if (totalDegree <= 5 && totalDegree >= 2) {
+          atom.setHybridization(HybridizationType::SP3D);
+          continue;
+        }
+        break;
+      case ChiralType::CHI_OCTAHEDRAL:
+        if (totalDegree <= 6 && totalDegree >= 2) {
+          atom.setHybridization(HybridizationType::SP3D2);
+          continue;
+        }
+        break;
+      default:
+        break;
+    }
+    // otherwise we have to do some work
+    int norbs;
+    // try to be smart for early elements, but for later
+    // ones just use the degree
+    // FIX: we should probably also be using the degree for metals
+    if (atom.getAtomicNum() < 89) {
+      norbs = numBondsPlusLonePairs(mol, atomIdx);
     } else {
-      // if the stereo spec matches the coordination number, this is easy
-      const auto totalDegree = mol.getAtomTotalDegree(atomIdx);
-      switch (atom.getChiralTag()) {
-        case Atom::ChiralType::CHI_TETRAHEDRAL:
-        case Atom::ChiralType::CHI_TETRAHEDRAL_CW:
-        case Atom::ChiralType::CHI_TETRAHEDRAL_CCW:
-          if (totalDegree == 4) {
-            atom.setHybridization(AtomEnums::HybridizationType::SP3);
-            continue;
-          }
-          break;
-        case Atom::ChiralType::CHI_SQUAREPLANAR:
-          if (totalDegree <= 4 && totalDegree >= 2) {
-            atom.setHybridization(AtomEnums::HybridizationType::SP2D);
-            continue;
-          }
-          break;
-        case Atom::ChiralType::CHI_TRIGONALBIPYRAMIDAL:
-          if (totalDegree <= 5 && totalDegree >= 2) {
-            atom.setHybridization(AtomEnums::HybridizationType::SP3D);
-            continue;
-          }
-          break;
-        case Atom::ChiralType::CHI_OCTAHEDRAL:
-          if (totalDegree <= 6 && totalDegree >= 2) {
-            atom.setHybridization(AtomEnums::HybridizationType::SP3D2);
-            continue;
-          }
-          break;
-        default:
-          break;
-      }
-      // otherwise we have to do some work
-      int norbs = 0;
-      // try to be smart for early elements, but for later
-      // ones just use the degree
-      // FIX: we should probably also be using the degree for metals
-      if (atom.getAtomicNum() < 89) {
-        norbs = numBondsPlusLonePairs(mol, atomIdx, atom);
-      } else {
-        norbs = totalDegree;
-      }
-      switch (norbs) {
-        case 0:
-          // This occurs for things like Na+
-          atom.setHybridization(AtomEnums::HybridizationType::S);
-          break;
-        case 1:
-          atom.setHybridization(AtomEnums::HybridizationType::S);
-          break;
-        case 2:
-          atom.setHybridization(AtomEnums::HybridizationType::SP);
-          break;
-        case 3:
-          atom.setHybridization(AtomEnums::HybridizationType::SP2);
-          break;
-        case 4:
-          // potentially SP3, but we'll set it down to SP2
-          // if we have a conjugated bond (like the second O
-          // in O=CO)
-          // we'll also avoid setting the hybridization down to
-          // SP2 in the case of an atom with degree higher than 3
-          // (e.g. things like CP1(C)=CC=CN=C1C, where the P
-          //   has norbs = 4, and a conjugated bond, but clearly should
-          //   not be SP2)
-          // This is Issue276
-          if (totalDegree > 3 ||
-              !MolOps::atomHasConjugatedBond(mol, atomIdx)) {
-            atom.setHybridization(AtomEnums::HybridizationType::SP3);
-          } else {
-            atom.setHybridization(AtomEnums::HybridizationType::SP2);
-          }
-          break;
-        case 5:
-          atom.setHybridization(AtomEnums::HybridizationType::SP3D);
-          break;
-        case 6:
-          atom.setHybridization(AtomEnums::HybridizationType::SP3D2);
-          break;
-        default:
-          atom.setHybridization(AtomEnums::HybridizationType::UNSPECIFIED);
-      }
+      norbs = totalDegree;
+    }
+    switch (norbs) {
+      case 0:
+        // This occurs for things like Na+
+        atom.setHybridization(HybridizationType::S);
+        break;
+      case 1:
+        atom.setHybridization(HybridizationType::S);
+        break;
+      case 2:
+        atom.setHybridization(HybridizationType::SP);
+        break;
+      case 3:
+        atom.setHybridization(HybridizationType::SP2);
+        break;
+      case 4:
+        // potentially SP3, but we'll set it down to SP2
+        // if we have a conjugated bond (like the second O
+        // in O=CO)
+        // we'll also avoid setting the hybridization down to
+        // SP2 in the case of an atom with degree higher than 3
+        // (e.g. things like CP1(C)=CC=CN=C1C, where the P
+        //   has norbs = 4, and a conjugated bond, but clearly should
+        //   not be SP2)
+        // This is Issue276
+        if (totalDegree > 3 || !atomHasConjugatedBond(mol, atomIdx)) {
+          atom.setHybridization(HybridizationType::SP3);
+        } else {
+          atom.setHybridization(HybridizationType::SP2);
+        }
+        break;
+      case 5:
+        atom.setHybridization(HybridizationType::SP3D);
+        break;
+      case 6:
+        atom.setHybridization(HybridizationType::SP3D2);
+        break;
+      default:
+        atom.setHybridization(HybridizationType::UNSPECIFIED);
     }
   }
 }
-
-void setHybridization(ROMol &mol) { setHybridization(mol.asRDMol()); }
-
-}  // end of namespace MolOps
-}  // end of namespace RDKit
+}  // namespace MolOps
+}  // namespace v2
+}  // namespace RDKit
