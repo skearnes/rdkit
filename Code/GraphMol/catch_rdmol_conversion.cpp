@@ -10,10 +10,12 @@
 #include <catch2/catch_all.hpp>
 
 #include <GraphMol/MacroAtomInfo.h>
+#include <GraphMol/MolOps.h>
 #include <GraphMol/MonomerInfo.h>
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/RDMolConversion.h>
+#include <GraphMol/RingInfo.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/StereoGroup.h>
@@ -22,6 +24,7 @@
 #include <algorithm>
 #include <map>
 #include <memory>
+#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -82,6 +85,10 @@ PropMap propsOf(const RDMol &mol, v2::RDProperties::Scope scope,
 
 std::tuple<double, double, double> coordinates(const RDGeom::Point3D &point) {
   return {point.x, point.y, point.z};
+}
+
+std::vector<int> asVector(std::span<const int> indices) {
+  return {indices.begin(), indices.end()};
 }
 
 std::map<int, std::vector<int>> sorted(
@@ -266,35 +273,38 @@ void checkSame(const ROMol &expected, const RDMol &actual) {
   }
 
   const RingInfo &expectedRings = *expected.getRingInfo();
-  const v2::RingInfoCache &actualRings = actual.getRingInfo();
+  const RingInfo &actualRings = actual.getRingInfo();
   REQUIRE(actualRings.isInitialized() == expectedRings.isInitialized());
   if (expectedRings.isInitialized()) {
-    CHECK(actualRings.findRingType == expectedRings.getRingType());
+    CHECK(actualRings.getRingType() == expectedRings.getRingType());
     REQUIRE(actualRings.numRings() == expectedRings.numRings());
     for (uint32_t ring = 0; ring < actualRings.numRings(); ++ring) {
-      const uint32_t begin = actualRings.ringBegins[ring];
-      const uint32_t end = actualRings.ringBegins[ring + 1];
-      const auto expectedAtoms = expectedRings.atomRings()[ring];
-      const auto expectedBonds = expectedRings.bondRings()[ring];
-      CHECK(std::vector<int>(actualRings.atomsInRings.begin() + begin,
-                             actualRings.atomsInRings.begin() + end) ==
-            std::vector<int>(expectedAtoms.begin(), expectedAtoms.end()));
-      CHECK(std::vector<int>(actualRings.bondsInRings.begin() + begin,
-                             actualRings.bondsInRings.begin() + end) ==
-            std::vector<int>(expectedBonds.begin(), expectedBonds.end()));
-    }
-    for (const Atom *atom : expected.atoms()) {
-      CHECK(actualRings.numAtomRings(atom->getIdx()) ==
-            expectedRings.numAtomRings(atom->getIdx()));
-    }
-    for (const Bond *bond : expected.bonds()) {
-      CHECK(actualRings.numBondRings(bond->getIdx()) ==
-            expectedRings.numBondRings(bond->getIdx()));
-    }
-    for (uint32_t ring = 0; ring < actualRings.numRings(); ++ring) {
-      CHECK(actualRings.numFusedBonds[ring] ==
+      CHECK(asVector(actualRings.atomRings()[ring]) ==
+            asVector(expectedRings.atomRings()[ring]));
+      CHECK(asVector(actualRings.bondRings()[ring]) ==
+            asVector(expectedRings.bondRings()[ring]));
+      CHECK(const_cast<RingInfo &>(actualRings).numFusedBonds(ring) ==
             const_cast<RingInfo &>(expectedRings).numFusedBonds(ring));
     }
+    for (const Atom *atom : expected.atoms()) {
+      CHECK(asVector(actualRings.atomMembers(atom->getIdx())) ==
+            asVector(expectedRings.atomMembers(atom->getIdx())));
+    }
+    for (const Bond *bond : expected.bonds()) {
+      CHECK(asVector(actualRings.bondMembers(bond->getIdx())) ==
+            asVector(expectedRings.bondMembers(bond->getIdx())));
+    }
+  }
+  REQUIRE(actualRings.areRingFamiliesInitialized() ==
+          expectedRings.areRingFamiliesInitialized());
+  if (expectedRings.areRingFamiliesInitialized()) {
+    CHECK(actualRings.numRingFamilies() == expectedRings.numRingFamilies());
+    CHECK(actualRings.numRelevantCycles() ==
+          expectedRings.numRelevantCycles());
+    CHECK(actualRings.atomRingFamilies() == expectedRings.atomRingFamilies());
+    CHECK(actualRings.bondRingFamilies() == expectedRings.bondRingFamilies());
+    CHECK(actualRings.atomRelevantCycles() ==
+          expectedRings.atomRelevantCycles());
   }
 
   auto &source = const_cast<ROMol &>(expected);
@@ -354,6 +364,16 @@ TEST_CASE("Unset valence caches and ring information stay unset") {
   CHECK(converted.getAtom(0).needsUpdatePropertyCache());
   CHECK(!converted.getAtom(1).needsUpdatePropertyCache());
   CHECK(!converted.getRingInfo().isInitialized());
+  roundTrip(*mol);
+}
+
+TEST_CASE("Ring families are kept") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("C12C3C4C1C5C2C3C45"));
+  REQUIRE(mol);
+  MolOps::findRingFamilies(*mol);
+  REQUIRE(mol->getRingInfo()->numRingFamilies() > 0);
+  const RDMol converted = toRDMol(*mol);
+  CHECK(converted.getRingInfo().areRingFamiliesInitialized());
   roundTrip(*mol);
 }
 

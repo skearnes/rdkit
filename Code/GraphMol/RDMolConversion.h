@@ -18,10 +18,10 @@
 
   Carried over: atoms, bonds, bond stereo atoms, atom and bond flags,
   conformers, molecule, atom, and bond properties with their computed flags,
-  stereo groups, substance groups, ring information, monomer information,
-  bookmarks, and whether stereochemistry has been assigned. An atom's valence
-  cache is recomputed, without strict checking, when the source atom's cache
-  is set. Ring families are not carried over.
+  stereo groups, substance groups, ring information with ring families,
+  monomer information, bookmarks, and whether stereochemistry has been
+  assigned. An atom's valence cache is recomputed, without strict checking,
+  when the source atom's cache is set.
 
   Query atoms and bonds, and atoms with macro atom information, have no
   RDMol counterpart here; converting a molecule that has them throws

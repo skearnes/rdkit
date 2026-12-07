@@ -13,7 +13,7 @@ This branch moves RDKit onto a new base molecule type, `RDMol`, taken from NVIDI
 - New code goes in new files in the existing tree, in the `RDKit::v2` namespace: `Code/GraphMol/RDMol.h`, `Code/GraphMol/RDMolSubstanceGroup.h`, `Code/RDGeneral/PropToken.h`.
 - Leave existing v1 code alone, apart from the CMake lines that build the new files, until v1 is ready to accept `RDMol`.
 - Where v2 needs its own version of a v1 type, define it in `RDKit::v2` (as `RDKit::v2::SubstanceGroup` does) rather than editing v1's.
-- Reuse v1 definitions that need no change, such as `StereoGroupType`, `ConformerException`, and `FIND_RING_TYPE`, by including their headers, so `RDMol` and `ROMol` share them.
+- Reuse v1 definitions that need no change, such as `RingInfo`, `StereoGroupType`, and `ConformerException`, by including their headers, so `RDMol` and `ROMol` share them.
 - `RDMol` carries no `ROMol` compatibility layer. `toRDMol` and `toRWMol` (`Code/GraphMol/RDMolConversion.h`) convert between the two until v1 functions accept both; then `ROMol` is retired. Keep them carrying everything `RDMol` holds, and extend `catch_rdmol_conversion.cpp` when `RDMol` gains something new.
 
 ## Why not the alternatives
@@ -28,7 +28,7 @@ Neither upstream pull request merged; the stale bot closed both.
 - rdkit/rdkit#9059, "New RDMol flat-array backend" (Max Rietmann and Matthias Noack, building on Nia Dickson's work). Branch `rietmann-nv/rdkit:minimal_rdmol_merge_master_rdkit_fixed`. Porting guide: `Docs/Code/PortingToRDMol.md` on that branch.
 - `rietmann-nv/rdkit:rdmol_upload` is a superset of #9059's branch and the one to copy from. It adds Kevin Boyd's `RDMol` ports of `sanitizeMol`, `Kekulize`, `removeHs`, `setAromaticity`, and `SmilesToMol`, plus RDMol-versus-ROMol benchmarks under `Code/Bench/`. The code here comes from commit `536ad1acb9c2f374738c2144f149088e3e722299`.
 - rdkit/rdkit#8591, "Replacing core GraphMol data structures with RDMol" (Nia Dickson), is the earlier draft, on `ndickson-nvidia/rdkit:minimal_rdmol`.
-- `master` and `rdmol_upload` each flattened ring storage on their own (`master`'s `RingInfo` rewrite in rdkit/rdkit#9477, `RDMol`'s `RingInfoCache`), and `master` moved SSSR to RingDecomposerLib (rdkit/rdkit#9105) while `RDMol` ported the older Figueras algorithm.
+- `master` and `rdmol_upload` each flattened ring storage on their own (`master`'s `RingInfo` rewrite in rdkit/rdkit#9477, `RDMol`'s `RingInfoCache`). `RDMol` here holds `master`'s `RingInfo`; `README-v2.md` lists what that changes for NVIDIA's ring code. `master` also moved SSSR to RingDecomposerLib (rdkit/rdkit#9105) while `RDMol` ported the older Figueras algorithm.
 - Review questions open on #9059 from Dave Cosgrove: benchmarks that justify the struct-of-arrays layout, whether the gains hold across platforms and reach Python callers, and whether properties, atoms, bonds, and stereo groups all need it.
 
 Copy code from NVIDIA's branch verbatim, in a commit that names the source repository, commit, and paths, and change it in later commits.

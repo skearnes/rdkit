@@ -151,8 +151,10 @@ RDMol::RDMol(RDMol &&other) noexcept
       bondBookmarks(std::move(other.bondBookmarks)),
       monomerInfo(std::move(other.monomerInfo)) {
   // Leaves the moved-from molecule empty but usable: atomBondStarts holds
-  // one more entry than there are atoms.
+  // one more entry than there are atoms, and a moved-from RingInfo lacks the
+  // leading entries of its ring and membership starts.
   other.atomBondStarts.assign(1, 0u);
+  other.ringInfo = RingInfo();
   for (auto &sg : substanceGroups) {
     sg.setOwningMol(this);
   }
@@ -184,8 +186,10 @@ RDMol &RDMol::operator=(RDMol &&other) noexcept {
   bondBookmarks = std::move(other.bondBookmarks);
   monomerInfo = std::move(other.monomerInfo);
   // Leaves the moved-from molecule empty but usable: atomBondStarts holds
-  // one more entry than there are atoms.
+  // one more entry than there are atoms, and a moved-from RingInfo lacks the
+  // leading entries of its ring and membership starts.
   other.atomBondStarts.assign(1, 0u);
+  other.ringInfo = RingInfo();
   for (auto &sg : substanceGroups) {
     sg.setOwningMol(this);
   }
@@ -492,35 +496,6 @@ void RDProperties::PropArray::convertToRDValue() {
   destroy();
   data = newData;
   family = RDProperties::PropertyType::ANY;
-}
-
-void RingInfoCache::initFusedInfoFromBondMemberships() {
-  // Call clear first to ensure all elements reinitialized to false or 0
-  const size_t numRings = RingInfoCache::numRings();
-  areRingsFused.clear();
-  areRingsFused.resize(numRings * numRings, false);
-  numFusedBonds.clear();
-  numFusedBonds.resize(numRings, 0);
-  if (numRings <= 1) {
-    return;
-  }
-
-  // Create 2D bit vector of whether two rings share a bond
-  const size_t numBonds = bondMembershipBegins.size() - 1;
-  for (size_t bondIndex = 0; bondIndex < numBonds; ++bondIndex) {
-    uint32_t begin = bondMembershipBegins[bondIndex];
-    uint32_t end = bondMembershipBegins[bondIndex + 1];
-    for (; begin + 1 < end; ++begin) {
-      auto ring1 = bondMemberships[begin];
-      for (uint32_t other = begin + 1; other < end; ++other) {
-        auto ring2 = bondMemberships[other];
-        areRingsFused[ring1 * numRings + ring2] = true;
-        areRingsFused[ring2 * numRings + ring1] = true;
-        ++numFusedBonds[ring1];
-        ++numFusedBonds[ring2];
-      }
-    }
-  }
 }
 
 void StereoGroups::addGroup(StereoGroupType type,
