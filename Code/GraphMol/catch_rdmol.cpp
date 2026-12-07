@@ -14,6 +14,7 @@
 #include <GraphMol/RDMol.h>
 
 using namespace RDKit;
+using namespace RDKit::v2;
 
 namespace {
 
@@ -121,7 +122,7 @@ TEST_CASE("RDMol Constructors") {
   mol.setSingleBondProp(unsignedIntToken, 1, 4u);
 
   // Substance groups
-  std::vector<SubstanceGroup> &sgs = mol.getSubstanceGroups();
+  std::vector<v2::SubstanceGroup> &sgs = mol.getSubstanceGroups();
   sgs.emplace_back(&mol, "TEST");
 
   // Stereo groups
@@ -1479,16 +1480,16 @@ TEST_CASE("Remove bond") {
     auto &sgs = mol.getSubstanceGroups();
     REQUIRE(sgs.size() == 0);
 
-    SubstanceGroup &sg = sgs.emplace_back(&mol, "A");
+    v2::SubstanceGroup &sg = sgs.emplace_back(&mol, "A");
     sg.addAtomWithIdx(0);
     sg.addBondWithIdx(1);
     sg.addBondWithIdx(2);
     sg.setProp("index", 0);
-    SubstanceGroup &sg2 = sgs.emplace_back(&mol, "B");
+    v2::SubstanceGroup &sg2 = sgs.emplace_back(&mol, "B");
     sg2.addAtomWithIdx(1);
     sg2.addBondWithIdx(0);
     sg2.setProp("PARENT", 0);
-    SubstanceGroup &sg3 = sgs.emplace_back(&mol, "C");
+    v2::SubstanceGroup &sg3 = sgs.emplace_back(&mol, "C");
     sg3.addAtomWithIdx(2);
     sg3.addBondWithIdx(2);
 

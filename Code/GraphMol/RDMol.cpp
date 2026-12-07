@@ -22,7 +22,7 @@
 #include <cstring>
 #include <type_traits>
 
-namespace RDKit {
+namespace RDKit::v2 {
 
 double AtomData::getMass() const {
   auto *table = PeriodicTable::getTable();
@@ -1900,7 +1900,7 @@ void RDMol::removeAtom(atomindex_t atomIndex, bool clearProps) {
   // TODO: Do they need to be removed in case !clearProps?
 
   const RDProperties::Property *molFileBondEndPts =
-      findProp(RDKit::common_properties::_MolFileBondEndPtsToken,
+      findProp(common_properties::_MolFileBondEndPtsToken,
                RDProperties::Scope::BOND);
   if (molFileBondEndPts != nullptr) {
     // Bond end indices may need to be decremented and their
@@ -1909,7 +1909,7 @@ void RDMol::removeAtom(atomindex_t atomIndex, bool clearProps) {
     std::string sprop;
     for (size_t i = 0, n = getNumBonds(); i < n; ++i) {
       if (!getBondPropIfPresent(
-              RDKit::common_properties::_MolFileBondEndPtsToken, i, sprop)) {
+              common_properties::_MolFileBondEndPtsToken, i, sprop)) {
         continue;
       }
       if (sprop.empty() || sprop.front() != '(' || sprop.back() != ')') {
@@ -1934,7 +1934,7 @@ void RDMol::removeAtom(atomindex_t atomIndex, bool clearProps) {
         --num_ats;
       }
       if (!num_ats) {
-        clearSingleBondProp(RDKit::common_properties::_MolFileBondEndPtsToken,
+        clearSingleBondProp(common_properties::_MolFileBondEndPtsToken,
                             i);
         clearSingleBondProp(common_properties::_MolFileBondAttachToken, i);
       } else {
@@ -1946,7 +1946,7 @@ void RDMol::removeAtom(atomindex_t atomIndex, bool clearProps) {
           sprop += std::to_string(i) + " ";
         }
         sprop[sprop.length() - 1] = ')';
-        setSingleBondProp(RDKit::common_properties::_MolFileBondEndPtsToken, i,
+        setSingleBondProp(common_properties::_MolFileBondEndPtsToken, i,
                           sprop);
       }
     }
@@ -2480,4 +2480,4 @@ void RDMol::allocateConformers(size_t newNumConformers, size_t newNumAtoms) {
   }
 }
 
-}  // namespace RDKit
+}  // namespace RDKit::v2

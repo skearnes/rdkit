@@ -13,12 +13,16 @@
 #include "GraphMolEnums.h"
 
 #include "details.h"
-#include "SubstanceGroup.h"
+#include "RDMolSubstanceGroup.h"
 
 #include <RDGeneral/export.h>
 #include <RDGeneral/types.h>
+#include <RDGeneral/PropToken.h>
 #include <RDGeneral/Invariant.h>
+#include <GraphMol/Conformer.h>  // ConformerException
 #include <GraphMol/MonomerInfo.h>
+#include <GraphMol/RingInfo.h>  // FIND_RING_TYPE
+#include <GraphMol/StereoGroup.h>  // StereoGroupType
 #include <Query/Query.h>
 
 #include <boost/dynamic_bitset.hpp>
@@ -31,44 +35,13 @@
 #include <unordered_map>
 #include <vector>
 
-namespace RDKit {
+namespace RDKit::v2 {
 
 class RDMol;
 class ConstRDMolAtom;
 class RDMolAtom;
 class ConstRDMolBond;
 class RDMolBond;
-
-//! used to indicate errors from incorrect conformer access
-class RDKIT_GRAPHMOL_EXPORT ConformerException : public std::exception {
- public:
-  //! construct with an error message
-  ConformerException(const char *msg) : _msg(msg) {}
-  //! construct with an error message
-  ConformerException(std::string msg) : _msg(std::move(msg)) {}
-  //! get the error message
-  const char *what() const noexcept override { return _msg.c_str(); }
-  ~ConformerException() noexcept override = default;
-
- private:
-  std::string _msg;
-};
-
-//! The algorithm used to find a molecule's rings
-typedef enum {
-  FIND_RING_TYPE_FAST,
-  FIND_RING_TYPE_SSSR,
-  FIND_RING_TYPE_SYMM_SSSR,
-  FIND_RING_TYPE_OTHER_OR_UNKNOWN
-} FIND_RING_TYPE;
-
-// OR means that it is known to be one or the other, but not both
-// AND means that it is known to be a mix.
-enum class StereoGroupType {
-  STEREO_ABSOLUTE = 0,
-  STEREO_OR = 1,
-  STEREO_AND = 2
-};
 
 class AtomData {
   static constexpr uint8_t unsetValenceVal =
@@ -824,7 +797,7 @@ class RDKIT_GRAPHMOL_EXPORT Property {
   PropArray d_arrayData;
 
   friend class PropIterator;
-  friend class RDKit::RDMol;
+  friend class RDKit::v2::RDMol;
 
   // Don't access the constructors or assignment operators outside of RDMol.
   // They're public so that the standard library functions and classes have
@@ -2303,7 +2276,7 @@ class IndexRange {
   using Iter = IndexIter<ISBOND, ISCONST>;
   MolType *d_mol;
 
-  friend class RDKit::RDMol;
+  friend class RDKit::v2::RDMol;
   IndexRange(MolType *mol) : d_mol(mol) {}
 
  public:
@@ -2363,7 +2336,7 @@ class IndirectRange {
   const uint32_t *d_begin;
   const uint32_t *d_end;
 
-  friend class RDKit::RDMol;
+  friend class RDKit::v2::RDMol;
   IndirectRange(MolType *mol, const uint32_t *beginIndices,
                 const uint32_t *endIndices)
       : d_mol(mol), d_begin(beginIndices), d_end(endIndices) {}
@@ -2410,4 +2383,4 @@ inline Ranges::IndirectRange<true, true> RDMol::atomBonds(
   return Ranges::IndirectRange<true, true>(this, begin, end);
 }
 
-}  // namespace RDKit
+}  // namespace RDKit::v2
