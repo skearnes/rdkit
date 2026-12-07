@@ -18,6 +18,8 @@ Everything is in new files, in the `RDKit::v2` namespace; v1 code is unchanged.
 - `AtomEnums` and `BondEnums` (`Code/GraphMol/GraphMolEnums.h`): the atom and bond enums, outside `Atom` and `Bond`.
 - `eraseMultipleIndices` (`Code/RDGeneral/vector_utils.h`): removes several indices from a vector in one pass.
 - `toRDMol` and `toRWMol` (`Code/GraphMol/RDMolConversion.{h,cpp}`): conversions between `ROMol` and `RDMol` that keep atom, bond, and conformer order, so v1 functions can run on an `RDMol` until they accept one. They throw for query molecules.
+- `RDKit::v2::MolOps` (`Code/GraphMol/RDMolOps.h`): v1's `MolOps` functions ported to `RDMol`, each filling an `RDMol` as its v1 counterpart fills an `ROMol` (skearnes/rdkit#14). So far, ring finding: `findSSSR`, `symmetrizeSSSR`, `fastFindRings`, and `findRingFamilies` (`RDMolFindRings.cpp`).
+- `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` compares each port with v1.
 
 ## Hydrogens
 
@@ -70,12 +72,14 @@ Existing v1 code is unchanged; these files only build the new ones:
 - `RDKit::v2::SubstanceGroup` (`RDMolSubstanceGroup.{h,cpp}`) mirrors `RDKit::SubstanceGroup` with an `RDMol` owner in place of a `ROMol`.
 - `RDKit::v2::AtomEnums` and `RDKit::v2::BondEnums` (`GraphMolEnums.h`) repeat the enums nested in v1's `Atom` and `Bond`. NVIDIA's branch defines `Atom`'s and `Bond`'s enumerators from them.
 - `RDKit::v2::PropToken` and its tokens (`RDGeneral/PropToken.{h,cpp}`) live in `types.h` and `types.cpp` on NVIDIA's branch.
+- `RDMolFindRings.cpp` is v1's `FindRings.cpp` with `RDMol` in place of `ROMol`.
 
 ## Temporary code
 
 Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 
 - `Code/GraphMol/RDMolConversion.{h,cpp}` and `Code/GraphMol/catch_rdmol_conversion.cpp`.
+- The v1 comparisons in `Code/GraphMol/catch_rdmol_ops.cpp`, which need the conversions and v1's functions.
 - `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks`, unless other code has come to use them.
 
 ## Changes to NVIDIA's code

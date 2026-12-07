@@ -16,6 +16,7 @@
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/RDMolConversion.h>
 #include <GraphMol/RingInfo.h>
+#include <GraphMol/rdmol_test_molecules.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/StereoGroup.h>
@@ -39,6 +40,7 @@ using RDKit::v2::AtomEnums::NeighborType;
 using RDKit::v2::RDMol;
 using RDKit::v2::toRDMol;
 using RDKit::v2::toRWMol;
+using RDKit::v2::test::corpus;
 
 namespace {
 
@@ -351,21 +353,6 @@ std::unique_ptr<RWMol> roundTrip(const ROMol &mol) {
   auto back = std::make_unique<RWMol>(toRWMol(converted));
   checkSame(*back, converted);
   return back;
-}
-
-//! SMILES for molecules that cover what RDMol holds.
-const std::vector<std::string> &corpus() {
-  static const std::vector<std::string> smiles = {
-      "CC(=O)O", "c1ccccc1O", "C1=CC=CC=C1", "c1ccc2ccccc2c1",
-      "C1CCC2(CC1)CCC2", "C[C@H](N)C(=O)O", "F/C=C/F", "F/C=C\\Cl",
-      "[13CH3][NH3+].[O-]C(=O)C", "[CH2]C", "[CH3:1][OH:2]", "N->[Fe]",
-      "[Na+].[Cl-]", "C[C@H](F)Cl |&1:1|",
-      "C[C@@H](O)[C@H](C)F |a:1,o1:3|", "CO |(0,0,0;1.4,0,0)|",
-      "CCO |(0,0,0;1.5,0,0;2,1.2,0.5)|", "CCN |$C_a;;N_b$|",
-      "C[C@](F)(Cl)Br", "OC[C@H]1OC(O)[C@H](O)[C@@H](O)[C@@H]1O",
-      "c1cc[nH]c1", "[H]n1cccc1", "[H][C@](C)(F)Cl", "CS(C)(=O)=O",
-      "C[SH3]", "[H]C([H])([H])[H]"};
-  return smiles;
 }
 
 }  // namespace
