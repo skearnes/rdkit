@@ -1,7 +1,7 @@
 name: RDKit v2
 
 # Builds and tests the RDKit v2 targets alone, with a ccache seeded from
-# rdkit-v2, rather than the full matrix in build_and_test.yml.
+# rdkit-v2.
 on:
   pull_request:
     branches:
@@ -64,14 +64,15 @@ jobs:
           -DRDK_BUILD_PUBCHEMSHAPE_SUPPORT=OFF
           -DRDK_INSTALL_INTREE=OFF
       - name: Build
+        id: build
         run: cmake --build build --target rdmolCatch
       # Keep only the entries this build used, so the cache does not grow
-      # with every change.
+      # with every change. A failed build still stores what it compiled.
       - name: Trim ccache
-        if: success() && steps.ccache-restore.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         run: ccache --evict-older-than "$(( $(date +%s) - JOB_START_TIMESTAMP ))s"
       - name: Store ccache
-        if: success() && steps.ccache-restore.outputs.cache-hit != 'true'
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
@@ -79,4 +80,6 @@ jobs:
       - name: Show ccache stats
         run: ccache -s
       - name: Test
-        run: ctest --test-dir build --output-on-failure -R '^rdmolCatch$'
+        env:
+          RDBASE: ${{ github.workspace }}
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^rdmolCatch$'

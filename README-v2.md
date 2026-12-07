@@ -31,7 +31,7 @@ Existing v1 code is unchanged; these files only build the new ones:
 
 ## Changes to NVIDIA's code
 
-Fixes that NVIDIA's branch (rdkit/rdkit#9059, `rietmann-nv/rdkit:rdmol_upload`) does not have, each with a test in `catch_rdmol.cpp`:
+Fixes that NVIDIA's `rietmann-nv/rdkit:rdmol_upload` branch (a superset of rdkit/rdkit#9059's) does not have, each with a test in `catch_rdmol.cpp`:
 
 - `RDMol` copy assignment copies queries and replaces the monomer info; the move operations carry queries.
 - `clear()` and the move operations leave `atomBondStarts` holding its leading entry.
