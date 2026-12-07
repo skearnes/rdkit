@@ -123,8 +123,8 @@ void _DFS(const RDMol &mol, unsigned int atom, INT_VECT &atomColors,
         INT_VECT cycle;
         auto lastElem =
             std::find(traversalOrder.rbegin(), traversalOrder.rend(), atom);
-        for (auto rIt = lastElem; rIt != traversalOrder.rend() && *rIt != nbrIdx;
-             ++rIt) {
+        for (auto rIt = lastElem;
+             rIt != traversalOrder.rend() && *rIt != nbrIdx; ++rIt) {
           cycle.push_back(*rIt);
         }
         cycle.push_back(nbrIdx);

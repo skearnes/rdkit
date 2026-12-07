@@ -23,11 +23,16 @@
 #include <GraphMol/rdmol_test_molecules.h>
 #include <GraphMol/test_fixtures.h>
 
+#include <algorithm>
 #include <exception>
 #include <functional>
 #include <memory>
+#include <random>
+#include <set>
+#include <sstream>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace RDKit;
@@ -71,6 +76,59 @@ const std::vector<std::string> &ringSmiles() {
       "CC1=CC=C(C=C1)S(=O)(=O)O[CH]2[CH]3CO[CH](O3)[CH]4OC(C)(C)O[CH]24",
   };
   return smiles;
+}
+
+using Edges = std::vector<std::pair<unsigned int, unsigned int>>;
+
+//! Carbons joined by single bonds along \c edges.
+std::unique_ptr<RWMol> graphMol(unsigned int numAtoms, const Edges &edges) {
+  auto mol = std::make_unique<RWMol>();
+  for (unsigned int i = 0; i < numAtoms; ++i) {
+    mol->addAtom(new Atom(6), false, true);
+  }
+  for (const auto &[begin, end] : edges) {
+    mol->addBond(begin, end, Bond::SINGLE);
+  }
+  mol->updatePropertyCache(false);
+  return mol;
+}
+
+//! The graph of an n-gonal prism: two n-membered rings, joined atom to atom.
+std::tuple<std::string, unsigned int, Edges> prism(unsigned int n) {
+  Edges edges;
+  for (unsigned int i = 0; i < n; ++i) {
+    edges.emplace_back(i, (i + 1) % n);
+    edges.emplace_back(n + i, n + (i + 1) % n);
+    edges.emplace_back(i, n + i);
+  }
+  return {std::to_string(n) + "-gonal prism", 2 * n, edges};
+}
+
+//! A connected graph: a ring of 6 to 19 atoms plus random chords, with no
+//! atom of degree above 4.
+std::tuple<unsigned int, Edges> randomGraph(std::mt19937 &rng) {
+  const unsigned int n = 6 + rng() % 14;
+  Edges edges;
+  std::set<std::pair<unsigned int, unsigned int>> seen;
+  std::vector<unsigned int> degrees(n, 0);
+  auto add = [&](unsigned int a, unsigned int b) {
+    if (a == b || degrees[a] >= 4 || degrees[b] >= 4 ||
+        !seen.insert(std::minmax(a, b)).second) {
+      return;
+    }
+    edges.emplace_back(a, b);
+    ++degrees[a];
+    ++degrees[b];
+  };
+  for (unsigned int i = 0; i < n; ++i) {
+    add(i, (i + 1) % n);
+  }
+  const unsigned int numChords = 2 + rng() % n;
+  for (unsigned int i = 0; i < numChords; ++i) {
+    const unsigned int a = rng() % n;
+    add(a, rng() % n);
+  }
+  return {n, edges};
 }
 
 std::vector<std::vector<int>> toVectors(const RingInfo::RingsView &rings) {
@@ -277,6 +335,55 @@ TEST_CASE("Ring finding matches v1 on an empty molecule") {
   checkRingOperations(RWMol());
 }
 
+TEST_CASE("Ring finding matches v1 on cages") {
+  // Prisms have only degree-3 atoms, so the Figueras search starts from one
+  // in one ring (n = 3) or two (n = 6) smallest rings. The Issue 3514824
+  // graphs are the bond graphs of FileParsers' Issue3514824.mol and
+  // Issue3514824.2.mol, on which the search misses rings until it looks for
+  // rings through bonds between ring atoms. The chorded ring's symmetrized
+  // rings depend on the order in which the search visits atoms.
+  const auto [name, numAtoms, edges] =
+      GENERATE(prism(3), prism(5), prism(6),
+               std::make_tuple(std::string("12-membered ring with two chords"),
+                               12u,
+                               Edges{{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5},
+                                     {5, 6}, {6, 7}, {7, 8}, {8, 9}, {9, 10},
+                                     {10, 11}, {11, 0}, {7, 4}, {0, 5}}),
+               std::make_tuple(
+                   std::string("Issue 3514824"), 26u,
+                   Edges{
+                       {0, 2},   {0, 23},  {1, 4},   {1, 22},  {1, 23},
+                       {2, 4},   {3, 21},  {3, 4},   {3, 24},  {3, 25},
+                       {4, 15},  {5, 20},  {5, 9},   {5, 22},  {6, 7},
+                       {6, 16},  {6, 24},  {7, 18},  {7, 25},  {8, 19},
+                       {8, 14},  {9, 16},  {9, 11},  {10, 14}, {10, 21},
+                       {11, 15}, {12, 19}, {12, 13}, {13, 18}, {14, 17},
+                       {14, 18}, {15, 20}, {16, 17}}),
+               std::make_tuple(
+                   std::string("Issue 3514824, second molecule"), 19u,
+                   Edges{
+                       {0, 2},  {0, 16}, {1, 15},  {1, 2},   {1, 17},
+                       {1, 18}, {2, 10}, {3, 14},  {3, 6},   {3, 16},
+                       {4, 5},  {4, 11}, {4, 17},  {5, 13},  {5, 18},
+                       {6, 11}, {6, 8},  {7, 9},   {7, 15},  {8, 10},
+                       {9, 12}, {9, 13}, {10, 14}, {11, 12}}));
+  INFO(name);
+  checkRingOperations(*graphMol(numAtoms, edges));
+}
+
+TEST_CASE("Ring finding matches v1 on random graphs") {
+  std::mt19937 rng(42);
+  for (unsigned int i = 0; i < 1000; ++i) {
+    const auto [numAtoms, edges] = randomGraph(rng);
+    std::ostringstream description;
+    for (const auto &[begin, end] : edges) {
+      description << begin << "-" << end << " ";
+    }
+    INFO(description.str());
+    checkRingOperations(*graphMol(numAtoms, edges));
+  }
+}
+
 TEST_CASE("Ring finding matches v1 for bonds that may not close rings") {
   const auto [bondType, includeDativeBonds, includeHydrogenBonds] = GENERATE(
       std::make_tuple(Bond::DATIVE, false, false),
@@ -309,9 +416,9 @@ TEST_CASE("Ring finding matches v1 for bonds that may not close rings") {
     checkRingOperations(*mol, includeDativeBonds, includeHydrogenBonds);
     RDMol rdmol = toRDMol(*mol);
     VECT_INT_VECT rings;
-    CHECK(v2::MolOps::symmetrizeSSSR(rdmol, rings,
-                                     SymmetrizeSSSRAlgorithm::LEGACY, true,
-                                     includeDativeBonds, includeHydrogenBonds) ==
-          (closesRings ? 2 : 1));
+    const int numRings = v2::MolOps::symmetrizeSSSR(
+        rdmol, rings, SymmetrizeSSSRAlgorithm::LEGACY, true, includeDativeBonds,
+        includeHydrogenBonds);
+    CHECK(numRings == (closesRings ? 2 : 1));
   }
 }
