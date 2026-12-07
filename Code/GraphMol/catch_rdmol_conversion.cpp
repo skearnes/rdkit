@@ -272,8 +272,9 @@ void checkSame(const ROMol &expected, const RDMol &actual) {
     }
   }
 
-  const RingInfo &expectedRings = *expected.getRingInfo();
-  const RingInfo &actualRings = actual.getRingInfo();
+  // Copies, because the fused-ring accessors are not const.
+  RingInfo expectedRings = *expected.getRingInfo();
+  RingInfo actualRings = actual.getRingInfo();
   REQUIRE(actualRings.isInitialized() == expectedRings.isInitialized());
   if (expectedRings.isInitialized()) {
     CHECK(actualRings.getRingType() == expectedRings.getRingType());
@@ -283,8 +284,8 @@ void checkSame(const ROMol &expected, const RDMol &actual) {
             asVector(expectedRings.atomRings()[ring]));
       CHECK(asVector(actualRings.bondRings()[ring]) ==
             asVector(expectedRings.bondRings()[ring]));
-      CHECK(const_cast<RingInfo &>(actualRings).numFusedBonds(ring) ==
-            const_cast<RingInfo &>(expectedRings).numFusedBonds(ring));
+      CHECK(actualRings.numFusedBonds(ring) ==
+            expectedRings.numFusedBonds(ring));
     }
     for (const Atom *atom : expected.atoms()) {
       CHECK(asVector(actualRings.atomMembers(atom->getIdx())) ==
