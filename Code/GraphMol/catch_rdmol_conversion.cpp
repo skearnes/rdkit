@@ -708,3 +708,21 @@ TEST_CASE("Empty molecules convert") {
   CHECK(converted.getNumAtoms() == 0);
   roundTrip(empty);
 }
+
+TEST_CASE("Bond valence contributions match v1") {
+  const int type = GENERATE(range(0, int(Bond::ZERO) + 1));
+  const auto bondType = static_cast<Bond::BondType>(type);
+  INFO(bondType);
+  RWMol mol;
+  mol.addAtom(new Atom(26), false, true);
+  mol.addAtom(new Atom(6), false, true);
+  mol.addBond(0, 1, bondType);
+  const RDMol converted = toRDMol(mol);
+  CHECK(v2::getTwiceBondType(converted.getBond(0).getBondType()) ==
+        2 * mol.getBondWithIdx(0)->getBondTypeAsDouble());
+  for (const unsigned int atomIdx : {0u, 1u}) {
+    CHECK(converted.getBond(0).getTwiceValenceContrib(atomIdx) ==
+          2 * mol.getBondWithIdx(0)->getValenceContrib(
+                  mol.getAtomWithIdx(atomIdx)));
+  }
+}

@@ -18,7 +18,10 @@ Everything is in new files, in the `RDKit::v2` namespace; v1 code is unchanged.
 - `AtomEnums` and `BondEnums` (`Code/GraphMol/GraphMolEnums.h`): the atom and bond enums, outside `Atom` and `Bond`.
 - `eraseMultipleIndices` (`Code/RDGeneral/vector_utils.h`): removes several indices from a vector in one pass.
 - `toRDMol` and `toRWMol` (`Code/GraphMol/RDMolConversion.{h,cpp}`): conversions between `ROMol` and `RDMol` that keep atom, bond, and conformer order, so v1 functions can run on an `RDMol` until they accept one. They throw for query molecules.
-- `RDKit::v2::MolOps` (`Code/GraphMol/RDMolOps.h`): v1's `MolOps` functions ported to `RDMol`, each filling an `RDMol` as its v1 counterpart fills an `ROMol` (skearnes/rdkit#14). So far, ring finding: `findSSSR`, `symmetrizeSSSR`, `fastFindRings`, and `findRingFamilies` (`RDMolFindRings.cpp`).
+- `RDKit::v2::MolOps` (`Code/GraphMol/RDMolOps.h`): v1's `MolOps` functions ported to `RDMol`, each filling an `RDMol` as its v1 counterpart fills an `ROMol` (skearnes/rdkit#14). So far:
+  - Ring finding: `findSSSR`, `symmetrizeSSSR`, `fastFindRings`, and `findRingFamilies` (`RDMolFindRings.cpp`).
+  - The sanitization steps that need no aromaticity: `cleanUp`, `cleanUpOrganometallics`, `assignRadicals`, and `adjustHs` (`RDMolMolOps.cpp`); `setConjugation`, `setHybridization`, and `atomHasConjugatedBond` (`RDMolConjugHybrid.cpp`); and `countAtomElec` (`RDMolAromaticity.cpp`).
+- `RDKit::v2::QueryOps` (`Code/GraphMol/RDMol.h`): `isMetal` for an `AtomData` and `hasComplexBondTypeQuery` for an `RDMol` bond query, as v1's `QueryOps` has them for v1 atoms and bond queries.
 - `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` compares each port with v1.
 
 ## Hydrogens
@@ -32,7 +35,8 @@ Everything is in new files, in the `RDKit::v2` namespace; v1 code is unchanged.
   - A fixed count stays as set when the atom's bonds change, as a bracket atom's hydrogen count does in v1.
 - Explicit valence counts graph bonds only. A computed atom gets the implicit count v1 gives an atom with no explicit hydrogens; a fixed atom's bonds plus its count must make an allowed valence, as for v1's `noImplicit` atoms.
 - `RDMol::getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take one `AtomEnums::NeighborType`: `EXPLICIT` (graph neighbors), `IMPLICIT`, or `ALL`. `ALL` is the default for all three, so `getAtomDegree()` counts implicit hydrogens, unlike v1's `Atom::getDegree()`.
-- Where v1 raises an atom's explicit count so that a hydrogen it removes is not lost (`removeHs` on stereocenters, on aromatic N or P, and on atoms outside their default valence), v2 fixes the atom's count instead.
+- Where v1 raises an atom's explicit count so that a hydrogen is not lost (`adjustHs` after aromaticity perception, and `removeHs` on stereocenters, on aromatic N or P, and on atoms outside their default valence), v2 fixes the atom's count instead.
+- v1's explicit valence includes an atom's explicit-hydrogen count, and `assignRadicals` looks only at `noImplicit` atoms. Ported code uses the fixed count in both places: `MolOps::details::explicitValenceWithFixedHs` adds it wherever v1 compares an explicit valence with allowed valences, and `assignRadicals` looks at atoms with fixed counts.
 - The conversions map v1's `noImplicit` to and from a fixed count. A v1 atom with explicit hydrogens and without `noImplicit` becomes fixed at its total implicit count, so a round trip through `RDMol` changes that atom.
 
 ## Threads
@@ -72,7 +76,8 @@ Existing v1 code is unchanged; these files only build the new ones:
 - `RDKit::v2::SubstanceGroup` (`RDMolSubstanceGroup.{h,cpp}`) mirrors `RDKit::SubstanceGroup` with an `RDMol` owner in place of a `ROMol`.
 - `RDKit::v2::AtomEnums` and `RDKit::v2::BondEnums` (`GraphMolEnums.h`) repeat the enums nested in v1's `Atom` and `Bond`. NVIDIA's branch defines `Atom`'s and `Bond`'s enumerators from them.
 - `RDKit::v2::PropToken` and its tokens (`RDGeneral/PropToken.{h,cpp}`) live in `types.h` and `types.cpp` on NVIDIA's branch.
-- `RDMolFindRings.cpp` is v1's `FindRings.cpp` with `RDMol` in place of `ROMol`.
+- `RDMolFindRings.cpp`, `RDMolMolOps.cpp`, `RDMolConjugHybrid.cpp`, and `RDMolAromaticity.cpp` hold the parts of v1's `FindRings.cpp`, `MolOps.cpp`, `ConjugHybrid.cpp`, and `Aromaticity.cpp` ported so far, with `RDMol` in place of `ROMol`.
+- `RDKit::v2::QueryOps::isMetal` repeats the element list of v1's `M` query, and `RDKit::v2::QueryOps::hasComplexBondTypeQuery` repeats v1's `hasComplexBondTypeQuery` for `RDMol` queries.
 
 ## Temporary code
 
@@ -80,6 +85,7 @@ Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 
 - `Code/GraphMol/RDMolConversion.{h,cpp}` and `Code/GraphMol/catch_rdmol_conversion.cpp`.
 - The v1 comparisons in `Code/GraphMol/catch_rdmol_ops.cpp`, which need the conversions and v1's functions.
+- In `RDMolMolOps.cpp`, `cleanUpOrganometallics` ranks atoms with v1's `Canon::rankMolAtoms` on `toRWMol` of the molecule, when a bond needs changing, until canonical ranking is ported.
 - `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks`, unless other code has come to use them.
 
 ## Changes to NVIDIA's code
@@ -87,6 +93,8 @@ Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks` are additions, for the conversions.
 
 `RDMol` counts hydrogens as [Hydrogens](#hydrogens) describes. `AtomData` has no `numExplicitHs`; `noImplicit` is `implicitHsFixed`; `getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take `NeighborType` in place of `getAtomTotalNumHs`, `getAtomTotalDegree`, and `AtomData`'s valence getters. NVIDIA's ported code that reads those goes through the new API.
+
+NVIDIA's ports test for metals with an `RDMol` atom query (`makeMAtomQuery2`). `RDKit::v2::QueryOps::isMetal` checks the atomic number against the same list instead, since v2 has no atom query constructors yet.
 
 `RDKit::v2::SubstanceGroup` inherits `RDProps` privately, so its properties are set and cleared only through non-`const` methods, and `getOwningMol` returns a `const RDMol &` from a `const` group. See [Threads](#threads).
 
@@ -97,7 +105,7 @@ Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 - `numFusedBonds` counts each shared bond once per ring, where `RingInfoCache` counts it once per other ring sharing it; the two differ for a bond in three or more rings.
 - `areRingsFused` and `numFusedBonds` compute fused-ring information on first use, so they are not `const`.
 
-Fixes that NVIDIA's `rietmann-nv/rdkit:rdmol_upload` branch (a superset of rdkit/rdkit#9059's) does not have, each with a test in `catch_rdmol.cpp`:
+Fixes that NVIDIA's `rietmann-nv/rdkit:rdmol_upload` branch (a superset of rdkit/rdkit#9059's) does not have, each with a test in `catch_rdmol.cpp` or `catch_rdmol_conversion.cpp`:
 
 - `RDMol` copy assignment copies queries and replaces the monomer info; the move operations carry queries.
 - `clear()` and the move operations leave `atomBondStarts` holding its leading entry.
@@ -105,6 +113,7 @@ Fixes that NVIDIA's `rietmann-nv/rdkit:rdmol_upload` branch (a superset of rdkit
 - Removing an atom or bond removes every instance of its index from a bookmark.
 - Removing an atom without monomer info shifts later atoms' monomer info.
 - The implicit-valence calculation uses the explicit valence it computes when the atom's cache is unset, rather than the unset cache, so `hasAtomValenceViolation` accepts valid atoms that have no cache. v1's `calculateImplicitValence` in `Atom.cpp` reads its cache the same way.
+- `getTwiceBondType` gives `DATIVEL`, `DATIVER`, `OTHER`, and `THREECENTER` bonds v1's valence contributions, where NVIDIA's fails on them.
 - `PropToken::computeHash` copies bytes instead of reading through a misaligned `uint64_t` pointer; null tokens compare unequal to non-null ones and to strings; the conversion to `bool` is explicit.
 
 ## Merging

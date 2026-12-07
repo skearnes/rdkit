@@ -130,6 +130,83 @@ inline int symmetrizeSSSR(RDMol &mol, bool includeDativeBonds,
 
 //! @}
 
+//! \name Sanitization steps
+//! @{
+
+//! Rewrites hypervalent nitro, azide, phosphorus oxide, and halogen oxide
+//! groups in charge-separated form.
+/*!
+  For example, CN(=O)=O becomes C[N+](=O)[O-] and C-N=N#N becomes
+  C-N=[N+]=[N-]. Only groups whose central atom is neutral change.
+*/
+RDKIT_GRAPHMOL_EXPORT void cleanUp(RDMol &mol);
+
+//! Turns single bonds from hypervalent non-metals to metals into dative
+//! bonds.
+/*!
+  An atom with single bonds to several metals gets one dative bond, to the
+  metal with the fewest dative bonds; canonical rank breaks ties. Hydrogen,
+  helium, fluorine, and neon keep their single bonds.
+*/
+RDKIT_GRAPHMOL_EXPORT void cleanUpOrganometallics(RDMol &mol);
+
+//! Sets the radical electrons of atoms with a fixed hydrogen count from their
+//! valence and charge.
+/*!
+  Atoms with a computed count are skipped, as v1 skips atoms without
+  \c noImplicit. An atom of an element with no default valence gets
+  radicals only when it has no bonds.
+*/
+RDKIT_GRAPHMOL_EXPORT void assignRadicals(RDMol &mol);
+
+//! Keeps the hydrogens that aromaticity perception would take away.
+/*!
+  An atom whose computed hydrogen count drops when its valences are
+  recalculated has its count fixed at the old value, where v1 raises its
+  explicit-hydrogen count. Needs the counts from before perception, from a
+  call to RDMol::updatePropertyCache.
+*/
+RDKIT_GRAPHMOL_EXPORT void adjustHs(RDMol &mol);
+
+//! Marks aromatic bonds and bonds in conjugated systems as conjugated.
+/*!
+  Needs the property cache.
+*/
+RDKIT_GRAPHMOL_EXPORT void setConjugation(RDMol &mol);
+
+//! Sets each atom's hybridization from its chiral tag or its bonds and lone
+//! pairs.
+/*!
+  Needs the property cache and conjugation, from setConjugation.
+*/
+RDKIT_GRAPHMOL_EXPORT void setHybridization(RDMol &mol);
+
+//! Returns whether any of the atom's bonds is conjugated.
+RDKIT_GRAPHMOL_EXPORT bool atomHasConjugatedBond(const RDMol &mol,
+                                                 unsigned int atomIdx);
+
+//! Returns the number of electrons an atom can donate to an aromatic or
+//! conjugated system, or -1 if it can join neither.
+/*!
+  Needs the property cache.
+*/
+RDKIT_GRAPHMOL_EXPORT int countAtomElec(const RDMol &mol,
+                                        unsigned int atomIdx);
+
+//! @}
+
+namespace details {
+//! Returns an atom's explicit valence plus its fixed hydrogen count, if any.
+/*!
+  v1's explicit valence counts the atom's explicit-hydrogen count, and a
+  fixed count is its counterpart, so ported code that compares an explicit
+  valence with allowed valences uses this. Needs the explicit valence, from
+  RDMol::calcAtomExplicitValence or RDMol::updatePropertyCache.
+*/
+RDKIT_GRAPHMOL_EXPORT unsigned int explicitValenceWithFixedHs(
+    const RDMol &mol, unsigned int atomIdx);
+}  // namespace details
+
 }  // namespace MolOps
 }  // namespace v2
 }  // namespace RDKit
