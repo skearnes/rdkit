@@ -131,6 +131,29 @@ std::tuple<unsigned int, Edges> randomGraph(std::mt19937 &rng) {
   return {n, edges};
 }
 
+//! The bond graph of FileParsers' Issue3514824.mol.
+Edges issue3514824() {
+  return {{0, 2},   {0, 23},  {1, 4},   {1, 22},  {1, 23},  {2, 4},   {3, 21},
+          {3, 4},   {3, 24},  {3, 25},  {4, 15},  {5, 20},  {5, 9},   {5, 22},
+          {6, 7},   {6, 16},  {6, 24},  {7, 18},  {7, 25},  {8, 19},  {8, 14},
+          {9, 16},  {9, 11},  {10, 14}, {10, 21}, {11, 15}, {12, 19}, {12, 13},
+          {13, 18}, {14, 17}, {14, 18}, {15, 20}, {16, 17}};
+}
+
+//! A chain of \c chainLength atoms, then a separate fragment with \c edges.
+std::tuple<std::string, unsigned int, Edges> afterChain(
+    unsigned int chainLength, unsigned int numAtoms, const Edges &edges) {
+  Edges result;
+  for (unsigned int i = 0; i + 1 < chainLength; ++i) {
+    result.emplace_back(i, i + 1);
+  }
+  for (const auto &[begin, end] : edges) {
+    result.emplace_back(chainLength + begin, chainLength + end);
+  }
+  return {std::to_string(chainLength) + "-atom chain beside a cage",
+          chainLength + numAtoms, result};
+}
+
 std::vector<std::vector<int>> toVectors(const RingInfo::RingsView &rings) {
   std::vector<std::vector<int>> result;
   for (const auto ring : rings) {
@@ -337,36 +360,28 @@ TEST_CASE("Ring finding matches v1 on an empty molecule") {
 
 TEST_CASE("Ring finding matches v1 on cages") {
   // Prisms have only degree-3 atoms, so the Figueras search starts from one
-  // in one ring (n = 3) or two (n = 6) smallest rings. The Issue 3514824
-  // graphs are the bond graphs of FileParsers' Issue3514824.mol and
-  // Issue3514824.2.mol, on which the search misses rings until it looks for
-  // rings through bonds between ring atoms. The chorded ring's symmetrized
-  // rings depend on the order in which the search visits atoms.
-  const auto [name, numAtoms, edges] =
-      GENERATE(prism(3), prism(5), prism(6),
-               std::make_tuple(std::string("12-membered ring with two chords"),
-                               12u,
-                               Edges{{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5},
-                                     {5, 6}, {6, 7}, {7, 8}, {8, 9}, {9, 10},
-                                     {10, 11}, {11, 0}, {7, 4}, {0, 5}}),
-               std::make_tuple(
-                   std::string("Issue 3514824"), 26u,
-                   Edges{
-                       {0, 2},   {0, 23},  {1, 4},   {1, 22},  {1, 23},
-                       {2, 4},   {3, 21},  {3, 4},   {3, 24},  {3, 25},
-                       {4, 15},  {5, 20},  {5, 9},   {5, 22},  {6, 7},
-                       {6, 16},  {6, 24},  {7, 18},  {7, 25},  {8, 19},
-                       {8, 14},  {9, 16},  {9, 11},  {10, 14}, {10, 21},
-                       {11, 15}, {12, 19}, {12, 13}, {13, 18}, {14, 17},
-                       {14, 18}, {15, 20}, {16, 17}}),
-               std::make_tuple(
-                   std::string("Issue 3514824, second molecule"), 19u,
-                   Edges{
-                       {0, 2},  {0, 16}, {1, 15},  {1, 2},   {1, 17},
-                       {1, 18}, {2, 10}, {3, 14},  {3, 6},   {3, 16},
-                       {4, 5},  {4, 11}, {4, 17},  {5, 13},  {5, 18},
-                       {6, 11}, {6, 8},  {7, 9},   {7, 15},  {8, 10},
-                       {9, 12}, {9, 13}, {10, 14}, {11, 12}}));
+  // in one ring (n = 3) or two (n = 6) smallest rings. The chorded ring's
+  // symmetrized rings depend on the order in which the search visits atoms.
+  // The Issue 3514824 graphs are the bond graphs of FileParsers'
+  // Issue3514824.mol and Issue3514824.2.mol, on which the search misses rings
+  // until it looks for rings through bonds between ring atoms. That search
+  // looks only at bonds whose index is below the fragment's bond count, so
+  // behind a 40-atom chain it finds none and falls back to fastFindRings'
+  // heuristic.
+  const auto [name, numAtoms, edges] = GENERATE(
+      prism(3), prism(5), prism(6),
+      std::make_tuple(std::string("12-membered ring with two chords"), 12u,
+                      Edges{{0, 1}, {1, 2}, {2, 3}, {3, 4}, {4, 5}, {5, 6},
+                            {6, 7}, {7, 8}, {8, 9}, {9, 10}, {10, 11}, {11, 0},
+                            {7, 4}, {0, 5}}),
+      std::make_tuple(std::string("Issue 3514824"), 26u, issue3514824()),
+      afterChain(40, 26, issue3514824()),
+      std::make_tuple(std::string("Issue 3514824, second molecule"), 19u,
+                      Edges{{0, 2},   {0, 16},  {1, 15},  {1, 2},   {1, 17},
+                            {1, 18},  {2, 10},  {3, 14},  {3, 6},   {3, 16},
+                            {4, 5},   {4, 11},  {4, 17},  {5, 13},  {5, 18},
+                            {6, 11},  {6, 8},   {7, 9},   {7, 15},  {8, 10},
+                            {9, 12},  {9, 13},  {10, 14}, {11, 12}}));
   INFO(name);
   checkRingOperations(*graphMol(numAtoms, edges));
 }

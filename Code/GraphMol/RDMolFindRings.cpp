@@ -49,7 +49,7 @@ std::span<const uint32_t> atomBonds(const RDMol &mol, uint32_t atomIdx) {
   return {begin, end};
 }
 
-//! The atom's neighbors in the graph, as v1's Atom::getDegree counts them.
+//! Counts the atom's neighbors in the graph, as v1's Atom::getDegree does.
 unsigned int graphDegree(const RDMol &mol, uint32_t atomIdx) {
   return mol.getAtomDegree(atomIdx, NeighborType::EXPLICIT);
 }
@@ -962,8 +962,7 @@ void legacySymmetrizeSSSR(RDMol &mol, VECT_INT_VECT &res,
     return;
   }
 
-  // get the bond rings: we should have these from the SSSR calculation,
-  // so no need to make the conversion, just make a copy.
+  // The SSSR's bond rings are already in the ring information.
   auto &ringInfo = mol.getRingInfo();
   const auto bondsssrs = ringInfo.bondRings();
 
