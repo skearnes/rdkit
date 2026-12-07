@@ -184,6 +184,25 @@ TEST_CASE("RDMol Constructors") {
     CHECK(confPos[11] == 2.0);
   }
 
+  SECTION("Copy constructor with ID, conformer IDs implicit") {
+    // Conformers added without IDs are 3D and take their index as their ID.
+    auto implicitPtr = basicMol();
+    RDMol &implicit = *implicitPtr;
+    std::vector<double> positions(3 * implicit.getNumAtoms());
+    for (uint32_t i = 0; i < 3; ++i) {
+      std::fill(positions.begin(), positions.end(), double(i));
+      REQUIRE(implicit.addConformer(positions.data()) == i);
+    }
+
+    RDMol mol2(implicit, false, 2);
+    REQUIRE(mol2.getNumConformers() == 1);
+    const double *confPos = mol2.getConformerPositions(2);
+    REQUIRE(confPos != nullptr);
+    CHECK(confPos[0] == 2.0);
+    CHECK(mol2.is3DConformer(2));
+    CHECK_THROWS_AS(mol2.getConformerPositions(0), ConformerException);
+  }
+
   SECTION("copy constructor, not quick with non-existent ID") {
     RDMol mol2(mol, false, 6);
     CHECK(mol2.getNumAtoms() == 4);
@@ -1066,6 +1085,36 @@ TEST_CASE("Clear") {
         std::vector<uint32_t>{0});
   CHECK(iteratorToIndexVector(mol.getAtomBonds(1)) ==
         std::vector<uint32_t>{0});
+}
+
+TEST_CASE("Reuse after move") {
+  auto molPtr = basicMol();
+  RDMol &mol = *molPtr;
+
+  auto checkReusable = [](RDMol &movedFrom) {
+    movedFrom.addAtom().setAtomicNum(6);
+    movedFrom.addAtom().setAtomicNum(8);
+    movedFrom.addBond(0, 1, BondType::DOUBLE);
+    CHECK(movedFrom.getNumAtoms() == 2);
+    CHECK(movedFrom.getNumBonds() == 1);
+    CHECK(iteratorToIndexVector(movedFrom.getAtomNeighbors(0)) ==
+          std::vector<uint32_t>{1});
+    CHECK(iteratorToIndexVector(movedFrom.getAtomNeighbors(1)) ==
+          std::vector<uint32_t>{0});
+  };
+
+  SECTION("Move constructor") {
+    RDMol mol2(std::move(mol));
+    CHECK(mol2.getNumAtoms() == 4);
+    checkReusable(mol);
+  }
+
+  SECTION("Move assignment") {
+    RDMol mol2;
+    mol2 = std::move(mol);
+    CHECK(mol2.getNumAtoms() == 4);
+    checkReusable(mol);
+  }
 }
 
 TEST_CASE("Atom valence") {

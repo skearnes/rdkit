@@ -107,9 +107,14 @@ RDMol::RDMol(const RDMol &other, bool quickCopy, int confId)
         other.conformerPositionData.data() + index * other.conformerAtomCapacity * 3;
     std::copy(otherData, otherData + other.getNumAtoms() * 3,
               conformerPositionData.begin());
-    if (other.conformerIdsAndFlags.size() > 0 &&
-        (confId != 0 || !other.conformerIdsAndFlags[index].is3D)) {
-      conformerIdsAndFlags.push_back(other.conformerIdsAndFlags[index]);
+    // Without an ID table, a conformer is 3D and its ID is its index. The copy
+    // needs a table unless its one conformer is 3D with ID 0.
+    const ConformerIdAndFlags idAndFlags =
+        other.conformerIdsAndFlags.empty()
+            ? ConformerIdAndFlags{index, true}
+            : other.conformerIdsAndFlags[index];
+    if (idAndFlags.id != 0 || !idAndFlags.is3D) {
+      conformerIdsAndFlags.push_back(idAndFlags);
     }
     numConformers = 1;
   }
@@ -145,6 +150,9 @@ RDMol::RDMol(RDMol &&other) noexcept
       atomBookmarks(std::move(other.atomBookmarks)),
       bondBookmarks(std::move(other.bondBookmarks)),
       monomerInfo(std::move(other.monomerInfo)) {
+  // Leaves the moved-from molecule empty but usable: atomBondStarts holds
+  // one more entry than there are atoms.
+  other.atomBondStarts.assign(1, 0u);
   for (auto &sg : substanceGroups) {
     sg.setOwningMol(this);
   }
@@ -175,6 +183,9 @@ RDMol &RDMol::operator=(RDMol &&other) noexcept {
   atomBookmarks = std::move(other.atomBookmarks);
   bondBookmarks = std::move(other.bondBookmarks);
   monomerInfo = std::move(other.monomerInfo);
+  // Leaves the moved-from molecule empty but usable: atomBondStarts holds
+  // one more entry than there are atoms.
+  other.atomBondStarts.assign(1, 0u);
   for (auto &sg : substanceGroups) {
     sg.setOwningMol(this);
   }
