@@ -901,6 +901,27 @@ bool canBeHypervalent(const AtomData &atom, unsigned int effectiveAtomicNum) {
 }  // namespace
 
 namespace QueryOps {
+bool hasBondTypeQuery(const RDMol::QUERYBOND_QUERY *query) {
+  if (query == nullptr) {
+    return false;
+  }
+  const auto description = query->getDescription();
+  const auto typeLabel = query->getTypeLabel();
+  if (typeLabel == "BondOrder" ||
+      (typeLabel.empty() &&
+       std::ranges::find(bondOrderQueryFunctions, description) !=
+           bondOrderQueryFunctions.end())) {
+    return true;
+  }
+  for (auto child = query->beginChildren(); child != query->endChildren();
+       ++child) {
+    if (hasBondTypeQuery(child->get())) {
+      return true;
+    }
+  }
+  return false;
+}
+
 bool hasComplexBondTypeQuery(const RDMol::QUERYBOND_QUERY *query) {
   if (query == nullptr) {
     return false;
