@@ -1,5 +1,7 @@
 #include <catch2/catch_all.hpp>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "bench_common.hpp"
 
@@ -239,4 +241,39 @@ TEST_CASE("MolOps::Kekulize", "[molops]") {
     }
     return total_atoms;
   };
+}
+
+TEST_CASE("MolOps::setAromaticity", "[molops]") {
+  auto samples = bench_common::load_samples();
+  // Kekulized copies, so each run marks the aromatic rings again.
+  std::vector<RWMol> kekulized;
+  kekulized.reserve(samples.size());
+  for (const auto &mol : samples) {
+    auto &copy = kekulized.emplace_back(mol);
+    MolOps::Kekulize(copy, /*markAtomsBonds=*/true);
+  }
+  // The copy alone, to subtract from the setAromaticity times.
+  BENCHMARK("RWMol copy of kekulized") {
+    auto total_atoms = 0;
+    for (const auto &mol : kekulized) {
+      RWMol mol_copy(mol);
+      total_atoms += mol_copy.getNumAtoms();
+    }
+    return total_atoms;
+  };
+  for (const auto &[name, model] :
+       {std::pair{"MolOps::setAromaticity", MolOps::AROMATICITY_DEFAULT},
+        std::pair{"MolOps::setAromaticity simple", MolOps::AROMATICITY_SIMPLE},
+        std::pair{"MolOps::setAromaticity MDL", MolOps::AROMATICITY_MDL},
+        std::pair{"MolOps::setAromaticity MMFF94",
+                  MolOps::AROMATICITY_MMFF94}}) {
+    BENCHMARK(name) {
+      auto total_aromatic_rings = 0;
+      for (const auto &mol : kekulized) {
+        RWMol mol_copy(mol);
+        total_aromatic_rings += MolOps::setAromaticity(mol_copy, model);
+      }
+      return total_aromatic_rings;
+    };
+  }
 }
