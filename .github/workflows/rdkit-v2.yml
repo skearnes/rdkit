@@ -122,8 +122,9 @@ jobs:
           RDBASE: ${{ github.workspace }}
         run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|${V1_TESTS// /|})$"
 
-  # Runs the v2 tests under ThreadSanitizer, which reports any write that
-  # races with the reads in the threaded test.
+  # Runs the v2 tests that start threads under ThreadSanitizer, which reports
+  # any write that races with their reads. A test that stays on one thread
+  # has no race to report, so it runs only in the rdmol job.
   rdmol-tsan:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -133,6 +134,8 @@ jobs:
       CCACHE_NOHASHDIR: "yes"
       CCACHE_MAXSIZE: 500M
       CCACHE_SLOPPINESS: time_macros
+      # Every v2 test that starts threads.
+      THREADED_TESTS: rdmolConversionCatch
     steps:
       - uses: actions/checkout@v7
       # Runners hosted on AWS list an EC2 package mirror first, and it can
@@ -182,7 +185,9 @@ jobs:
           -DRDK_INSTALL_INTREE=OFF
       - name: Build
         id: build
-        run: cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch
+        run: |
+          read -ra threaded_tests <<< "$THREADED_TESTS"
+          cmake --build build --target "${threaded_tests[@]}"
       - name: Trim ccache
         if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' }}
         run: ccache --evict-older-than "$(( $(date +%s) - JOB_START_TIMESTAMP ))s"
@@ -198,4 +203,4 @@ jobs:
         env:
           RDBASE: ${{ github.workspace }}
           TSAN_OPTIONS: halt_on_error=1
-        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R '^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+)$'
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(${THREADED_TESTS// /|})$"
