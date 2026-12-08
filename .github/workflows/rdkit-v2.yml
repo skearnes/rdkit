@@ -35,6 +35,7 @@ jobs:
         graphmolTest1 graphmolMolOpsTest graphmoltestChirality testSGroup
         graphmolTestsCatch chiralityTestsCatch canonTestsCatch molopsTestsCatch
         ringSystemsTest graphmolBridgeheadsCatch graphmolOrganometallicsCatch
+        smiTest1 smiTestCatch testMMFFForceField testMMFFForceFieldHelpers
     steps:
       - uses: actions/checkout@v7
       # Const RDMol methods stay safe to call from several threads at once
@@ -47,7 +48,7 @@ jobs:
               Code/GraphMol/RDMolOps.h Code/GraphMol/FindRings.cpp \
               Code/GraphMol/MolOps.cpp Code/GraphMol/ConjugHybrid.cpp \
               Code/GraphMol/MolAccess.h \
-              Code/GraphMol/RDMolAromaticity.cpp Code/GraphMol/Kekulize.cpp \
+              Code/GraphMol/Aromaticity.cpp Code/GraphMol/Kekulize.cpp \
               Code/GraphMol/RDMolChirality.cpp Code/GraphMol/AddHs.cpp \
               Code/GraphMol/RDMolSubstanceGroup.h \
               Code/GraphMol/RDMolSubstanceGroup.cpp \

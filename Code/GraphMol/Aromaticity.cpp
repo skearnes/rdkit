@@ -13,7 +13,17 @@
 #include <GraphMol/Rings.h>
 #include <RDGeneral/types.h>
 #include <boost/dynamic_bitset.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <iterator>
+#include <numeric>
 #include <set>
+#include <unordered_set>
+#include <vector>
+
+#include "MolAccess.h"
 
 // introduced for the sake of efficiency
 // this is the maximum ring size that will be considered
@@ -160,9 +170,12 @@ VECT_INT_VECT findFusedRingSystems(const VECT_INT_VECT &rings) {
 
 }  // end of namespace RingUtils
 
+namespace RDKit {
 // local utility namespace
 namespace {
-using namespace RDKit;
+using namespace MolAccess;
+using v2::AtomEnums::HybridizationType;
+using v2::BondEnums::BondType;
 
 typedef enum {
   VacantElectronDonorType,
@@ -176,35 +189,40 @@ typedef std::vector<ElectronDonorType> VECT_EDON_TYPE;
 typedef VECT_EDON_TYPE::iterator VECT_EDON_TYPE_I;
 typedef VECT_EDON_TYPE::const_iterator VECT_EDON_TYPE_CI;
 
-/******************************************************************************
- * SUMMARY:
- *  Apply Huckel rule to the specified ring and mark the bonds and atoms in the
- *  ring accordingly.
- *
- * ARGUMENTS:
- *  mol - molecule of interest
- *  ring - list of atoms that form the simple ring
- *  edon - list of electron donor type of the atoms in the molecule
- *
- * RETURN :
- *  none
- *
- * ASSUMPTIONS:
- *  the ring has to a simple ring and the electron donor type of each atom
- *  in the ring have been computed
- ******************************************************************************/
-static bool applyHuckel(ROMol &mol, const INT_VECT &ring,
-                        const VECT_EDON_TYPE &edon, unsigned int minRingSize);
+bool isBondOrderQuery(const ROMol &, const Bond *bond) {
+  if (bond->hasQuery()) {
+    auto q = dynamic_cast<const QueryBond *>(bond)->getQuery();
+    // complex bond type queries are also bond order queries!
+    if (q->getTypeLabel() == "BondOrder" ||
+        QueryOps::hasComplexBondTypeQuery(*q)) {
+      return true;
+    }
+  }
+  return false;
+}
+bool isBondOrderQuery(const v2::RDMol &mol, std::uint32_t bondIdx) {
+  if (const auto q = mol.getBondQuery(bondIdx)) {
+    // complex bond type queries are also bond order queries!
+    if (q->getTypeLabel() == "BondOrder" ||
+        v2::QueryOps::hasComplexBondTypeQuery(q)) {
+      return true;
+    }
+  }
+  return false;
+}
 
-static void applyHuckelToFused(
-    ROMol &mol,                   // molecule of interest
-    const VECT_INT_VECT &srings,  // list of all ring as atom IDS
-    const VECT_INT_VECT &brings,  // list of all rings as bond ids
-    const INT_VECT &fused,       // list of ring ids in the current fused system
-    const VECT_EDON_TYPE &edon,  // electron donor state for each atom
-    int &narom,                  // number of aromatic ring so far
-    unsigned int maxNumFusedRings, const std::vector<Bond *> &bondsByIdx,
-    unsigned int minRingSize = 0);
+// What setMMFFAromaticity does with the hydrogens that a heteroatom in an
+// aromatic ring computed before the ring's bonds became aromatic: v1 makes
+// them explicit; an RDMol fixes its count at them, which leaves a count that
+// was already fixed as it is.
+void fixHydrogenCount(ROMol &, Atom *atom, unsigned int numHs) {
+  atom->setNumExplicitHs(numHs);
+  atom->calcImplicitValence(false);
+}
+void fixHydrogenCount(v2::RDMol &mol, atomindex_t atomIdx, unsigned int numHs) {
+  mol.getAtom(atomIdx).setNumImplicitHs(numHs);
+  mol.calcAtomExplicitValence(atomIdx, false);
+}
 
 // Returns whether the rings in ringIds are connected to each other. For
 // aromaticity, two rings only count as fused if they share exactly one bond.
@@ -254,9 +272,11 @@ VECT_INT_VECT findAromaticFusedSystems(const VECT_INT_VECT &brings) {
   return RingUtils::findFusedRingSystems(links);
 }
 
-void markAtomsBondsArom(const VECT_INT_VECT &brings, const INT_VECT &ringIds,
+template <class Mol, class BondRef>
+void markAtomsBondsArom(Mol &mol, const VECT_INT_VECT &brings,
+                        const INT_VECT &ringIds,
                         std::set<unsigned int> &doneBonds,
-                        const std::vector<Bond *> &bondsByIdx) {
+                        const std::vector<BondRef> &bondsByIdx) {
   // mark the bonds
   // here we want to be careful. We don't want to mark the fusing bonds
   // as aromatic - only the outside bonds in a fused system are marked aromatic.
@@ -276,18 +296,20 @@ void markAtomsBondsArom(const VECT_INT_VECT &brings, const INT_VECT &ringIds,
   for (const auto &bci : bndCntr) {
     if (bci.second == 1) {
       auto bond = bondsByIdx[bci.first];
-      bond->setIsAromatic(true);
-      switch (bond->getBondType()) {
-        case Bond::SINGLE:
-        case Bond::DOUBLE:
-          bond->setBondType(Bond::AROMATIC);
-          bond->getBeginAtom()->setIsAromatic(true);
-          bond->getEndAtom()->setIsAromatic(true);
+      setBondIsAromatic(mol, bond, true);
+      switch (bondType(mol, bond)) {
+        case BondType::SINGLE:
+        case BondType::DOUBLE:
+          setBondType(mol, bond, BondType::AROMATIC);
+          setAtomIsAromatic(mol, atomWithIndex(mol, beginAtomIndex(mol, bond)),
+                            true);
+          setAtomIsAromatic(mol, atomWithIndex(mol, endAtomIndex(mol, bond)),
+                            true);
           break;
         default:
           break;
       }
-      doneBonds.insert(bond->getIdx());
+      doneBonds.insert(bondIndex(mol, bond));
     }
   }
 }
@@ -316,16 +338,15 @@ void getMinMaxAtomElecs(ElectronDonorType dtype, int &atlw, int &atup) {
   }
 }
 
-bool incidentNonCyclicMultipleBond(const Atom *at, int &who) {
-  PRECONDITION(at, "bad atom");
+template <class Mol, class AtomRef>
+bool incidentNonCyclicMultipleBond(const Mol &mol, AtomRef at, int &who) {
   // check if "at" has an non-cyclic multiple bond on it
   // if yes check which atom this bond goes to
   // and record the atomID in who
-  const auto &mol = at->getOwningMol();
-  for (const auto bond : mol.atomBonds(at)) {
-    if (!mol.getRingInfo()->numBondRings(bond->getIdx())) {
-      if (bond->getValenceContrib(at) >= 2.0) {
-        who = bond->getOtherAtomIdx(at->getIdx());
+  for (const auto bond : atomBonds(mol, at)) {
+    if (!ringInfo(mol)->numBondRings(bondIndex(mol, bond))) {
+      if (valenceContrib(mol, bond, at) >= 2.0) {
+        who = otherAtomIndex(mol, bond, atomIndex(mol, at));
         return true;
       }
     }
@@ -333,12 +354,11 @@ bool incidentNonCyclicMultipleBond(const Atom *at, int &who) {
   return false;
 }
 
-bool incidentCyclicMultipleBond(const Atom *at) {
-  PRECONDITION(at, "bad atom");
-  const auto &mol = at->getOwningMol();
-  for (const auto bond : mol.atomBonds(at)) {
-    if (mol.getRingInfo()->numBondRings(bond->getIdx())) {
-      if (bond->getValenceContrib(at) >= 2.0) {
+template <class Mol, class AtomRef>
+bool incidentCyclicMultipleBond(const Mol &mol, AtomRef at) {
+  for (const auto bond : atomBonds(mol, at)) {
+    if (ringInfo(mol)->numBondRings(bondIndex(mol, bond))) {
+      if (valenceContrib(mol, bond, at) >= 2.0) {
         return true;
       }
     }
@@ -346,19 +366,34 @@ bool incidentCyclicMultipleBond(const Atom *at) {
   return false;
 }
 
-bool incidentMultipleBond(const Atom *at) {
-  PRECONDITION(at, "bad atom");
-  const auto &mol = at->getOwningMol();
-  auto deg = at->getDegree() + at->getNumExplicitHs();
-  for (const auto bond : mol.atomBonds(at)) {
-    if (!std::lround(bond->getValenceContrib(at))) {
+template <class Mol, class AtomRef>
+bool incidentMultipleBond(const Mol &mol, AtomRef at) {
+  auto deg = degree(mol, at) + numExplicitHs(mol, at);
+  for (const auto bond : atomBonds(mol, at)) {
+    if (!std::lround(valenceContrib(mol, bond, at))) {
       --deg;
     }
   }
-  return at->getValence(Atom::ValenceType::EXPLICIT) != deg;
+  return explicitValence(mol, at) != deg;
 }
 
-bool applyHuckel(ROMol &, const INT_VECT &ring, const VECT_EDON_TYPE &edon,
+/******************************************************************************
+ * SUMMARY:
+ *  Apply Huckel rule to the specified ring and mark the bonds and atoms in the
+ *  ring accordingly.
+ *
+ * ARGUMENTS:
+ *  ring - list of atoms that form the simple ring
+ *  edon - list of electron donor type of the atoms in the molecule
+ *
+ * RETURN :
+ *  none
+ *
+ * ASSUMPTIONS:
+ *  the ring has to a simple ring and the electron donor type of each atom
+ *  in the ring have been computed
+ ******************************************************************************/
+bool applyHuckel(const INT_VECT &ring, const VECT_EDON_TYPE &edon,
                  unsigned int minRingSize) {
   if (ring.size() < minRingSize) {
     return false;
@@ -393,15 +428,16 @@ bool applyHuckel(ROMol &, const INT_VECT &ring, const VECT_EDON_TYPE &edon,
   return aromatic;
 }
 
+template <class Mol, class BondRef>
 void applyHuckelToFused(
-    ROMol &mol,                   // molecule of interest
+    Mol &mol,                     // molecule of interest
     const VECT_INT_VECT &srings,  // list of all ring as atom IDS
     const VECT_INT_VECT &brings,  // list of all rings as bond ids
     const INT_VECT &fused,       // list of ring ids in the current fused system
     const VECT_EDON_TYPE &edon,  // electron donor state for each atom
     int &narom,                  // number of aromatic ring so far
-    unsigned int maxNumFusedRings, const std::vector<Bond *> &bondsByIdx,
-    unsigned int minRingSize) {
+    unsigned int maxNumFusedRings, const std::vector<BondRef> &bondsByIdx,
+    unsigned int minRingSize = 0) {
   // this function check huckel rule on a fused system it starts
   // with the individual rings in the system and then proceeds to
   // check for larger system i.e. if we have a 3 ring fused system,
@@ -489,9 +525,9 @@ void applyHuckelToFused(
         unon.push_back(i);
       }
     }
-    if (applyHuckel(mol, unon, edon, minRingSize)) {
+    if (applyHuckel(unon, edon, minRingSize)) {
       // mark the atoms and bonds in these rings to be aromatic
-      markAtomsBondsArom(brings, curRs, doneBonds, bondsByIdx);
+      markAtomsBondsArom(mol, brings, curRs, doneBonds, bondsByIdx);
 
       // add the ring IDs to the aromatic rings found so far
       // avoid duplicates
@@ -502,24 +538,24 @@ void applyHuckelToFused(
   narom += rdcast<int>(aromRings.size());
 }
 
-bool isAtomCandForArom(const Atom *at, const ElectronDonorType edon,
+template <class Mol, class AtomRef>
+bool isAtomCandForArom(const Mol &mol, AtomRef at, const ElectronDonorType edon,
                        bool allowThirdRow = true, bool allowTripleBonds = true,
                        bool allowHigherExceptions = true, bool onlyCorN = false,
                        bool allowExocyclicMultipleBonds = true) {
-  PRECONDITION(at, "bad atom");
-  if (onlyCorN && at->getAtomicNum() != 6 && at->getAtomicNum() != 7) {
+  if (onlyCorN && atomicNum(mol, at) != 6 && atomicNum(mol, at) != 7) {
     return false;
   }
-  if (!allowThirdRow && at->getAtomicNum() > 10) {
+  if (!allowThirdRow && atomicNum(mol, at) > 10) {
     return false;
   }
 
   // limit aromaticity to:
   //   - the first two rows of the periodic table
   //   - Se and Te
-  if (at->getAtomicNum() > 18 &&
+  if (atomicNum(mol, at) > 18 &&
       (!allowHigherExceptions ||
-       (at->getAtomicNum() != 34 && at->getAtomicNum() != 52))) {
+       (atomicNum(mol, at) != 34 && atomicNum(mol, at) != 52))) {
     return false;
   }
   switch (edon) {
@@ -534,19 +570,18 @@ bool isAtomCandForArom(const Atom *at, const ElectronDonorType edon,
   }
 
   // atoms that aren't in their default valence state also get shut out
-  auto defVal =
-      PeriodicTable::getTable()->getDefaultValence(at->getAtomicNum());
-  if (defVal > 0 && rdcast<int>(at->getTotalValence()) >
+  auto defVal = PeriodicTable::getTable()->getDefaultValence(atomicNum(mol, at));
+  if (defVal > 0 && rdcast<int>(totalValence(mol, at)) >
                         (PeriodicTable::getTable()->getDefaultValence(
-                            at->getAtomicNum() - at->getFormalCharge()))) {
+                            atomicNum(mol, at) - formalCharge(mol, at)))) {
     return false;
   }
 
   // heteroatoms or charged carbons with radicals also disqualify us from being
   // considered. This was github issue 432 (heteroatoms) and 1936 (charged
   // carbons)
-  if (at->getNumRadicalElectrons() &&
-      (at->getAtomicNum() != 6 || at->getFormalCharge())) {
+  if (numRadicalElectrons(mol, at) &&
+      (atomicNum(mol, at) != 6 || formalCharge(mol, at))) {
     return false;
   }
 
@@ -554,20 +589,18 @@ bool isAtomCandForArom(const Atom *at, const ElectronDonorType edon,
   // than one double or triple bond. This is to handle
   // the situation:
   //   C1=C=NC=N1 (sf.net bug 1934360)
-  int nUnsaturations =
-      at->getValence(Atom::ValenceType::EXPLICIT) - at->getDegree();
+  int nUnsaturations = explicitValence(mol, at) - degree(mol, at);
   if (nUnsaturations > 1) {
     unsigned int nMult = 0;
-    const auto &mol = at->getOwningMol();
-    for (const auto bond : mol.atomBonds(at)) {
-      switch (bond->getBondType()) {
-        case Bond::SINGLE:
-        case Bond::AROMATIC:
+    for (const auto bond : atomBonds(mol, at)) {
+      switch (bondType(mol, bond)) {
+        case BondType::SINGLE:
+        case BondType::AROMATIC:
           break;
-        case Bond::DOUBLE:
+        case BondType::DOUBLE:
           ++nMult;
           break;
-        case Bond::TRIPLE:
+        case BondType::TRIPLE:
           if (!allowTripleBonds) {
             return false;
           }
@@ -589,11 +622,10 @@ bool isAtomCandForArom(const Atom *at, const ElectronDonorType edon,
   }
 
   if (!allowExocyclicMultipleBonds) {
-    const auto &mol = at->getOwningMol();
-    for (const auto bond : mol.atomBonds(at)) {
-      if ((bond->getBondType() == Bond::DOUBLE ||
-           bond->getBondType() == Bond::TRIPLE) &&
-          !queryIsBondInRing(bond)) {
+    for (const auto bond : atomBonds(mol, at)) {
+      if ((bondType(mol, bond) == BondType::DOUBLE ||
+           bondType(mol, bond) == BondType::TRIPLE) &&
+          !ringInfo(mol)->numBondRings(bondIndex(mol, bond))) {
         return false;
       }
     }
@@ -602,29 +634,28 @@ bool isAtomCandForArom(const Atom *at, const ElectronDonorType edon,
   return (true);
 }
 
+template <class Mol, class AtomRef>
 ElectronDonorType getAtomDonorTypeArom(
-    const Atom *at, bool exocyclicBondsStealElectrons = true) {
-  PRECONDITION(at, "bad atom");
-  const auto &mol = at->getOwningMol();
-  if (at->getAtomicNum() == 0) {
-    return incidentCyclicMultipleBond(at) ? OneElectronDonorType
-                                          : AnyElectronDonorType;
+    const Mol &mol, AtomRef at, bool exocyclicBondsStealElectrons = true) {
+  if (atomicNum(mol, at) == 0) {
+    return incidentCyclicMultipleBond(mol, at) ? OneElectronDonorType
+                                               : AnyElectronDonorType;
   }
 
   ElectronDonorType res = NoElectronDonorType;
-  auto nelec = MolOps::countAtomElec(at);
+  auto nelec = countAtomElec(mol, at);
   int who = -1;
   if (nelec < 0) {
     res = NoElectronDonorType;
   } else if (nelec == 0) {
-    if (incidentNonCyclicMultipleBond(at, who)) {
+    if (incidentNonCyclicMultipleBond(mol, at, who)) {
       // This is borderline:  no electron to spare but may have an empty
       // p-orbital
       // Not sure if this should return vacantElectronDonorType
       // FIX: explicitly doing this as a note for potential problems
       //
       res = VacantElectronDonorType;
-    } else if (incidentCyclicMultipleBond(at)) {
+    } else if (incidentCyclicMultipleBond(mol, at)) {
       // no electron but has one in a in cycle multiple bond
       res = OneElectronDonorType;
     } else {
@@ -632,39 +663,39 @@ ElectronDonorType getAtomDonorTypeArom(
       res = NoElectronDonorType;
     }
   } else if (nelec == 1) {
-    if (incidentNonCyclicMultipleBond(at, who)) {
+    if (incidentNonCyclicMultipleBond(mol, at, who)) {
       // the only available electron is going to be from the
       // external multiple bond this electron will not be available
       // for aromaticity if this atom is bonded to a more electro
       // negative atom
-      const auto at2 = mol.getAtomWithIdx(who);
+      const auto at2 = atomWithIndex(mol, who);
       if (exocyclicBondsStealElectrons &&
-          PeriodicTable::getTable()->moreElectroNegative(at2->getAtomicNum(),
-                                                         at->getAtomicNum())) {
+          PeriodicTable::getTable()->moreElectroNegative(atomicNum(mol, at2),
+                                                         atomicNum(mol, at))) {
         res = VacantElectronDonorType;
       } else {
         res = OneElectronDonorType;
       }
     } else {
       // require that the atom have at least one multiple bond
-      if (incidentMultipleBond(at)) {
+      if (incidentMultipleBond(mol, at)) {
         res = OneElectronDonorType;
       }
       // account for the tropylium and cyclopropenyl cation cases
-      else if (at->getFormalCharge() == 1) {
+      else if (formalCharge(mol, at) == 1) {
         res = VacantElectronDonorType;
       }
     }
   } else {
-    if (incidentNonCyclicMultipleBond(at, who)) {
+    if (incidentNonCyclicMultipleBond(mol, at, who)) {
       // for cases with more than one electron :
       // if there is an incident multiple bond with an element that
       // is more electronegative than the this atom, count one less
       // electron
-      const auto at2 = mol.getAtomWithIdx(who);
+      const auto at2 = atomWithIndex(mol, who);
       if (exocyclicBondsStealElectrons &&
-          PeriodicTable::getTable()->moreElectroNegative(at2->getAtomicNum(),
-                                                         at->getAtomicNum())) {
+          PeriodicTable::getTable()->moreElectroNegative(atomicNum(mol, at2),
+                                                         atomicNum(mol, at))) {
         --nelec;
       }
     }
@@ -676,42 +707,26 @@ ElectronDonorType getAtomDonorTypeArom(
   }
   return res;
 }
-}  // namespace
 
-namespace RDKit {
-namespace MolOps {
-bool isBondOrderQuery(const Bond *bond) {
-  if (bond->hasQuery()) {
-    auto q = dynamic_cast<const QueryBond *>(bond)->getQuery();
-    // complex bond type queries are also bond order queries!
-    if (q->getTypeLabel() == "BondOrder" ||
-        QueryOps::hasComplexBondTypeQuery(*q)) {
-      return true;
-    }
-  }
-  return false;
-}
-int countAtomElec(const Atom *at) {
-  PRECONDITION(at, "bad atom");
-
+// The body of MolOps::countAtomElec.
+template <class Mol, class AtomRef>
+int countDonatableElectrons(const Mol &mol, AtomRef at) {
   // default valence :
-  auto dv = PeriodicTable::getTable()->getDefaultValence(at->getAtomicNum());
+  auto dv = PeriodicTable::getTable()->getDefaultValence(atomicNum(mol, at));
   if (dv <= 1) {
     // univalent elements can't be either aromatic or conjugated
     return -1;
   }
 
   // total atom degree:
-  int degree = at->getDegree() + at->getTotalNumHs();
+  int degree = MolAccess::degree(mol, at) + totalNumHs(mol, at);
 
-  const auto &mol = at->getOwningMol();
-  for (const auto bond : mol.atomBonds(at)) {
+  for (const auto bond : atomBonds(mol, at)) {
     // don't count bonds that aren't actually contributing to the valence here:
     // if the bond is "real" (not undefined or zero), it always contributes to
     // valence/degree, and in case the bond is a query bond with no order, we
     // still need to check if the query is a bond query
-    if (!static_cast<Bond *>(bond)->getValenceContrib(at) &&
-        !isBondOrderQuery(bond)) {
+    if (!valenceContrib(mol, bond, at) && !isBondOrderQuery(mol, bond)) {
       --degree;
     }
   }
@@ -722,12 +737,12 @@ int countAtomElec(const Atom *at) {
   }
 
   // number of lone pair electrons = (outer shell elecs) - (default valence)
-  auto nlp = PeriodicTable::getTable()->getNouterElecs(at->getAtomicNum()) - dv;
+  auto nlp = PeriodicTable::getTable()->getNouterElecs(atomicNum(mol, at)) - dv;
 
   // subtract the charge to get the true number of lone pair electrons:
-  nlp = std::max(nlp - at->getFormalCharge(), 0);
+  nlp = std::max(nlp - formalCharge(mol, at), 0);
 
-  int nRadicals = at->getNumRadicalElectrons();
+  int nRadicals = numRadicalElectrons(mol, at);
 
   // num electrons available for donation into the pi system:
   int res = (dv - degree) + nlp - nRadicals;
@@ -739,7 +754,7 @@ int countAtomElec(const Atom *at) {
     // know that there aren't multiple unsaturations (detected
     // above in isAtomCandForArom())
     int nUnsaturations =
-        at->getValence(Atom::ValenceType::EXPLICIT) - at->getDegree();
+        explicitValence(mol, at) - MolAccess::degree(mol, at);
     if (nUnsaturations > 1) {
       res = 1;
     }
@@ -748,8 +763,20 @@ int countAtomElec(const Atom *at) {
   return res;
 }
 
-namespace {
-int mdlAromaticityHelper(RWMol &mol, const RingInfo::RingsView &srings) {
+// Returns the bonds in index order, so that a bond is found by its index in
+// constant time.
+template <class Mol>
+auto bondsByIndex(Mol &mol) {
+  std::vector<decltype(bondWithIndex(mol, 0))> bondsByIdx;
+  bondsByIdx.reserve(mol.getNumBonds());
+  for (const auto b : bonds(mol)) {
+    bondsByIdx.push_back(b);
+  }
+  return bondsByIdx;
+}
+
+template <class Mol>
+int mdlAromaticityHelper(Mol &mol, const RingInfo::RingsView &srings) {
   int narom = 0;
   // loop over all the atoms in the rings that can be candidates
   // for aromaticity
@@ -767,9 +794,9 @@ int mdlAromaticityHelper(RWMol &mol, const RingInfo::RingsView &srings) {
     bool allDummy = true;
 
     for (auto firstIdx : sring) {
-      const auto at = mol.getAtomWithIdx(firstIdx);
+      const auto at = atomWithIndex(mol, firstIdx);
 
-      if (allDummy && at->getAtomicNum() != 0) {
+      if (allDummy && atomicNum(mol, at) != 0) {
         allDummy = false;
       }
 
@@ -785,7 +812,7 @@ int mdlAromaticityHelper(RWMol &mol, const RingInfo::RingsView &srings) {
       // electron or has empty orbitals. Record the donor type
       // information in 'edon' - we will need it when we get to
       // the Huckel rule later
-      edon[firstIdx] = getAtomDonorTypeArom(at, false);
+      edon[firstIdx] = getAtomDonorTypeArom(mol, at, false);
       // we only accept one electron donors?
       if (edon[firstIdx] != OneElectronDonorType) {
         allAromatic = false;
@@ -797,7 +824,7 @@ int mdlAromaticityHelper(RWMol &mol, const RingInfo::RingsView &srings) {
       const bool onlyCorN = true;
       const bool allowExocyclicMultipleBonds = false;
       acands[firstIdx] = isAtomCandForArom(
-          at, edon[firstIdx], allowThirdRow, allowTripleBonds,
+          mol, at, edon[firstIdx], allowThirdRow, allowTripleBonds,
           allowHigherExceptions, onlyCorN, allowExocyclicMultipleBonds);
       if (!acands[firstIdx]) {
         allAromatic = false;
@@ -812,11 +839,7 @@ int mdlAromaticityHelper(RWMol &mol, const RingInfo::RingsView &srings) {
   VECT_INT_VECT brings;
   RingUtils::convertToBonds(cRings, brings, mol);
 
-  std::vector<Bond *> bondsByIdx;
-  bondsByIdx.reserve(mol.getNumBonds());
-  for (const auto b : mol.bonds()) {
-    bondsByIdx.push_back(b);
-  }
+  const auto bondsByIdx = bondsByIndex(mol);
 
   for (const auto &fused : findAromaticFusedSystems(brings)) {
     const unsigned int maxFused = 6;
@@ -825,158 +848,14 @@ int mdlAromaticityHelper(RWMol &mol, const RingInfo::RingsView &srings) {
                        bondsByIdx, minRingSize);
   }
 
-  mol.setProp(common_properties::numArom, narom, true);
+  setMolProp(mol, common_properties::numArom, narom, true);
 
   return narom;
 }
-
-int mmff94AromaticityHelper(RWMol &mol, const RingInfo::RingsView &srings) {
-  // set aromaticity as done in MMFF94 init
-  if (!mol.hasProp(common_properties::_MMFFSanitized)) {
-    bool isAromaticSet = false;
-    for (const auto atom : mol.atoms()) {
-      if (atom->getIsAromatic()) {
-        isAromaticSet = true;
-        break;
-      }
-    }
-    if (isAromaticSet) {
-      MolOps::Kekulize(mol, true);
-    }
-    mol.setProp(common_properties::_MMFFSanitized, 1, true);
-  }
-  setMMFFAromaticity(mol);
-
-  // count aromatic rings for return value
-  int narom = 1;
-  for (const auto sring : srings) {
-    bool isAromRing = true;
-    for (auto &aid : sring) {
-      Atom *atom = mol.getAtomWithIdx(aid);
-      if (!atom->getIsAromatic()) {
-        isAromRing = false;
-        break;
-      }
-    }
-    if (isAromRing) {
-      narom++;
-    }
-  }
-
-  return narom;
-}
-
-// use minRingSize=0 or maxRingSize=0 to ignore these constraints
-int aromaticityHelper(RWMol &mol, const RingInfo::RingsView &srings,
-                      unsigned int minRingSize, unsigned int maxRingSize,
-                      bool includeFused) {
-  int narom = 0;
-  // loop over all the atoms in the rings that can be candidates
-  // for aromaticity
-  // Atoms are candidates if
-  //   - it is part of ring
-  //   - has one or more electron to donate or has empty p-orbitals
-  int natoms = mol.getNumAtoms();
-  boost::dynamic_bitset<> acands(natoms);
-  boost::dynamic_bitset<> aseen(natoms);
-  VECT_EDON_TYPE edon(natoms);
-
-  VECT_INT_VECT cRings;  // holder for rings that are candidates for aromaticity
-  for (const auto sring : srings) {
-    size_t ringSz = sring.size();
-    // test ring size:
-    if ((minRingSize && ringSz < minRingSize) ||
-        (maxRingSize && ringSz > maxRingSize)) {
-      continue;
-    }
-    bool allAromatic = true;
-    bool allDummy = true;
-    for (auto firstIdx : sring) {
-      const auto at = mol.getAtomWithIdx(firstIdx);
-
-      if (allDummy && !isAtomDummy(at)) {
-        allDummy = false;
-      }
-
-      if (aseen[firstIdx]) {
-        if (!acands[firstIdx]) {
-          allAromatic = false;
-        }
-        continue;
-      }
-      aseen[firstIdx] = 1;
-
-      // Check if this atom can donate electrons or has empty orbitals.
-      ElectronDonorType donorType = getAtomDonorTypeArom(at);
-
-      // Fix: Prevent aliphatic ether oxygens and sulfurs in macrocycles
-      // (>= 9 members, this is what we use as the definition of macrocycle
-      // elsewhere) from being falsely flagged as aromatic. In these large
-      // rings, they act as simple bridges, not pi donors like in small rings
-      // (e.g., furan).
-      if (donorType == TwoElectronDonorType && ringSz >= 9) {
-        if ((at->getAtomicNum() == 8 || at->getAtomicNum() == 16) &&
-            at->getDegree() == 2 && at->getFormalCharge() == 0) {
-          if (std::ranges::none_of(mol.atomBonds(at), [](const Bond *bond) {
-                return bond->getBondType() == Bond::DOUBLE ||
-                       bond->getBondType() == Bond::TRIPLE;
-              })) {
-            donorType = NoElectronDonorType;
-          }
-        }
-      }
-      edon[firstIdx] = donorType;
-      acands[firstIdx] = isAtomCandForArom(at, donorType);
-      if (!acands[firstIdx]) {
-        allAromatic = false;
-        // we can't break out of the loop over the rest of the ring here because
-        // we still need to set edon and acands for the other atoms in the ring.
-      }
-    }
-    if (allAromatic && !allDummy) {
-      cRings.emplace_back(sring.begin(), sring.end());
-    }
-  }
-
-  // first convert all rings to bonds ids
-  VECT_INT_VECT brings;
-  RingUtils::convertToBonds(cRings, brings, mol);
-
-  std::vector<Bond *> bondsByIdx;
-  bondsByIdx.reserve(mol.getNumBonds());
-  for (auto b : mol.bonds()) {
-    bondsByIdx.push_back(b);
-  }
-
-  if (!includeFused) {
-    // now loop over all the candidate rings and check the
-    // huckel rule - skipping fused systems
-    for (size_t ri = 0; ri < cRings.size(); ++ri) {
-      INT_VECT fused;
-      fused.push_back(ri);
-      const unsigned int maxFused = 6;
-      const unsigned int minRingSize = 0;
-      applyHuckelToFused(mol, cRings, brings, fused, edon, narom, maxFused,
-                         bondsByIdx, minRingSize);
-    }
-  } else {
-    // now loop over all the candidate rings and check the
-    // huckel rule - of course paying attention to fused systems.
-    for (const auto &fused : findAromaticFusedSystems(brings)) {
-      applyHuckelToFused(mol, cRings, brings, fused, edon, narom, 6,
-                         bondsByIdx);
-    }
-  }
-
-  mol.setProp(common_properties::numArom, narom, true);
-
-  return narom;
-}
-
-}  // end of anonymous namespace
 
 // sets the aromaticity flags according to MMFF
-void setMMFFAromaticity(RWMol &mol) {
+template <class Mol>
+void setMMFFAromaticity(Mol &mol) {
   bool moveToNextRing = false;
   bool isNOSinRing = false;
   bool aromRingsAllSet = false;
@@ -988,12 +867,7 @@ void setMMFFAromaticity(RWMol &mol) {
   unsigned int pi_e = 0;
   int nAromSet = 0;
   int old_nAromSet = -1;
-  RingInfo *ringInfo = mol.getRingInfo();
-  Atom *atom;
-  Bond *bond;
-  const auto atomRings = ringInfo->atomRings();
-  ROMol::ADJ_ITER nbrIdx;
-  ROMol::ADJ_ITER endNbrs;
+  const auto atomRings = ringInfo(mol)->atomRings();
   boost::dynamic_bitset<> aromBitVect(mol.getNumAtoms());
   boost::dynamic_bitset<> aromRingBitVect(atomRings.size());
 
@@ -1004,58 +878,55 @@ void setMMFFAromaticity(RWMol &mol) {
       for (j = 0, pi_e = 0, moveToNextRing = false, isNOSinRing = false,
           exoDoubleBond = false;
            (!moveToNextRing) && (j < atomRings[i].size()); ++j) {
-        atom = mol.getAtomWithIdx(atomRings[i][j]);
+        const auto atom = atomWithIndex(mol, atomRings[i][j]);
         // remember if this atom is nitrogen, oxygen or divalent sulfur
-        if ((atom->getAtomicNum() == 7) || (atom->getAtomicNum() == 8) ||
-            ((atom->getAtomicNum() == 16) && (atom->getDegree() == 2))) {
+        if ((atomicNum(mol, atom) == 7) || (atomicNum(mol, atom) == 8) ||
+            ((atomicNum(mol, atom) == 16) && (degree(mol, atom) == 2))) {
           isNOSinRing = true;
         }
         // check whether this atom is double-bonded to next one in the ring
         nextInRing = (j == (atomRings[i].size() - 1)) ? atomRings[i][0]
                                                       : atomRings[i][j + 1];
-        if (mol.getBondBetweenAtoms(atomRings[i][j], nextInRing)
-                ->getBondType() == Bond::DOUBLE) {
+        if (bondType(mol, bondBetween(mol, atomRings[i][j], nextInRing)) ==
+            BondType::DOUBLE) {
           pi_e += 2;
         }
         // if this is not a double bond, check whether this is carbon
         // or nitrogen with total bond order = 4
         else {
-          atom = mol.getAtomWithIdx(atomRings[i][j]);
           // if not, move on
-          if ((atom->getAtomicNum() != 6) &&
-              (!((atom->getAtomicNum() == 7) &&
-                 ((atom->getValence(Atom::ValenceType::EXPLICIT) +
-                   atom->getNumImplicitHs()) == 4)))) {
+          if ((atomicNum(mol, atom) != 6) &&
+              (!((atomicNum(mol, atom) == 7) &&
+                 (totalValence(mol, atom) == 4)))) {
             continue;
           }
           // loop over neighbors
-          boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-          for (; nbrIdx != endNbrs; ++nbrIdx) {
-            const Atom *nbrAtom = mol[*nbrIdx];
+          for (const auto nbrAtom : atomNeighbors(mol, atom)) {
+            const auto nbrIdx = atomIndex(mol, nbrAtom);
             // if the neighbor is one of the ring atoms, skip it
             // since we are looking for exocyclic neighbors
-            if (std::find(atomRings[i].begin(), atomRings[i].end(),
-                          nbrAtom->getIdx()) != atomRings[i].end()) {
+            if (std::find(atomRings[i].begin(), atomRings[i].end(), nbrIdx) !=
+                atomRings[i].end()) {
               continue;
             }
             // it the neighbor is single-bonded, skip it
-            if (mol.getBondBetweenAtoms(atomRings[i][j], nbrAtom->getIdx())
-                    ->getBondType() == Bond::SINGLE) {
+            if (bondType(mol, bondBetween(mol, atomRings[i][j], nbrIdx)) ==
+                BondType::SINGLE) {
               continue;
             }
             // if the neighbor is in a ring and its aromaticity
             // bit has not yet been set, then move to the next ring
             // we'll take care of this later
-            if (queryIsAtomInRing(nbrAtom) &&
-                (!(aromBitVect[nbrAtom->getIdx()]))) {
+            if (ringInfo(mol)->numAtomRings(nbrIdx) &&
+                (!(aromBitVect[nbrIdx]))) {
               moveToNextRing = true;
               break;
             }
             // if the neighbor is in an aromatic ring and is
             // double-bonded to the current atom, add 1 pi electron
-            if (mol.getBondBetweenAtoms(atomRings[i][j], nbrAtom->getIdx())
-                    ->getBondType() == Bond::DOUBLE) {
-              if (nbrAtom->getIsAromatic()) {
+            if (bondType(mol, bondBetween(mol, atomRings[i][j], nbrIdx)) ==
+                BondType::DOUBLE) {
+              if (atomIsAromatic(mol, nbrAtom)) {
                 ++pi_e;
               } else {
                 exoDoubleBond = true;
@@ -1073,11 +944,11 @@ void setMMFFAromaticity(RWMol &mol) {
       for (j = 0, canBeAromatic = true; j < atomRings[i].size(); ++j) {
         // set aromaticity as perceived
         aromBitVect[atomRings[i][j]] = 1;
-        atom = mol.getAtomWithIdx(atomRings[i][j]);
+        const auto atom = atomWithIndex(mol, atomRings[i][j]);
         // if this is is a non-sp2 carbon or nitrogen
         // then this ring can't be aromatic
-        if (((atom->getAtomicNum() == 6) || (atom->getAtomicNum() == 7)) &&
-            (atom->getHybridization() != Atom::SP2)) {
+        if (((atomicNum(mol, atom) == 6) || (atomicNum(mol, atom) == 7)) &&
+            (hybridization(mol, atom) != HybridizationType::SP2)) {
           canBeAromatic = false;
         }
       }
@@ -1095,8 +966,7 @@ void setMMFFAromaticity(RWMol &mol) {
       if ((pi_e > 2) && (!((pi_e - 2) % 4))) {
         aromRingBitVect[i] = 1;
         for (j = 0; j < atomRings[i].size(); ++j) {
-          atom = mol.getAtomWithIdx(atomRings[i][j]);
-          atom->setIsAromatic(true);
+          setAtomIsAromatic(mol, atomWithIndex(mol, atomRings[i][j]), true);
         }
       }
     }
@@ -1125,9 +995,9 @@ void setMMFFAromaticity(RWMol &mol) {
       // mark all ring bonds as aromatic
       nextInRing = (j == (atomRings[i].size() - 1)) ? atomRings[i][0]
                                                     : atomRings[i][j + 1];
-      bond = mol.getBondBetweenAtoms(atomRings[i][j], nextInRing);
-      bond->setBondType(Bond::AROMATIC);
-      bond->setIsAromatic(true);
+      const auto bond = bondBetween(mol, atomRings[i][j], nextInRing);
+      setBondType(mol, bond, BondType::AROMATIC);
+      setBondIsAromatic(mol, bond, true);
     }
   }
   for (i = 0; i < atomRings.size(); ++i) {
@@ -1136,41 +1006,186 @@ void setMMFFAromaticity(RWMol &mol) {
       continue;
     }
     for (j = 0; j < atomRings[i].size(); ++j) {
-      atom = mol.getAtomWithIdx(atomRings[i][j]);
-      if (atom->getAtomicNum() != 6) {
-        int iv = atom->calcImplicitValence(false);
-        atom->calcExplicitValence(false);
+      const auto atom = atomWithIndex(mol, atomRings[i][j]);
+      if (atomicNum(mol, atom) != 6) {
+        int iv = calcImplicitValence(mol, atom);
+        calcExplicitValence(mol, atom);
         if (iv) {
-          atom->setNumExplicitHs(iv);
-          atom->calcImplicitValence(false);
+          fixHydrogenCount(mol, atom, iv);
         }
       }
     }
   }
 }
 
-int setAromaticity(RWMol &mol, AromaticityModel model, int (*func)(RWMol &)) {
+template <class Mol>
+int mmff94AromaticityHelper(Mol &mol, const RingInfo::RingsView &srings) {
+  using MolOps::Kekulize;
+  using v2::MolOps::Kekulize;
+  // set aromaticity as done in MMFF94 init
+  if (!hasMolProp(mol, common_properties::_MMFFSanitized)) {
+    bool isAromaticSet = false;
+    for (const auto atom : atoms(mol)) {
+      if (atomIsAromatic(mol, atom)) {
+        isAromaticSet = true;
+        break;
+      }
+    }
+    if (isAromaticSet) {
+      Kekulize(mol, true);
+    }
+    setMolProp(mol, common_properties::_MMFFSanitized, 1, true);
+  }
+  setMMFFAromaticity(mol);
+
+  // count aromatic rings for return value
+  int narom = 1;
+  for (const auto sring : srings) {
+    bool isAromRing = true;
+    for (auto &aid : sring) {
+      if (!atomIsAromatic(mol, atomWithIndex(mol, aid))) {
+        isAromRing = false;
+        break;
+      }
+    }
+    if (isAromRing) {
+      narom++;
+    }
+  }
+
+  return narom;
+}
+
+// use minRingSize=0 or maxRingSize=0 to ignore these constraints
+template <class Mol>
+int aromaticityHelper(Mol &mol, const RingInfo::RingsView &srings,
+                      unsigned int minRingSize, unsigned int maxRingSize,
+                      bool includeFused) {
+  int narom = 0;
+  // loop over all the atoms in the rings that can be candidates
+  // for aromaticity
+  // Atoms are candidates if
+  //   - it is part of ring
+  //   - has one or more electron to donate or has empty p-orbitals
+  int natoms = mol.getNumAtoms();
+  boost::dynamic_bitset<> acands(natoms);
+  boost::dynamic_bitset<> aseen(natoms);
+  VECT_EDON_TYPE edon(natoms);
+
+  VECT_INT_VECT cRings;  // holder for rings that are candidates for aromaticity
+  for (const auto sring : srings) {
+    size_t ringSz = sring.size();
+    // test ring size:
+    if ((minRingSize && ringSz < minRingSize) ||
+        (maxRingSize && ringSz > maxRingSize)) {
+      continue;
+    }
+    bool allAromatic = true;
+    bool allDummy = true;
+    for (auto firstIdx : sring) {
+      const auto at = atomWithIndex(mol, firstIdx);
+
+      if (allDummy && !isAtomDummy(mol, at)) {
+        allDummy = false;
+      }
+
+      if (aseen[firstIdx]) {
+        if (!acands[firstIdx]) {
+          allAromatic = false;
+        }
+        continue;
+      }
+      aseen[firstIdx] = 1;
+
+      // Check if this atom can donate electrons or has empty orbitals.
+      ElectronDonorType donorType = getAtomDonorTypeArom(mol, at);
+
+      // Fix: Prevent aliphatic ether oxygens and sulfurs in macrocycles
+      // (>= 9 members, this is what we use as the definition of macrocycle
+      // elsewhere) from being falsely flagged as aromatic. In these large
+      // rings, they act as simple bridges, not pi donors like in small rings
+      // (e.g., furan).
+      if (donorType == TwoElectronDonorType && ringSz >= 9) {
+        if ((atomicNum(mol, at) == 8 || atomicNum(mol, at) == 16) &&
+            degree(mol, at) == 2 && formalCharge(mol, at) == 0) {
+          if (std::ranges::none_of(atomBonds(mol, at), [&mol](const auto bond) {
+                return bondType(mol, bond) == BondType::DOUBLE ||
+                       bondType(mol, bond) == BondType::TRIPLE;
+              })) {
+            donorType = NoElectronDonorType;
+          }
+        }
+      }
+      edon[firstIdx] = donorType;
+      acands[firstIdx] = isAtomCandForArom(mol, at, donorType);
+      if (!acands[firstIdx]) {
+        allAromatic = false;
+        // we can't break out of the loop over the rest of the ring here because
+        // we still need to set edon and acands for the other atoms in the ring.
+      }
+    }
+    if (allAromatic && !allDummy) {
+      cRings.emplace_back(sring.begin(), sring.end());
+    }
+  }
+
+  // first convert all rings to bonds ids
+  VECT_INT_VECT brings;
+  RingUtils::convertToBonds(cRings, brings, mol);
+
+  const auto bondsByIdx = bondsByIndex(mol);
+
+  if (!includeFused) {
+    // now loop over all the candidate rings and check the
+    // huckel rule - skipping fused systems
+    for (size_t ri = 0; ri < cRings.size(); ++ri) {
+      INT_VECT fused;
+      fused.push_back(ri);
+      const unsigned int maxFused = 6;
+      const unsigned int minRingSize = 0;
+      applyHuckelToFused(mol, cRings, brings, fused, edon, narom, maxFused,
+                         bondsByIdx, minRingSize);
+    }
+  } else {
+    // now loop over all the candidate rings and check the
+    // huckel rule - of course paying attention to fused systems.
+    for (const auto &fused : findAromaticFusedSystems(brings)) {
+      applyHuckelToFused(mol, cRings, brings, fused, edon, narom, 6,
+                         bondsByIdx);
+    }
+  }
+
+  setMolProp(mol, common_properties::numArom, narom, true);
+
+  return narom;
+}
+
+template <class Mol>
+int setAromaticity(Mol &mol, MolOps::AromaticityModel model,
+                   int (*func)(Mol &)) {
+  using MolOps::symmetrizeSSSR;
+  using v2::MolOps::symmetrizeSSSR;
   // This function used to check if the input molecule came
   // with aromaticity information, assumed it is correct and
   // did not touch it. Now it ignores that information entirely.
 
-  auto *ringInfo = mol.getRingInfo();
-  if (!ringInfo->isInitialized()) {
-    MolOps::symmetrizeSSSR(mol);
+  auto *rings = ringInfo(mol);
+  if (!rings->isInitialized()) {
+    symmetrizeSSSR(mol);
   }
-  const auto srings = ringInfo->atomRings();
+  const auto srings = rings->atomRings();
 
   switch (model) {
-    case AROMATICITY_DEFAULT:
-    case AROMATICITY_RDKIT:
+    case MolOps::AROMATICITY_DEFAULT:
+    case MolOps::AROMATICITY_RDKIT:
       return aromaticityHelper(mol, srings, 0, 0, true);
-    case AROMATICITY_SIMPLE:
+    case MolOps::AROMATICITY_SIMPLE:
       return aromaticityHelper(mol, srings, 5, 6, false);
-    case AROMATICITY_MDL:
+    case MolOps::AROMATICITY_MDL:
       return mdlAromaticityHelper(mol, srings);
-    case AROMATICITY_MMFF94:
+    case MolOps::AROMATICITY_MMFF94:
       return mmff94AromaticityHelper(mol, srings);
-    case AROMATICITY_CUSTOM:
+    case MolOps::AROMATICITY_CUSTOM:
       PRECONDITION(
           func,
           "function must be set when aromaticity model is AROMATICITY_CUSTOM");
@@ -1179,6 +1194,32 @@ int setAromaticity(RWMol &mol, AromaticityModel model, int (*func)(RWMol &)) {
       throw ValueErrorException("Bad AromaticityModel");
   }
 }
+}  // namespace
 
-};  // end of namespace MolOps
-};  // end of namespace RDKit
+namespace MolOps {
+int countAtomElec(const Atom *at) {
+  PRECONDITION(at, "bad atom");
+  return countDonatableElectrons(at->getOwningMol(), at);
+}
+
+void setMMFFAromaticity(RWMol &mol) { RDKit::setMMFFAromaticity(mol); }
+
+int setAromaticity(RWMol &mol, AromaticityModel model, int (*func)(RWMol &)) {
+  return RDKit::setAromaticity(mol, model, func);
+}
+}  // namespace MolOps
+
+namespace v2 {
+namespace MolOps {
+int countAtomElec(const RDMol &mol, unsigned int atomIdx) {
+  return countDonatableElectrons(mol, atomindex_t(atomIdx));
+}
+
+void setMMFFAromaticity(RDMol &mol) { RDKit::setMMFFAromaticity(mol); }
+
+int setAromaticity(RDMol &mol, AromaticityModel model, int (*func)(RDMol &)) {
+  return RDKit::setAromaticity(mol, model, func);
+}
+}  // namespace MolOps
+}  // namespace v2
+}  // namespace RDKit

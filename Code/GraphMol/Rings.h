@@ -23,6 +23,9 @@ struct RDL_cycle;
 
 namespace RDKit {
 class ROMol;
+namespace v2 {
+class RDMol;
+}
 };
 
 namespace RingUtils {
@@ -101,6 +104,10 @@ findFusedRingSystems(const VECT_INT_VECT &rings);
 RDKIT_GRAPHMOL_EXPORT void convertToBonds(const VECT_INT_VECT &res,
                                           VECT_INT_VECT &brings,
                                           const RDKit::ROMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void convertToBonds(const VECT_INT_VECT &res,
+                                          VECT_INT_VECT &brings,
+                                          const RDKit::v2::RDMol &mol);
 
 // normalizes a ring by rotating/reversing it so that the first atom
 // is the one with the smallest index, and the second atom is the neighbor
