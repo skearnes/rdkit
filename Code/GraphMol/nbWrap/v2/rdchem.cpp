@@ -15,6 +15,7 @@
 #include <GraphMol/ROMol.h>
 #include <GraphMol/RWMol.h>
 
+#include "AtomBond.h"
 #include "MolHolder.h"
 
 namespace nb = nanobind;
@@ -29,8 +30,8 @@ Constructed from a v1 Chem.Mol, which is converted, or from another v2.Mol,
 which is copied. Calls that only read a molecule may run on it from several
 threads at once; a call that changes it waits for them.)DOC";
 
-void defineMol(nb::module_ &m) {
-  nb::class_<MolHolder>(m, "Mol", molDoc)
+nb::class_<MolHolder> defineMol(nb::module_ &m) {
+  return nb::class_<MolHolder>(m, "Mol", molDoc)
       .def(
           "__init__",
           // v1's bindings hold the GIL while they change a molecule, so the
@@ -98,5 +99,6 @@ NB_MODULE(rdchem, m) {
   // Registers v1's Mol, the conversion's other side, and v1's exception
   // translators, which v2's shared C++ exceptions go through.
   nb::module_::import_("rdkit.Chem.rdchem");
-  RDKit::v2::python::defineMol(m);
+  auto mol = RDKit::v2::python::defineMol(m);
+  RDKit::v2::python::defineAtomsAndBonds(m, mol);
 }
