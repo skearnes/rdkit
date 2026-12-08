@@ -136,6 +136,8 @@ These files build the new ones:
 - `Code/GraphMol/CMakeLists.txt`
 - `Code/RDGeneral/CMakeLists.txt`
 
+`Code/GraphMol/Atom.h` makes `v2::detail::ValenceCaches` a friend, so `toRDMol` and `toRWMol` can copy an atom's valence cache, which `Atom` keeps private.
+
 These hold algorithms that v1 and v2 share, as templates over the molecule type that v1's and v2's entry points both call. v1's behavior is unchanged.
 
 - `Code/GraphMol/FindRings.cpp`: `findSSSR`, `symmetrizeSSSR`, `fastFindRings`, and `findRingFamilies`.

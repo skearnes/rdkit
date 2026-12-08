@@ -42,6 +42,9 @@ class ConstRDMolAtom;
 class RDMolAtom;
 class ConstRDMolBond;
 class RDMolBond;
+namespace detail {
+class ValenceCaches;
+}
 
 class AtomData {
   static constexpr uint8_t unsetValenceVal =
@@ -62,6 +65,7 @@ class AtomData {
 
   friend class RDMol;
   friend class MolPickler;
+  friend class detail::ValenceCaches;
 
  public:
   uint32_t getAtomicNum() const { return atomicNum; }

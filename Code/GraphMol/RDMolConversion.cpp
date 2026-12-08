@@ -26,6 +26,42 @@
 #include <vector>
 
 namespace RDKit::v2 {
+namespace detail {
+
+//! Copies the valence caches that v1's Atom and AtomData keep private.
+/*!
+  The conversions copy a set cache rather than recomputing it, because a
+  cache can hold what recomputing would not give: setAromaticity leaves the
+  nitrogen of a Kekule pyrrole its hydrogen, which recomputing takes away.
+  v1 counts its stored hydrogens in the explicit valence; AtomData counts
+  them with the implicit hydrogens.
+*/
+class ValenceCaches {
+ public:
+  //! Copies the set caches of \c from to \c to, which toRDMol made from it.
+  static void copy(const Atom &from, AtomData &to) {
+    PRECONDITION(!from.needsUpdatePropertyCache(), "the caches are not set");
+    CHECK_INVARIANT(from.d_explicitValence >= from.d_numExplicitHs,
+                    "the explicit valence omits the stored hydrogens");
+    to.explicitValence =
+        static_cast<uint8_t>(from.d_explicitValence - from.d_numExplicitHs);
+    if (!to.implicitHsFixed) {
+      to.numImplicitHs = static_cast<uint8_t>(from.d_implicitValence);
+    }
+  }
+
+  //! Copies the set caches of \c from to \c to, which toRWMol made from it.
+  static void copy(const AtomData &from, Atom &to) {
+    PRECONDITION(!from.needsUpdatePropertyCache(), "the caches are not set");
+    to.d_explicitValence =
+        static_cast<int8_t>(from.explicitValence + to.d_numExplicitHs);
+    to.d_implicitValence =
+        to.df_noImplicit ? 0 : static_cast<int8_t>(from.numImplicitHs);
+  }
+};
+
+}  // namespace detail
+
 namespace {
 
 // The conversions cast between the v1 enums nested in Atom and Bond and the
@@ -403,7 +439,7 @@ RDMol toRDMol(const ROMol &mol) {
 
   for (const Atom *atom : mol.atoms()) {
     if (!atom->needsUpdatePropertyCache()) {
-      result.updateAtomPropertyCache(atom->getIdx(), false);
+      detail::ValenceCaches::copy(*atom, result.getAtom(atom->getIdx()));
     }
   }
   return result;
@@ -571,8 +607,9 @@ RWMol toRWMol(const RDMol &mol) {
   }
 
   for (uint32_t index = 0; index < numAtoms; ++index) {
-    if (!mol.getAtom(index).needsUpdatePropertyCache()) {
-      result.getAtomWithIdx(index)->updatePropertyCache(false);
+    if (const AtomData &data = mol.getAtom(index);
+        !data.needsUpdatePropertyCache()) {
+      detail::ValenceCaches::copy(data, *result.getAtomWithIdx(index));
     }
   }
   return result;
