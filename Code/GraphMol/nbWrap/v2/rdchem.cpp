@@ -96,8 +96,9 @@ nb::class_<MolHolder> defineMol(nb::module_ &m) {
 
 NB_MODULE(rdchem, m) {
   m.doc() = "RDKit v2's molecule, with v1's Python names.";
-  // Registers v1's Mol, the conversion's other side, and v1's exception
-  // translators, which v2's shared C++ exceptions go through.
+  // Registers the v1 types these bindings take and return (Mol, RingInfo,
+  // and the atom and bond enums) and v1's exception translators, which v2's
+  // shared C++ exceptions go through.
   nb::module_::import_("rdkit.Chem.rdchem");
   auto mol = RDKit::v2::python::defineMol(m);
   RDKit::v2::python::defineAtomsAndBonds(m, mol);
