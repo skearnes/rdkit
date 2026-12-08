@@ -26,6 +26,8 @@
 #include <GraphMol/test_fixtures.h>
 #include <Query/OrQuery.h>
 
+#include <boost/dynamic_bitset.hpp>
+
 #include <algorithm>
 #include <exception>
 #include <functional>
@@ -474,7 +476,44 @@ std::function<void(RWMol &)> sanitizeWith(unsigned int ops) {
   };
 }
 
+//! A step that runs v1's Kekulize and v2's with the same arguments.
+SanitizationStep kekulizeStep(std::string name, unsigned int prepareOps,
+                              bool markAtomsBonds, bool canonical,
+                              unsigned int maxBackTracks = 100) {
+  return {std::move(name),
+          [=](RWMol &mol) {
+            RDKit::MolOps::Kekulize(mol, markAtomsBonds, canonical,
+                                    maxBackTracks);
+          },
+          [=](RDMol &mol) {
+            v2::MolOps::Kekulize(mol, markAtomsBonds, canonical,
+                                 maxBackTracks);
+          },
+          sanitizeWith(prepareOps),
+          {},
+          false};
+}
+
+//! A step that runs v1's KekulizeIfPossible and v2's with the same arguments.
+SanitizationStep kekulizeIfPossibleStep(std::string name,
+                                        unsigned int prepareOps,
+                                        bool canonical) {
+  return {std::move(name),
+          [=](RWMol &mol) {
+            RDKit::MolOps::KekulizeIfPossible(mol, true, canonical);
+          },
+          [=](RDMol &mol) {
+            v2::MolOps::KekulizeIfPossible(mol, true, canonical);
+          },
+          sanitizeWith(prepareOps),
+          {},
+          false};
+}
+
 const std::vector<SanitizationStep> &sanitizationSteps() {
+  constexpr unsigned int beforeKekulize =
+      SanitizeFlags::SANITIZE_CLEANUP |
+      SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS;
   constexpr unsigned int beforeRadicals =
       SanitizeFlags::SANITIZE_CLEANUP |
       SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS |
@@ -508,6 +547,18 @@ const std::vector<SanitizationStep> &sanitizationSteps() {
        sanitizeWith(SanitizeFlags::SANITIZE_CLEANUP |
                     SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS),
        sanitizeWith(perceptionBeforeAdjustHs), true},
+      kekulizeStep("Kekulize", beforeKekulize, true, false),
+      kekulizeStep("Kekulize canonical", beforeKekulize, true, true),
+      kekulizeStep("Kekulize keeping aromatic flags", beforeKekulize, false,
+                   false),
+      kekulizeStep("Kekulize canonical keeping aromatic flags", beforeKekulize,
+                   false, true),
+      kekulizeStep("Kekulize without backtracking", beforeKekulize, true,
+                   false, 0),
+      kekulizeStep("Kekulize without cleanup", 0, true, false),
+      kekulizeIfPossibleStep("KekulizeIfPossible", beforeKekulize, false),
+      kekulizeIfPossibleStep("KekulizeIfPossible canonical", beforeKekulize,
+                             true),
   };
   return steps;
 }
@@ -538,8 +589,9 @@ std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
     out << "atom " << atom->getIdx() << ": Z " << atom->getAtomicNum()
         << " charge " << atom->getFormalCharge() << " radicals "
         << atom->getNumRadicalElectrons() << " hybridization "
-        << atom->getHybridization() << " Hs " << atom->getTotalNumHs()
-        << " cached " << !stored->needsUpdatePropertyCache();
+        << atom->getHybridization() << " aromatic " << atom->getIsAromatic()
+        << " Hs " << atom->getTotalNumHs() << " cached "
+        << !stored->needsUpdatePropertyCache();
     if (exactStoredHs) {
       out << " noImplicit " << stored->getNoImplicit() << " explicit Hs "
           << stored->getNumExplicitHs();
@@ -553,7 +605,8 @@ std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
     std::ostringstream out;
     out << "bond " << bond->getIdx() << ": " << bond->getBeginAtomIdx()
         << "-" << bond->getEndAtomIdx() << " type " << bond->getBondType()
-        << " dir " << bond->getBondDir() << " conjugated "
+        << " dir " << bond->getBondDir() << " aromatic "
+        << bond->getIsAromatic() << " conjugated "
         << bond->getIsConjugated();
     res.push_back(out.str());
   }
@@ -744,6 +797,64 @@ const std::vector<std::string> &sanitizationSmiles() {
       "[NH]=C",
       "C=C[NH]=C",
       "C=C[N]C",
+      // Kekulize: fused and separate aromatic systems, heteroatoms that keep
+      // or lose their hydrogens, hypervalent heteroatoms, N-oxides, charged,
+      // early, and radical atoms, dummy atoms beside aromatic and
+      // non-aromatic atoms, aromatic atoms outside rings, and rings that
+      // cannot be kekulized.
+      "c1ccccc1",
+      "c1ccc2ccccc2c1",
+      "c1ccc2cc3ccccc3cc2c1",
+      "c1cc2ccc3cccc4ccc(c1)c2c34",
+      "c1ccc(-c2ccccc2)cc1",
+      "c1ccccc1.c1ccncc1",
+      "c1cc[nH]c1",
+      "[H]n1cccc1",
+      "c1cc[nH+]cc1",
+      "c1cc[pH]c1",
+      "[2H]c1ccccc1",
+      "c1cc[pH]cc1",
+      "c1cc[pH2]cc1",
+      "c1cc[sH]c1",
+      "c1ccscc1",
+      "O=s1cccc1",
+      "c1cc2cccc[nH]2c1",
+      "C[nH]1ccccc1",
+      "[Fe]<-c1ccccc1",
+      "c1ccc2c(c1)c1ccccc1[n]2 |^1:12|",
+      "c1ccc2[nH]ccc2c1",
+      "Cn1cccc1",
+      "c1ccoc1",
+      "c1ccsc1",
+      "O=n1ccccc1",
+      "[O-][n+]1ccccc1",
+      "O=p1ccccc1",
+      "c1cc[cH-]c1",
+      "c1ccc[cH+]cc1",
+      "c1cc[b-]cc1",
+      "c1cc[bH-]c1",
+      "[c]1ccccc1",
+      "C1=CC=C[c]1",
+      "*1ccccc1",
+      "*1cccc1",
+      "c1cc*cc1",
+      "c1ccc2*ccc2c1",
+      "*1c*c*c1",
+      "C*1ccccc1",
+      "C*1cccc1",
+      "*1CCc2ccccc21",
+      "c1ccc2c(c1)**2",
+      "c1cc2c(c1)C*2",
+      "c1ccc2c(c1):C:*:2",
+      "*1:*:*:*:*:*:1",
+      "c1ccccc1C(=O)c1ccco1",
+      "Cc",
+      "cc",
+      "c1ccccc1c",
+      "c1cccc1",
+      "n1cccc1",
+      "c1ccccc1-c1cccc1",
+      "C1=CC=Cc2c1cccc2",
   };
   return smiles;
 }
@@ -986,4 +1097,164 @@ TEST_CASE("isMetal matches v1") {
     data.setAtomicNum(atomicNum);
     CHECK(v2::QueryOps::isMetal(data) == QueryOps::isMetal(atom));
   }
+}
+
+TEST_CASE("Kekulize matches v1 with wedged and dashed bonds") {
+  // Kekulize starts at the wide end of a wedged or dashed bond and tries such
+  // bonds last for a double bond.
+  const auto smiles = GENERATE("Cc1ccccc1", "c1ccc2ccccc2c1",
+                               "Oc1cccc2ccccc12", "c1ccc2[nH]ccc2c1");
+  const auto dir = GENERATE(Bond::BEGINWEDGE, Bond::BEGINDASH);
+  CAPTURE(smiles, int(dir));
+  const auto mol = parse(smiles);
+  REQUIRE(mol);
+  for (const auto &name : {"Kekulize", "Kekulize canonical"}) {
+    for (const auto bond : mol->bonds()) {
+      CAPTURE(bond->getIdx());
+      RWMol wedged(*mol);
+      wedged.getBondWithIdx(bond->getIdx())->setBondDir(dir);
+      checkStep(step(name), wedged);
+    }
+  }
+}
+
+TEST_CASE("KekulizeFragment matches v1") {
+  const auto smiles =
+      GENERATE("c1ccc2ccccc2c1", "c1ccc(-c2ccccc2)cc1", "c1ccc2cc3ccccc3cc2c1",
+               "c1ccc2[nH]ccc2c1", "Cc1ccccc1", "c1ccccc1c");
+  const bool markAtomsBonds = GENERATE(true, false);
+  const bool canonical = GENERATE(false, true);
+  CAPTURE(smiles, markAtomsBonds, canonical);
+  const auto mol = parse(smiles);
+  REQUIRE(mol);
+  const RDMol base = toRDMol(*mol);
+  const RWMol v1Base = v2::toRWMol(base);
+  const auto numAtoms = v1Base.getNumAtoms();
+  const auto numBonds = v1Base.getNumBonds();
+
+  // Each ring alone, each ring's bonds among all atoms, each ring's atoms
+  // among all bonds, and every atom and bond but one bond.
+  std::vector<std::pair<boost::dynamic_bitset<>, boost::dynamic_bitset<>>>
+      fragments;
+  const auto ringInfo = v1Base.getRingInfo();
+  for (unsigned int ring = 0; ring < ringInfo->numRings(); ++ring) {
+    boost::dynamic_bitset<> ringAtoms(numAtoms), ringBonds(numBonds);
+    for (const auto atomIdx : ringInfo->atomRings()[ring]) {
+      ringAtoms.set(atomIdx);
+    }
+    for (const auto bondIdx : ringInfo->bondRings()[ring]) {
+      ringBonds.set(bondIdx);
+    }
+    boost::dynamic_bitset<> allAtoms(numAtoms), allBonds(numBonds);
+    allAtoms.set();
+    allBonds.set();
+    fragments.emplace_back(ringAtoms, ringBonds);
+    fragments.emplace_back(allAtoms, ringBonds);
+    fragments.emplace_back(ringAtoms, allBonds);
+  }
+  for (unsigned int bondIdx = 0; bondIdx < numBonds; ++bondIdx) {
+    boost::dynamic_bitset<> allAtoms(numAtoms), bonds(numBonds);
+    allAtoms.set();
+    bonds.set();
+    bonds.reset(bondIdx);
+    fragments.emplace_back(allAtoms, bonds);
+  }
+  for (const auto &[atoms, bonds] : fragments) {
+    CAPTURE(atoms, bonds);
+    RWMol v1Mol(v1Base);
+    RDMol v2Mol(base);
+    const auto v1Error = errorFrom([&] {
+      RDKit::MolOps::details::KekulizeFragment(v1Mol, atoms, bonds,
+                                               markAtomsBonds, canonical);
+    });
+    const auto v2Error = errorFrom([&] {
+      v2::MolOps::details::KekulizeFragment(v2Mol, atoms, bonds,
+                                            markAtomsBonds, canonical);
+    });
+    CHECK(v2Error == v1Error);
+    CHECK(describe(v2::toRWMol(v2Mol), true) == describe(v1Mol, true));
+  }
+}
+
+TEST_CASE("hasBondTypeQuery matches v1") {
+  using V1Query = Queries::Query<int, const Bond *, true>;
+  using V1OrQuery = Queries::OrQuery<int, const Bond *, true>;
+  using V2OrQuery = Queries::OrQuery<int, v2::ConstRDMolBond, true>;
+  CHECK(!v2::QueryOps::hasBondTypeQuery(nullptr));
+  const std::vector<std::pair<std::string, std::string>> labels = {
+      {"BondOrder", "BondOrder"},     {"BondOrder", ""},
+      {"SingleOrAromaticBond", ""},   {"SingleOrDoubleBond", "BondInRing"},
+      {"BondInRing", ""},             {"BondInRing", "BondOrder"},
+      {"", ""}};
+  for (const auto &[description, typeLabel] : labels) {
+    for (const bool nested : {false, true}) {
+      CAPTURE(description, typeLabel, nested);
+      auto v1 = std::make_shared<V1Query>();
+      v1->setDescription(description);
+      v1->setTypeLabel(typeLabel);
+      auto v2 = std::make_shared<RDMol::QUERYBOND_QUERY>();
+      v2->setDescription(description);
+      v2->setTypeLabel(typeLabel);
+      if (nested) {
+        V1OrQuery v1Parent;
+        v1Parent.setDescription("BondOr");
+        v1Parent.addChild(v1);
+        V2OrQuery v2Parent;
+        v2Parent.setDescription("BondOr");
+        v2Parent.addChild(v2);
+        CHECK(v2::QueryOps::hasBondTypeQuery(&v2Parent) ==
+              QueryOps::hasBondTypeQuery(v1Parent));
+      } else {
+        CHECK(v2::QueryOps::hasBondTypeQuery(v2.get()) ==
+              QueryOps::hasBondTypeQuery(*v1));
+      }
+    }
+  }
+}
+
+TEST_CASE("Kekulize leaves rings with bond order queries alone") {
+  const bool bondOrderQuery = GENERATE(true, false);
+  CAPTURE(bondOrderQuery);
+  const auto parsed = parse("Cc1ccccc1");
+  REQUIRE(parsed);
+  RDMol rdmol = toRDMol(*parsed);
+  RWMol mol = v2::toRWMol(rdmol);
+
+  QueryBond queryBond(Bond::AROMATIC);
+  queryBond.setIsAromatic(true);
+  auto rdQuery = std::make_unique<RDMol::QUERYBOND_QUERY>();
+  if (bondOrderQuery) {
+    queryBond.setQuery(makeBondOrderEqualsQuery(Bond::AROMATIC));
+    rdQuery->setDescription("BondOrder");
+    rdQuery->setTypeLabel("BondOrder");
+  } else {
+    queryBond.setQuery(makeBondIsInRingQuery());
+    rdQuery->setDescription("BondInRing");
+  }
+  mol.replaceBond(1, &queryBond);
+  rdmol.setBondQuery(1, std::move(rdQuery));
+  REQUIRE(mol.getBondWithIdx(1)->getIsAromatic());
+
+  // Ranking atoms for a canonical result converts the molecule with toRWMol,
+  // which rejects query bonds.
+  RDMol canonical(rdmol);
+  CHECK_THROWS_WITH(v2::MolOps::Kekulize(canonical, true, true),
+                    "toRWMol does not support query bonds");
+
+  RDKit::MolOps::Kekulize(mol, true, false);
+  v2::MolOps::Kekulize(rdmol, true, false);
+  bool anyDouble = false;
+  for (const auto bond : mol.bonds()) {
+    CAPTURE(bond->getIdx());
+    const auto &v2Bond = rdmol.getBond(bond->getIdx());
+    CHECK(int(v2Bond.getBondType()) == int(bond->getBondType()));
+    CHECK(v2Bond.getIsAromatic() == bond->getIsAromatic());
+    anyDouble |= bond->getBondType() == Bond::DOUBLE;
+  }
+  for (const auto atom : mol.atoms()) {
+    CAPTURE(atom->getIdx());
+    CHECK(rdmol.getAtom(atom->getIdx()).getIsAromatic() ==
+          atom->getIsAromatic());
+  }
+  CHECK(anyDouble == !bondOrderQuery);
 }
