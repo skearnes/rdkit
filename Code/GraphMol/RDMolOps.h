@@ -280,9 +280,11 @@ RDKIT_GRAPHMOL_EXPORT void setMMFFAromaticity(RDMol &mol);
 /*!
   A tetrahedral tag needs an sp3 atom. A square planar, trigonal bipyramidal,
   or octahedral tag needs a total degree, implicit hydrogens included, of 2
-  to 4, 5, or 6. A permutation outside the tag's range becomes 0. When a
-  tetrahedral tag goes, Chirality::cleanupStereoGroups updates the stereo
-  groups. Needs hybridization and the property cache.
+  to 4, 5, or 6. A generic tetrahedral, square planar, trigonal bipyramidal,
+  or octahedral tag that stays has its permutation reset to 0 when it is
+  above 2, 3, 20, or 30. When a tetrahedral tag goes,
+  Chirality::cleanupStereoGroups updates the stereo groups. Needs
+  hybridization and the property cache.
 */
 RDKIT_GRAPHMOL_EXPORT void cleanupChirality(RDMol &mol);
 
