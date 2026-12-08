@@ -32,6 +32,37 @@ TEST_CASE("MolOps::FindSSR", "[molops]") {
   };
 }
 
+TEST_CASE("MolOps::fastFindRings", "[molops]") {
+  auto samples = bench_common::load_samples();
+  BENCHMARK("MolOps::fastFindRings") {
+    auto total = 0;
+    for (auto &mol : samples) {
+      MolOps::fastFindRings(mol);
+      total += mol.getRingInfo()->numRings();
+    }
+    return total;
+  };
+}
+
+TEST_CASE("MolOps::symmetrizeSSSR", "[molops]") {
+  auto samples = bench_common::load_samples();
+  BENCHMARK("MolOps::symmetrizeSSSR") {
+    auto total = 0;
+    for (auto &mol : samples) {
+      total += MolOps::symmetrizeSSSR(mol);
+    }
+    return total;
+  };
+  BENCHMARK("MolOps::symmetrizeSSSR legacy") {
+    auto total = 0;
+    for (auto &mol : samples) {
+      total +=
+          MolOps::symmetrizeSSSR(mol, MolOps::SymmetrizeSSSRAlgorithm::LEGACY);
+    }
+    return total;
+  };
+}
+
 TEST_CASE("MolOps::getMolFrags", "[molops]") {
   auto samples = bench_common::load_samples();
   BENCHMARK("MolOps::getMolFrags") {
