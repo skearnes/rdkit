@@ -14,7 +14,7 @@ rdkit_library(GraphMol
         NontetrahedralStereo.cpp Atropisomers.cpp
         WedgeBonds.cpp MolProps.cpp Subset.cpp Bridgeheads.cpp
         JointRing.cpp
-        RDMol.cpp RDMolSubstanceGroup.cpp RDMolConversion.cpp RDMolFindRings.cpp
+        RDMol.cpp RDMolSubstanceGroup.cpp RDMolConversion.cpp
         RDMolMolOps.cpp RDMolAromaticity.cpp
         RDMolKekulize.cpp RDMolChirality.cpp
         SHARED

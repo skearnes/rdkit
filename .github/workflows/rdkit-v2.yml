@@ -34,6 +34,7 @@ jobs:
       V1_TESTS: >-
         graphmolTest1 graphmolMolOpsTest graphmoltestChirality testSGroup
         graphmolTestsCatch chiralityTestsCatch canonTestsCatch molopsTestsCatch
+        ringSystemsTest graphmolBridgeheadsCatch
     steps:
       - uses: actions/checkout@v7
       # Const RDMol methods stay safe to call from several threads at once
@@ -43,7 +44,7 @@ jobs:
         run: |
           if grep -nwE 'mutable|const_cast' \
               Code/GraphMol/RDMol.h Code/GraphMol/RDMol.cpp \
-              Code/GraphMol/RDMolOps.h Code/GraphMol/RDMolFindRings.cpp \
+              Code/GraphMol/RDMolOps.h Code/GraphMol/FindRings.cpp \
               Code/GraphMol/RDMolMolOps.cpp Code/GraphMol/ConjugHybrid.cpp \
               Code/GraphMol/MolAccess.h \
               Code/GraphMol/RDMolAromaticity.cpp Code/GraphMol/RDMolKekulize.cpp \
