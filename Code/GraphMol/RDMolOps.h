@@ -273,6 +273,36 @@ RDKIT_GRAPHMOL_EXPORT void setMMFFAromaticity(RDMol &mol);
 
 //! @}
 
+//! \name Stereochemistry cleanup
+//! @{
+
+//! Removes chiral tags that an atom's hybridization or degree rules out.
+/*!
+  A tetrahedral tag needs an sp3 atom. A square planar, trigonal bipyramidal,
+  or octahedral tag needs a total degree, implicit hydrogens included, from 2
+  up to 4, 5, or 6. A generic tetrahedral, square planar, trigonal
+  bipyramidal, or octahedral tag that stays has its permutation reset to 0
+  when it is above 2, 3, 20, or 30. When a tetrahedral tag goes,
+  Chirality::cleanupStereoGroups updates the stereo groups. Needs
+  hybridization and the property cache.
+*/
+RDKIT_GRAPHMOL_EXPORT void cleanupChirality(RDMol &mol);
+
+//! Removes atropisomer stereo from bonds that cannot be atropisomeric.
+/*!
+  A bond keeps \c STEREOATROPCW or \c STEREOATROPCCW only between two sp2
+  atoms and outside rings smaller than
+  RDKit::Chirality::minRingSizeForDoubleBondStereo. Hybridizations come from
+  the molecule when its first atom has one, and otherwise from a copy given
+  conjugation and hybridization, as v1's MolOps::Hybridizations does. Finds
+  the SSSR when the ring information is not SSSR or better. When a bond
+  loses its stereo, Atropisomers::cleanupAtropisomerStereoGroups updates the
+  stereo groups.
+*/
+RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomers(RDMol &mol);
+
+//! @}
+
 namespace details {
 //! Kekulizes the rings whose atoms and bonds are all in play, as Kekulize
 //! does for the whole molecule.
@@ -298,6 +328,29 @@ RDKIT_GRAPHMOL_EXPORT unsigned int explicitValenceWithFixedHs(
 }  // namespace details
 
 }  // namespace MolOps
+
+namespace Chirality {
+//! Removes atoms without a chiral tag, and bonds without atropisomer stereo,
+//! from stereo groups.
+/*!
+  A group that loses atoms or bonds goes if it has no atoms left, and
+  otherwise keeps its read ID only. A group that loses nothing keeps its read
+  and write IDs.
+*/
+RDKIT_GRAPHMOL_EXPORT void cleanupStereoGroups(RDMol &mol);
+}  // namespace Chirality
+
+namespace Atropisomers {
+//! Moves the atoms of atropisomer bonds out of stereo groups, putting the
+//! bonds in their place.
+/*!
+  A group with an atom on a \c STEREOATROPCW or \c STEREOATROPCCW bond is
+  rewritten to hold those bonds and its other atoms, with no read or write
+  ID. Other groups stay as they are.
+*/
+RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomerStereoGroups(RDMol &mol);
+}  // namespace Atropisomers
+
 }  // namespace v2
 }  // namespace RDKit
 

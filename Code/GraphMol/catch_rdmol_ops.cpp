@@ -12,6 +12,8 @@
 
 #include <catch2/catch_all.hpp>
 
+#include <GraphMol/Atropisomers.h>
+#include <GraphMol/Chirality.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/QueryAtom.h>
 #include <GraphMol/QueryBond.h>
@@ -23,6 +25,7 @@
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SanitException.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
+#include <GraphMol/StereoGroup.h>
 #include <GraphMol/rdmol_test_molecules.h>
 #include <GraphMol/test_fixtures.h>
 #include <Query/OrQuery.h>
@@ -467,6 +470,10 @@ struct SanitizationStep {
   //! Whether the step can change how an atom's hydrogens are stored without
   //! changing their number.
   bool movesHydrogens = false;
+  //! Whether the step changes a parsed branch example. The parser gives
+  //! atropisomer stereo only to bonds between sp2 atoms, which
+  //! cleanupAtropisomers keeps, so its tests set the stereo themselves.
+  bool changesParsedMolecules = true;
 };
 
 //! Runs the sanitizeMol operations in \c ops, with a non-strict property
@@ -553,6 +560,10 @@ const std::vector<SanitizationStep> &sanitizationSteps() {
                                       ~SanitizeFlags::SANITIZE_SETAROMATICITY;
   constexpr unsigned int beforeHybridization =
       beforeConjugation | SanitizeFlags::SANITIZE_SETCONJUGATION;
+  constexpr unsigned int beforeAtropisomers =
+      beforeHybridization | SanitizeFlags::SANITIZE_SETHYBRIDIZATION;
+  constexpr unsigned int beforeChirality =
+      beforeAtropisomers | SanitizeFlags::SANITIZE_CLEANUPATROPISOMERS;
   constexpr unsigned int perceptionBeforeAdjustHs =
       (beforeHybridization | SanitizeFlags::SANITIZE_SETHYBRIDIZATION |
        SanitizeFlags::SANITIZE_CLEANUPATROPISOMERS |
@@ -601,6 +612,17 @@ const std::vector<SanitizationStep> &sanitizationSteps() {
                       beforeKekulize, AromaticityModel::AROMATICITY_DEFAULT),
       {"setMMFFAromaticity", RDKit::MolOps::setMMFFAromaticity,
        v2::MolOps::setMMFFAromaticity, sanitizeWith(beforeMMFF), {}, true},
+      {"cleanupAtropisomers",
+       [](RWMol &mol) { RDKit::MolOps::cleanupAtropisomers(mol); },
+       v2::MolOps::cleanupAtropisomers, sanitizeWith(beforeAtropisomers), {},
+       false, false},
+      // Without hybridization, both compute it on a copy.
+      {"cleanupAtropisomers without hybridization",
+       [](RWMol &mol) { RDKit::MolOps::cleanupAtropisomers(mol); },
+       v2::MolOps::cleanupAtropisomers, sanitizeWith(beforeHybridization), {},
+       false, false},
+      {"cleanupChirality", RDKit::MolOps::cleanupChirality,
+       v2::MolOps::cleanupChirality, sanitizeWith(beforeChirality), {}, false},
   };
   return steps;
 }
@@ -613,8 +635,8 @@ const SanitizationStep &step(const char *name) {
   return *it;
 }
 
-//! Describes the atom and bond fields the sanitization steps set, one string
-//! per atom or bond.
+//! Describes the atom, bond, and stereo group fields the sanitization steps
+//! set, one string per atom, bond, or group.
 /*!
   Hydrogen counts are totals from a copy with an updated property cache. With
   \c exactStoredHs, the description says how each atom stores its hydrogens;
@@ -633,7 +655,13 @@ std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
         << atom->getNumRadicalElectrons() << " hybridization "
         << atom->getHybridization() << " aromatic " << atom->getIsAromatic()
         << " Hs " << atom->getTotalNumHs() << " cached "
-        << !stored->needsUpdatePropertyCache();
+        << !stored->needsUpdatePropertyCache() << " chiral "
+        << static_cast<int>(atom->getChiralTag());
+    unsigned int permutation = 0;
+    if (atom->getPropIfPresent(common_properties::_chiralPermutation,
+                               permutation)) {
+      out << " permutation " << permutation;
+    }
     if (exactStoredHs) {
       out << " noImplicit " << stored->getNoImplicit() << " explicit Hs "
           << stored->getNumExplicitHs();
@@ -649,7 +677,22 @@ std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
         << "-" << bond->getEndAtomIdx() << " type " << bond->getBondType()
         << " dir " << bond->getBondDir() << " aromatic "
         << bond->getIsAromatic() << " conjugated "
-        << bond->getIsConjugated();
+        << bond->getIsConjugated() << " stereo "
+        << static_cast<int>(bond->getStereo());
+    res.push_back(out.str());
+  }
+  for (const auto &group : mol.getStereoGroups()) {
+    std::ostringstream out;
+    out << "stereo group: type " << static_cast<int>(group.getGroupType())
+        << " read " << group.getReadId() << " write " << group.getWriteId()
+        << " atoms";
+    for (const auto atom : group.getAtoms()) {
+      out << " " << atom->getIdx();
+    }
+    out << " bonds";
+    for (const auto bond : group.getBonds()) {
+      out << " " << bond->getIdx();
+    }
     res.push_back(out.str());
   }
   for (const auto key :
@@ -971,6 +1014,22 @@ const std::vector<std::string> &sanitizationSmiles() {
       "C1=CC=C[SH+]1",
       "C1=CC=C[N+]1=O",
       "O=C1C=CC=N1",
+      // cleanupChirality: square planar, trigonal bipyramidal, and octahedral
+      // atoms whose total degree, counting their hydrogens, is below, inside,
+      // and above each tag's range, and stereo groups. The parser drops
+      // tetrahedral tags from sp and sp2 atoms, so the tests below set those.
+      "[Pt@SP1]F",
+      "F[Pt@SP1]F",
+      "F[Pt@SP2](F)(F)(F)F",
+      "[Pt@SP1H3]F",
+      "[Pt@SP1H4]F",
+      "[As@TB1]F",
+      "F[As@TB7](F)(F)(F)F",
+      "F[As@TB1](F)(F)(F)(F)F",
+      "[S@OH1]F",
+      "F[S@OH9](F)(F)(F)(F)F",
+      "F[S@OH1](F)(F)(F)(F)(F)F",
+      "C=[C@](F)C[C@H](F)Cl |&1:1,4,o2:4|",
   };
   return smiles;
 }
@@ -1013,7 +1072,7 @@ TEST_CASE("Sanitization steps match v1 on their branch examples") {
       for (const auto &smiles : sanitizationSmiles()) {
         changed += checkStepOn(step, smiles);
       }
-      CHECK(changed > 0);
+      CHECK((changed > 0) == step.changesParsedMolecules);
     }
   }
 }
@@ -1518,4 +1577,257 @@ TEST_CASE("setAromaticity stops at pairs of rings in systems over 300 rings") {
   CHECK(RDKit::MolOps::setAromaticity(v1Mol) == 0);
   CHECK(v2::MolOps::setAromaticity(rdmol) == 0);
   CHECK(rdmol.getRingInfo().numRings() == numRings);
+}
+
+namespace {
+//! A step that runs a v1 function and its v2 port on a molecule as it is.
+SanitizationStep unpreparedStep(std::string name,
+                                std::function<void(RWMol &)> v1,
+                                std::function<void(RDMol &)> v2) {
+  return {std::move(name), std::move(v1), std::move(v2), [](RWMol &) {}, {},
+          false};
+}
+
+//! Gives a bond atropisomer stereo, with a neighbor of each end as its stereo
+//! atoms. Returns false if an end has no other neighbor.
+bool setAtropisomer(RWMol &mol, unsigned int bondIdx,
+                    Bond::BondStereo stereo) {
+  Bond *bond = mol.getBondWithIdx(bondIdx);
+  const auto otherNeighbor = [&mol, bond](const Atom *atom) {
+    for (const auto neighbor : mol.atomNeighbors(atom)) {
+      if (neighbor != bond->getOtherAtom(atom)) {
+        return int(neighbor->getIdx());
+      }
+    }
+    return -1;
+  };
+  const int begin = otherNeighbor(bond->getBeginAtom());
+  const int end = otherNeighbor(bond->getEndAtom());
+  if (begin < 0 || end < 0) {
+    return false;
+  }
+  bond->setStereoAtoms(begin, end);
+  bond->setStereo(stereo);
+  return true;
+}
+
+//! Adds a stereo group of the given atoms and bonds, with read and write IDs.
+void addStereoGroup(RWMol &mol, StereoGroupType type,
+                    const std::vector<unsigned int> &atoms,
+                    const std::vector<unsigned int> &bonds, unsigned int readId,
+                    unsigned int writeId) {
+  std::vector<Atom *> groupAtoms;
+  for (const auto idx : atoms) {
+    groupAtoms.push_back(mol.getAtomWithIdx(idx));
+  }
+  std::vector<Bond *> groupBonds;
+  for (const auto idx : bonds) {
+    groupBonds.push_back(mol.getBondWithIdx(idx));
+  }
+  auto groups = mol.getStereoGroups();
+  groups.emplace_back(type, std::move(groupAtoms), std::move(groupBonds),
+                      readId);
+  groups.back().setWriteId(writeId);
+  mol.setStereoGroups(std::move(groups));
+}
+}  // namespace
+
+TEST_CASE("cleanupChirality matches v1 for each tag, permutation, and degree") {
+  // Atoms from sp to sp3, and of total degree 0 to 7, with hydrogens computed
+  // or fixed.
+  const auto smiles =
+      GENERATE(as<std::string>{}, "C#CC=CC", "CC(F)(Cl)Br", "[Pt]", "F[Pt]",
+               "[PtH2](F)F", "F[Pt](F)(F)F", "F[As](F)(F)(F)F",
+               "F[S](F)(F)(F)(F)F", "F[Xe](F)(F)(F)(F)(F)F");
+  CAPTURE(smiles);
+  const auto mol = parse(smiles);
+  REQUIRE(mol);
+  int changed = 0;
+  for (const auto atom : mol->atoms()) {
+    for (const auto tag :
+         {Atom::CHI_TETRAHEDRAL_CW, Atom::CHI_TETRAHEDRAL_CCW,
+          Atom::CHI_TETRAHEDRAL, Atom::CHI_SQUAREPLANAR,
+          Atom::CHI_TRIGONALBIPYRAMIDAL, Atom::CHI_OCTAHEDRAL,
+          Atom::CHI_OTHER}) {
+      // No permutation, and each tag's largest permutation and the next.
+      for (const int permutation : {-1, 0, 1, 2, 3, 4, 20, 21, 30, 31}) {
+        CAPTURE(atom->getIdx(), tag, permutation);
+        RWMol copy(*mol);
+        copy.getAtomWithIdx(atom->getIdx())->setChiralTag(tag);
+        if (permutation >= 0) {
+          copy.getAtomWithIdx(atom->getIdx())
+              ->setProp(common_properties::_chiralPermutation,
+                        static_cast<unsigned int>(permutation));
+        }
+        changed += checkStep(step("cleanupChirality"), copy);
+      }
+    }
+  }
+  CHECK(changed > 0);
+}
+
+TEST_CASE("Stereo group cleanup matches v1") {
+  // Atom 1 is sp2 and atoms 3 and 17 sp3; bond 10-11 joins the two rings.
+  auto mol = parse("C=C(F)[C@H](Cl)c1ccccc1-c1ccccc1[C@@H](F)Br");
+  REQUIRE(mol);
+  const Bond *biaryl = mol->getBondBetweenAtoms(10, 11);
+  REQUIRE(biaryl);
+  const unsigned int atropBond = biaryl->getIdx();
+  const Bond *chain = mol->getBondBetweenAtoms(3, 5);
+  REQUIRE(chain);
+  const unsigned int plainBond = chain->getIdx();
+  REQUIRE(setAtropisomer(*mol, atropBond, Bond::STEREOATROPCW));
+  // Groups whose atoms all, partly, or never lose their tags, with bonds
+  // that keep or lack atropisomer stereo, and groups with one or both atoms
+  // of the atropisomer bond.
+  addStereoGroup(*mol, StereoGroupType::STEREO_OR, {3}, {}, 1, 2);
+  addStereoGroup(*mol, StereoGroupType::STEREO_AND, {1, 17}, {}, 3, 4);
+  addStereoGroup(*mol, StereoGroupType::STEREO_AND, {1}, {}, 5, 6);
+  addStereoGroup(*mol, StereoGroupType::STEREO_OR, {17}, {atropBond}, 7, 8);
+  addStereoGroup(*mol, StereoGroupType::STEREO_OR, {3}, {plainBond}, 9, 10);
+  addStereoGroup(*mol, StereoGroupType::STEREO_ABSOLUTE, {}, {atropBond}, 0,
+                 0);
+  addStereoGroup(*mol, StereoGroupType::STEREO_AND, {1}, {atropBond}, 11, 12);
+  addStereoGroup(*mol, StereoGroupType::STEREO_AND, {10, 3}, {}, 13, 14);
+  addStereoGroup(*mol, StereoGroupType::STEREO_OR, {10, 11, 3}, {}, 15, 16);
+
+  SECTION("cleanupChirality, with a tetrahedral tag on an sp2 atom") {
+    const auto tag =
+        GENERATE(Atom::CHI_TETRAHEDRAL_CW, Atom::CHI_TETRAHEDRAL_CCW,
+                 Atom::CHI_TETRAHEDRAL);
+    CAPTURE(tag);
+    mol->getAtomWithIdx(1)->setChiralTag(tag);
+    CHECK(checkStep(step("cleanupChirality"), *mol));
+  }
+  SECTION("cleanupChirality, with no tag to remove") {
+    // Groups keep their untagged atom 1 and their bond without atropisomer
+    // stereo, since only a tag that goes sends them to cleanupStereoGroups.
+    CHECK_FALSE(checkStep(step("cleanupChirality"), *mol));
+  }
+  SECTION("cleanupStereoGroups") {
+    CHECK(checkStep(
+        unpreparedStep(
+            "cleanupStereoGroups",
+            [](RWMol &m) { RDKit::Chirality::cleanupStereoGroups(m); },
+            v2::Chirality::cleanupStereoGroups),
+        *mol));
+  }
+  SECTION("a group added after cleanupStereoGroups") {
+    RDMol rdmol = toRDMol(*mol);
+    RWMol v1Mol = v2::toRWMol(rdmol);
+    RDKit::Chirality::cleanupStereoGroups(v1Mol);
+    v2::Chirality::cleanupStereoGroups(rdmol);
+    addStereoGroup(v1Mol, StereoGroupType::STEREO_OR, {17}, {atropBond}, 17,
+                   0);
+    rdmol.getStereoGroups()->addGroup(StereoGroupType::STEREO_OR, {17},
+                                      {atropBond}, 17);
+    CHECK(describe(v2::toRWMol(rdmol), true) == describe(v1Mol, true));
+  }
+  SECTION("cleanupAtropisomerStereoGroups") {
+    CHECK(checkStep(
+        unpreparedStep(
+            "cleanupAtropisomerStereoGroups",
+            [](RWMol &m) {
+              RDKit::Atropisomers::cleanupAtropisomerStereoGroups(m);
+            },
+            v2::Atropisomers::cleanupAtropisomerStereoGroups),
+        *mol));
+  }
+}
+
+TEST_CASE("cleanupAtropisomers matches v1 for each bond, hybridization, and "
+          "ring") {
+  // Bonds with an sp or sp3 end, and bonds between sp2 atoms outside rings
+  // and in rings of 6, 7, and 8 atoms. Each molecule also has a biaryl bond
+  // with atropisomer stereo, which stays when its atoms are sp2.
+  const auto smiles = GENERATE(as<std::string>{}, "CC(C)C(C)C", "CC=CC=CC",
+                               "CC#CC", "C1=CC=CC=C1C", "C1=CC=CC=CC1",
+                               "C1=CC=CC=CC=C1");
+  const auto hybridization =
+      GENERATE(as<std::string>{}, "set", "unset", "unset on the first atom",
+               "set on the first atom only");
+  const auto rings =
+      GENERATE(as<std::string>{}, "SSSR", "missing", "from fastFindRings");
+  CAPTURE(smiles, hybridization, rings);
+  const auto mol = parse(smiles + ".Cc1ccccc1-c1ccccc1C");
+  REQUIRE(mol);
+  const Bond *biaryl = nullptr;
+  for (const auto bond : mol->bonds()) {
+    if (bond->getBondType() == Bond::SINGLE &&
+        bond->getBeginAtom()->getIsAromatic() &&
+        bond->getEndAtom()->getIsAromatic() &&
+        !mol->getRingInfo()->numBondRings(bond->getIdx())) {
+      biaryl = bond;
+    }
+  }
+  REQUIRE(biaryl);
+  const unsigned int biarylIdx = biaryl->getIdx();
+  int changed = 0;
+  for (const auto bond : mol->bonds()) {
+    for (const auto stereo : {Bond::STEREOATROPCW, Bond::STEREOATROPCCW}) {
+      CAPTURE(bond->getIdx(), stereo);
+      RWMol copy(*mol);
+      REQUIRE(setAtropisomer(copy, biarylIdx, Bond::STEREOATROPCCW));
+      if (!setAtropisomer(copy, bond->getIdx(), stereo)) {
+        continue;
+      }
+      // Groups that hold an atom of the bond and another atom, an atom of the
+      // biaryl bond, another atom alone, and the bond itself.
+      const unsigned int begin = bond->getBeginAtomIdx();
+      unsigned int other = 0;
+      while (other == begin || other == bond->getEndAtomIdx()) {
+        ++other;
+      }
+      addStereoGroup(copy, StereoGroupType::STEREO_OR, {begin, other}, {}, 1,
+                     2);
+      addStereoGroup(copy, StereoGroupType::STEREO_AND,
+                     {copy.getBondWithIdx(biarylIdx)->getBeginAtomIdx()}, {},
+                     3, 4);
+      addStereoGroup(copy, StereoGroupType::STEREO_AND, {other}, {}, 5, 6);
+      addStereoGroup(copy, StereoGroupType::STEREO_ABSOLUTE, {},
+                     {bond->getIdx()}, 0, 0);
+      if (hybridization != "set") {
+        for (const auto atom : copy.atoms()) {
+          const bool first = atom->getIdx() == 0;
+          if ((hybridization == "unset") ||
+              (hybridization == "unset on the first atom" && first) ||
+              (hybridization == "set on the first atom only" && !first)) {
+            atom->setHybridization(Atom::UNSPECIFIED);
+          }
+        }
+      }
+      if (rings == "missing") {
+        copy.getRingInfo()->reset();
+      } else if (rings == "from fastFindRings") {
+        copy.getRingInfo()->reset();
+        RDKit::MolOps::fastFindRings(copy);
+      }
+      changed += checkStep(step("cleanupAtropisomers"), copy);
+    }
+  }
+  CHECK(changed > 0);
+}
+
+TEST_CASE("cleanupAtropisomers matches v1 on a molecule built atom by atom") {
+  // Atropisomer bonds join the amide N 3 to a ring and two rings at atoms
+  // 18 and 19. The amide N is sp2 only once conjugation is set, and nothing
+  // has set the property cache, conjugation, hybridization, or rings.
+  const auto parsed = parse("CC(=O)N(C)C1=CC=CC=C1C.CC1=CC=CC=C1C1=CC=CC=C1C");
+  REQUIRE(parsed);
+  RWMol mol;
+  for (const auto atom : parsed->atoms()) {
+    mol.addAtom(new Atom(atom->getAtomicNum()), false, true);
+  }
+  for (const auto bond : parsed->bonds()) {
+    mol.addBond(bond->getBeginAtomIdx(), bond->getEndAtomIdx(),
+                bond->getBondType());
+  }
+  REQUIRE(mol.needsUpdatePropertyCache());
+  for (const auto &[begin, end] : {std::pair{3u, 5u}, std::pair{18u, 19u}}) {
+    const Bond *bond = mol.getBondBetweenAtoms(begin, end);
+    REQUIRE(bond);
+    REQUIRE(setAtropisomer(mol, bond->getIdx(), Bond::STEREOATROPCW));
+  }
+  addStereoGroup(mol, StereoGroupType::STEREO_OR, {3, 18}, {}, 1, 2);
+  CHECK_FALSE(checkStep(step("cleanupAtropisomers"), mol));
 }
