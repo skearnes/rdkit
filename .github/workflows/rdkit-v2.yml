@@ -205,3 +205,85 @@ jobs:
           RDBASE: ${{ github.workspace }}
           TSAN_OPTIONS: halt_on_error=1
         run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(${THREADED_TESTS// /|})$"
+
+  # Builds the nanobind Python bindings and runs the v2 Python tests, which
+  # include the examples in README-v2.md and README-v2-porting.md. The build
+  # covers every module, because `from rdkit import Chem` imports most of
+  # them.
+  rdmol-python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_NOHASHDIR: "yes"
+      CCACHE_MAXSIZE: 2G
+      CCACHE_SLOPPINESS: time_macros
+    steps:
+      - uses: actions/checkout@v7
+      # Runners hosted on AWS list an EC2 package mirror first, and it can
+      # stall for minutes, so apt starts from archive.ubuntu.com, the next
+      # mirror in the list. The step fails after 10 minutes rather than
+      # holding the job.
+      - name: Install dependencies
+        timeout-minutes: 10
+        run: |
+          sudo sed -i '/\.ec2\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
+          cat /etc/apt/apt-mirrors.txt
+          sudo apt-get update
+          sudo apt-get install -y ninja-build ccache libboost-dev \
+            libboost-iostreams-dev libboost-serialization-dev python3-dev \
+            python3-venv
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install nanobind numpy
+          echo "JOB_START_TIMESTAMP=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-rdkit-v2-python-${{ github.sha }}
+          restore-keys: |
+            ccache-rdkit-v2-python-
+      # The modules install into the checkout (RDK_INSTALL_INTREE), where the
+      # tests import them from.
+      - name: Configure
+        env:
+          CXXFLAGS: -Wall -Wextra -Werror
+        run: >
+          cmake -S . -B build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          -DRDK_BUILD_CPP_TESTS=OFF
+          -DRDK_BUILD_PYTHON_WRAPPERS=ON
+          -DRDK_BUILD_BOOST_PYTHON_WRAPPERS=OFF
+          -DRDK_BUILD_NANOBIND_WRAPPERS=ON
+          -DPython_EXECUTABLE="$RUNNER_TEMP/venv/bin/python"
+          -DRDK_BUILD_CHEMDRAW_SUPPORT=OFF
+          -DRDK_BUILD_COORDGEN_SUPPORT=OFF
+          -DRDK_BUILD_DESCRIPTORS3D=OFF
+          -DRDK_BUILD_FREETYPE_SUPPORT=OFF
+          -DRDK_BUILD_MAEPARSER_SUPPORT=OFF
+          -DRDK_BUILD_PUBCHEMSHAPE_SUPPORT=OFF
+          -DRDK_INSTALL_INTREE=ON
+      - name: Build
+        id: build
+        run: cmake --build build --target install
+      - name: Trim ccache
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        run: ccache --evict-older-than "$(( $(date +%s) - JOB_START_TIMESTAMP ))s"
+      - name: Store ccache
+        if: ${{ !cancelled() && steps.build.outcome != 'skipped' && steps.ccache-restore.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ccache-rdkit-v2-python-${{ github.sha }}
+      - name: Show ccache stats
+        run: ccache -s
+      - name: Test
+        run: |
+          export RDBASE="$GITHUB_WORKSPACE"
+          export PYTHONPATH="$RDBASE"
+          export LD_LIBRARY_PATH="$RDBASE/lib"
+          ctest --test-dir build --output-on-failure --no-tests=error -R '^pyV2'

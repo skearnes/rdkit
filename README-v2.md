@@ -125,7 +125,7 @@ Leave these out of pull requests to rdkit/rdkit:
 
 ## Fork settings
 
-- `rdkit-v2` is protected by a ruleset: changes arrive by pull request, the `rdmol` and `rdmol-tsan` jobs in `rdkit-v2.yml` must pass, and the branch cannot be force-pushed or deleted. The ruleset names each check by its job name, so renaming either job leaves pull requests waiting on a check that never reports until the ruleset is updated to match.
+- `rdkit-v2` is protected by a ruleset: changes arrive by pull request, the `rdmol` and `rdmol-tsan` jobs in `rdkit-v2.yml` must pass, and the branch cannot be force-pushed or deleted. The `rdmol-python` job runs too but is not a required check. The ruleset names each check by its job name, so renaming either job leaves pull requests waiting on a check that never reports until the ruleset is updated to match.
 - The `Build and test` workflow (`build_and_test.yml`, the full matrix) is disabled on the fork, so pull requests into `rdkit-v2` run only `rdkit-v2.yml`. Re-enable it with `gh workflow enable "Build and test" --repo skearnes/rdkit` to run the full matrix on the fork.
 - Auto-merge is allowed on the fork, so a pull request into `rdkit-v2` can be set to merge once both checks pass.
 - Issues are enabled on the fork for the guiding principles (skearnes/rdkit#2) and the plan.
