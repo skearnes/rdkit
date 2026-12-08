@@ -162,6 +162,11 @@ void convertToBonds(const VECT_INT_VECT &res, VECT_INT_VECT &brings,
   ringsToBonds(res, brings, mol);
 }
 
+void convertToBonds(const VECT_INT_VECT &res, VECT_INT_VECT &brings,
+                    const v2::RDMol &mol) {
+  ringsToBonds(res, brings, mol);
+}
+
 }  // end of namespace RingUtils
 
 namespace FindRings {

@@ -43,6 +43,7 @@
 #include <limits>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace RDKit {
@@ -274,6 +275,15 @@ inline bool hasNonTetrahedralStereo(const v2::RDMol &mol, atomindex_t atomIdx) {
          tag == AtomEnums::ChiralType::CHI_OCTAHEDRAL;
 }
 
+inline AtomEnums::HybridizationType hybridization(const ROMol &,
+                                                  const Atom *atom) {
+  return static_cast<AtomEnums::HybridizationType>(atom->getHybridization());
+}
+inline AtomEnums::HybridizationType hybridization(const v2::RDMol &mol,
+                                                  atomindex_t atomIdx) {
+  return mol.getAtom(atomIdx).getHybridization();
+}
+
 inline void setHybridization(ROMol &, Atom *atom,
                              AtomEnums::HybridizationType hybridization) {
   atom->setHybridization(static_cast<Atom::HybridizationType>(hybridization));
@@ -302,6 +312,15 @@ inline bool hasQuery(const ROMol &, const Atom *atom) {
 }
 inline bool hasQuery(const v2::RDMol &mol, atomindex_t atomIdx) {
   return mol.hasAtomQuery(atomIdx);
+}
+
+//! Whether the atom is a dummy: atomic number 0 without a query, or a query
+//! that matches any atom.
+inline bool isAtomDummy(const ROMol &, const Atom *atom) {
+  return RDKit::isAtomDummy(atom);
+}
+inline bool isAtomDummy(const v2::RDMol &mol, atomindex_t atomIdx) {
+  return v2::QueryOps::isAtomDummy(mol, atomIdx);
 }
 
 //! Whether the atom or one of its bonds is aromatic.
@@ -630,6 +649,29 @@ inline auto &substanceGroups(const v2::RDMol &mol) {
 //! a const molecule, as v1's ring finding expects.
 inline RingInfo *ringInfo(const ROMol &mol) { return mol.getRingInfo(); }
 inline RingInfo *ringInfo(v2::RDMol &mol) { return &mol.getRingInfo(); }
+inline const RingInfo *ringInfo(const v2::RDMol &mol) {
+  return &mol.getRingInfo();
+}
+
+//! Whether the molecule as a whole has the property.
+inline bool hasMolProp(const ROMol &mol, std::string_view key) {
+  return mol.hasProp(key);
+}
+inline bool hasMolProp(const v2::RDMol &mol, std::string_view key) {
+  return mol.hasProp(PropToken(key));
+}
+
+//! Sets a property of the molecule as a whole.
+template <class T>
+void setMolProp(ROMol &mol, std::string_view key, const T &value,
+                bool computed) {
+  mol.setProp(key, value, computed);
+}
+template <class T>
+void setMolProp(v2::RDMol &mol, std::string_view key, const T &value,
+                bool computed) {
+  mol.setMolProp(PropToken(key), value, computed);
+}
 
 //! Removes the atom and its bonds, leaving computed properties for the
 //! caller to clear.
