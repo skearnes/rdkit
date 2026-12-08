@@ -53,7 +53,7 @@ New types are in new files, in the `RDKit::v2` namespace. Algorithms that both m
 - Any number of threads may call `const` methods on one `RDMol` at once, as long as no thread calls a non-`const` method.
 - Nothing behind a `const` method is computed lazily. Caches such as the valence counts are filled only by non-`const` calls like `updatePropertyCache`, and `const` accessors return `const` pointers and references.
 - A substance group's properties change only through a non-`const` group.
-- CI checks this. The `rdmol` job fails on `mutable` or `const_cast` in the core v2 files, and the `rdmol-tsan` job runs the tests under ThreadSanitizer, including one that reads each test molecule from four threads at once.
+- CI checks this. The `rdmol` job fails on `mutable` or `const_cast` in the core v2 files, and the `rdmol-tsan` job runs the tests that start threads under ThreadSanitizer, such as one that reads each test molecule from four threads at once.
 - Ported v1 code that stores results on a `const` molecule (computed properties, lazily found rings) takes a non-`const` `RDMol` or returns the result.
 
 ## Branch-only files

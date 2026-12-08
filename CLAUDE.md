@@ -6,7 +6,7 @@ This branch moves RDKit onto a new base molecule type, `RDMol`, taken from NVIDI
 
 - `rdkit-v2` on skearnes/rdkit is cut from rdkit/rdkit `master` and protected: changes reach it by pull request from feature branches.
 - Pull requests go upstream to rdkit/rdkit from here. `README-v2.md` tracks what to keep in mind when they do, such as the branch-only files to leave out; add to it whenever a change creates something new to remember.
-- `.github/workflows/rdkit-v2.yml` builds and tests the RDMol targets, with a ccache seeded from `rdkit-v2`, once as is and once under ThreadSanitizer. The first run also has v1's tests of the algorithms v1 and v2 share (`V1_TESTS`). Add new v2 tests to it, and v1's tests of each algorithm that comes to share its body.
+- `.github/workflows/rdkit-v2.yml` builds and tests the RDMol targets, with a ccache seeded from `rdkit-v2`. The `rdmol` job runs every v2 test and v1's tests of the algorithms v1 and v2 share (`V1_TESTS`). The `rdmol-tsan` job runs the v2 tests that start threads (`THREADED_TESTS`) under ThreadSanitizer, which can report races only between threads. Add new v2 tests to the `rdmol` job, threaded ones to `THREADED_TESTS` as well, and v1's tests of each algorithm that comes to share its body to `V1_TESTS`.
 - Plans live as issues on skearnes/rdkit, not as files in the repository: one issue per piece of work, with its tasks as checkboxes, linked from skearnes/rdkit#3. Tick tasks and edit the issue as the work proceeds and the plan changes.
 
 ## Code
