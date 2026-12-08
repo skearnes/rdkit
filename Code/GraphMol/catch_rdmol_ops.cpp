@@ -1823,7 +1823,7 @@ TEST_CASE("cleanupAtropisomers matches v1 on a molecule built atom by atom") {
                 bond->getBondType());
   }
   REQUIRE(mol.needsUpdatePropertyCache());
-  for (const auto [begin, end] : {std::pair{3u, 5u}, std::pair{18u, 19u}}) {
+  for (const auto &[begin, end] : {std::pair{3u, 5u}, std::pair{18u, 19u}}) {
     const Bond *bond = mol.getBondBetweenAtoms(begin, end);
     REQUIRE(bond);
     REQUIRE(setAtropisomer(mol, bond->getIdx(), Bond::STEREOATROPCW));
