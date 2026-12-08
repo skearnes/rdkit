@@ -2297,7 +2297,8 @@ RWMol withBondStereo(const std::string &smiles, unsigned int bondIdx,
 }
 
 //! Returns parseWithHs(smiles), with atom \c atomIdx given a stale
-//! _isotopicHs entry that removeHs with removeAndTrackIsotopes replaces.
+//! _isotopicHs entry, which removeHs with removeAndTrackIsotopes clears
+//! before it records the isotopes of the hydrogens it removes.
 RWMol withIsotopicHs(const std::string &smiles, unsigned int atomIdx) {
   const auto parsed = parseWithHs(smiles);
   REQUIRE(parsed);
@@ -2391,7 +2392,8 @@ const std::vector<std::pair<std::string, RWMol>> &removeHsMolecules() {
     // A hydrogen that is a stereo atom of a bond. In [H]C(F)=CF bond 2 is
     // the double bond, between atoms 1 and 3; in FC=C(F)[H] it is bond 1,
     // between atoms 1 and 2; in [H]C(=CF)F it is bond 1, and the double-bond
-    // partner precedes the other neighbor; in [H]C(F)CF bond 2 is single.
+    // partner precedes the other neighbor; in [H]N=CC it is bond 1, at an
+    // atom with no other neighbor; in [H]C(F)CF bond 2 is single.
     const std::vector<std::tuple<std::string, std::string, unsigned int,
                                  unsigned int, unsigned int, Bond::BondStereo>>
         stereoAtoms = {

@@ -352,7 +352,8 @@ using RDKit::MolOps::RemoveHsParameters;
 
   A heavy atom keeps a removed hydrogen in a fixed count where v1 raises its
   explicit-hydrogen count: with \c ps.updateExplicitCount, on an atom whose
-  count was fixed or that has a chiral tag, on an aromatic N or P, and on an
+  count was fixed or that has a chiral tag, on an aromatic N or P, on an
+  aromatic atom in valence 3 with one single and two aromatic bonds, and on an
   atom outside its default valence. A chiral atom whose count was computed
   and that keeps more than one hydrogen this way gets a computed count at the
   end, as v1 clears its explicit-hydrogen count. Throws the
