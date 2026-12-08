@@ -2009,7 +2009,8 @@ TEST_CASE("Stereo group cleanup matches v1") {
 
 TEST_CASE("cleanupAtropisomers keeps atropisomer stereo between sp2 atoms") {
   // v1 and v2 share the body, so comparing them cannot catch a change to it.
-  // Each bond starts at its first atom: sp2 to sp2, sp2 to sp3, sp3 to sp2.
+  // The bonds run, from begin atom to end atom, sp2 to sp2, sp2 to sp3, and
+  // sp3 to sp2.
   const auto [smiles, begin, end, keep] =
       GENERATE(table<std::string, unsigned int, unsigned int, bool>(
           {{"c1ccccc1-c1ccccc1", 5, 6, true},

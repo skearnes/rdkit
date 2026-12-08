@@ -534,7 +534,7 @@ void assignRadicals(Mol &mol) {
   }
 }
 
-// The body of MolOps::Hybridizations's constructor: the molecule's own
+// The body of MolOps::Hybridizations' constructor: the molecule's own
 // hybridizations when its first atom has one, and otherwise those that
 // sanitizing a copy for conjugation and hybridization gives.
 template <class Mol, class T>
