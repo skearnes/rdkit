@@ -107,6 +107,33 @@ A v1 atom with explicit hydrogens but without `noImplicit`, like pyrrole's `[nH]
 (True, 1)
 ```
 
+## Arrays
+
+v1's `conf.GetPositions()` copies a conformer's positions. v2's `mol.GetConformerPositions(confId)` is a read-only view of the molecule's own, so it copies nothing and keeps the molecule alive; `np.array(positions)` gives a copy to change. A loop over atoms or bonds that reads one field becomes one call:
+
+```pycon
+>>> import numpy as np
+>>> ethanol = Chem.MolFromSmiles("CCO")
+>>> conf = Chem.Conformer(3)
+>>> conf.SetPositions(np.array([[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [2.0, 1.4, 0.0]]))
+>>> conf_id = ethanol.AddConformer(conf)
+>>> ethanol.GetConformer(conf_id).GetPositions()[2]
+array([2. , 1.4, 0. ])
+>>> mol = v2.Mol(ethanol)
+>>> mol.GetConformerPositions(conf_id)[2]
+array([2. , 1.4, 0. ])
+>>> [atom.GetAtomicNum() for atom in ethanol.GetAtoms()]
+[6, 6, 8]
+>>> mol.GetAtomicNums()
+array([6, 6, 8], dtype=uint8)
+>>> [(bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()) for bond in ethanol.GetBonds()]
+[(0, 1), (1, 2)]
+>>> mol.GetBondAtomIndices().tolist()
+[[0, 1], [1, 2]]
+```
+
+`GetFormalCharges()` and `GetBondTypes()` work the same way; a bond type is the value of its `Chem.BondType`. `GetAdjacency()` views the neighbor lists that `GetNeighbors()` walks ([Arrays](README-v2.md#arrays)).
+
 ## Threads
 
 v1's MolOps functions hold the GIL, so Python threads take turns running them. v2's release it: calls that only read a molecule run at the same time, and a call that changes a molecule waits until no other call is using it. Here, eight threads copy one shared molecule at once and kekulize their own copies:
@@ -129,6 +156,6 @@ Convert with `ToV1()` to use these with a v2 molecule:
 
 - parsing and writing (`MolFromSmiles`, `MolToSmiles`, mol blocks);
 - properties (`GetProp`, `SetProp`, and their kinds);
-- conformer coordinates, stereo groups, and substance groups;
+- conformer objects (`GetConformer`, `GetConformers`) and writing positions, stereo groups, and substance groups;
 - editing (`RWMol`), pickling, and copying with `copy.deepcopy`;
 - everything outside `MolOps`: substructure search, fingerprints, descriptors, and drawing.

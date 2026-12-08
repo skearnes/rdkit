@@ -1765,13 +1765,19 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   const double *getConformerPositions(int32_t id = -1) const;
   //! Return the coordinates of the conformer with the given ID.
   double *getConformerPositions(int32_t id = -1);
-  //! Remove all conformers.
+  //! Returns the number of atoms each conformer's block of positions holds.
+  /*!
+    At least getNumAtoms() once the molecule has conformers. Consecutive
+    conformers' positions start 3 * getConformerAtomCapacity() doubles apart.
+  */
+  size_t getConformerAtomCapacity() const { return conformerAtomCapacity; }
   //! Return whether the conformer with the given ID is 3D.
   bool is3DConformer(uint32_t id) const;
+  //! Remove all conformers.
   void clearConformers();
-  //! Remove the given conformer ID if it exists;
+  //! Remove the given conformer ID if it exists.
   void removeConformer(uint32_t id);
-  //! Add a conformer, return the index. Assigns an ID if id < 0;
+  //! Add a conformer, return the index. Assigns an ID if id < 0.
   uint32_t addConformer(const double *positions, int32_t id = -1,
                         bool is3D = true);
   //! Adds an unset conformer, returns the index and data pointer. Assigns an ID

@@ -15,6 +15,7 @@
 #include <GraphMol/ROMol.h>
 #include <GraphMol/RWMol.h>
 
+#include "Arrays.h"
 #include "AtomBond.h"
 #include "MolHolder.h"
 
@@ -102,4 +103,5 @@ NB_MODULE(rdchem, m) {
   nb::module_::import_("rdkit.Chem.rdchem");
   auto mol = RDKit::v2::python::defineMol(m);
   RDKit::v2::python::defineAtomsAndBonds(m, mol);
+  RDKit::v2::python::defineArrays(mol);
 }

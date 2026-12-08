@@ -1468,6 +1468,22 @@ TEST_CASE("Conformers") {
     CHECK(res1[0] == 2.0);
   }
 
+  SECTION("Conformers are spaced by the atom capacity") {
+    const uint32_t id0 = mol.addConformer(conf0.data());
+    const uint32_t id1 = mol.addConformer(conf1.data());
+    auto spacing = [&]() {
+      return static_cast<size_t>(mol.getConformerPositions(id1) -
+                                 mol.getConformerPositions(id0));
+    };
+    CHECK(mol.getConformerAtomCapacity() >= mol.getNumAtoms());
+    CHECK(spacing() == 3 * mol.getConformerAtomCapacity());
+
+    mol.allocateConformers(2, mol.getNumAtoms() + 5);
+    CHECK(mol.getConformerAtomCapacity() >= mol.getNumAtoms() + 5);
+    CHECK(spacing() == 3 * mol.getConformerAtomCapacity());
+    CHECK(mol.getConformerPositions(id1)[0] == 2.0);
+  }
+
   SECTION("Add in order, then add one non3D") {
     uint32_t id1 = mol.addConformer(conf1.data());
     uint32_t id2 = mol.addConformer(conf0.data());
