@@ -277,3 +277,27 @@ TEST_CASE("MolOps::setAromaticity", "[molops]") {
     };
   }
 }
+
+TEST_CASE("MolOps::cleanupChirality", "[molops]") {
+  auto mols = editableSamples();
+  BENCHMARK("MolOps::cleanupChirality") {
+    auto total = 0;
+    for (auto &mol : mols) {
+      MolOps::cleanupChirality(mol);
+      total += mol.getNumAtoms();
+    }
+    return total;
+  };
+}
+
+TEST_CASE("MolOps::cleanupAtropisomers", "[molops]") {
+  auto mols = editableSamples();
+  BENCHMARK("MolOps::cleanupAtropisomers") {
+    auto total = 0;
+    for (auto &mol : mols) {
+      MolOps::cleanupAtropisomers(mol);
+      total += mol.getNumAtoms();
+    }
+    return total;
+  };
+}
