@@ -31,10 +31,10 @@ namespace detail {
 //! Copies the valence caches that v1's Atom and AtomData keep private.
 /*!
   The conversions copy a set cache rather than recomputing it, because a
-  cache can hold what recomputing would not give: setAromaticity leaves an
-  aromatized Kekule nitrogen the hydrogen it had, which recomputing takes
-  away. v1 counts its stored hydrogens in the explicit valence; AtomData
-  counts them with the implicit hydrogens.
+  cache can hold what recomputing would not give: setAromaticity leaves the
+  nitrogen of a Kekule pyrrole its hydrogen, which recomputing takes away.
+  v1 counts its stored hydrogens in the explicit valence; AtomData counts
+  them with the implicit hydrogens.
 */
 class ValenceCaches {
  public:
