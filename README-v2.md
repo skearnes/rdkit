@@ -121,6 +121,7 @@ Fixes that NVIDIA's `rietmann-nv/rdkit:rdmol_upload` branch (a superset of rdkit
 - `getTwiceBondType` gives `DATIVEL`, `DATIVER`, `OTHER`, and `THREECENTER` bonds v1's valence contributions, where NVIDIA's fails on them.
 - `PropToken::computeHash` copies bytes instead of reading through a misaligned `uint64_t` pointer; null tokens compare unequal to non-null ones and to strings; the conversion to `bool` is explicit.
 - Aromaticity perception counts each bond of a fused ring system once, as v1 does, so its search over ring combinations stops once every bond is aromatic. NVIDIA's counts a bond once per ring that holds it, so its search never stops early when rings share bonds, and its `numArom` counts the central ring of [4]circulene, which v1's does not.
+- `cleanupAtropisomers` gives the copy on which it computes hybridizations a non-strict property cache, as v1's `sanitizeMol` does, so it works on a molecule without one. NVIDIA's skips the cache and fails on such a molecule.
 
 ## Merging
 

@@ -1771,8 +1771,8 @@ TEST_CASE("cleanupAtropisomers matches v1 for each bond, hybridization, and "
       if (!setAtropisomer(copy, bond->getIdx(), stereo)) {
         continue;
       }
-      // Groups that hold an atom of the bond, the biaryl bond's atoms, other
-      // atoms, and the bond itself.
+      // Groups that hold an atom of the bond and another atom, an atom of the
+      // biaryl bond, another atom alone, and the bond itself.
       const unsigned int begin = bond->getBeginAtomIdx();
       unsigned int other = 0;
       while (other == begin || other == bond->getEndAtomIdx()) {
