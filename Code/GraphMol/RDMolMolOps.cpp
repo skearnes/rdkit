@@ -380,7 +380,10 @@ void cleanUpOrganometallics(RDMol &mol) {
   }
 }
 
-void adjustHs(RDMol &mol) {
+namespace {
+//! Runs adjustHs on the atoms in \c atomsToAdjust, or on every atom when it
+//! is null.
+void adjustHs(RDMol &mol, const boost::dynamic_bitset<> *atomsToAdjust) {
   //
   //  Go through and adjust the number of implicit and explicit Hs
   //  on each atom in the molecule.
@@ -392,6 +395,9 @@ void adjustHs(RDMol &mol) {
   //  valence of everything has been calculated.
   //
   for (uint32_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
+    if (atomsToAdjust && !(*atomsToAdjust)[atomIdx]) {
+      continue;
+    }
     AtomData &atom = mol.getAtom(atomIdx);
     const auto origImplicitHs = atom.getNumImplicitHs();
     mol.calcAtomExplicitValence(atomIdx, false);
@@ -415,6 +421,27 @@ void adjustHs(RDMol &mol) {
     }
   }
 }
+
+//! Adds the aromatic atoms, and the atoms of aromatic bonds, to
+//! \c atomsToAdjust.
+void includeAromaticAtoms(const RDMol &mol,
+                          boost::dynamic_bitset<> &atomsToAdjust) {
+  for (uint32_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
+    if (mol.getAtom(atomIdx).getIsAromatic()) {
+      atomsToAdjust[atomIdx] = 1;
+    }
+  }
+  for (uint32_t bondIdx = 0; bondIdx < mol.getNumBonds(); ++bondIdx) {
+    const BondData &bond = mol.getBond(bondIdx);
+    if (bond.getIsAromatic()) {
+      atomsToAdjust[bond.getBeginAtomIdx()] = 1;
+      atomsToAdjust[bond.getEndAtomIdx()] = 1;
+    }
+  }
+}
+}  // namespace
+
+void adjustHs(RDMol &mol) { adjustHs(mol, nullptr); }
 
 void assignRadicals(RDMol &mol) {
   for (uint32_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
@@ -482,6 +509,140 @@ void assignRadicals(RDMol &mol) {
       }
     }
   }
+}
+
+namespace {
+// Kekulize as part of sanitization. We normally use canonical=false here
+// because it's faster and sufficient for the vast majority of molecules.
+// The atom-index-order traversal it uses, however, is not guaranteed to
+// find a Kekule structure within the default back-tracking budget even
+// when one exists: for large, densely-fused aromatic ring systems, whether
+// that budget is enough can depend on the (arbitrary) order atoms were
+// numbered in, which in turn can depend on incidental details like which
+// atom a SMILES was rooted at (GitHub #8403). If the fast attempt fails,
+// fall back to the slower, order-independent canonical traversal before
+// concluding that the molecule really can't be kekulized.
+void kekulizeForSanitize(RDMol &mol) {
+  if (!KekulizeIfPossible(mol, true, false)) {
+    Kekulize(mol, true, true);
+  }
+}
+}  // namespace
+
+void sanitizeMol(RDMol &mol) {
+  unsigned int failedOp = 0;
+  sanitizeMol(mol, failedOp, SanitizeFlags::SANITIZE_ALL);
+}
+
+void sanitizeMol(RDMol &mol, unsigned int &operationThatFailed,
+                 unsigned int sanitizeOps) {
+  // clear out any cached properties
+  mol.clearComputedProps();
+
+  operationThatFailed = SanitizeFlags::SANITIZE_CLEANUP;
+  if (sanitizeOps & operationThatFailed) {
+    // clean up things like nitro groups
+    cleanUp(mol);
+  }
+
+  // fix things like non-metal to metal bonds that should be dative.
+  operationThatFailed = SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS;
+  if (sanitizeOps & operationThatFailed) {
+    cleanUpOrganometallics(mol);
+  }
+
+  // update computed properties on atoms and bonds:
+  operationThatFailed = SanitizeFlags::SANITIZE_PROPERTIES;
+  if (sanitizeOps & operationThatFailed) {
+    mol.updatePropertyCache(true);
+  } else {
+    mol.updatePropertyCache(false);
+  }
+
+  const bool trackAromaticAtomsForAdjustHs =
+      (sanitizeOps & SanitizeFlags::SANITIZE_ADJUSTHS) &&
+      (sanitizeOps & (SanitizeFlags::SANITIZE_KEKULIZE |
+                      SanitizeFlags::SANITIZE_SETAROMATICITY));
+  boost::dynamic_bitset<> atomsToAdjustHs(
+      trackAromaticAtomsForAdjustHs ? mol.getNumAtoms() : 0);
+  if (trackAromaticAtomsForAdjustHs) {
+    includeAromaticAtoms(mol, atomsToAdjustHs);
+  }
+
+  // kekulizations
+  operationThatFailed = SanitizeFlags::SANITIZE_KEKULIZE;
+  if (sanitizeOps & operationThatFailed) {
+    kekulizeForSanitize(mol);
+  }
+
+  operationThatFailed = SanitizeFlags::SANITIZE_SYMMRINGS;
+  if (sanitizeOps & operationThatFailed) {
+    bool recalcSSSR = false;
+    symmetrizeSSSR(mol, SymmetrizeSSSRAlgorithm::DEFAULT, recalcSSSR);
+  }
+
+  // look for radicals:
+  // We do this now because we need to know
+  // that the N in [N]1C=CC=C1 has a radical
+  // before we move into setAromaticity().
+  // It's important that this happen post-Kekulization
+  // because there's no way of telling what to do
+  // with the same molecule if it's in the form
+  // [n]1cccc1
+  operationThatFailed = SanitizeFlags::SANITIZE_FINDRADICALS;
+  if (sanitizeOps & operationThatFailed) {
+    assignRadicals(mol);
+  }
+
+  // then do aromaticity perception
+  operationThatFailed = SanitizeFlags::SANITIZE_SETAROMATICITY;
+  if (sanitizeOps & operationThatFailed) {
+    setAromaticity(mol);
+    if (trackAromaticAtomsForAdjustHs) {
+      includeAromaticAtoms(mol, atomsToAdjustHs);
+    }
+  }
+
+  // set conjugation
+  operationThatFailed = SanitizeFlags::SANITIZE_SETCONJUGATION;
+  if (sanitizeOps & operationThatFailed) {
+    setConjugation(mol);
+  }
+
+  // set hybridization
+  operationThatFailed = SanitizeFlags::SANITIZE_SETHYBRIDIZATION;
+  if (sanitizeOps & operationThatFailed) {
+    setHybridization(mol);
+  }
+
+  operationThatFailed = SanitizeFlags::SANITIZE_CLEANUPATROPISOMERS;
+  if (sanitizeOps & operationThatFailed) {
+    cleanupAtropisomers(mol);
+  }
+
+  // remove bogus chirality specs:
+  operationThatFailed = SanitizeFlags::SANITIZE_CLEANUPCHIRALITY;
+  if (sanitizeOps & operationThatFailed) {
+    cleanupChirality(mol);
+  }
+
+  // adjust Hydrogen counts:
+  operationThatFailed = SanitizeFlags::SANITIZE_ADJUSTHS;
+  if (sanitizeOps & operationThatFailed) {
+    if (trackAromaticAtomsForAdjustHs) {
+      adjustHs(mol, &atomsToAdjustHs);
+    } else {
+      adjustHs(mol);
+    }
+  }
+
+  // now that everything has been cleaned up, go through and check/update the
+  // computed valences on atoms and bonds one more time
+  operationThatFailed = SanitizeFlags::SANITIZE_PROPERTIES;
+  if (sanitizeOps & operationThatFailed) {
+    mol.updatePropertyCache(true);
+  }
+  operationThatFailed = 0;
 }
 }  // namespace MolOps
 }  // namespace v2

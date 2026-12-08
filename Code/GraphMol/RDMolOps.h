@@ -303,6 +303,41 @@ RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomers(RDMol &mol);
 
 //! @}
 
+//! \name Sanitization
+//! @{
+
+using RDKit::MolOps::SanitizeFlags;
+
+//! Cleans up a molecule and perceives its chemistry, as v1's sanitizeMol
+//! does.
+/*!
+  Clears computed properties and ring information, then runs the steps that
+  \c sanitizeOps selects, in order: cleanUp, cleanUpOrganometallics, a strict
+  property cache, Kekulize, symmetrizeSSSR, assignRadicals, setAromaticity,
+  setConjugation, setHybridization, cleanupAtropisomers, cleanupChirality,
+  adjustHs, and a strict property cache again. Without \c SANITIZE_PROPERTIES,
+  the property cache is computed once, non-strictly, before Kekulization.
+
+  Kekulization visits atoms in index order and, if that fails, in canonical
+  order. When adjustHs runs with Kekulize or setAromaticity, it visits only
+  the atoms that are aromatic, or on an aromatic bond, before Kekulization or
+  after aromaticity perception.
+
+  \param mol the molecule to sanitize
+  \param operationThatFailed set to the flag of the step that throws, or to
+      \c SANITIZE_NONE on success
+  \param sanitizeOps the \c SanitizeFlags of the steps to run
+
+  Throws the MolSanitizeException of the step that fails.
+*/
+RDKIT_GRAPHMOL_EXPORT void sanitizeMol(
+    RDMol &mol, unsigned int &operationThatFailed,
+    unsigned int sanitizeOps = SanitizeFlags::SANITIZE_ALL);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void sanitizeMol(RDMol &mol);
+
+//! @}
+
 namespace details {
 //! Kekulizes the rings whose atoms and bonds are all in play, as Kekulize
 //! does for the whole molecule.
