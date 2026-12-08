@@ -15,7 +15,7 @@ rdkit_library(GraphMol
         WedgeBonds.cpp MolProps.cpp Subset.cpp Bridgeheads.cpp
         JointRing.cpp
         RDMol.cpp RDMolSubstanceGroup.cpp RDMolConversion.cpp
-        RDMolMolOps.cpp RDMolAromaticity.cpp
+        RDMolAromaticity.cpp
         RDMolKekulize.cpp RDMolChirality.cpp
         SHARED
         LINK_LIBRARIES RDGeometryLib RDGeneral)
