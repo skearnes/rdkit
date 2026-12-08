@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2001-2021 Greg Landrum and other RDKit contributors
+//  Copyright (C) 2001-2026 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -7,19 +7,43 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-#include <GraphMol/RDKitBase.h>
-#include <GraphMol/QueryOps.h>
-#include <GraphMol/new_canon.h>
+#include <GraphMol/RDMolOps.h>
+#include <GraphMol/RDMol.h>
+#include <GraphMol/RDMolConversion.h>
+#include <GraphMol/Atom.h>
+#include <GraphMol/PeriodicTable.h>
 #include <GraphMol/Rings.h>
+#include <GraphMol/RWMol.h>
 #include <GraphMol/SanitException.h>
+#include <GraphMol/new_canon.h>
+#include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
+#include <RDGeneral/types.h>
+
 #include <boost/dynamic_bitset.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <numeric>
+#include <span>
+#include <sstream>
 #include <utility>
+#include <vector>
 
 namespace RDKit {
+namespace v2 {
 // Local utility namespace
 namespace {
+using AtomEnums::NeighborType;
+using BondEnums::BondDir;
+using BondEnums::BondType;
+
+//! Returns the atom's computed hydrogen count, or zero for a fixed count,
+//! which v1 stores as explicit hydrogens outside its implicit valence.
+int computedImplicitHs(const AtomData &atom) {
+  return atom.getImplicitHsFixed() ? 0 : int(atom.getNumImplicitHs());
+}
 
 void backTrack(RDMol &mol, INT_INT_DEQ_MAP &, int lastOpt, INT_VECT &done,
                INT_DEQUE &aqueue, boost::dynamic_bitset<> &dBndCands,
@@ -51,7 +75,7 @@ void backTrack(RDMol &mol, INT_INT_DEQ_MAP &, int lastOpt, INT_VECT &done,
         // otherwise strip the double bond and set it back to single
         // and add the atoms to candidate for double bonds
         dBndAdds[bi] = 0;
-        bnd.setBondType(BondEnums::BondType::SINGLE);
+        bnd.setBondType(BondType::SINGLE);
         dBndCands[aid1] = 1;
         dBndCands[aid2] = 1;
       }
@@ -70,7 +94,7 @@ void markDbondCands(RDMol &mol, const INT_VECT &allAtms,
   // - marks atoms that can take a double bond
   const auto &atomVec = mol.getAtomDataVector();
   auto &bondVec = mol.getBondDataVector();
-  const RingInfoCache &ringInfo = mol.getRingInfo();
+  const RingInfo &ringInfo = mol.getRingInfo();
 
   const bool hasAromaticOrDummyAtom = std::any_of(
       allAtms.begin(), allAtms.end(), [&atomVec, &mol](int allAtm) {
@@ -86,20 +110,18 @@ void markDbondCands(RDMol &mol, const INT_VECT &allAtms,
   // mark rings which are not candidates for double bonds
   // i.e. that have at least one atom which is in a single ring
   // and is not aromatic
-  const uint32_t nRings = ringInfo.numRings();
-  boost::dynamic_bitset<> isRingNotCand(nRings);
-  for (uint32_t ri = 0; ri < nRings; ++ri) {
+  boost::dynamic_bitset<> isRingNotCand(ringInfo.numRings());
+  unsigned int ri = 0;
+  for (const auto ring : ringInfo.atomRings()) {
     isRingNotCand.set(ri);
-    const uint32_t ringBegin = ringInfo.ringBegins[ri];
-    const uint32_t ringEnd = ringInfo.ringBegins[ri + 1];
-    for (uint32_t pos = ringBegin; pos < ringEnd; ++pos) {
-      const uint32_t ai = ringInfo.atomsInRings[pos];
+    for (const auto ai : ring) {
       if (mol.isAromaticAtom(atomindex_t(ai)) &&
           ringInfo.numAtomRings(ai) == 1) {
         isRingNotCand.reset(ri);
         break;
       }
     }
+    ++ri;
   }
   std::vector<uint32_t> makeSingle;
 
@@ -130,17 +152,15 @@ void markDbondCands(RDMol &mol, const INT_VECT &allAtms,
           inAllAtms.test(otherIdx)) {
         ++nonArNonDummyNbr;
       }
-      if (bond.getIsAromatic() &&
-          (bond.getBondType() == BondEnums::BondType::SINGLE ||
-           bond.getBondType() == BondEnums::BondType::DOUBLE ||
-           bond.getBondType() == BondEnums::BondType::AROMATIC)) {
+      if (bond.getIsAromatic() && (bond.getBondType() == BondType::SINGLE ||
+                                   bond.getBondType() == BondType::DOUBLE ||
+                                   bond.getBondType() == BondType::AROMATIC)) {
         ++sbo;
         // Defer setting this bond to single: doing it now could mess with
         // the valence calculation we use below to determine implicit Hs.
         makeSingle.push_back(bondIdx);
       } else {
-        const int bondContrib =
-            std::lround(bond.getValenceContrib(atomIdx));
+        const int bondContrib = std::lround(bond.getValenceContrib(atomIdx));
         sbo += bondContrib;
         if (!bondContrib) {
           ++nToIgnore;
@@ -148,15 +168,11 @@ void markDbondCands(RDMol &mol, const INT_VECT &allAtms,
       }
     }
 
-    const uint32_t numAtomRings = ringInfo.numAtomRings(atomIdx);
-    const uint32_t memBegin = ringInfo.atomMembershipBegins[atomIdx];
-    const uint32_t memEnd = ringInfo.atomMembershipBegins[atomIdx + 1];
-    size_t numNonCandRings = 0;
-    for (uint32_t pos = memBegin; pos < memEnd; ++pos) {
-      if (isRingNotCand.test(ringInfo.atomMemberships[pos])) {
-        ++numNonCandRings;
-      }
-    }
+    const auto numAtomRings = ringInfo.numAtomRings(atomIdx);
+    const auto memberships = ringInfo.atomMembers(atomIdx);
+    const size_t numNonCandRings =
+        std::count_if(memberships.begin(), memberships.end(),
+                      [&isRingNotCand](int ri) { return isRingNotCand.test(ri); });
     if (!at.getAtomicNum() && nonArNonDummyNbr < numAtomRings &&
         numNonCandRings < numAtomRings) {
       // dummies always start as candidates to have a double bond:
@@ -167,7 +183,8 @@ void markDbondCands(RDMol &mol, const INT_VECT &allAtms,
       // for non dummies, it's a bit more work to figure out if they
       // can take a double bond:
 
-      sbo += mol.getAtomTotalNumHs(atomIdx);
+      const int numHs = int(mol.getAtomNumHs(atomIdx, NeighborType::IMPLICIT));
+      sbo += numHs;
       auto dv =
           PeriodicTable::getTable()->getDefaultValence(at.getAtomicNum());
       auto chrg = at.getFormalCharge();
@@ -179,13 +196,11 @@ void markDbondCands(RDMol &mol, const INT_VECT &allAtms,
         chrg = -chrg;
       }
       dv += chrg;
-      const int tbo =
-          int(at.getValence(AtomData::ValenceType::EXPLICIT) +
-              at.getValence(AtomData::ValenceType::IMPLICIT));
+      const int tbo = int(mol.getAtomValence(atomIdx));
       const int nRadicals = at.getNumRadicalElectrons();
       const int totalDegree =
-          mol.getAtomDegree(atomIdx) +
-          at.getValence(AtomData::ValenceType::IMPLICIT) - nToIgnore;
+          int(mol.getAtomDegree(atomIdx, NeighborType::EXPLICIT)) +
+          computedImplicitHs(at) - int(nToIgnore);
 
       const auto &valList =
           PeriodicTable::getTable()->getValenceList(at.getAtomicNum());
@@ -199,7 +214,7 @@ void markDbondCands(RDMol &mol, const INT_VECT &allAtms,
       // Kekulize aromatic N-oxides, such as O=n1ccccc1
       // These only reach here if SANITIZE_CLEANUP is disabled.
       if (tbo == 5 && sbo == 4 && dv == 3 && totalDegree == 3 &&
-          nRadicals == 0 && chrg == 0 && mol.getAtomTotalNumHs(atomIdx) == 0) {
+          nRadicals == 0 && chrg == 0 && numHs == 0) {
         switch (at.getAtomicNum()) {
           case 7:   // N
           case 15:  // P
@@ -219,7 +234,7 @@ void markDbondCands(RDMol &mol, const INT_VECT &allAtms,
       // (including nRadicals here was SF.net issue 3349243)
       if (dv == (sbo + 1 + nRadicals)) {
         dBndCands[allAtm] = 1;
-      } else if (!nRadicals && at.getNoImplicit() && dv == (sbo + 2)) {
+      } else if (!nRadicals && at.getImplicitHsFixed() && dv == (sbo + 2)) {
         // special case: there is currently no radical on the atom, but if
         // if we allow one then this is a candidate:
         dBndCands[allAtm] = 1;
@@ -229,7 +244,7 @@ void markDbondCands(RDMol &mol, const INT_VECT &allAtms,
 
   // now turn all the aromatic bonds in this fused system to single
   for (uint32_t bondIdx : makeSingle) {
-    bondVec[bondIdx].setBondType(BondEnums::BondType::SINGLE);
+    bondVec[bondIdx].setBondType(BondType::SINGLE);
   }
 }
 
@@ -260,9 +275,9 @@ bool kekulizeWorker(RDMol &mol, const INT_VECT &allAtms,
   // *different* neighbor first, giving the algorithm more freedom to keep the
   // wedged bond single.
   boost::dynamic_bitset<> wedgeEndAtoms(mol.getNumAtoms());
-  for (const BondData &bond : mol.getBondDataVector()) {
-    if (bond.getBondDir() == BondEnums::BondDir::BEGINWEDGE ||
-        bond.getBondDir() == BondEnums::BondDir::BEGINDASH) {
+  for (const BondData &bond : bondVec) {
+    if (bond.getBondDir() == BondDir::BEGINWEDGE ||
+        bond.getBondDir() == BondDir::BEGINDASH) {
       const atomindex_t endIdx = bond.getEndAtomIdx();
       if (inAllAtms.test(endIdx)) {
         wedgeEndAtoms.set(endIdx);
@@ -372,14 +387,13 @@ bool kekulizeWorker(RDMol &mol, const INT_VECT &allAtms,
         // a fairly detailed analysis of all bonds in the molecule to determine
         // which of them is eligible to be converted.
         if (cCand && dBndCands[nbrIdx] &&
-            (nbrBond.getIsAromatic() ||
-             atomVec[curr].getAtomicNum() == 0 ||
+            (nbrBond.getIsAromatic() || atomVec[curr].getAtomicNum() == 0 ||
              atomVec[nbrIdx].getAtomicNum() == 0)) {
           // in order to try and avoid making wedged bonds double, we will add
           // this neighbor at the back of the options after this loop if the
           // bond is wedged. otherwise we append it to the options directly
-          if (nbrBond.getBondDir() == BondEnums::BondDir::BEGINWEDGE ||
-              nbrBond.getBondDir() == BondEnums::BondDir::BEGINDASH) {
+          if (nbrBond.getBondDir() == BondDir::BEGINWEDGE ||
+              nbrBond.getBondDir() == BondDir::BEGINDASH) {
             wedgedOptsV.push_back(nbrIdx);
           } else {
             optsV.push_back(nbrIdx);
@@ -405,9 +419,9 @@ bool kekulizeWorker(RDMol &mol, const INT_VECT &allAtms,
         const uint32_t bondIdx = mol.getBondIndexBetweenAtoms(
             atomindex_t(curr), atomindex_t(ncnd));
         BondData &bnd = bondVec[bondIdx];
-        bnd.setBondType(BondEnums::BondType::DOUBLE);
-        if (bnd.getBondDir() != BondEnums::BondDir::NONE) {
-          bnd.setBondDir(BondEnums::BondDir::NONE);
+        bnd.setBondType(BondType::DOUBLE);
+        if (bnd.getBondDir() != BondDir::NONE) {
+          bnd.setBondDir(BondDir::NONE);
         }
 
         // remove current and the neighbor from the dBndCands list
@@ -456,47 +470,61 @@ bool kekulizeWorker(RDMol &mol, const INT_VECT &allAtms,
         } else {
           // undo any remaining changes we made while here
           // this was github #962
-          for (uint32_t bidx = 0, nbnds = uint32_t(bondVec.size()); bidx < nbnds;
-               ++bidx) {
+          for (uint32_t bidx = 0, nbnds = uint32_t(bondVec.size());
+               bidx < nbnds; ++bidx) {
             if (localBondsAdded[bidx]) {
-              bondVec[bidx].setBondType(BondEnums::BondType::SINGLE);
+              bondVec[bidx].setBondType(BondType::SINGLE);
             }
           }
           return false;
         }
       }  // end of else try to backtrack
-    }    // end of curr atom atom being a cand for double bond
-  }      // end of while we are not done with all atoms
+    }  // end of curr atom atom being a cand for double bond
+  }  // end of while we are not done with all atoms
   return true;
 }
 
 class QuestionEnumerator {
  public:
   QuestionEnumerator(INT_VECT questions)
-      : d_questions(std::move(questions)), d_pos(1){};
+      : d_questions(std::move(questions)), d_state(d_questions.size()) {
+    if (!d_state.empty()) {
+      // Start at one because the empty subset has already been attempted.
+      d_state.set(0);
+    }
+  }
   INT_VECT next() {
     INT_VECT res;
-    if (d_pos >= (0x1u << d_questions.size())) {
+    if (d_done) {
       return res;
     }
-    for (unsigned int i = 0; i < d_questions.size(); ++i) {
-      if (d_pos & (0x1u << i)) {
+    for (size_t i = 0; i < d_questions.size(); ++i) {
+      if (d_state.test(i)) {
         res.push_back(d_questions[i]);
       }
     }
-    ++d_pos;
+
+    size_t pos = 0;
+    while (pos < d_state.size() && d_state.test(pos)) {
+      d_state.reset(pos++);
+    }
+    if (pos == d_state.size()) {
+      d_done = true;
+    } else {
+      d_state.set(pos);
+    }
     return res;
-  };
+  }
 
  private:
   INT_VECT d_questions;
-  unsigned int d_pos;
+  boost::dynamic_bitset<> d_state;
+  bool d_done = false;
 };
 
 bool permuteDummiesAndKekulize(RDMol &mol, const INT_VECT &allAtms,
                                boost::dynamic_bitset<> dBndCands,
-                               INT_VECT &questions,
-                               const UINT_VECT &atomRanks,
+                               INT_VECT &questions, const UINT_VECT &atomRanks,
                                unsigned int maxBackTracks) {
   boost::dynamic_bitset<> atomsInPlay(mol.getNumAtoms());
   for (int allAtm : allAtms) {
@@ -509,11 +537,10 @@ bool permuteDummiesAndKekulize(RDMol &mol, const INT_VECT &allAtms,
     INT_VECT done;
     // reset the state: all aromatic bonds are remarked to single:
     for (BondData &bond : mol.getBondDataVector()) {
-      if (bond.getIsAromatic() &&
-          bond.getBondType() != BondEnums::BondType::SINGLE &&
+      if (bond.getIsAromatic() && bond.getBondType() != BondType::SINGLE &&
           atomsInPlay[bond.getBeginAtomIdx()] &&
           atomsInPlay[bond.getEndAtomIdx()]) {
-        bond.setBondType(BondEnums::BondType::SINGLE);
+        bond.setBondType(BondType::SINGLE);
       }
     }
     // pick a new permutation of the questionable atoms:
@@ -526,9 +553,8 @@ bool permuteDummiesAndKekulize(RDMol &mol, const INT_VECT &allAtms,
       tCands[it] = 0;
     }
     // try kekulizing again:
-    kekulized =
-        kekulizeWorker(mol, allAtms, tCands, dBndAdds, done, atomRanks,
-                       maxBackTracks);
+    kekulized = kekulizeWorker(mol, allAtms, tCands, dBndAdds, done, atomRanks,
+                               maxBackTracks);
   }
   return kekulized;
 }
@@ -550,9 +576,8 @@ void kekulizeFused(RDMol &mol, const VECT_INT_VECT &arings,
   boost::dynamic_bitset<> dBndAdds(nbnds);
   markDbondCands(mol, allAtms, dBndCands, questions, done);
 
-  auto kekulized =
-      kekulizeWorker(mol, allAtms, dBndCands, dBndAdds, done, atomRanks,
-                     maxBackTracks);
+  auto kekulized = kekulizeWorker(mol, allAtms, dBndCands, dBndAdds, done,
+                                  atomRanks, maxBackTracks);
   if (!kekulized && questions.size()) {
     // we failed, but there are some dummy atoms we can try permuting.
     kekulized = permuteDummiesAndKekulize(mol, allAtms, dBndCands, questions,
@@ -600,7 +625,7 @@ void KekulizeFragment(RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
   for (uint32_t bondIdx = 0, nbnds = uint32_t(bondVec.size()); bondIdx < nbnds;
        ++bondIdx) {
     if (bondsToUse[bondIdx]) {
-      if (QueryOps::hasBondTypeQuery(ConstRDMolBond(&mol, bondIdx))) {
+      if (QueryOps::hasBondTypeQuery(mol.getBondQuery(bondIdx))) {
         // we don't kekulize bonds with bond type queries
         bondsToUse[bondIdx] = 0;
       } else if (bondVec[bondIdx].getIsAromatic()) {
@@ -615,21 +640,18 @@ void KekulizeFragment(RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
   const uint32_t numAtoms = mol.getNumAtoms();
   INT_VECT valences(numAtoms);
   boost::dynamic_bitset<> dummyAts(numAtoms);
-  const auto &atomVec = mol.getAtomDataVector();
+  auto &atomVec = mol.getAtomDataVector();
 
   for (uint32_t atomIdx = 0; atomIdx < numAtoms; ++atomIdx) {
     if (!atomsToUse[atomIdx]) {
       continue;
     }
     mol.calcAtomImplicitValence(atomIdx, false);
-    const AtomData &atom = atomVec[atomIdx];
-    valences[atomIdx] =
-        int(atom.getValence(AtomData::ValenceType::EXPLICIT) +
-            atom.getValence(AtomData::ValenceType::IMPLICIT));
+    valences[atomIdx] = int(mol.getAtomValence(atomIdx));
     if (mol.isAromaticAtom(atomIdx)) {
       foundAromatic = true;
     }
-    if (!atom.getAtomicNum()) {
+    if (!atomVec[atomIdx].getAtomicNum()) {
       dummyAts[atomIdx] = 1;
     }
   }
@@ -638,12 +660,9 @@ void KekulizeFragment(RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
   }
   UINT_VECT atomRanks(numAtoms);
   if (canonical) {
-    // Canon::rankFragmentAtoms is part of the canonical ranking module
-    // (new_canon.h) which is still ROMol-shaped. Bridge through asROMol()
-    // for this single call. Documented as the deferred Canon module port
-    // in EDGE_CASES.md; the canonical=true path is not exercised by the
-    // sanitize hot path (sanitize calls Kekulize(mol, true, false)).
-    Canon::rankFragmentAtoms(mol.asROMol(), atomRanks, atomsToUse, bondsToUse);
+    // Canonical ranking is not ported, so v1 ranks a copy of the molecule.
+    RDKit::Canon::rankFragmentAtoms(toRWMol(mol), atomRanks, atomsToUse,
+                                    bondsToUse);
   } else {
     // When canonical=false (e.g. during sanitization), we skip the
     // expensive ranking step and use atom indices directly.  This is
@@ -656,18 +675,6 @@ void KekulizeFragment(RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
   }
   // if any bonds to kekulize then give it a try:
   if (bondsToUse.any()) {
-    // mark atoms at the beginning of wedged bonds
-    boost::dynamic_bitset<> wedgedAtoms(numAtoms);
-    for (uint32_t bondIdx = 0, nbnds = uint32_t(bondVec.size()); bondIdx < nbnds;
-         ++bondIdx) {
-      const BondData &bond = bondVec[bondIdx];
-      if (bondsToUse[bondIdx] &&
-          (bond.getBondDir() == BondEnums::BondDir::BEGINWEDGE ||
-           bond.getBondDir() == BondEnums::BondDir::BEGINDASH)) {
-        wedgedAtoms.set(bond.getBeginAtomIdx());
-      }
-    }
-
     // A bit on the state of the molecule at this point
     // - aromatic and non aromatic atoms and bonds may be mixed up
 
@@ -680,25 +687,12 @@ void KekulizeFragment(RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
     // first find all the simple rings in the molecule that are not
     // completely composed of dummy atoms
     if (!mol.getRingInfo().isInitialized()) {
-      MolOps::findSSSR(mol, mol.getRingInfo());
+      MolOps::findSSSR(mol);
     }
-    // Build the rings vector-of-vectors view from the native CSR ring info.
-    const RingInfoCache &ringInfoCache = mol.getRingInfo();
-    VECT_INT_VECT allrings;
-    allrings.reserve(ringInfoCache.numRings());
-    for (uint32_t ri = 0, nRings = ringInfoCache.numRings(); ri < nRings;
-         ++ri) {
-      const uint32_t rb = ringInfoCache.ringBegins[ri];
-      const uint32_t re = ringInfoCache.ringBegins[ri + 1];
-      INT_VECT ring(re - rb);
-      for (uint32_t pos = rb; pos < re; ++pos) {
-        ring[pos - rb] = int(ringInfoCache.atomsInRings[pos]);
-      }
-      allrings.push_back(std::move(ring));
-    }
-
-    std::deque<INT_VECT> tmpRings;
-    auto containsNonDummy = [&atomsToUse, &dummyAts](const INT_VECT &ring) {
+    const auto allrings = mol.getRingInfo().atomRings();
+    const auto allbrings = mol.getRingInfo().bondRings();
+    auto containsNonDummy = [&atomsToUse,
+                             &dummyAts](std::span<const int> ring) {
       bool ringOk = false;
       for (auto ai : ring) {
         if (!atomsToUse[ai]) {
@@ -710,104 +704,50 @@ void KekulizeFragment(RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
       }
       return ringOk;
     };
-    // we can't just copy the rings over: we're going to rearrange them so that
-    // we try to favor starting the traversal of any ring from an atom that is
-    // at the end of a wedged ring bond. This is part of our attempt to avoid
-    // assigning double bonds to bonds with wedging
-    for (const auto &ring : allrings) {
-      if (containsNonDummy(ring)) {
-        unsigned int startPos = 0;
-        bool hasWedge = false;
-        for (auto ri = 0u; ri < ring.size(); ++ri) {
-          if (wedgedAtoms[ring[ri]]) {
-            startPos = ri;
-            hasWedge = true;
-            break;
-          }
-        }
-        INT_VECT nring(ring.size());
-        for (auto ri = 0u; ri < ring.size(); ++ri) {
-          nring[ri] = ring.at((ri + startPos) % ring.size());
-        }
-        if (!hasWedge) {
-          tmpRings.push_back(nring);
-        } else {
-          tmpRings.push_front(nring);
-        }
-      }
-    }
-    VECT_INT_VECT arings;
-    arings.reserve(allrings.size());
-    arings.insert(arings.end(), tmpRings.begin(), tmpRings.end());
-    VECT_INT_VECT allbrings;
-    RingUtils::convertToBonds(arings, allbrings, mol);
-    VECT_INT_VECT brings;
-    brings.reserve(allbrings.size());
-    auto copyBondRingsWithinFragment = [&bondsToUse](const INT_VECT &ring) {
+    auto copyBondRingsWithinFragment = [&bondsToUse](const auto &ring) {
       return std::all_of(ring.begin(), ring.end(), [&bondsToUse](const int bi) {
         return bondsToUse[bi];
       });
     };
-    VECT_INT_VECT aringsRemaining;
-    aringsRemaining.reserve(arings.size());
+    VECT_INT_VECT arings;
+    VECT_INT_VECT brings;
     for (unsigned i = 0; i < allbrings.size(); ++i) {
-      if (copyBondRingsWithinFragment(allbrings[i])) {
-        brings.push_back(allbrings[i]);
-        aringsRemaining.push_back(arings[i]);
+      if (containsNonDummy(allrings[i]) &&
+          copyBondRingsWithinFragment(allbrings[i])) {
+        brings.emplace_back(allbrings[i].begin(), allbrings[i].end());
+        arings.emplace_back(allrings[i].begin(), allrings[i].end());
       }
     }
-    arings = std::move(aringsRemaining);
 
-    // make a neighbor map for the rings i.e. a ring is a
-    // neighbor to another candidate ring if it shares at least
-    // one bond
-    // useful to figure out fused systems
-    INT_INT_VECT_MAP neighMap;
-    RingUtils::makeRingNeighborMap(brings, neighMap);
-
-    int curr = 0;
-    int cnrs = rdcast<int>(arings.size());
-    boost::dynamic_bitset<> fusDone(cnrs);
-    while (curr < cnrs) {
-      INT_VECT fused;
-      RingUtils::pickFusedRings(curr, neighMap, fused, fusDone);
+    // group the rings into fused systems, i.e. rings that share at least one
+    // bond
+    for (const auto &fused : RingUtils::findFusedRingSystems(brings)) {
       VECT_INT_VECT frings(fused.size());
       std::transform(fused.begin(), fused.end(), frings.begin(),
                      [&arings](const int ri) { return arings[ri]; });
       kekulizeFused(mol, frings, atomRanks, maxBackTracks);
-      int rix;
-      for (rix = 0; rix < cnrs; ++rix) {
-        if (!fusDone[rix]) {
-          curr = rix;
-          break;
-        }
-      }
-      if (rix == cnrs) {
-        break;
-      }
     }
   }
   if (markAtomsBonds) {
     // if we want the atoms and bonds to be marked non-aromatic do
     // that here.
     if (!mol.getRingInfo().isInitialized()) {
-      MolOps::findSSSR(mol, mol.getRingInfo());
+      MolOps::findSSSR(mol);
     }
-    auto &atomVec = mol.getAtomDataVector();
     for (uint32_t bondIdx = 0, nbnds = uint32_t(bondVec.size());
          bondIdx < nbnds; ++bondIdx) {
       if (bondsToUse[bondIdx]) {
         bondVec[bondIdx].setIsAromatic(false);
       }
     }
-    const RingInfoCache &ringInfoCache = mol.getRingInfo();
+    const RingInfo &ringInfo = mol.getRingInfo();
     for (uint32_t atomIdx = 0; atomIdx < numAtoms; ++atomIdx) {
       AtomData &atom = atomVec[atomIdx];
       if (atomsToUse[atomIdx] && atom.getIsAromatic()) {
         // if we're doing the full molecule and there are aromatic atoms not in
         // a ring, throw an exception
         if (atomsToUse.all() && bondsToUse.all() &&
-            !ringInfoCache.numAtomRings(atomIdx)) {
+            !ringInfo.numAtomRings(atomIdx)) {
           std::ostringstream errout;
           errout << "non-ring atom " << atomIdx << " marked aromatic";
           auto msg = errout.str();
@@ -818,9 +758,9 @@ void KekulizeFragment(RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
         // make sure "explicit" Hs on things like pyrroles don't hang around
         // this was Github Issue 141
         if ((atom.getAtomicNum() == 7 || atom.getAtomicNum() == 15) &&
-            atom.getFormalCharge() == 0 && atom.getNumExplicitHs() == 1) {
-          atom.setNoImplicit(false);
-          atom.setNumExplicitHs(0);
+            atom.getFormalCharge() == 0 && atom.getImplicitHsFixed() &&
+            atom.getNumImplicitHs() == 1) {
+          atom.setImplicitHsFixed(false);
           mol.updateAtomPropertyCache(atomIdx, false);
         }
       }
@@ -834,9 +774,7 @@ void KekulizeFragment(RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
     if (!atomsToUse[atomIdx]) {
       continue;
     }
-    const AtomData &atom = atomVec[atomIdx];
-    const int val = int(atom.getValence(AtomData::ValenceType::EXPLICIT) +
-                        atom.getValence(AtomData::ValenceType::IMPLICIT));
+    const int val = int(mol.getAtomValence(atomIdx));
     if (val != valences[atomIdx]) {
       std::ostringstream errout;
       errout << "Kekulization somehow screwed up valence on " << atomIdx
@@ -847,14 +785,8 @@ void KekulizeFragment(RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
     }
   }
 }
-
-void KekulizeFragment(RWMol &mol, const boost::dynamic_bitset<> &atomsToUse,
-                      boost::dynamic_bitset<> bondsToUse, bool markAtomsBonds,
-                      bool canonical, unsigned int maxBackTracks) {
-  KekulizeFragment(mol.asRDMol(), atomsToUse, std::move(bondsToUse),
-                   markAtomsBonds, canonical, maxBackTracks);
-}
 }  // namespace details
+
 void Kekulize(RDMol &mol, bool markAtomsBonds, bool canonical,
               unsigned int maxBackTracks) {
   boost::dynamic_bitset<> atomsToUse(mol.getNumAtoms());
@@ -863,11 +795,6 @@ void Kekulize(RDMol &mol, bool markAtomsBonds, bool canonical,
   bondsToUse.set();
   details::KekulizeFragment(mol, atomsToUse, bondsToUse, markAtomsBonds,
                             canonical, maxBackTracks);
-}
-
-void Kekulize(RWMol &mol, bool markAtomsBonds, bool canonical,
-              unsigned int maxBackTracks) {
-  Kekulize(mol.asRDMol(), markAtomsBonds, canonical, maxBackTracks);
 }
 
 bool KekulizeIfPossible(RDMol &mol, bool markAtomsBonds, bool canonical,
@@ -896,7 +823,7 @@ bool KekulizeIfPossible(RDMol &mol, bool markAtomsBonds, bool canonical,
       if (aromaticBonds[i]) {
         BondData &bond = bondVec[i];
         bond.setIsAromatic(true);
-        bond.setBondType(BondEnums::BondType::AROMATIC);
+        bond.setBondType(BondType::AROMATIC);
       }
     }
     auto &atomVec = mol.getAtomDataVector();
@@ -908,11 +835,6 @@ bool KekulizeIfPossible(RDMol &mol, bool markAtomsBonds, bool canonical,
   }
   return res;
 }
-
-bool KekulizeIfPossible(RWMol &mol, bool markAtomsBonds, bool canonical,
-                        unsigned int maxBackTracks) {
-  return KekulizeIfPossible(mol.asRDMol(), markAtomsBonds, canonical,
-                            maxBackTracks);
-}
 }  // namespace MolOps
+}  // namespace v2
 }  // namespace RDKit
