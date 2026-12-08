@@ -28,6 +28,12 @@ jobs:
       CCACHE_NOHASHDIR: "yes"
       CCACHE_MAXSIZE: 500M
       CCACHE_SLOPPINESS: time_macros
+      # v1's tests of the algorithms whose body v1 and v2 share. The v2
+      # comparisons run that body on both sides, so only v1's own tests catch
+      # a change to it.
+      V1_TESTS: >-
+        graphmolTest1 graphmolMolOpsTest graphmoltestChirality testSGroup
+        graphmolTestsCatch chiralityTestsCatch canonTestsCatch molopsTestsCatch
     steps:
       - uses: actions/checkout@v7
       # Const RDMol methods stay safe to call from several threads at once
@@ -38,9 +44,10 @@ jobs:
           if grep -nwE 'mutable|const_cast' \
               Code/GraphMol/RDMol.h Code/GraphMol/RDMol.cpp \
               Code/GraphMol/RDMolOps.h Code/GraphMol/RDMolFindRings.cpp \
-              Code/GraphMol/RDMolMolOps.cpp Code/GraphMol/RDMolConjugHybrid.cpp \
+              Code/GraphMol/RDMolMolOps.cpp Code/GraphMol/ConjugHybrid.cpp \
+              Code/GraphMol/MolAccess.h \
               Code/GraphMol/RDMolAromaticity.cpp Code/GraphMol/RDMolKekulize.cpp \
-              Code/GraphMol/RDMolChirality.cpp Code/GraphMol/RDMolAddHs.cpp \
+              Code/GraphMol/RDMolChirality.cpp Code/GraphMol/AddHs.cpp \
               Code/GraphMol/RDMolSubstanceGroup.h \
               Code/GraphMol/RDMolSubstanceGroup.cpp \
               Code/GraphMol/GraphMolEnums.h \
@@ -91,7 +98,9 @@ jobs:
           -DRDK_INSTALL_INTREE=OFF
       - name: Build
         id: build
-        run: cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch
+        run: |
+          read -ra v1_tests <<< "$V1_TESTS"
+          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch "${v1_tests[@]}"
       # Keep only the entries this build used, so the cache does not grow
       # with every change. A failed build still stores what it compiled.
       - name: Trim ccache
@@ -108,9 +117,9 @@ jobs:
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch)$'
+        run: ctest --test-dir build --output-on-failure --no-tests=error -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch|${V1_TESTS// /|})$"
 
-  # Runs the same tests under ThreadSanitizer, which reports any write that
+  # Runs the v2 tests under ThreadSanitizer, which reports any write that
   # races with the reads in the threaded test.
   rdmol-tsan:
     runs-on: ubuntu-24.04

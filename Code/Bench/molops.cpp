@@ -46,3 +46,55 @@ TEST_CASE("MolOps::getMolFrags", "[molops]") {
     return total;
   };
 }
+
+TEST_CASE("MolOps::setConjugation", "[molops]") {
+  auto samples = bench_common::load_samples();
+  BENCHMARK("MolOps::setConjugation") {
+    auto total = 0;
+    for (auto &mol : samples) {
+      MolOps::setConjugation(mol);
+      total += mol.getNumBonds();
+    }
+    return total;
+  };
+}
+
+TEST_CASE("MolOps::setHybridization", "[molops]") {
+  auto samples = bench_common::load_samples();
+  BENCHMARK("MolOps::setHybridization") {
+    auto total = 0;
+    for (auto &mol : samples) {
+      MolOps::setHybridization(mol);
+      total += mol.getNumAtoms();
+    }
+    return total;
+  };
+}
+
+TEST_CASE("MolOps::removeHs", "[molops]") {
+  auto samples = bench_common::load_samples();
+  std::vector<RWMol> withHs;
+  withHs.reserve(samples.size());
+  for (const auto &mol : samples) {
+    withHs.emplace_back(mol);
+    MolOps::addHs(withHs.back());
+  }
+  // The copy alone, to subtract from removeHs's time.
+  BENCHMARK("RWMol copy with hydrogens") {
+    auto total_atoms = 0;
+    for (const auto &mol : withHs) {
+      RWMol mol_copy(mol);
+      total_atoms += mol_copy.getNumAtoms();
+    }
+    return total_atoms;
+  };
+  BENCHMARK("MolOps::removeHs") {
+    auto total_atoms = 0;
+    for (const auto &mol : withHs) {
+      RWMol mol_copy(mol);
+      MolOps::removeHs(mol_copy);
+      total_atoms += mol_copy.getNumAtoms();
+    }
+    return total_atoms;
+  };
+}
