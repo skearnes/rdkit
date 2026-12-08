@@ -224,7 +224,8 @@ jobs:
       # Runners hosted on AWS list an EC2 package mirror first, and it can
       # stall for minutes, so apt starts from archive.ubuntu.com, the next
       # mirror in the list. The step fails after 10 minutes rather than
-      # holding the job.
+      # holding the job. nanobind stays below 3 because CMakeLists.txt asks
+      # for major version 2.
       - name: Install dependencies
         timeout-minutes: 10
         run: |
@@ -235,7 +236,7 @@ jobs:
             libboost-iostreams-dev libboost-serialization-dev python3-dev \
             python3-venv
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install nanobind numpy
+          "$RUNNER_TEMP/venv/bin/pip" install "nanobind<3" numpy
           echo "JOB_START_TIMESTAMP=$(date +%s)" >> "$GITHUB_ENV"
       - name: Restore ccache
         id: ccache-restore
