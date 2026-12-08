@@ -483,6 +483,115 @@ void assignRadicals(RDMol &mol) {
     }
   }
 }
+
+void sanitizeMol(RDMol &mol) {
+  unsigned int failedOp = 0;
+  sanitizeMol(mol, failedOp, SANITIZE_ALL);
+}
+
+void sanitizeMol(RDMol &mol, unsigned int &operationThatFailed,
+                 unsigned int sanitizeOps) {
+  // clear out any cached properties
+  mol.clearComputedProps();
+
+  operationThatFailed = SANITIZE_CLEANUP;
+  if (sanitizeOps & operationThatFailed) {
+    // clean up things like nitro groups
+    cleanUp(mol);
+  }
+
+  // fix things like non-metal to metal bonds that should be dative.
+  operationThatFailed = SANITIZE_CLEANUP_ORGANOMETALLICS;
+  if (sanitizeOps & operationThatFailed) {
+    cleanUpOrganometallics(mol);
+  }
+
+  // update computed properties on atoms and bonds:
+  operationThatFailed = SANITIZE_PROPERTIES;
+  if (sanitizeOps & operationThatFailed) {
+    mol.updatePropertyCache(true);
+  } else {
+    mol.updatePropertyCache(false);
+  }
+
+  operationThatFailed = SANITIZE_SYMMRINGS;
+  if (sanitizeOps & operationThatFailed) {
+    MolOps::symmetrizeSSSR(mol);
+  }
+
+  // kekulizations
+  operationThatFailed = SANITIZE_KEKULIZE;
+  if (sanitizeOps & operationThatFailed) {
+    Kekulize(mol, true, false);
+  }
+
+  // look for radicals:
+  // We do this now because we need to know
+  // that the N in [N]1C=CC=C1 has a radical
+  // before we move into setAromaticity().
+  // It's important that this happen post-Kekulization
+  // because there's no way of telling what to do
+  // with the same molecule if it's in the form
+  // [n]1cccc1
+  operationThatFailed = SANITIZE_FINDRADICALS;
+  if (sanitizeOps & operationThatFailed) {
+    assignRadicals(mol);
+  }
+
+  // then do aromaticity perception
+  operationThatFailed = SANITIZE_SETAROMATICITY;
+  if (sanitizeOps & operationThatFailed) {
+    setAromaticity(mol);
+  }
+
+  // set conjugation
+  operationThatFailed = SANITIZE_SETCONJUGATION;
+  if (sanitizeOps & operationThatFailed) {
+    setConjugation(mol);
+  }
+
+  // set hybridization
+  operationThatFailed = SANITIZE_SETHYBRIDIZATION;
+  if (sanitizeOps & operationThatFailed) {
+    setHybridization(mol);
+  }
+
+  operationThatFailed = SANITIZE_CLEANUPATROPISOMERS;
+  if (sanitizeOps & operationThatFailed) {
+    cleanupAtropisomers(mol);
+  }
+
+  // remove bogus chirality specs:
+  operationThatFailed = SANITIZE_CLEANUPCHIRALITY;
+  if (sanitizeOps & operationThatFailed) {
+    cleanupChirality(mol);
+  }
+
+  // adjust Hydrogen counts:
+  operationThatFailed = SANITIZE_ADJUSTHS;
+  if (sanitizeOps & operationThatFailed) {
+    adjustHs(mol);
+  }
+
+  // now that everything has been cleaned up, go through and check/update the
+  // computed valences on atoms and bonds one more time
+  operationThatFailed = SANITIZE_PROPERTIES;
+  if (sanitizeOps & operationThatFailed) {
+    mol.updatePropertyCache(true);
+  }
+  operationThatFailed = 0;
+
+  // If a caller had cached a compat RingInfo* before sanitize, it expects
+  // that pointer to be live and up-to-date afterward (covered by
+  // graphmolMolOpsTest "Testing isRingFused"). The native symmetrizeSSSR
+  // / Kekulize / setAromaticity calls above only update the native
+  // RingInfoCache; touching the compat ring info here re-syncs it from
+  // native. No-op when no compat data is allocated, so RDMol-only callers
+  // (e.g. load_rdmol_samples in the bench harness) pay nothing.
+  if (mol.hasCompatData()) {
+    mol.asROMol().getRingInfo();
+  }
+}
 }  // namespace MolOps
 }  // namespace v2
 }  // namespace RDKit
