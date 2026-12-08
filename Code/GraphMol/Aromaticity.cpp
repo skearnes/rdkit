@@ -377,22 +377,10 @@ bool incidentMultipleBond(const Mol &mol, AtomRef at) {
   return explicitValence(mol, at) != deg;
 }
 
-/******************************************************************************
- * SUMMARY:
- *  Apply Huckel rule to the specified ring and mark the bonds and atoms in the
- *  ring accordingly.
- *
- * ARGUMENTS:
- *  ring - list of atoms that form the simple ring
- *  edon - list of electron donor type of the atoms in the molecule
- *
- * RETURN :
- *  none
- *
- * ASSUMPTIONS:
- *  the ring has to a simple ring and the electron donor type of each atom
- *  in the ring have been computed
- ******************************************************************************/
+// Returns whether the ring's atoms satisfy the Huckel rule, given the electron
+// donor type of every atom in the molecule (edon). A ring with fewer than
+// minRingSize atoms, or with more than one atom of AnyElectronDonorType, never
+// does.
 bool applyHuckel(const INT_VECT &ring, const VECT_EDON_TYPE &edon,
                  unsigned int minRingSize) {
   if (ring.size() < minRingSize) {
@@ -1100,7 +1088,7 @@ int aromaticityHelper(Mol &mol, const RingInfo::RingsView &srings,
       // Check if this atom can donate electrons or has empty orbitals.
       ElectronDonorType donorType = getAtomDonorTypeArom(mol, at);
 
-      // Fix: Prevent aliphatic ether oxygens and sulfurs in macrocycles
+      // Prevent aliphatic ether oxygens and sulfurs in macrocycles
       // (>= 9 members, this is what we use as the definition of macrocycle
       // elsewhere) from being falsely flagged as aromatic. In these large
       // rings, they act as simple bridges, not pi donors like in small rings
@@ -1165,10 +1153,6 @@ int setAromaticity(Mol &mol, MolOps::AromaticityModel model,
                    int (*func)(Mol &)) {
   using MolOps::symmetrizeSSSR;
   using v2::MolOps::symmetrizeSSSR;
-  // This function used to check if the input molecule came
-  // with aromaticity information, assumed it is correct and
-  // did not touch it. Now it ignores that information entirely.
-
   auto *rings = ringInfo(mol);
   if (!rings->isInitialized()) {
     symmetrizeSSSR(mol);

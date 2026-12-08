@@ -653,6 +653,7 @@ inline const RingInfo *ringInfo(const v2::RDMol &mol) {
   return &mol.getRingInfo();
 }
 
+//! Whether the molecule as a whole has the property.
 inline bool hasMolProp(const ROMol &mol, std::string_view key) {
   return mol.hasProp(key);
 }
@@ -662,7 +663,7 @@ inline bool hasMolProp(const v2::RDMol &mol, std::string_view key) {
 
 //! Sets a property of the molecule as a whole.
 template <class T>
-void setMolProp(const ROMol &mol, std::string_view key, const T &value,
+void setMolProp(ROMol &mol, std::string_view key, const T &value,
                 bool computed) {
   mol.setProp(key, value, computed);
 }
