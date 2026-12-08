@@ -1844,6 +1844,75 @@ TEST_CASE("cleanupChirality matches v1 for each tag, permutation, and degree") {
   CHECK(changed > 0);
 }
 
+namespace {
+//! Sets atom 1's chiral tag and permutation, runs v1's and v2's
+//! cleanupChirality, and checks that both keep the tag only when keepTag is
+//! true and leave the given permutation.
+void checkCleanupChirality(const std::string &smiles, Atom::ChiralType tag,
+                           unsigned int permutation, bool keepTag,
+                           unsigned int expectedPermutation) {
+  CAPTURE(smiles, tag, permutation);
+  const auto mol = parse(smiles);
+  REQUIRE(mol);
+  auto *atom = mol->getAtomWithIdx(1);
+  atom->setChiralTag(tag);
+  atom->setProp(common_properties::_chiralPermutation, permutation);
+  RDMol rdmol = toRDMol(*mol);
+
+  RDKit::MolOps::cleanupChirality(*mol);
+  CHECK(atom->getChiralTag() == (keepTag ? tag : Atom::CHI_UNSPECIFIED));
+  CHECK(atom->getProp<unsigned int>(common_properties::_chiralPermutation) ==
+        expectedPermutation);
+
+  v2::MolOps::cleanupChirality(rdmol);
+  CHECK(rdmol.getAtom(1).getChiralTag() ==
+        (keepTag ? static_cast<v2::AtomEnums::ChiralType>(tag)
+                 : v2::AtomEnums::ChiralType::CHI_UNSPECIFIED));
+  unsigned int v2Permutation = 0;
+  CHECK(rdmol.getAtomPropIfPresent(
+      v2::common_properties::_chiralPermutationToken, 1, v2Permutation));
+  CHECK(v2Permutation == expectedPermutation);
+}
+}  // namespace
+
+// v1 and v2 share cleanupChirality's body, so comparing them cannot catch a
+// change to it; these pin what it does.
+TEST_CASE("cleanupChirality keeps tetrahedral tags only on sp3 atoms") {
+  checkCleanupChirality("CC(F)(Cl)Br", Atom::CHI_TETRAHEDRAL_CW, 0, true, 0);
+  checkCleanupChirality("C=C(F)Cl", Atom::CHI_TETRAHEDRAL_CW, 0, false, 0);
+  checkCleanupChirality("C=C(F)Cl", Atom::CHI_TETRAHEDRAL, 1, false, 1);
+}
+
+TEST_CASE("cleanupChirality resets permutations above each tag's limit") {
+  const auto [smiles, tag, limit] =
+      GENERATE(table<std::string, Atom::ChiralType, unsigned int>(
+          {{"CC(F)(Cl)Br", Atom::CHI_TETRAHEDRAL, 2},
+           {"F[Pt](F)(F)F", Atom::CHI_SQUAREPLANAR, 3},
+           {"F[Pt](F)(F)F", Atom::CHI_TRIGONALBIPYRAMIDAL, 20},
+           {"F[Pt](F)(F)F", Atom::CHI_OCTAHEDRAL, 30}}));
+  checkCleanupChirality(smiles, tag, limit, true, limit);
+  checkCleanupChirality(smiles, tag, limit + 1, true, 0);
+}
+
+TEST_CASE("cleanupChirality keeps non-tetrahedral tags only at their degrees") {
+  // Atom 1 has total degree 1, 2, 4, 5, 6, or 7.
+  const auto [smiles, tag, keepTag] =
+      GENERATE(table<std::string, Atom::ChiralType, bool>(
+          {{"F[Pt]", Atom::CHI_SQUAREPLANAR, false},
+           {"F[Pt]F", Atom::CHI_SQUAREPLANAR, true},
+           {"F[Pt](F)(F)F", Atom::CHI_SQUAREPLANAR, true},
+           {"F[As](F)(F)(F)F", Atom::CHI_SQUAREPLANAR, false},
+           {"F[Pt]", Atom::CHI_TRIGONALBIPYRAMIDAL, false},
+           {"F[Pt]F", Atom::CHI_TRIGONALBIPYRAMIDAL, true},
+           {"F[As](F)(F)(F)F", Atom::CHI_TRIGONALBIPYRAMIDAL, true},
+           {"F[S](F)(F)(F)(F)F", Atom::CHI_TRIGONALBIPYRAMIDAL, false},
+           {"F[Pt]", Atom::CHI_OCTAHEDRAL, false},
+           {"F[Pt]F", Atom::CHI_OCTAHEDRAL, true},
+           {"F[S](F)(F)(F)(F)F", Atom::CHI_OCTAHEDRAL, true},
+           {"F[Xe](F)(F)(F)(F)(F)F", Atom::CHI_OCTAHEDRAL, false}}));
+  checkCleanupChirality(smiles, tag, 1, keepTag, 1);
+}
+
 TEST_CASE("Stereo group cleanup matches v1") {
   // Atom 1 is sp2 and atoms 3 and 17 sp3; bond 10-11 joins the two rings.
   auto mol = parse("C=C(F)[C@H](Cl)c1ccccc1-c1ccccc1[C@@H](F)Br");
@@ -1901,6 +1970,31 @@ TEST_CASE("Stereo group cleanup matches v1") {
                                       {atropBond}, 17);
     CHECK(describe(v2::toRWMol(rdmol), true) == describe(v1Mol, true));
   }
+  SECTION("cleanupStereoGroups keeps the IDs of groups that lose nothing") {
+    // v1 and v2 share the body, so comparing them cannot catch a change to
+    // it. Atom 1 has no tag, atoms 10 and 11 are aromatic, and bond 3-5 has
+    // no atropisomer stereo: groups that lose them keep only their read IDs,
+    // and groups left with no atoms go.
+    RDMol rdmol = toRDMol(*mol);
+    RDKit::Chirality::cleanupStereoGroups(*mol);
+    v2::Chirality::cleanupStereoGroups(rdmol);
+    const std::vector<std::pair<unsigned int, unsigned int>> expected{
+        {1, 2}, {3, 0}, {7, 8}, {9, 0}, {0, 0}, {13, 0}, {15, 0}};
+    std::vector<std::pair<unsigned int, unsigned int>> v1Ids;
+    for (const auto &group : mol->getStereoGroups()) {
+      v1Ids.emplace_back(group.getReadId(), group.getWriteId());
+    }
+    CHECK(v1Ids == expected);
+    const auto *groups = rdmol.getStereoGroups();
+    REQUIRE(groups);
+    std::vector<std::pair<unsigned int, unsigned int>> v2Ids;
+    for (uint32_t groupIdx = 0; groupIdx < groups->getNumGroups();
+         ++groupIdx) {
+      v2Ids.emplace_back(groups->getReadID(groupIdx),
+                         groups->getWriteID(groupIdx));
+    }
+    CHECK(v2Ids == expected);
+  }
   SECTION("cleanupAtropisomerStereoGroups") {
     CHECK(checkStep(
         unpreparedStep(
@@ -1911,6 +2005,32 @@ TEST_CASE("Stereo group cleanup matches v1") {
             v2::Atropisomers::cleanupAtropisomerStereoGroups),
         *mol));
   }
+}
+
+TEST_CASE("cleanupAtropisomers keeps atropisomer stereo between sp2 atoms") {
+  // v1 and v2 share the body, so comparing them cannot catch a change to it.
+  // Each bond starts at its first atom: sp2 to sp2, sp2 to sp3, sp3 to sp2.
+  const auto [smiles, begin, end, keep] =
+      GENERATE(table<std::string, unsigned int, unsigned int, bool>(
+          {{"c1ccccc1-c1ccccc1", 5, 6, true},
+           {"c1ccccc1C(C)(C)C", 5, 6, false},
+           {"CC(C)(C)c1ccccc1", 1, 4, false}}));
+  CAPTURE(smiles);
+  auto mol = parse(smiles);
+  REQUIRE(mol);
+  const Bond *bond = mol->getBondBetweenAtoms(begin, end);
+  REQUIRE(bond);
+  REQUIRE(bond->getBeginAtomIdx() == begin);
+  const unsigned int bondIdx = bond->getIdx();
+  REQUIRE(setAtropisomer(*mol, bondIdx, Bond::STEREOATROPCW));
+  RDMol rdmol = toRDMol(*mol);
+
+  RDKit::MolOps::cleanupAtropisomers(*mol);
+  v2::MolOps::cleanupAtropisomers(rdmol);
+  const auto expected = keep ? Bond::STEREOATROPCW : Bond::STEREONONE;
+  CHECK(mol->getBondWithIdx(bondIdx)->getStereo() == expected);
+  CHECK(rdmol.getBond(bondIdx).getStereo() ==
+        static_cast<v2::BondEnums::BondStereo>(expected));
 }
 
 TEST_CASE("cleanupAtropisomers matches v1 for each bond, hybridization, and "
