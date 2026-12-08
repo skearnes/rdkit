@@ -1,0 +1,241 @@
+//
+//  Copyright (C) 2026 RDKit contributors
+//
+//   @@ All Rights Reserved @@
+//  This file is part of the RDKit.
+//  The contents are covered by the terms of the BSD license
+//  which is included in the file license.txt, found at the root
+//  of the RDKit source tree.
+//
+
+#include <nanobind/nanobind.h>
+#include <nanobind/stl/vector.h>
+
+#include <GraphMol/MolOps.h>
+#include <GraphMol/RDMol.h>
+#include <GraphMol/RDMolOps.h>
+
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+#include "MolHolder.h"
+
+namespace nb = nanobind;
+using namespace nb::literals;
+
+namespace RDKit::v2::python {
+namespace {
+
+using RingList = std::vector<std::vector<int>>;
+
+//! Binds a function that changes a molecule in place and takes only the
+//! molecule, under v1's name.
+template <void (*Function)(RDMol &)>
+void defineInPlace(nb::module_ &m, const char *name, const char *doc) {
+  m.def(
+      name,
+      [](MolHolder &holder) {
+        writeMol(holder, [](RDMol &mol) { Function(mol); });
+      },
+      "mol"_a, doc);
+}
+
+RDKit::MolOps::SanitizeFlags sanitizeMol(MolHolder &holder,
+                                         std::uint64_t sanitizeOps,
+                                         bool catchErrors) {
+  return writeMol(holder, [sanitizeOps, catchErrors](RDMol &mol) {
+    unsigned int operationThatFailed = RDKit::MolOps::SANITIZE_NONE;
+    if (catchErrors) {
+      try {
+        MolOps::sanitizeMol(mol, operationThatFailed,
+                            static_cast<unsigned int>(sanitizeOps));
+      } catch (...) {
+      }
+    } else {
+      MolOps::sanitizeMol(mol, operationThatFailed,
+                          static_cast<unsigned int>(sanitizeOps));
+    }
+    return static_cast<RDKit::MolOps::SanitizeFlags>(operationThatFailed);
+  });
+}
+
+//! Returns a copy of the molecule with \c change applied, for the functions
+//! that v1 binds as returning a new molecule. Only the copy takes the lock.
+template <class F>
+MolHolder *changedCopy(MolHolder &holder, F &&change) {
+  auto copy = readMol(holder, [](const RDMol &mol) { return RDMol(mol); });
+  {
+    nb::gil_scoped_release release;
+    change(copy);
+  }
+  return new MolHolder(std::move(copy));
+}
+
+void defineSanitization(nb::module_ &m) {
+  m.def(
+      "SanitizeMol", &sanitizeMol, "mol"_a,
+      "sanitizeOps"_a = static_cast<std::uint64_t>(RDKit::MolOps::SANITIZE_ALL),
+      "catchErrors"_a = false,
+      "Sanitizes the molecule in place, as Chem.SanitizeMol does.\n\n"
+      "Runs the steps in sanitizeOps and returns the step that failed, or "
+      "SANITIZE_NONE. A failure raises the step's exception unless "
+      "catchErrors is True.");
+  m.def(
+      "Kekulize",
+      [](MolHolder &holder, bool clearAromaticFlags) {
+        writeMol(holder, [clearAromaticFlags](RDMol &mol) {
+          MolOps::Kekulize(mol, clearAromaticFlags);
+        });
+      },
+      "mol"_a, "clearAromaticFlags"_a = false,
+      "Kekulizes the molecule in place, as Chem.Kekulize does, raising "
+      "Chem.KekulizeException if it cannot.");
+  m.def(
+      "KekulizeIfPossible",
+      [](MolHolder &holder, bool clearAromaticFlags, bool canonical) {
+        writeMol(holder, [clearAromaticFlags, canonical](RDMol &mol) {
+          MolOps::KekulizeIfPossible(mol, clearAromaticFlags, canonical);
+        });
+      },
+      "mol"_a, "clearAromaticFlags"_a = false, "canonical"_a = true,
+      "Kekulizes the molecule in place if it can, as Chem.KekulizeIfPossible "
+      "does, leaving it unchanged otherwise.");
+  m.def(
+      "SetAromaticity",
+      [](MolHolder &holder, RDKit::MolOps::AromaticityModel model) {
+        writeMol(holder,
+                 [model](RDMol &mol) { MolOps::setAromaticity(mol, model); });
+      },
+      "mol"_a, "model"_a = RDKit::MolOps::AROMATICITY_DEFAULT,
+      "Sets aromaticity in place under the given model, as "
+      "Chem.SetAromaticity does.");
+  defineInPlace<&MolOps::cleanUp>(
+      m, "Cleanup",
+      "Standardizes functional groups in place, as Chem.Cleanup does.");
+  defineInPlace<&MolOps::cleanUpOrganometallics>(
+      m, "CleanupOrganometallics",
+      "Standardizes bonds to metals in place, as Chem.CleanupOrganometallics "
+      "does.");
+  defineInPlace<&MolOps::assignRadicals>(
+      m, "AssignRadicals",
+      "Assigns radical counts in place, as Chem.AssignRadicals does.");
+  defineInPlace<&MolOps::setConjugation>(
+      m, "SetConjugation",
+      "Marks conjugated bonds in place, as Chem.SetConjugation does.");
+  defineInPlace<&MolOps::setHybridization>(
+      m, "SetHybridization",
+      "Assigns hybridization in place, as Chem.SetHybridization does.");
+  defineInPlace<&MolOps::cleanupChirality>(
+      m, "CleanupChirality",
+      "Removes chirality markers from atoms that cannot carry them, in place, "
+      "as Chem.CleanupChirality does.");
+  defineInPlace<&MolOps::cleanupAtropisomers>(
+      m, "CleanupAtropisomers",
+      "Removes atropisomer markers from bonds that cannot carry them, in "
+      "place, as Chem.CleanupAtropisomers does.");
+}
+
+void defineRings(nb::module_ &m) {
+  defineInPlace<&MolOps::fastFindRings>(
+      m, "FastFindRings",
+      "Finds ring membership in place without the SSSR, as "
+      "Chem.FastFindRings does.");
+  m.def(
+      "FindRingFamilies",
+      [](MolHolder &holder, bool includeDativeBonds,
+         bool includeHydrogenBonds) {
+        writeMol(holder,
+                 [includeDativeBonds, includeHydrogenBonds](RDMol &mol) {
+                   MolOps::findRingFamilies(mol, includeDativeBonds,
+                                            includeHydrogenBonds);
+                 });
+      },
+      "mol"_a, "includeDativeBonds"_a = false, "includeHydrogenBonds"_a = false,
+      "Finds the unique ring families in place, as Chem.FindRingFamilies "
+      "does.");
+  m.def(
+      "GetSSSR",
+      [](MolHolder &holder, bool includeDativeBonds,
+         bool includeHydrogenBonds) {
+        return writeMol(holder,
+                        [includeDativeBonds, includeHydrogenBonds](RDMol &mol) {
+                          RingList rings;
+                          MolOps::findSSSR(mol, rings, includeDativeBonds,
+                                           includeHydrogenBonds);
+                          return rings;
+                        });
+      },
+      "mol"_a, "includeDativeBonds"_a = false, "includeHydrogenBonds"_a = false,
+      "Finds the SSSR, storing it as the molecule's ring information, and "
+      "returns its rings as lists of atom indices, as Chem.GetSSSR does.");
+  m.def(
+      "GetSymmSSSR",
+      [](MolHolder &holder, bool includeDativeBonds, bool includeHydrogenBonds,
+         MolOps::SymmetrizeSSSRAlgorithm algorithm, bool recalcSSSR) {
+        return writeMol(holder, [=](RDMol &mol) {
+          RingList rings;
+          MolOps::symmetrizeSSSR(mol, rings, algorithm, recalcSSSR,
+                                 includeDativeBonds, includeHydrogenBonds);
+          return rings;
+        });
+      },
+      "mol"_a, "includeDativeBonds"_a = false, "includeHydrogenBonds"_a = false,
+      "algorithm"_a = MolOps::SymmetrizeSSSRAlgorithm::DEFAULT,
+      "recalcSSSR"_a = true,
+      "Finds the symmetrized SSSR, storing it as the molecule's ring "
+      "information, and returns its rings as lists of atom indices, as "
+      "Chem.GetSymmSSSR does.");
+}
+
+void defineHydrogens(nb::module_ &m) {
+  m.def(
+      "RemoveHs",
+      [](MolHolder &holder, bool implicitOnly, bool updateExplicitCount,
+         bool sanitize) {
+        MolOps::RemoveHsParameters ps;
+        ps.removeNonimplicit = !implicitOnly;
+        ps.updateExplicitCount = updateExplicitCount;
+        return changedCopy(holder, [&ps, sanitize](RDMol &mol) {
+          MolOps::removeHs(mol, ps, sanitize);
+        });
+      },
+      "mol"_a, "implicitOnly"_a = false, "updateExplicitCount"_a = false,
+      "sanitize"_a = true, nb::rv_policy::take_ownership,
+      "Returns a copy of the molecule with hydrogen atoms removed, as "
+      "Chem.RemoveHs does.");
+  m.def(
+      "RemoveHs",
+      [](MolHolder &holder, const MolOps::RemoveHsParameters &ps,
+         bool sanitize) {
+        return changedCopy(holder, [&ps, sanitize](RDMol &mol) {
+          MolOps::removeHs(mol, ps, sanitize);
+        });
+      },
+      "mol"_a, "params"_a, "sanitize"_a = true, nb::rv_policy::take_ownership,
+      "Returns a copy of the molecule with the hydrogen atoms that params "
+      "selects removed, as Chem.RemoveHs does.");
+  m.def(
+      "RemoveAllHs",
+      [](MolHolder &holder, bool sanitize) {
+        return changedCopy(holder, [sanitize](RDMol &mol) {
+          MolOps::removeAllHs(mol, sanitize);
+        });
+      },
+      "mol"_a, "sanitize"_a = true, nb::rv_policy::take_ownership,
+      "Returns a copy of the molecule with all hydrogen atoms removed, as "
+      "Chem.RemoveAllHs does.");
+}
+
+}  // namespace
+}  // namespace RDKit::v2::python
+
+NB_MODULE(rdmolops, m) {
+  m.doc() = "RDKit v2's molecule operations, with v1's Python names.";
+  // v2.Mol, and v1's enums and RemoveHsParameters, which v2 shares.
+  nb::module_::import_("rdkit.Chem.v2.rdchem");
+  nb::module_::import_("rdkit.Chem.rdmolops");
+  RDKit::v2::python::defineSanitization(m);
+  RDKit::v2::python::defineRings(m);
+  RDKit::v2::python::defineHydrogens(m);
+}
