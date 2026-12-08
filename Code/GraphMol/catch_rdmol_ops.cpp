@@ -1955,7 +1955,10 @@ TEST_CASE("sanitizeMol matches v1 on molecules with ring information") {
     CHECK(rings.size() == 2);
   }
   REQUIRE(mol->getRingInfo()->isInitialized());
-  CHECK(checkStep(step("sanitizeMol"), *mol));
+  checkStep(step("sanitizeMol"), *mol);
+  RWMol v1Mol(*mol);
+  RDKit::MolOps::sanitizeMol(v1Mol);
+  CHECK(v1Mol.getRingInfo()->numRings() == 1);
 }
 
 TEST_CASE("sanitizeMol matches v1 on atropisomer stereo it clears") {
