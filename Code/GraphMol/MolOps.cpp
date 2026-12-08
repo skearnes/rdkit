@@ -397,12 +397,6 @@ unsigned int implicitHs(const ROMol &, const Atom *atom) {
 unsigned int implicitHs(const v2::RDMol &mol, atomindex_t atomIdx) {
   return mol.getAtom(atomIdx).getNumImplicitHs();
 }
-unsigned int calcImplicitHs(ROMol &, Atom *atom) {
-  return atom->calcImplicitValence(false);
-}
-unsigned int calcImplicitHs(v2::RDMol &mol, atomindex_t atomIdx) {
-  return mol.calcAtomImplicitValence(atomIdx, false);
-}
 void keepLostHs(ROMol &, Atom *atom, unsigned int origHs, unsigned int newHs) {
   atom->setNumExplicitHs(atom->getNumExplicitHs() + (origHs - newHs));
 }
@@ -430,7 +424,7 @@ void adjustHs(Mol &mol, const boost::dynamic_bitset<> *atomsToAdjust) {
     int origImplicitV = implicitHs(mol, atom);
     calcExplicitValence(mol, atom);
 
-    int newImplicitV = calcImplicitHs(mol, atom);
+    int newImplicitV = calcImplicitValence(mol, atom);
     //
     //  Case 1: The disappearing Hydrogen
     //    Smiles:  O=C1NC=CC2=C1C=CC=C2
