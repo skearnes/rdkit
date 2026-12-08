@@ -88,7 +88,7 @@ Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 - `Code/GraphMol/RDMolConversion.{h,cpp}` and `Code/GraphMol/catch_rdmol_conversion.cpp`.
 - The v1 comparisons in `Code/GraphMol/catch_rdmol_ops.cpp`, which need the conversions and v1's functions.
 - In `RDMolMolOps.cpp`, `cleanUpOrganometallics` ranks atoms with v1's `Canon::rankMolAtoms` on `toRWMol` of the molecule, when a bond needs changing, until canonical ranking is ported.
-- In `RDMolKekulize.cpp`, `canonical` Kekulization ranks atoms with v1's `Canon::rankFragmentAtoms` on `toRWMol` of the molecule, so it throws for a molecule with queries, until canonical ranking is ported.
+- In `RDMolKekulize.cpp`, `canonical` Kekulization ranks atoms with v1's `Canon::rankFragmentAtoms` on `toRWMol` of the molecule, so it throws for a molecule with queries and aromatic atoms or bonds, until canonical ranking is ported.
 - `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks`, unless other code has come to use them.
 
 ## Changes to NVIDIA's code

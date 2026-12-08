@@ -208,7 +208,7 @@ RDKIT_GRAPHMOL_EXPORT int countAtomElec(const RDMol &mol,
   \param canonical whether to visit atoms in canonical rank order, so that
       the result does not depend on atom order, rather than in index order.
       Ranking converts the molecule with toRWMol, so it throws for a molecule
-      with queries.
+      with queries and aromatic atoms or bonds.
   \param maxBackTracks the number of times the search may undo an earlier
       choice of double bond before it gives up
 
