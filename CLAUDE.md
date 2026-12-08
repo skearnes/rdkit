@@ -6,13 +6,15 @@ This branch moves RDKit onto a new base molecule type, `RDMol`, taken from NVIDI
 
 - `rdkit-v2` on skearnes/rdkit is cut from rdkit/rdkit `master` and protected: changes reach it by pull request from feature branches.
 - Pull requests go upstream to rdkit/rdkit from here. `README-v2.md` tracks what to keep in mind when they do, such as the branch-only files to leave out; add to it whenever a change creates something new to remember.
-- `.github/workflows/rdkit-v2.yml` builds and tests only the RDMol targets, with a ccache seeded from `rdkit-v2`, once as is and once under ThreadSanitizer. Add new v2 tests to it.
+- `.github/workflows/rdkit-v2.yml` builds and tests the RDMol targets, with a ccache seeded from `rdkit-v2`, once as is and once under ThreadSanitizer. The first run also has v1's tests of the algorithms v1 and v2 share (`V1_TESTS`). Add new v2 tests to it, and v1's tests of each algorithm that comes to share its body.
 - Plans live as issues on skearnes/rdkit, not as files in the repository: one issue per piece of work, with its tasks as checkboxes, linked from skearnes/rdkit#3. Tick tasks and edit the issue as the work proceeds and the plan changes.
 
 ## Code
 
-- New code goes in new files in the existing tree, in the `RDKit::v2` namespace: `Code/GraphMol/RDMol.h`, `Code/GraphMol/RDMolSubstanceGroup.h`, `Code/RDGeneral/PropToken.h`.
-- Leave existing v1 code alone, apart from the CMake lines that build the new files, until v1 is ready to accept `RDMol`.
+- New types go in new files in the existing tree, in the `RDKit::v2` namespace: `Code/GraphMol/RDMol.h`, `Code/GraphMol/RDMolSubstanceGroup.h`, `Code/RDGeneral/PropToken.h`.
+- v1 and v2 share one body for each algorithm rather than v2 keeping a copy. The body is a template over the molecule type in v1's own file, it reads and writes the molecule through the free functions in `Code/GraphMol/MolAccess.h`, and v1's and v2's entry points both call it (`ConjugHybrid.cpp`, `AddHs.cpp`). Where the molecule types mean different things, a class specialized for each type carries the difference, as `HydrogenCounts` does for `removeHs`'s hydrogen counts.
+- v1's behavior and speed stay as they are. Keep the v1 body's structure and the order of its calls, and compare `Code/Bench/molops.cpp`'s benchmarks of each shared function before and after, in a Release build.
+- Leave other v1 code alone, apart from the CMake lines that build the new files.
 - Where v2 needs its own version of a v1 type, define it in `RDKit::v2` (as `RDKit::v2::SubstanceGroup` does) rather than editing v1's.
 - Reuse v1 definitions that need no change, such as `RingInfo`, `StereoGroupType`, and `ConformerException`, by including their headers, so `RDMol` and `ROMol` share them.
 - `RDMol` counts hydrogens as `README-v2.md`'s "Hydrogens" section describes, not as v1 does: one implicit-hydrogen count per atom, computed or fixed, and `NeighborType` on `getAtomNumHs`, `getAtomDegree`, and `getAtomValence`. Ported v1 code that raises an atom's explicit-hydrogen count fixes the atom's count instead.
@@ -22,6 +24,7 @@ This branch moves RDKit onto a new base molecule type, `RDMol`, taken from NVIDI
 ## Why not the alternatives
 
 - A standalone v2 codebase that copies what it needs would duplicate most of v1's core unchanged, and every algorithm ported later would diverge from v1's fixes.
+- v2 copies of individual v1 algorithms never conflict with upstream changes to v1's files, but they miss those changes without notice. A shared body turns each such change into a conflict when `master` merges in.
 - NVIDIA's design makes `ROMol` a view over `RDMol` storage. Merging that branch into `master` conflicts across the core files, and it ties `RDMol` to `ROMol`'s semantics.
 
 ## NVIDIA's RDMol work
@@ -34,7 +37,7 @@ Neither upstream pull request merged; the stale bot closed both.
 - `master` and `rdmol_upload` each flattened ring storage on their own (`master`'s `RingInfo` rewrite in rdkit/rdkit#9477, `RDMol`'s `RingInfoCache`). `RDMol` here holds `master`'s `RingInfo`; `README-v2.md` lists what that changes for NVIDIA's ring code. `master` also moved SSSR to RingDecomposerLib (rdkit/rdkit#9105) while `RDMol` ported the older Figueras algorithm.
 - Review questions open on #9059 from Dave Cosgrove: benchmarks that justify the struct-of-arrays layout, whether the gains hold across platforms and reach Python callers, and whether properties, atoms, bonds, and stereo groups all need it.
 
-Copy code from NVIDIA's branch verbatim, in a commit that names the source repository, commit, and paths, and change it in later commits.
+A shared body starts from v1's code, with NVIDIA's port as a guide to where `RDMol` differs. Code taken from NVIDIA's branch is copied verbatim, in a commit that names the source repository, commit, and paths, and changed in later commits.
 
 ## Building and testing
 
