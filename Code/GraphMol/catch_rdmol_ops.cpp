@@ -1678,8 +1678,8 @@ TEST_CASE("Stereo group cleanup matches v1") {
   const unsigned int plainBond = chain->getIdx();
   REQUIRE(setAtropisomer(*mol, atropBond, Bond::STEREOATROPCW));
   // Groups whose atoms all, partly, or never lose their tags, with bonds
-  // that keep or lack atropisomer stereo, and a group with an atom on the
-  // atropisomer bond.
+  // that keep or lack atropisomer stereo, and groups with one or both atoms
+  // of the atropisomer bond.
   addStereoGroup(*mol, StereoGroupType::STEREO_OR, {3}, {}, 1, 2);
   addStereoGroup(*mol, StereoGroupType::STEREO_AND, {1, 17}, {}, 3, 4);
   addStereoGroup(*mol, StereoGroupType::STEREO_AND, {1}, {}, 5, 6);
@@ -1689,10 +1689,20 @@ TEST_CASE("Stereo group cleanup matches v1") {
                  0);
   addStereoGroup(*mol, StereoGroupType::STEREO_AND, {1}, {atropBond}, 11, 12);
   addStereoGroup(*mol, StereoGroupType::STEREO_AND, {10, 3}, {}, 13, 14);
+  addStereoGroup(*mol, StereoGroupType::STEREO_OR, {10, 11, 3}, {}, 15, 16);
 
   SECTION("cleanupChirality, with a tetrahedral tag on an sp2 atom") {
-    mol->getAtomWithIdx(1)->setChiralTag(Atom::CHI_TETRAHEDRAL_CW);
+    const auto tag =
+        GENERATE(Atom::CHI_TETRAHEDRAL_CW, Atom::CHI_TETRAHEDRAL_CCW,
+                 Atom::CHI_TETRAHEDRAL);
+    CAPTURE(tag);
+    mol->getAtomWithIdx(1)->setChiralTag(tag);
     CHECK(checkStep(step("cleanupChirality"), *mol));
+  }
+  SECTION("cleanupChirality, with no tag to remove") {
+    // Groups keep their untagged atom 1 and their bond without atropisomer
+    // stereo, since only a tag that goes sends them to cleanupStereoGroups.
+    CHECK_FALSE(checkStep(step("cleanupChirality"), *mol));
   }
   SECTION("cleanupStereoGroups") {
     CHECK(checkStep(
@@ -1701,6 +1711,17 @@ TEST_CASE("Stereo group cleanup matches v1") {
             [](RWMol &m) { RDKit::Chirality::cleanupStereoGroups(m); },
             v2::Chirality::cleanupStereoGroups),
         *mol));
+  }
+  SECTION("a group added after cleanupStereoGroups") {
+    RDMol rdmol = toRDMol(*mol);
+    RWMol v1Mol = v2::toRWMol(rdmol);
+    RDKit::Chirality::cleanupStereoGroups(v1Mol);
+    v2::Chirality::cleanupStereoGroups(rdmol);
+    addStereoGroup(v1Mol, StereoGroupType::STEREO_OR, {17}, {atropBond}, 17,
+                   0);
+    rdmol.getStereoGroups()->addGroup(StereoGroupType::STEREO_OR, {17},
+                                      {atropBond}, 17);
+    CHECK(describe(v2::toRWMol(rdmol), true) == describe(v1Mol, true));
   }
   SECTION("cleanupAtropisomerStereoGroups") {
     CHECK(checkStep(
@@ -1785,4 +1806,28 @@ TEST_CASE("cleanupAtropisomers matches v1 for each bond, hybridization, and "
     }
   }
   CHECK(changed > 0);
+}
+
+TEST_CASE("cleanupAtropisomers matches v1 on a molecule built atom by atom") {
+  // Atropisomer bonds join the amide N 3 to a ring and two rings at atoms
+  // 18 and 19. The amide N is sp2 only once conjugation is set, and nothing
+  // has set the property cache, conjugation, hybridization, or rings.
+  const auto parsed = parse("CC(=O)N(C)C1=CC=CC=C1C.CC1=CC=CC=C1C1=CC=CC=C1C");
+  REQUIRE(parsed);
+  RWMol mol;
+  for (const auto atom : parsed->atoms()) {
+    mol.addAtom(new Atom(atom->getAtomicNum()), false, true);
+  }
+  for (const auto bond : parsed->bonds()) {
+    mol.addBond(bond->getBeginAtomIdx(), bond->getEndAtomIdx(),
+                bond->getBondType());
+  }
+  REQUIRE(mol.needsUpdatePropertyCache());
+  for (const auto [begin, end] : {std::pair{3u, 5u}, std::pair{18u, 19u}}) {
+    const Bond *bond = mol.getBondBetweenAtoms(begin, end);
+    REQUIRE(bond);
+    REQUIRE(setAtropisomer(mol, bond->getIdx(), Bond::STEREOATROPCW));
+  }
+  addStereoGroup(mol, StereoGroupType::STEREO_OR, {3, 18}, {}, 1, 2);
+  CHECK_FALSE(checkStep(step("cleanupAtropisomers"), mol));
 }
