@@ -21,6 +21,8 @@
 
 #include <GraphMol/MolOps.h>
 
+#include <boost/dynamic_bitset.hpp>
+
 #include <vector>
 
 namespace RDKit {
@@ -195,7 +197,56 @@ RDKIT_GRAPHMOL_EXPORT int countAtomElec(const RDMol &mol,
 
 //! @}
 
+//! \name Kekulization
+//! @{
+
+//! Assigns single and double bonds to the molecule's aromatic bonds.
+/*!
+  \param mol the molecule of interest
+  \param markAtomsBonds whether to clear the aromatic flags of the atoms and
+      bonds in play afterward. Aromatic bond types change either way.
+  \param canonical whether to visit atoms in canonical rank order, so that
+      the result does not depend on atom order, rather than in index order.
+      Ranking converts the molecule with toRWMol, so it throws for a molecule
+      with queries and aromatic atoms or bonds.
+  \param maxBackTracks the number of times the search may undo an earlier
+      choice of double bond before it gives up
+
+  Throws KekulizeException when a ring system cannot be kekulized, and, with
+  \c markAtomsBonds, AtomKekulizeException for an aromatic atom outside a
+  ring. Bonds with bond order queries, and rings that contain them, keep
+  their types. A neutral N or P that loses its aromatic flag with one fixed
+  hydrogen gets a computed count, as v1 clears its explicit hydrogen.
+*/
+RDKIT_GRAPHMOL_EXPORT void Kekulize(RDMol &mol, bool markAtomsBonds = true,
+                                    bool canonical = true,
+                                    unsigned int maxBackTracks = 100);
+
+//! Kekulizes the molecule as Kekulize does, or leaves its aromatic flags and
+//! bond types as they were if it cannot.
+/*!
+  \return whether Kekulization succeeded
+*/
+RDKIT_GRAPHMOL_EXPORT bool KekulizeIfPossible(RDMol &mol,
+                                              bool markAtomsBonds = true,
+                                              bool canonical = true,
+                                              unsigned int maxBackTracks = 100);
+
+//! @}
+
 namespace details {
+//! Kekulizes the rings whose atoms and bonds are all in play, as Kekulize
+//! does for the whole molecule.
+/*!
+  \c atomsToUse and \c bondsToUse have one bit per atom and per bond. An
+  aromatic atom outside a ring throws only when every atom and bond is in
+  play.
+*/
+RDKIT_GRAPHMOL_EXPORT void KekulizeFragment(
+    RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
+    boost::dynamic_bitset<> bondsToUse, bool markAtomsBonds = true,
+    bool canonical = true, unsigned int maxBackTracks = 100);
+
 //! Returns an atom's explicit valence plus its fixed hydrogen count, if any.
 /*!
   v1's explicit valence counts the atom's explicit-hydrogen count, and a

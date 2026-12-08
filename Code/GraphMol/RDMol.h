@@ -2285,6 +2285,10 @@ inline Ranges::IndirectRange<true, true> RDMol::atomBonds(
 }
 
 namespace QueryOps {
+//! Returns whether a bond query or any of its children matches bond order, as
+//! v1's \c RDKit::QueryOps::hasBondTypeQuery does. False for a null query.
+RDKIT_GRAPHMOL_EXPORT bool hasBondTypeQuery(
+    const RDMol::QUERYBOND_QUERY *query);
 //! Returns whether a bond query constrains bond order beyond a single bond
 //! type, as v1's \c RDKit::QueryOps::hasComplexBondTypeQuery does. False for
 //! a null query.
