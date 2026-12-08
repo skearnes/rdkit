@@ -1265,12 +1265,14 @@ TEST_CASE("KekulizeFragment matches v1") {
   std::vector<std::pair<boost::dynamic_bitset<>, boost::dynamic_bitset<>>>
       fragments;
   const auto ringInfo = v1Base.getRingInfo();
+  const auto atomRings = ringInfo->atomRings();
+  const auto bondRings = ringInfo->bondRings();
   for (unsigned int ring = 0; ring < ringInfo->numRings(); ++ring) {
     boost::dynamic_bitset<> ringAtoms(numAtoms), ringBonds(numBonds);
-    for (const auto atomIdx : ringInfo->atomRings()[ring]) {
+    for (const auto atomIdx : atomRings[ring]) {
       ringAtoms.set(atomIdx);
     }
-    for (const auto bondIdx : ringInfo->bondRings()[ring]) {
+    for (const auto bondIdx : bondRings[ring]) {
       ringBonds.set(bondIdx);
     }
     boost::dynamic_bitset<> allAtoms(numAtoms), allBonds(numBonds);
