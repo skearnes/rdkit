@@ -2150,8 +2150,13 @@ const std::vector<std::string> &removeHsSmiles() {
       "[H][C@@](F)(Cl)Br", "[H][C@]1(F)CCC1", "F[C@@]([H])([H])Cl",
       "C[C@@H]([H])F", "[H][C@@]([H])([H])F",
       // Aromatic N and P, and atoms outside their default valence
-      "[H]n1cccc1", "[H]p1cccc1", "[H]c1ccccc1", "[H]S(=O)(=O)C",
-      "[H]P(=O)(O)O", "[H]I(=O)=O", "[H][N+](C)(C)C", "[H]S(F)(F)(F)F",
+      "[H]n1cccc1", "[H]p1cccc1", "[H]c1ccccc1", "[H][c-]1cccc1",
+      "[H][c+]1cccccc1", "[H]S(=O)(=O)C", "[H]S([H])(=O)=O",
+      "[H]P(=O)(O)O", "[H]P([H])(=O)O", "[H]I(=O)=O", "[H][N+](C)(C)C",
+      "[H]S(F)(F)(F)F",
+      // A directed bond to a hydrogen whose direction moves to another bond
+      // from the same atom, and is flipped
+      "F/C=C(/[H])Cl",
       // Stereo groups
       "[H][C@@](F)(Cl)C[C@H](F)Cl |o1:1,5|",
       "[H][C@@](F)(Cl)C([H])([H])[C@H](F)Cl |&1:1,7|"};
@@ -2225,17 +2230,33 @@ M  END
   return blocks;
 }
 
+//! A bond, by its atoms, and the direction to give it.
+struct BondDirection {
+  unsigned int begin;
+  unsigned int end;
+  Bond::BondDir dir;
+};
+
+//! Returns parseWithHs(smiles), with each bond in \c directions given its
+//! direction.
+RWMol withBondDirs(const std::string &smiles,
+                   const std::vector<BondDirection> &directions) {
+  const auto parsed = parseWithHs(smiles);
+  REQUIRE(parsed);
+  RWMol mol(*parsed);
+  for (const auto &direction : directions) {
+    Bond *bond = mol.getBondBetweenAtoms(direction.begin, direction.end);
+    REQUIRE(bond);
+    bond->setBondDir(direction.dir);
+  }
+  return mol;
+}
+
 //! Returns parseWithHs(smiles), with its bond between \c begin and \c end
 //! given direction \c dir.
 RWMol withBondDir(const std::string &smiles, unsigned int begin,
                   unsigned int end, Bond::BondDir dir) {
-  const auto parsed = parseWithHs(smiles);
-  REQUIRE(parsed);
-  RWMol mol(*parsed);
-  Bond *bond = mol.getBondBetweenAtoms(begin, end);
-  REQUIRE(bond);
-  bond->setBondDir(dir);
-  return mol;
+  return withBondDirs(smiles, {{begin, end, dir}});
 }
 
 //! Returns parseWithHs(smiles), with atom \c atomIdx given \c tag. A bare
@@ -2247,6 +2268,42 @@ RWMol withChiralTag(const std::string &smiles, unsigned int atomIdx,
   REQUIRE(parsed);
   RWMol mol(*parsed);
   mol.getAtomWithIdx(atomIdx)->setChiralTag(tag);
+  return mol;
+}
+
+//! Returns parseWithHs(smiles), with atom \c atomIdx given a computed count,
+//! which a charged atom in SMILES cannot have.
+RWMol withComputedCount(const std::string &smiles, unsigned int atomIdx) {
+  const auto parsed = parseWithHs(smiles);
+  REQUIRE(parsed);
+  RWMol mol(*parsed);
+  mol.getAtomWithIdx(atomIdx)->setNoImplicit(false);
+  mol.updatePropertyCache(false);
+  return mol;
+}
+
+//! Returns parseWithHs(smiles), with bond \c bondIdx given stereo atoms
+//! \c first and \c second and stereo \c stereo.
+RWMol withBondStereo(const std::string &smiles, unsigned int bondIdx,
+                     unsigned int first, unsigned int second,
+                     Bond::BondStereo stereo) {
+  const auto parsed = parseWithHs(smiles);
+  REQUIRE(parsed);
+  RWMol mol(*parsed);
+  Bond *bond = mol.getBondWithIdx(bondIdx);
+  bond->setStereoAtoms(first, second);
+  bond->setStereo(stereo);
+  return mol;
+}
+
+//! Returns parseWithHs(smiles), with atom \c atomIdx given a stale
+//! _isotopicHs entry that removeHs with removeAndTrackIsotopes replaces.
+RWMol withIsotopicHs(const std::string &smiles, unsigned int atomIdx) {
+  const auto parsed = parseWithHs(smiles);
+  REQUIRE(parsed);
+  RWMol mol(*parsed);
+  mol.getAtomWithIdx(atomIdx)->setProp(common_properties::_isotopicHs,
+                                       std::vector<unsigned int>{3});
   return mol;
 }
 
@@ -2316,6 +2373,12 @@ const std::vector<std::pair<std::string, RWMol>> &removeHsMolecules() {
                      withBondDir("FC(Cl)[H]", 1, 3, Bond::BondDir::UNKNOWN));
     res.emplace_back("wavy bond from a hydrogen",
                      withBondDir("[H]C(F)Cl", 0, 1, Bond::BondDir::UNKNOWN));
+    res.emplace_back(
+        "directed bond to a hydrogen beside another directed bond",
+        withBondDirs("[H]C(F)Cl", {{0, 1, Bond::BondDir::ENDUPRIGHT},
+                                   {1, 2, Bond::BondDir::ENDUPRIGHT}}));
+    res.emplace_back("directed bond to a hydrogen on an imine without stereo",
+                     withBondDir("[H]N=CC", 0, 1, Bond::BondDir::ENDUPRIGHT));
 
     for (const auto &smiles :
          {"FC(Cl)(Br)[H]", "FC(Cl)([H])[H]", "FC([H])([H])[H]",
@@ -2324,6 +2387,55 @@ const std::vector<std::pair<std::string, RWMol>> &removeHsMolecules() {
                        withChiralTag(smiles, 1,
                                      Atom::ChiralType::CHI_TETRAHEDRAL_CW));
     }
+
+    // A hydrogen that is a stereo atom of a bond. In [H]C(F)=CF bond 2 is
+    // the double bond, between atoms 1 and 3; in FC=C(F)[H] it is bond 1,
+    // between atoms 1 and 2; in [H]C(=CF)F it is bond 1, and the double-bond
+    // partner precedes the other neighbor; in [H]C(F)CF bond 2 is single.
+    const std::vector<std::tuple<std::string, std::string, unsigned int,
+                                 unsigned int, unsigned int, Bond::BondStereo>>
+        stereoAtoms = {
+            {"hydrogen first stereo atom of a trans bond", "[H]C(F)=CF", 2, 0,
+             4, Bond::BondStereo::STEREOTRANS},
+            {"hydrogen first stereo atom of a cis bond", "[H]C(F)=CF", 2, 0, 4,
+             Bond::BondStereo::STEREOCIS},
+            {"hydrogen first stereo atom of an E bond", "[H]C(F)=CF", 2, 0, 4,
+             Bond::BondStereo::STEREOE},
+            {"hydrogen stereo atom of an any bond", "[H]C(F)=CF", 2, 0, 4,
+             Bond::BondStereo::STEREOANY},
+            {"hydrogen second stereo atom of a trans bond", "FC=C(F)[H]", 1, 0,
+             4, Bond::BondStereo::STEREOTRANS},
+            {"hydrogen stereo atom beside the double-bond partner",
+             "[H]C(=CF)F", 1, 0, 3, Bond::BondStereo::STEREOCIS},
+            {"hydrogen stereo atom of a single bond", "[H]C(F)CF", 2, 0, 4,
+             Bond::BondStereo::STEREOATROPCW},
+            {"hydrogen stereo atom on a directed bond", "[H]/C(F)=C/F", 2, 0,
+             4, Bond::BondStereo::STEREOTRANS},
+            {"hydrogen stereo atom of an imine without directions", "[H]N=CC",
+             1, 0, 3, Bond::BondStereo::STEREOTRANS},
+        };
+    for (const auto &[label, smiles, bondIdx, first, second, stereo] :
+         stereoAtoms) {
+      res.emplace_back(label,
+                       withBondStereo(smiles, bondIdx, first, second, stereo));
+    }
+
+    res.emplace_back("stale isotopic hydrogens", withIsotopicHs("CC[H]", 0));
+
+    // Computed counts on atoms that keep a removed hydrogen for one reason
+    // only: aromatic carbons in valence 3 for may_need_extra_H, and aromatic
+    // N and P in valence 4 for their element.
+    for (const auto &smiles : {"[H][c-]1cccc1", "[H][c+]1cccccc1",
+                               "[H][n+]1ccccc1", "[H][p+]1ccccc1"}) {
+      res.emplace_back(std::string(smiles) + " with a computed count",
+                       withComputedCount(smiles, 1));
+    }
+    // A lone hydrogen with a computed count and no radical has an implicit
+    // hydrogen.
+    RWMol loneHydrogen = withComputedCount("[H]", 0);
+    loneHydrogen.getAtomWithIdx(0)->setNumRadicalElectrons(0);
+    loneHydrogen.updatePropertyCache(false);
+    res.emplace_back("[H] with a computed count", loneHydrogen);
 
     // Atoms 0 C, 1 C, 2 H, 3 H, 4 O, 5 H; bonds 0 C-C, 1 C-H2, 2 C-H3,
     // 3 C-O, 4 O-H5.
@@ -2434,11 +2546,12 @@ TEST_CASE("removeHs matches v1 on an empty molecule") {
   }
 }
 
-TEST_CASE("removeHs keeps a hydrogen query as v1 does") {
-  const bool removeWithQuery = GENERATE(false, true);
-  CAPTURE(removeWithQuery);
-  RemoveHsParameters ps;
-  ps.removeWithQuery = removeWithQuery;
+TEST_CASE("removeHs treats a hydrogen query as v1 does") {
+  // removeHs without removeWithQuery keeps the query; removeAllHs removes it.
+  const std::string removal = GENERATE(as<std::string>{}, "removeHs",
+                                       "removeHs with removeWithQuery",
+                                       "removeAllHs");
+  CAPTURE(removal);
   const auto parsed = parseWithHs("[H]C");
   REQUIRE(parsed);
   RWMol mol(*parsed);
@@ -2448,9 +2561,16 @@ TEST_CASE("removeHs keeps a hydrogen query as v1 does") {
   auto rdQuery = std::make_unique<RDMol::QUERYATOM_QUERY>();
   rdQuery->setDescription("AtomAtomicNum");
   rdmol.setAtomQuery(0, std::move(rdQuery));
-  RDKit::MolOps::removeHs(mol, ps);
-  v2::MolOps::removeHs(rdmol, ps);
-  REQUIRE(mol.getNumAtoms() == (removeWithQuery ? 1 : 2));
+  if (removal == "removeAllHs") {
+    RDKit::MolOps::removeAllHs(mol);
+    v2::MolOps::removeAllHs(rdmol);
+  } else {
+    RemoveHsParameters ps;
+    ps.removeWithQuery = removal == "removeHs with removeWithQuery";
+    RDKit::MolOps::removeHs(mol, ps);
+    v2::MolOps::removeHs(rdmol, ps);
+  }
+  REQUIRE(mol.getNumAtoms() == (removal == "removeHs" ? 2 : 1));
   CHECK(rdmol.getNumAtoms() == mol.getNumAtoms());
   const unsigned int carbon = mol.getNumAtoms() - 1;
   rdmol.updatePropertyCache(false);
