@@ -1930,7 +1930,7 @@ TEST_CASE("cleanupAtropisomers matches v1 on a molecule built atom by atom") {
   RWMol v1Mol(mol);
   RDKit::MolOps::cleanupAtropisomers(v1Mol);
   CHECK(v1Mol.getRingInfo()->isInitialized());
-  for (const auto [begin, end] : {std::pair{3u, 5u}, std::pair{18u, 19u}}) {
+  for (const auto &[begin, end] : {std::pair{3u, 5u}, std::pair{18u, 19u}}) {
     CHECK(v1Mol.getBondBetweenAtoms(begin, end)->getStereo() ==
           Bond::STEREOATROPCW);
   }
@@ -1956,4 +1956,26 @@ TEST_CASE("sanitizeMol matches v1 on molecules with ring information") {
   }
   REQUIRE(mol->getRingInfo()->isInitialized());
   CHECK(checkStep(step("sanitizeMol"), *mol));
+}
+
+TEST_CASE("sanitizeMol matches v1 on atropisomer stereo it clears") {
+  // Bond 1-3 has an sp3 end, so cleanupAtropisomers clears its stereo; the
+  // biaryl bond 8-9 keeps its own.
+  const auto parsed = parse("CC(F)c1ccccc1-c1ccccc1C");
+  REQUIRE(parsed);
+  RWMol mol(*parsed);
+  for (const auto &[begin, end] : {std::pair{1u, 3u}, std::pair{8u, 9u}}) {
+    const Bond *bond = mol.getBondBetweenAtoms(begin, end);
+    REQUIRE(bond);
+    REQUIRE(setAtropisomer(mol, bond->getIdx(), Bond::STEREOATROPCW));
+  }
+  RWMol v1Mol(mol);
+  RDKit::MolOps::sanitizeMol(v1Mol);
+  CHECK(v1Mol.getBondBetweenAtoms(1, 3)->getStereo() == Bond::STEREONONE);
+  CHECK(v1Mol.getBondBetweenAtoms(8, 9)->getStereo() == Bond::STEREOATROPCW);
+  for (const auto &step : sanitizationSteps()) {
+    if (step.name.starts_with("sanitizeMol")) {
+      DYNAMIC_SECTION(step.name) { checkStep(step, mol); }
+    }
+  }
 }
