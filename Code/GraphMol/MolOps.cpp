@@ -533,6 +533,94 @@ void assignRadicals(Mol &mol) {
     }
   }
 }
+
+// The body of MolOps::Hybridizations's constructor: the molecule's own
+// hybridizations when its first atom has one, and otherwise those that
+// sanitizing a copy for conjugation and hybridization gives.
+template <class Mol, class T>
+void hybridizationsOf(const Mol &mol, std::vector<T> &res) {
+  using MolOps::sanitizeMol;
+  using v2::MolOps::sanitizeMol;
+  res.clear();
+  // see if the mol already has computed hybridizations:
+
+  if (mol.getNumAtoms() == 0) {
+    return;
+  }
+
+  if (hybridization(mol, atomWithIndex(mol, 0)) !=
+      AtomEnums::HybridizationType::UNSPECIFIED) {
+    for (const auto atom : atoms(mol)) {
+      res.push_back(static_cast<T>(hybridization(mol, atom)));
+    }
+    return;
+  }
+
+  // compute them in a copy of the mol, so as not to change the mol passed in
+
+  auto molCopy = editableCopy(mol);
+  unsigned int operationThatFailed;
+  unsigned int santitizeOps =
+      MolOps::SANITIZE_SETCONJUGATION | MolOps::SANITIZE_SETHYBRIDIZATION;
+  sanitizeMol(molCopy, operationThatFailed, santitizeOps);
+  for (const auto atom : atoms(molCopy)) {
+    res.push_back(static_cast<T>(hybridization(molCopy, atom)));
+  }
+}
+
+// Clears the atropisomer stereo of a bond whose atoms are not both sp2, or
+// that is in a ring too small for it, and returns whether it did.
+template <class Mol, class BondRef, class Hybs>
+bool checkBond(Mol &mol, BondRef bond, Hybs &hybs) {
+  using MolOps::findSSSR;
+  using v2::MolOps::findSSSR;
+  // make sure that ring info is available
+  // (defensive, current calls have it available)
+  if (!ringInfo(mol)->isSssrOrBetter()) {
+    findSSSR(mol);
+  }
+  const auto *ri = ringInfo(mol);
+  const auto bondIdx = bondIndex(mol, bond);
+  if (static_cast<AtomEnums::HybridizationType>(
+          hybs[beginAtomIndex(mol, bond)]) !=
+          AtomEnums::HybridizationType::SP2 ||
+      static_cast<AtomEnums::HybridizationType>(
+          hybs[endAtomIndex(mol, bond)]) !=
+          AtomEnums::HybridizationType::SP2 ||
+      // do not clear bonds that part of a macrocycle
+      // because they can be linking actual atropisomeric portions
+      (ri->numBondRings(bondIdx) > 0 &&
+       ri->minBondRingSize(bondIdx) <
+           Chirality::minRingSizeForDoubleBondStereo)) {
+    setBondStereo(mol, bond, BondEnums::BondStereo::STEREONONE);
+    return true;
+  }
+  return false;
+}
+
+// The body of MolOps::cleanupAtropisomers.
+template <class Mol, class Hybs>
+void cleanupAtropisomersWithHybridizations(Mol &mol, Hybs &hybs) {
+  using Atropisomers::cleanupAtropisomerStereoGroups;
+  using v2::Atropisomers::cleanupAtropisomerStereoGroups;
+  bool needCleanupAtropisomerStereoGroups = false;
+  for (const auto bond : bonds(mol)) {
+    switch (bondStereo(mol, bond)) {
+      case BondEnums::BondStereo::STEREOATROPCW:
+      case BondEnums::BondStereo::STEREOATROPCCW:
+        if (checkBond(mol, bond, hybs)) {
+          needCleanupAtropisomerStereoGroups = true;
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  if (needCleanupAtropisomerStereoGroups) {
+    cleanupAtropisomerStereoGroups(mol);
+  }
+}
 }  // namespace
 
 namespace MolOps {
@@ -545,33 +633,7 @@ void adjustHs(RWMol &mol) { RDKit::adjustHs(mol, nullptr); }
 void assignRadicals(RWMol &mol) { RDKit::assignRadicals(mol); }
 
 MolOps::Hybridizations::Hybridizations(const ROMol &mol) {
-  d_hybridizations.clear();
-  // see if the mol already has computed hybridizations:
-
-  if (mol.getNumAtoms() == 0) {
-    return;
-  }
-
-  if ((*mol.atoms().begin())->getHybridization() !=
-      Atom::HybridizationType::UNSPECIFIED) {
-    for (auto atom : mol.atoms()) {
-      d_hybridizations.push_back((int)atom->getHybridization());
-    }
-    return;
-  }
-
-  // compute them in a copy of the mol, so as not to change the mol passed in
-
-  RWMol molCopy(mol);
-  unsigned int operationThatFailed;
-  unsigned int santitizeOps =
-      MolOps::SANITIZE_SETCONJUGATION | MolOps::SANITIZE_SETHYBRIDIZATION;
-  MolOps::sanitizeMol(molCopy, operationThatFailed, santitizeOps);
-  for (auto atom : molCopy.atoms()) {
-    // determine hybridization and remove chiral atoms that are not sp3
-    d_hybridizations.push_back((int)atom->getHybridization());
-  }
-  return;
+  RDKit::hybridizationsOf(mol, d_hybridizations);
 }
 
 void cleanupAtropisomers(RWMol &mol) {
@@ -580,46 +642,8 @@ void cleanupAtropisomers(RWMol &mol) {
   MolOps::cleanupAtropisomers(mol, hybs);
 }
 
-namespace {
-bool checkBond(RWMol &mol, Bond *bond, MolOps::Hybridizations &hybs) {
-  if (!mol.getRingInfo()->isSssrOrBetter()) {
-    RDKit::MolOps::findSSSR(mol);
-  }
-  const RingInfo *ri = mol.getRingInfo();
-  if (hybs[bond->getBeginAtomIdx()] != Atom::SP2 ||
-      hybs[bond->getEndAtomIdx()] != Atom::SP2 ||
-      // do not clear bonds that part of a macrocycle
-      // because they can be linking actual atropisomeric portions
-      (ri->numBondRings(bond->getIdx()) > 0 &&
-       ri->minBondRingSize(bond->getIdx()) <
-           Chirality::minRingSizeForDoubleBondStereo )) {
-    bond->setStereo(Bond::BondStereo::STEREONONE);
-    return true;
-  }
-  return false;
-}
-}  // namespace
-
 void cleanupAtropisomers(RWMol &mol, MolOps::Hybridizations &hybs) {
-  // make sure that ring info is available
-  // (defensive, current calls have it available)
-  bool needCleanupAtropisomerStereoGroups = false;
-  for (auto bond : mol.bonds()) {
-    switch (bond->getStereo()) {
-      case Bond::BondStereo::STEREOATROPCW:
-      case Bond::BondStereo::STEREOATROPCCW:
-        if (checkBond(mol, bond, hybs)) {
-          needCleanupAtropisomerStereoGroups = true;
-        }
-        break;
-      default:
-        break;
-    }
-  }
-
-  if (needCleanupAtropisomerStereoGroups) {
-    Atropisomers::cleanupAtropisomerStereoGroups(mol);
-  }
+  RDKit::cleanupAtropisomersWithHybridizations(mol, hybs);
 }
 }  // namespace MolOps
 
@@ -1544,6 +1568,12 @@ void cleanUpOrganometallics(RDMol &mol) { RDKit::cleanUpOrganometallics(mol); }
 void adjustHs(RDMol &mol) { RDKit::adjustHs(mol, nullptr); }
 
 void assignRadicals(RDMol &mol) { RDKit::assignRadicals(mol); }
+
+void cleanupAtropisomers(RDMol &mol) {
+  std::vector<AtomEnums::HybridizationType> hybs;
+  RDKit::hybridizationsOf(mol, hybs);
+  RDKit::cleanupAtropisomersWithHybridizations(mol, hybs);
+}
 
 void sanitizeMol(RDMol &mol) {
   unsigned int failedOp = 0;
