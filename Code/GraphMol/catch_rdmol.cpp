@@ -1472,7 +1472,8 @@ TEST_CASE("Conformers") {
     const uint32_t id0 = mol.addConformer(conf0.data());
     const uint32_t id1 = mol.addConformer(conf1.data());
     auto spacing = [&]() {
-      return mol.getConformerPositions(id1) - mol.getConformerPositions(id0);
+      return static_cast<size_t>(mol.getConformerPositions(id1) -
+                                 mol.getConformerPositions(id0));
     };
     CHECK(mol.getConformerAtomCapacity() >= mol.getNumAtoms());
     CHECK(spacing() == 3 * mol.getConformerAtomCapacity());
