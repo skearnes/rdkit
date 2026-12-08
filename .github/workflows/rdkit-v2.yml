@@ -71,15 +71,16 @@ jobs:
             libboost-iostreams-dev libboost-serialization-dev
           echo "JOB_START_TIMESTAMP=$(date +%s)" >> "$GITHUB_ENV"
       # Pull requests restore the newest cache saved by a push to rdkit-v2,
-      # or by an earlier run of the same pull request.
+      # or by an earlier run of the same pull request. Each job's prefix
+      # names its build, so neither job restores the other's cache.
       - name: Restore ccache
         id: ccache-restore
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-rdkit-v2-${{ github.sha }}
+          key: ccache-rdkit-v2-release-${{ github.sha }}
           restore-keys: |
-            ccache-rdkit-v2-
+            ccache-rdkit-v2-release-
       - name: Configure
         env:
           CXXFLAGS: -Wall -Wextra -Werror
@@ -112,7 +113,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ccache-rdkit-v2-${{ github.sha }}
+          key: ccache-rdkit-v2-release-${{ github.sha }}
       - name: Show ccache stats
         run: ccache -s
       # rdmolOpsCatch runs as Catch2 shards, named like rdmolOpsCatch-shard-3/7,
