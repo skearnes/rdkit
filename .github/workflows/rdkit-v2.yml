@@ -115,8 +115,8 @@ jobs:
           key: ccache-rdkit-v2-${{ github.sha }}
       - name: Show ccache stats
         run: ccache -s
-      # rdmolOpsCatch runs as Catch2 shards named rdmolOpsCatch-shard-<i>/<n-1>,
-      # which ctest runs side by side with the other tests.
+      # rdmolOpsCatch runs as Catch2 shards, named like rdmolOpsCatch-shard-3/7,
+      # that ctest runs side by side with the other tests.
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}

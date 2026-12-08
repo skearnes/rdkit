@@ -2571,7 +2571,7 @@ void checkRemoveHsOn(const std::vector<std::string> &sets) {
 
 }  // namespace
 
-// Split by benchmark set, as the sanitization test cases are.
+// Split by group of benchmark sets, as the sanitization test cases are.
 TEST_CASE("removeHs matches v1 on the ring benchmark sets") {
   checkRemoveHsOn(ringBenchSets());
 }
