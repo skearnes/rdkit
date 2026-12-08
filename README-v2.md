@@ -24,6 +24,7 @@ Everything is in new files, in the `RDKit::v2` namespace; v1 code is unchanged.
   - Kekulization: `Kekulize`, `KekulizeIfPossible`, and `details::KekulizeFragment` (`RDMolKekulize.cpp`).
   - Aromaticity: `setAromaticity`, with every v1 model, and `setMMFFAromaticity` (`RDMolAromaticity.cpp`).
   - Stereochemistry cleanup: `cleanupChirality` and `cleanupAtropisomers` (`RDMolChirality.cpp`), with `RDKit::v2::Chirality::cleanupStereoGroups` and `RDKit::v2::Atropisomers::cleanupAtropisomerStereoGroups`. v1's `MolOps::Hybridizations` has no counterpart: `cleanupAtropisomers` computes the hybridizations itself, as v1's overload without one does.
+  - Sanitization: `sanitizeMol`, with v1's `SanitizeFlags` and `operationThatFailed` (`RDMolMolOps.cpp`).
 - `RDKit::v2::QueryOps` (`Code/GraphMol/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, and `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, as v1 has them for v1 atoms and bond queries.
 - `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` compares each port with v1.
 
@@ -90,7 +91,7 @@ Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 - `Code/GraphMol/RDMolConversion.{h,cpp}` and `Code/GraphMol/catch_rdmol_conversion.cpp`.
 - The v1 comparisons in `Code/GraphMol/catch_rdmol_ops.cpp`, which need the conversions and v1's functions.
 - In `RDMolMolOps.cpp`, `cleanUpOrganometallics` ranks atoms with v1's `Canon::rankMolAtoms` on `toRWMol` of the molecule, when a bond needs changing, until canonical ranking is ported.
-- In `RDMolKekulize.cpp`, `canonical` Kekulization ranks atoms with v1's `Canon::rankFragmentAtoms` on `toRWMol` of the molecule, so it throws for a molecule with queries and aromatic atoms or bonds, until canonical ranking is ported. `setAromaticity`'s MMFF94 model kekulizes this way.
+- In `RDMolKekulize.cpp`, `canonical` Kekulization ranks atoms with v1's `Canon::rankFragmentAtoms` on `toRWMol` of the molecule, so it throws for a molecule with queries and aromatic atoms or bonds, until canonical ranking is ported. `setAromaticity`'s MMFF94 model kekulizes this way, as does `sanitizeMol` when index-order Kekulization fails.
 - `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks`, unless other code has come to use them.
 
 ## Changes to NVIDIA's code
