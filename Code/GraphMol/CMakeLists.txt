@@ -16,7 +16,7 @@ rdkit_library(GraphMol
         JointRing.cpp
         RDMol.cpp RDMolSubstanceGroup.cpp RDMolConversion.cpp RDMolFindRings.cpp
         RDMolMolOps.cpp RDMolConjugHybrid.cpp RDMolAromaticity.cpp
-        RDMolKekulize.cpp RDMolChirality.cpp
+        RDMolKekulize.cpp RDMolChirality.cpp RDMolAddHs.cpp
         SHARED
         LINK_LIBRARIES RDGeometryLib RDGeneral)
 target_compile_definitions(GraphMol PRIVATE RDKIT_GRAPHMOL_BUILD)

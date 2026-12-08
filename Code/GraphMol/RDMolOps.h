@@ -338,6 +338,38 @@ RDKIT_GRAPHMOL_EXPORT void sanitizeMol(RDMol &mol);
 
 //! @}
 
+//! \name Hydrogens
+//! @{
+
+using RDKit::MolOps::RemoveHsParameters;
+
+//! Removes hydrogen atoms from the graph, as v1's removeHs does.
+/*!
+  \param mol the molecule to remove hydrogens from
+  \param ps which hydrogens to remove, as for v1
+  \param sanitize whether to sanitize the molecule afterward, which happens
+      only with \c ps.removeNonimplicit
+
+  A heavy atom keeps a removed hydrogen in a fixed count where v1 raises its
+  explicit-hydrogen count: with \c ps.updateExplicitCount, on an atom whose
+  count was fixed or that has a chiral tag, on an aromatic N or P, and on an
+  atom outside its default valence. A chiral atom whose count was computed
+  and that keeps more than one hydrogen this way gets a computed count at the
+  end, as v1 clears its explicit-hydrogen count. Throws the
+  MolSanitizeException of a failed sanitization.
+*/
+RDKIT_GRAPHMOL_EXPORT void removeHs(
+    RDMol &mol, const RemoveHsParameters &ps = RemoveHsParameters(),
+    bool sanitize = true);
+
+//! Removes every hydrogen atom that removeHs can, as v1's removeAllHs does.
+/*!
+  Runs removeHs with each removal option on and without warnings.
+*/
+RDKIT_GRAPHMOL_EXPORT void removeAllHs(RDMol &mol, bool sanitize = true);
+
+//! @}
+
 namespace details {
 //! Kekulizes the rings whose atoms and bonds are all in play, as Kekulize
 //! does for the whole molecule.
