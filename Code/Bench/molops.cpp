@@ -129,3 +129,73 @@ TEST_CASE("MolOps::removeHs", "[molops]") {
     return total_atoms;
   };
 }
+
+namespace {
+//! Copies of the samples, which the sanitization steps edit in place. Each
+//! step leaves a sanitized molecule as it was, so repeated runs do the same
+//! work.
+std::vector<RWMol> editableSamples() {
+  auto samples = bench_common::load_samples();
+  return {samples.begin(), samples.end()};
+}
+}  // namespace
+
+TEST_CASE("MolOps::cleanUp", "[molops]") {
+  auto mols = editableSamples();
+  BENCHMARK("MolOps::cleanUp") {
+    auto total = 0;
+    for (auto &mol : mols) {
+      MolOps::cleanUp(mol);
+      total += mol.getNumAtoms();
+    }
+    return total;
+  };
+}
+
+TEST_CASE("MolOps::cleanUpOrganometallics", "[molops]") {
+  auto mols = editableSamples();
+  BENCHMARK("MolOps::cleanUpOrganometallics") {
+    auto total = 0;
+    for (auto &mol : mols) {
+      MolOps::cleanUpOrganometallics(mol);
+      total += mol.getNumAtoms();
+    }
+    return total;
+  };
+}
+
+TEST_CASE("MolOps::assignRadicals", "[molops]") {
+  auto mols = editableSamples();
+  BENCHMARK("MolOps::assignRadicals") {
+    auto total = 0;
+    for (auto &mol : mols) {
+      MolOps::assignRadicals(mol);
+      total += mol.getNumAtoms();
+    }
+    return total;
+  };
+}
+
+TEST_CASE("MolOps::adjustHs", "[molops]") {
+  auto mols = editableSamples();
+  BENCHMARK("MolOps::adjustHs") {
+    auto total = 0;
+    for (auto &mol : mols) {
+      MolOps::adjustHs(mol);
+      total += mol.getNumAtoms();
+    }
+    return total;
+  };
+}
+
+TEST_CASE("MolOps::sanitizeMol", "[molops]") {
+  auto mols = editableSamples();
+  BENCHMARK("MolOps::sanitizeMol") {
+    auto total = 0;
+    for (auto &mol : mols) {
+      MolOps::sanitizeMol(mol);
+      total += mol.getNumAtoms();
+    }
+    return total;
+  };
+}
