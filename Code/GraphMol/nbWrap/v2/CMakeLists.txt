@@ -4,6 +4,7 @@ remove_definitions(-DRDKIT_GRAPHMOL_BUILD)
 # rdchem and rdmolops; OUTPUT_NAME gives the files the module names.
 rdkit_nanobind_extension(v2rdchem
                          rdchem.cpp
+                         Arrays.cpp
                          AtomBond.cpp
                          DEST Chem/v2
                          LINK_LIBRARIES GraphMol)
