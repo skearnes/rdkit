@@ -89,7 +89,6 @@ void cleanupStereoGroups(RDMol &mol) {
 }  // namespace Chirality
 
 namespace MolOps {
-// removes chirality markers from sp and sp2 hybridized centers:
 void cleanupChirality(RDMol &mol) {
   bool needCleanupStereoGroups = false;
   auto &atomVec = mol.getAtomDataVector();
@@ -183,7 +182,6 @@ std::vector<HybridizationType> hybridizations(const RDMol &mol) {
   }
 
   const auto &atomVec = mol.getAtomDataVector();
-  // If the mol already has hybridizations computed, just snapshot them.
   if (atomVec.front().getHybridization() != HybridizationType::UNSPECIFIED) {
     res.reserve(atomVec.size());
     for (const auto &atom : atomVec) {
