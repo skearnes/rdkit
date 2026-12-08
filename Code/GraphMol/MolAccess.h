@@ -41,6 +41,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <ranges>
 #include <span>
 #include <string_view>
@@ -261,6 +262,37 @@ inline AtomEnums::ChiralType chiralTag(const ROMol &, const Atom *atom) {
 inline AtomEnums::ChiralType chiralTag(const v2::RDMol &mol,
                                        atomindex_t atomIdx) {
   return mol.getAtom(atomIdx).getChiralTag();
+}
+
+inline void setChiralTag(ROMol &, Atom *atom, AtomEnums::ChiralType tag) {
+  atom->setChiralTag(static_cast<Atom::ChiralType>(tag));
+}
+inline void setChiralTag(v2::RDMol &mol, atomindex_t atomIdx,
+                         AtomEnums::ChiralType tag) {
+  mol.getAtom(atomIdx).setChiralTag(tag);
+}
+
+//! The atom's common_properties::_chiralPermutation, or 0 without one.
+inline unsigned int chiralPermutation(const ROMol &, const Atom *atom) {
+  unsigned int perm = 0;
+  atom->getPropIfPresent(common_properties::_chiralPermutation, perm);
+  return perm;
+}
+inline unsigned int chiralPermutation(const v2::RDMol &mol,
+                                      atomindex_t atomIdx) {
+  unsigned int perm = 0;
+  mol.getAtomPropIfPresent(v2::common_properties::_chiralPermutationToken,
+                           atomIdx, perm);
+  return perm;
+}
+
+inline void setChiralPermutation(ROMol &, Atom *atom, unsigned int perm) {
+  atom->setProp(common_properties::_chiralPermutation, perm);
+}
+inline void setChiralPermutation(v2::RDMol &mol, atomindex_t atomIdx,
+                                 unsigned int perm) {
+  mol.setSingleAtomProp(v2::common_properties::_chiralPermutationToken,
+                        atomIdx, perm);
 }
 
 //! Whether the atom has square-planar, trigonal-bipyramidal, or octahedral
@@ -645,6 +677,102 @@ inline auto &substanceGroups(const v2::RDMol &mol) {
   return mol.getSubstanceGroups();
 }
 
+// Stereo groups, by index. The atoms and bonds of a group are descriptors.
+
+inline unsigned int numStereoGroups(const ROMol &mol) {
+  return mol.getStereoGroups().size();
+}
+inline unsigned int numStereoGroups(const v2::RDMol &mol) {
+  const auto *groups = mol.getStereoGroups();
+  return groups ? groups->getNumGroups() : 0;
+}
+
+inline StereoGroupType stereoGroupType(const ROMol &mol,
+                                       unsigned int groupIdx) {
+  return mol.getStereoGroups()[groupIdx].getGroupType();
+}
+inline StereoGroupType stereoGroupType(const v2::RDMol &mol,
+                                       unsigned int groupIdx) {
+  return mol.getStereoGroups()->getGroupType(groupIdx);
+}
+
+inline unsigned int stereoGroupReadId(const ROMol &mol,
+                                      unsigned int groupIdx) {
+  return mol.getStereoGroups()[groupIdx].getReadId();
+}
+inline unsigned int stereoGroupReadId(const v2::RDMol &mol,
+                                      unsigned int groupIdx) {
+  return mol.getStereoGroups()->getReadID(groupIdx);
+}
+
+inline const std::vector<Atom *> &stereoGroupAtoms(const ROMol &mol,
+                                                   unsigned int groupIdx) {
+  return mol.getStereoGroups()[groupIdx].getAtoms();
+}
+inline std::span<const std::uint32_t> stereoGroupAtoms(const v2::RDMol &mol,
+                                                       unsigned int groupIdx) {
+  auto [begin, end] = mol.getStereoGroups()->getAtoms(groupIdx);
+  return {begin, end};
+}
+
+inline const std::vector<Bond *> &stereoGroupBonds(const ROMol &mol,
+                                                   unsigned int groupIdx) {
+  return mol.getStereoGroups()[groupIdx].getBonds();
+}
+inline std::span<const std::uint32_t> stereoGroupBonds(const v2::RDMol &mol,
+                                                       unsigned int groupIdx) {
+  auto [begin, end] = mol.getStereoGroups()->getBonds(groupIdx);
+  return {begin, end};
+}
+
+//! An empty set of stereo groups for the molecule, which copyStereoGroup and
+//! addStereoGroup fill and setStereoGroups installs.
+inline std::vector<StereoGroup> newStereoGroups(const ROMol &) { return {}; }
+inline std::unique_ptr<v2::StereoGroups> newStereoGroups(const v2::RDMol &) {
+  return std::make_unique<v2::StereoGroups>();
+}
+
+//! Appends a copy of one of the molecule's stereo groups, IDs included.
+inline void copyStereoGroup(const ROMol &mol, unsigned int groupIdx,
+                            std::vector<StereoGroup> &groups) {
+  groups.push_back(mol.getStereoGroups()[groupIdx]);
+}
+inline void copyStereoGroup(const v2::RDMol &mol, unsigned int groupIdx,
+                            std::unique_ptr<v2::StereoGroups> &groups) {
+  const auto &source = *mol.getStereoGroups();
+  auto [atomBegin, atomEnd] = source.getAtoms(groupIdx);
+  auto [bondBegin, bondEnd] = source.getBonds(groupIdx);
+  groups->addGroup(source.getGroupType(groupIdx),
+                   std::vector<std::uint32_t>(atomBegin, atomEnd),
+                   std::vector<std::uint32_t>(bondBegin, bondEnd),
+                   source.getReadID(groupIdx));
+  groups->setWriteID(groups->getNumGroups() - 1, source.getWriteID(groupIdx));
+}
+
+//! Appends a stereo group with the given read ID and no write ID.
+inline void addStereoGroup(std::vector<StereoGroup> &groups,
+                           StereoGroupType type, std::vector<Atom *> &&atoms,
+                           std::vector<Bond *> &&bonds,
+                           unsigned int readId = 0) {
+  groups.emplace_back(type, std::move(atoms), std::move(bonds), readId);
+}
+inline void addStereoGroup(std::unique_ptr<v2::StereoGroups> &groups,
+                           StereoGroupType type,
+                           std::vector<std::uint32_t> &&atoms,
+                           std::vector<std::uint32_t> &&bonds,
+                           unsigned int readId = 0) {
+  groups->addGroup(type, atoms, bonds, readId);
+}
+
+//! Replaces the molecule's stereo groups.
+inline void setStereoGroups(ROMol &mol, std::vector<StereoGroup> &&groups) {
+  mol.setStereoGroups(std::move(groups));
+}
+inline void setStereoGroups(v2::RDMol &mol,
+                            std::unique_ptr<v2::StereoGroups> &&groups) {
+  mol.setStereoGroups(std::move(groups));
+}
+
 //! The ring information that ring finding fills. ROMol's is writable through
 //! a const molecule, as v1's ring finding expects.
 inline RingInfo *ringInfo(const ROMol &mol) { return mol.getRingInfo(); }
@@ -689,6 +817,10 @@ inline void clearComputedProps(v2::RDMol &mol, bool includeRings) {
 
 inline void sanitizeMol(RWMol &mol) { MolOps::sanitizeMol(mol); }
 inline void sanitizeMol(v2::RDMol &mol) { v2::MolOps::sanitizeMol(mol); }
+
+//! A copy of the molecule that can be edited.
+inline RWMol editableCopy(const ROMol &mol) { return RWMol(mol); }
+inline v2::RDMol editableCopy(const v2::RDMol &mol) { return v2::RDMol(mol); }
 
 inline bool isDative(BondEnums::BondType bondType) {
   return RDKit::isDative(static_cast<Bond::BondType>(bondType));

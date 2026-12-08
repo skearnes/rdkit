@@ -13,6 +13,7 @@
 #include <GraphMol/Chirality.h>
 #include <GraphMol/FileParsers/MolFileStereochem.h>
 #include <GraphMol/Atropisomers.h>
+#include <GraphMol/MolAccess.h>
 #include <Geometry/point.h>
 #include <boost/dynamic_bitset.hpp>
 #include <algorithm>
@@ -25,6 +26,54 @@
 constexpr double REALLY_SMALL_BOND_LEN = 0.0000001;
 
 namespace RDKit {
+namespace {
+// The body of cleanupAtropisomerStereoGroups, which v1 and v2 share.
+template <class Mol>
+void cleanupAtropisomerStereoGroups(Mol &mol) {
+  using namespace MolAccess;
+  using v2::BondEnums::BondStereo;
+  const auto numGroups = numStereoGroups(mol);
+  if (!numGroups) {
+    return;
+  }
+  using AtomRef =
+      std::ranges::range_value_t<decltype(stereoGroupAtoms(mol, 0))>;
+  using BondRef =
+      std::ranges::range_value_t<decltype(stereoGroupBonds(mol, 0))>;
+  auto newGroups = newStereoGroups(mol);
+  for (unsigned int groupIdx = 0; groupIdx < numGroups; ++groupIdx) {
+    std::vector<AtomRef> okatoms;
+    std::vector<BondRef> okbonds;
+
+    for (const auto atom : stereoGroupAtoms(mol, groupIdx)) {
+      bool foundAtrop = false;
+      for (const auto bond : atomBonds(mol, atom)) {
+        if (bondStereo(mol, bond) == BondStereo::STEREOATROPCCW ||
+            bondStereo(mol, bond) == BondStereo::STEREOATROPCW) {
+          foundAtrop = true;
+          if (std::find(okbonds.begin(), okbonds.end(), bond) ==
+              okbonds.end()) {
+            okbonds.push_back(bond);
+          }
+        }
+      }
+
+      if (!foundAtrop) {
+        okatoms.push_back(atom);
+      }
+    }
+
+    if (okbonds.empty()) {
+      copyStereoGroup(mol, groupIdx, newGroups);
+    } else {
+      addStereoGroup(newGroups, stereoGroupType(mol, groupIdx),
+                     std::move(okatoms), std::move(okbonds));
+    }
+  }
+  setStereoGroups(mol, std::move(newGroups));
+}
+}  // namespace
+
 namespace Atropisomers {
 
 bool getAtropisomerAtomsAndBonds(const Bond *bond,
@@ -484,38 +533,7 @@ void DetectAtropisomerChiralityOneBond(Bond *bond, ROMol &mol,
 }
 
 void cleanupAtropisomerStereoGroups(ROMol &mol) {
-  std::vector<StereoGroup> newsgs;
-  for (const auto &sg : mol.getStereoGroups()) {
-    std::vector<Atom *> okatoms;
-    std::vector<Bond *> okbonds;
-
-    for (auto atom : sg.getAtoms()) {
-      bool foundAtrop = false;
-      for (auto bndI : boost::make_iterator_range(mol.getAtomBonds(atom))) {
-        auto bond = (mol)[bndI];
-        if (bond->getStereo() == Bond::BondStereo::STEREOATROPCCW ||
-            bond->getStereo() == Bond::BondStereo::STEREOATROPCW) {
-          foundAtrop = true;
-          if (std::find(okbonds.begin(), okbonds.end(), bond) ==
-              okbonds.end()) {
-            okbonds.push_back(bond);
-          }
-        }
-      }
-
-      if (!foundAtrop) {
-        okatoms.push_back(atom);
-      }
-    }
-
-    if (okbonds.empty()) {
-      newsgs.push_back(sg);
-    } else {
-      newsgs.emplace_back(sg.getGroupType(), std::move(okatoms),
-                          std::move(okbonds));
-    }
-  }
-  mol.setStereoGroups(std::move(newsgs));
+  RDKit::cleanupAtropisomerStereoGroups(mol);
 }
 
 void detectAtropisomerChirality(ROMol &mol, const Conformer *conf) {
@@ -1272,4 +1290,12 @@ bool doesMolHaveAtropisomers(const ROMol &mol) {
   return false;
 }
 }  // namespace Atropisomers
+
+namespace v2 {
+namespace Atropisomers {
+void cleanupAtropisomerStereoGroups(RDMol &mol) {
+  RDKit::cleanupAtropisomerStereoGroups(mol);
+}
+}  // namespace Atropisomers
+}  // namespace v2
 }  // namespace RDKit

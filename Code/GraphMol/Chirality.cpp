@@ -15,6 +15,7 @@
 #include <RDGeneral/Ranking.h>
 #include <GraphMol/new_canon.h>
 #include <GraphMol/Atropisomers.h>
+#include <GraphMol/MolAccess.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
 #include <RDGeneral/types.h>
@@ -409,6 +410,121 @@ const Atom *findHighestCIPNeighbor(const Atom *atom, const Atom *skipAtom) {
   return bestCipRankedAtom;
 }
 
+}  // namespace
+
+// The bodies of cleanupStereoGroups and cleanupChirality, which v1 and v2
+// share.
+namespace {
+template <class Mol>
+void cleanupStereoGroups(Mol &mol) {
+  using namespace MolAccess;
+  using v2::AtomEnums::ChiralType;
+  using v2::BondEnums::BondStereo;
+  const auto numGroups = numStereoGroups(mol);
+  if (!numGroups) {
+    return;
+  }
+  using AtomRef =
+      std::ranges::range_value_t<decltype(stereoGroupAtoms(mol, 0))>;
+  using BondRef =
+      std::ranges::range_value_t<decltype(stereoGroupBonds(mol, 0))>;
+  auto newGroups = newStereoGroups(mol);
+  for (unsigned int groupIdx = 0; groupIdx < numGroups; ++groupIdx) {
+    std::vector<AtomRef> okatoms;
+    std::vector<BondRef> okbonds;
+    bool keep = true;
+    for (const auto atom : stereoGroupAtoms(mol, groupIdx)) {
+      if (chiralTag(mol, atom) == ChiralType::CHI_UNSPECIFIED) {
+        keep = false;
+      } else {
+        okatoms.push_back(atom);
+      }
+    }
+    for (const auto bond : stereoGroupBonds(mol, groupIdx)) {
+      if (bondStereo(mol, bond) != BondStereo::STEREOATROPCCW &&
+          bondStereo(mol, bond) != BondStereo::STEREOATROPCW) {
+        keep = false;
+      } else {
+        okbonds.push_back(bond);
+      }
+    }
+
+    if (keep) {
+      copyStereoGroup(mol, groupIdx, newGroups);
+    } else if (!okatoms.empty()) {
+      addStereoGroup(newGroups, stereoGroupType(mol, groupIdx),
+                     std::move(okatoms), std::move(okbonds),
+                     stereoGroupReadId(mol, groupIdx));
+    }
+  }
+  setStereoGroups(mol, std::move(newGroups));
+}
+
+// removes chirality markers from sp and sp2 hybridized centers:
+template <class Mol>
+void cleanupChirality(Mol &mol) {
+  using namespace MolAccess;
+  using v2::AtomEnums::ChiralType;
+  using v2::AtomEnums::HybridizationType;
+  bool needCleanupStereoGroups = false;
+  for (const auto atom : atoms(mol)) {
+    switch (chiralTag(mol, atom)) {
+      case ChiralType::CHI_TETRAHEDRAL_CW:
+      case ChiralType::CHI_TETRAHEDRAL_CCW:
+        if (hybridization(mol, atom) != HybridizationType::SP3) {
+          setChiralTag(mol, atom, ChiralType::CHI_UNSPECIFIED);
+          needCleanupStereoGroups = true;
+        }
+        break;
+
+      case ChiralType::CHI_TETRAHEDRAL:
+        if (hybridization(mol, atom) != HybridizationType::SP3) {
+          setChiralTag(mol, atom, ChiralType::CHI_UNSPECIFIED);
+          needCleanupStereoGroups = true;
+        } else if (chiralPermutation(mol, atom) > 2) {
+          setChiralPermutation(mol, atom, 0);
+        }
+        break;
+
+      case ChiralType::CHI_SQUAREPLANAR: {
+        const auto degree = totalDegree(mol, atom);
+        if (degree < 2 || degree > 4) {
+          setChiralTag(mol, atom, ChiralType::CHI_UNSPECIFIED);
+        } else if (chiralPermutation(mol, atom) > 3) {
+          setChiralPermutation(mol, atom, 0);
+        }
+        break;
+      }
+
+      case ChiralType::CHI_TRIGONALBIPYRAMIDAL: {
+        const auto degree = totalDegree(mol, atom);
+        if (degree < 2 || degree > 5) {
+          setChiralTag(mol, atom, ChiralType::CHI_UNSPECIFIED);
+        } else if (chiralPermutation(mol, atom) > 20) {
+          setChiralPermutation(mol, atom, 0);
+        }
+        break;
+      }
+
+      case ChiralType::CHI_OCTAHEDRAL: {
+        const auto degree = totalDegree(mol, atom);
+        if (degree < 2 || degree > 6) {
+          setChiralTag(mol, atom, ChiralType::CHI_UNSPECIFIED);
+        } else if (chiralPermutation(mol, atom) > 30) {
+          setChiralPermutation(mol, atom, 0);
+        }
+        break;
+      }
+
+      default:
+        /* ??? Handle other types in future.  */
+        break;
+    }
+  }
+  if (needCleanupStereoGroups) {
+    cleanupStereoGroups(mol);
+  }
+}
 }  // namespace
 
 namespace Chirality {
@@ -2190,37 +2306,7 @@ INT_VECT findStereoAtoms(const Bond *bond) {
     return {};
   }
 }
-void cleanupStereoGroups(ROMol &mol) {
-  std::vector<StereoGroup> newsgs;
-  for (const auto &sg : mol.getStereoGroups()) {
-    std::vector<Atom *> okatoms;
-    std::vector<Bond *> okbonds;
-    bool keep = true;
-    for (const auto atom : sg.getAtoms()) {
-      if (atom->getChiralTag() == Atom::ChiralType::CHI_UNSPECIFIED) {
-        keep = false;
-      } else {
-        okatoms.push_back(atom);
-      }
-    }
-    for (const auto bond : sg.getBonds()) {
-      if (bond->getStereo() != Bond::BondStereo::STEREOATROPCCW &&
-          bond->getStereo() != Bond::BondStereo::STEREOATROPCW) {
-        keep = false;
-      } else {
-        okbonds.push_back(bond);
-      }
-    }
-
-    if (keep) {
-      newsgs.push_back(sg);
-    } else if (!okatoms.empty()) {
-      newsgs.emplace_back(sg.getGroupType(), std::move(okatoms),
-                          std::move(okbonds), sg.getReadId());
-    }
-  }
-  mol.setStereoGroups(std::move(newsgs));
-}
+void cleanupStereoGroups(ROMol &mol) { RDKit::cleanupStereoGroups(mol); }
 
 // ****************************************************************************
 std::ostream &operator<<(std::ostream &oss, const StereoType &s) {
@@ -3077,84 +3163,7 @@ void findPotentialStereoBonds(ROMol &mol, bool cleanIt) {
 }
 
 // removes chirality markers from sp and sp2 hybridized centers:
-void cleanupChirality(RWMol &mol) {
-  unsigned int degree, perm;
-  bool needCleanupStereoGroups = false;
-  for (auto atom : mol.atoms()) {
-    switch (atom->getChiralTag()) {
-      case Atom::CHI_TETRAHEDRAL_CW:
-      case Atom::CHI_TETRAHEDRAL_CCW:
-        if (atom->getHybridization() != Atom::SP3) {
-          atom->setChiralTag(Atom::CHI_UNSPECIFIED);
-          needCleanupStereoGroups = true;
-        }
-        break;
-
-      case Atom::CHI_TETRAHEDRAL:
-        if (atom->getHybridization() != Atom::SP3) {
-          atom->setChiralTag(Atom::CHI_UNSPECIFIED);
-          needCleanupStereoGroups = true;
-        } else {
-          perm = 0;
-          atom->getPropIfPresent(common_properties::_chiralPermutation, perm);
-          if (perm > 2) {
-            perm = 0;
-            atom->setProp(common_properties::_chiralPermutation, perm);
-          }
-        }
-        break;
-
-      case Atom::CHI_SQUAREPLANAR:
-        degree = atom->getTotalDegree();
-        if (degree < 2 || degree > 4) {
-          atom->setChiralTag(Atom::CHI_UNSPECIFIED);
-        } else {
-          perm = 0;
-          atom->getPropIfPresent(common_properties::_chiralPermutation, perm);
-          if (perm > 3) {
-            perm = 0;
-            atom->setProp(common_properties::_chiralPermutation, perm);
-          }
-        }
-        break;
-
-      case Atom::CHI_TRIGONALBIPYRAMIDAL:
-        degree = atom->getTotalDegree();
-        if (degree < 2 || degree > 5) {
-          atom->setChiralTag(Atom::CHI_UNSPECIFIED);
-        } else {
-          perm = 0;
-          atom->getPropIfPresent(common_properties::_chiralPermutation, perm);
-          if (perm > 20) {
-            perm = 0;
-            atom->setProp(common_properties::_chiralPermutation, perm);
-          }
-        }
-        break;
-
-      case Atom::CHI_OCTAHEDRAL:
-        degree = atom->getTotalDegree();
-        if (degree < 2 || degree > 6) {
-          atom->setChiralTag(Atom::CHI_UNSPECIFIED);
-        } else {
-          perm = 0;
-          atom->getPropIfPresent(common_properties::_chiralPermutation, perm);
-          if (perm > 30) {
-            perm = 0;
-            atom->setProp(common_properties::_chiralPermutation, perm);
-          }
-        }
-        break;
-
-      default:
-        /* ??? Handle other types in future.  */
-        break;
-    }
-  }
-  if (needCleanupStereoGroups) {
-    Chirality::cleanupStereoGroups(mol);
-  }
-}
+void cleanupChirality(RWMol &mol) { RDKit::cleanupChirality(mol); }
 
 #define VOLTEST(X, Y, Z) (v[X].dotProduct(v[Y].crossProduct(v[Z])) >= 0.0)
 
@@ -3997,4 +4006,14 @@ std::vector<std::pair<unsigned int, unsigned int>> findMesoCenters(
 }
 
 }  // namespace Chirality
+
+namespace v2 {
+namespace Chirality {
+void cleanupStereoGroups(RDMol &mol) { RDKit::cleanupStereoGroups(mol); }
+}  // namespace Chirality
+
+namespace MolOps {
+void cleanupChirality(RDMol &mol) { RDKit::cleanupChirality(mol); }
+}  // namespace MolOps
+}  // namespace v2
 }  // namespace RDKit

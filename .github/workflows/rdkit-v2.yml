@@ -36,6 +36,7 @@ jobs:
         graphmolTestsCatch chiralityTestsCatch canonTestsCatch molopsTestsCatch
         ringSystemsTest graphmolBridgeheadsCatch graphmolOrganometallicsCatch
         smiTest1 smiTestCatch testMMFFForceField testMMFFForceFieldHelpers
+        testAtropisomers atropisomersCatch
     steps:
       - uses: actions/checkout@v7
       # Const RDMol methods stay safe to call from several threads at once
@@ -49,7 +50,8 @@ jobs:
               Code/GraphMol/MolOps.cpp Code/GraphMol/ConjugHybrid.cpp \
               Code/GraphMol/MolAccess.h \
               Code/GraphMol/Aromaticity.cpp Code/GraphMol/Kekulize.cpp \
-              Code/GraphMol/RDMolChirality.cpp Code/GraphMol/AddHs.cpp \
+              Code/GraphMol/Chirality.cpp Code/GraphMol/AddHs.cpp \
+              Code/GraphMol/Atropisomers.cpp \
               Code/GraphMol/RDMolSubstanceGroup.h \
               Code/GraphMol/RDMolSubstanceGroup.cpp \
               Code/GraphMol/GraphMolEnums.h \
