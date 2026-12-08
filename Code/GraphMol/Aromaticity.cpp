@@ -558,7 +558,8 @@ bool isAtomCandForArom(const Mol &mol, AtomRef at, const ElectronDonorType edon,
   }
 
   // atoms that aren't in their default valence state also get shut out
-  auto defVal = PeriodicTable::getTable()->getDefaultValence(atomicNum(mol, at));
+  auto defVal =
+      PeriodicTable::getTable()->getDefaultValence(atomicNum(mol, at));
   if (defVal > 0 && rdcast<int>(totalValence(mol, at)) >
                         (PeriodicTable::getTable()->getDefaultValence(
                             atomicNum(mol, at) - formalCharge(mol, at)))) {
