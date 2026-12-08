@@ -116,3 +116,5 @@ add_pytest(pySubsetTest
 
 add_pytest(pySubstructTest
          ${CMAKE_CURRENT_SOURCE_DIR}/../Wrap/test_substruct.py)
+
+add_subdirectory(v2)
