@@ -112,7 +112,31 @@ Compared with v1's `rdkit.Chem`:
 - **Atoms and bonds are handles.** A `v2.Atom` or `v2.Bond` holds its molecule and an index, so it keeps the molecule alive and never dangles. `GetAtoms()` and `GetBonds()` return lists.
 - **v1's types where v2 shares them.** Arguments and results that v2 shares with v1 are v1's Python types: the enums (`Chem.BondType`, `Chem.HybridizationType`, and the rest), `Chem.SanitizeFlags`, `Chem.AromaticityModel`, `Chem.SymmetrizeSSSRAlgorithm`, `Chem.RemoveHsParameters`, and the sanitization exceptions. `GetRingInfo()` returns a copy, as a `Chem.RingInfo`.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them; [Threads](#threads) gives the rule in C++. v1's MolOps functions hold the GIL.
-- **Not bound yet.** Properties, conformer coordinates, stereo and substance groups, editing, pickling, and everything outside `MolOps`. Use `ToV1()` for these.
+- **Arrays without loops.** A `v2.Mol` hands out its adjacency and conformer positions as numpy arrays, and copies of per-atom and per-bond fields ([Arrays](#arrays)).
+- **Not bound yet.** Properties, conformer objects and writing positions, stereo and substance groups, editing, pickling, and everything outside `MolOps`. Use `ToV1()` for these.
+
+### Arrays
+
+`GetAdjacency()` returns read-only views of the molecule's compressed neighbor lists, and `GetConformerPositions(confId)` a read-only `(numAtoms, 3)` view of one conformer's positions. The views share the molecule's memory and keep it alive; copy one with `np.array(view)` to change it. `GetAllConformerPositions()` views every conformer at once, in the order `GetConformerId(i)` gives. `GetAtomicNums()`, `GetFormalCharges()`, `GetBondAtomIndices()`, and `GetBondTypes()` return new arrays.
+
+```pycon
+>>> import numpy as np
+>>> acid = v2.Mol(Chem.MolFromSmiles("CC(=O)O"))
+>>> starts, neighbors, bonds = acid.GetAdjacency()
+>>> np.diff(starts)
+array([1, 3, 1, 1], dtype=uint32)
+>>> neighbors[starts[1]:starts[2]], bonds[starts[1]:starts[2]]
+(array([0, 2, 3], dtype=uint32), array([0, 1, 2], dtype=uint32))
+>>> acid.GetAtomicNums()
+array([6, 6, 8, 8], dtype=uint8)
+>>> ethanol = Chem.MolFromSmiles("CCO")
+>>> conf = Chem.Conformer(3)
+>>> conf.SetPositions(np.array([[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [2.0, 1.4, 0.0]]))
+>>> conf_id = ethanol.AddConformer(conf)
+>>> positions = v2.Mol(ethanol).GetConformerPositions()
+>>> positions[2], positions.flags.writeable
+(array([2. , 1.4, 0. ]), False)
+```
 
 ## Branch-only files
 
