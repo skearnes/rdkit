@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2004-2024 Greg Landrum and other RDKit contributors
+//  Copyright (C) 2004-2026 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -7,7 +7,20 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
+#include <GraphMol/RDMolOps.h>
+#include <GraphMol/RDMol.h>
+#include <GraphMol/Chirality.h>
 
+#include <algorithm>
+#include <cstdint>
+#include <memory>
+#include <vector>
+
+namespace RDKit {
+namespace v2 {
+using AtomEnums::HybridizationType;
+
+namespace Chirality {
 void cleanupStereoGroups(RDMol &mol) {
   StereoGroups *stereoGroups = mol.getStereoGroups();
   if (stereoGroups == nullptr) {
@@ -73,7 +86,9 @@ void cleanupStereoGroups(RDMol &mol) {
   stereoGroups->atoms.resize(destAtomIdx);
   stereoGroups->bonds.resize(destBondIdx);
 }
+}  // namespace Chirality
 
+namespace MolOps {
 // removes chirality markers from sp and sp2 hybridized centers:
 void cleanupChirality(RDMol &mol) {
   bool needCleanupStereoGroups = false;
@@ -105,7 +120,7 @@ void cleanupChirality(RDMol &mol) {
         break;
 
       case AtomEnums::ChiralType::CHI_SQUAREPLANAR: {
-        unsigned int degree = mol.getAtomTotalDegree(aid);
+        unsigned int degree = mol.getAtomDegree(aid);
         if (degree < 2 || degree > 4) {
           atom.setChiralTag(AtomEnums::ChiralType::CHI_UNSPECIFIED);
         } else {
@@ -119,7 +134,7 @@ void cleanupChirality(RDMol &mol) {
       }
 
       case AtomEnums::ChiralType::CHI_TRIGONALBIPYRAMIDAL: {
-        unsigned int degree = mol.getAtomTotalDegree(aid);
+        unsigned int degree = mol.getAtomDegree(aid);
         if (degree < 2 || degree > 5) {
           atom.setChiralTag(AtomEnums::ChiralType::CHI_UNSPECIFIED);
         } else {
@@ -133,7 +148,7 @@ void cleanupChirality(RDMol &mol) {
       }
 
       case AtomEnums::ChiralType::CHI_OCTAHEDRAL: {
-        unsigned int degree = mol.getAtomTotalDegree(aid);
+        unsigned int degree = mol.getAtomDegree(aid);
         if (degree < 2 || degree > 6) {
           atom.setChiralTag(AtomEnums::ChiralType::CHI_UNSPECIFIED);
         } else {
@@ -156,54 +171,56 @@ void cleanupChirality(RDMol &mol) {
   }
 }
 
-MolOps::Hybridizations::Hybridizations(const RDMol &mol) {
-  d_hybridizations.clear();
+namespace {
+//! Returns each atom's hybridization, as v1's MolOps::Hybridizations does:
+//! the molecule's own when its first atom has one, and otherwise those that
+//! sanitizeMol with SANITIZE_SETCONJUGATION | SANITIZE_SETHYBRIDIZATION
+//! gives a copy.
+std::vector<HybridizationType> hybridizations(const RDMol &mol) {
+  std::vector<HybridizationType> res;
   if (mol.getNumAtoms() == 0) {
-    return;
+    return res;
   }
 
   const auto &atomVec = mol.getAtomDataVector();
   // If the mol already has hybridizations computed, just snapshot them.
-  if (atomVec.front().getHybridization() !=
-      AtomEnums::HybridizationType::UNSPECIFIED) {
-    d_hybridizations.reserve(atomVec.size());
+  if (atomVec.front().getHybridization() != HybridizationType::UNSPECIFIED) {
+    res.reserve(atomVec.size());
     for (const auto &atom : atomVec) {
-      d_hybridizations.push_back(static_cast<int>(atom.getHybridization()));
+      res.push_back(atom.getHybridization());
     }
-    return;
+    return res;
   }
 
-  // Otherwise compute them on a copy so the input isn't disturbed. The
-  // legacy code used MolOps::sanitizeMol with SANITIZE_SETCONJUGATION |
-  // SANITIZE_SETHYBRIDIZATION; we call the two steps directly to avoid the
-  // RWMol-only sanitizeMol wrapper while it's not yet ported.
+  // Otherwise compute them on a copy so the input isn't disturbed, with the
+  // steps that sanitizeMol runs for these flags.
   RDMol molCopy(mol);
-  MolOps::setConjugation(molCopy);
-  MolOps::setHybridization(molCopy);
+  molCopy.clearComputedProps();
+  molCopy.updatePropertyCache(false);
+  setConjugation(molCopy);
+  setHybridization(molCopy);
   const auto &copyVec = molCopy.getAtomDataVector();
-  d_hybridizations.reserve(copyVec.size());
+  res.reserve(copyVec.size());
   for (const auto &atom : copyVec) {
-    d_hybridizations.push_back(static_cast<int>(atom.getHybridization()));
+    res.push_back(atom.getHybridization());
   }
+  return res;
 }
 
-void cleanupAtropisomers(RDMol &mol) {
-  auto hybs = MolOps::Hybridizations(mol);
-  MolOps::cleanupAtropisomers(mol, hybs);
-}
-
-namespace {
-bool checkBond(RDMol &mol, uint32_t bondIdx, MolOps::Hybridizations &hybs) {
+bool checkBond(RDMol &mol, uint32_t bondIdx,
+               const std::vector<HybridizationType> &hybs) {
   if (!mol.getRingInfo().isSssrOrBetter()) {
-    RDKit::MolOps::findSSSR(mol, mol.getRingInfo());
+    findSSSR(mol);
   }
-  const RingInfoCache &ri = mol.getRingInfo();
+  const RingInfo &ri = mol.getRingInfo();
   BondData &bond = mol.getBondDataVector()[bondIdx];
-  if (hybs[bond.getBeginAtomIdx()] != AtomEnums::HybridizationType::SP2 ||
-      hybs[bond.getEndAtomIdx()] != AtomEnums::HybridizationType::SP2 ||
+  if (hybs[bond.getBeginAtomIdx()] != HybridizationType::SP2 ||
+      hybs[bond.getEndAtomIdx()] != HybridizationType::SP2 ||
       // do not clear bonds that are part of a macrocycle: those bonds may
       // be linking actual atropisomeric portions of the molecule.
-      (ri.numBondRings(bondIdx) > 0 && ri.minBondRingSize(bondIdx) < 8)) {
+      (ri.numBondRings(bondIdx) > 0 &&
+       ri.minBondRingSize(bondIdx) <
+           RDKit::Chirality::minRingSizeForDoubleBondStereo)) {
     bond.setStereo(BondEnums::BondStereo::STEREONONE);
     return true;
   }
@@ -211,7 +228,8 @@ bool checkBond(RDMol &mol, uint32_t bondIdx, MolOps::Hybridizations &hybs) {
 }
 }  // namespace
 
-void cleanupAtropisomers(RDMol &mol, MolOps::Hybridizations &hybs) {
+void cleanupAtropisomers(RDMol &mol) {
+  const auto hybs = hybridizations(mol);
   bool needCleanupAtropisomerStereoGroups = false;
   auto &bondVec = mol.getBondDataVector();
   for (uint32_t bondIdx = 0, numBonds = uint32_t(bondVec.size());
@@ -231,7 +249,9 @@ void cleanupAtropisomers(RDMol &mol, MolOps::Hybridizations &hybs) {
     Atropisomers::cleanupAtropisomerStereoGroups(mol);
   }
 }
+}  // namespace MolOps
 
+namespace Atropisomers {
 void cleanupAtropisomerStereoGroups(RDMol &mol) {
   const StereoGroups *sgs = mol.getStereoGroups();
   if (sgs == nullptr || sgs->getNumGroups() == 0) {
@@ -267,8 +287,7 @@ void cleanupAtropisomerStereoGroups(RDMol &mol) {
     }
 
     if (okbonds.empty()) {
-      // Keep the original group unchanged (preserves readId and writeId,
-      // matching the legacy ROMol behavior of newsgs.push_back(sg)).
+      // A group without atropisomer bonds stays as it is, IDs included.
       auto [origAtomBegin, origAtomEnd] = sgs->getAtoms(groupIdx);
       auto [origBondBegin, origBondEnd] = sgs->getBonds(groupIdx);
       std::vector<uint32_t> origAtoms(origAtomBegin, origAtomEnd);
@@ -278,10 +297,12 @@ void cleanupAtropisomerStereoGroups(RDMol &mol) {
       newsgs->setWriteID(newsgs->getNumGroups() - 1,
                          sgs->getWriteID(groupIdx));
     } else {
-      // Rewrote the group; the legacy ROMol body used the 3-arg StereoGroup
-      // ctor which defaults readId=0 and writeId=0, so do the same here.
+      // A rewritten group gets no read or write ID, as in v1.
       newsgs->addGroup(sgs->getGroupType(groupIdx), okatoms, okbonds);
     }
   }
   mol.setStereoGroups(std::move(newsgs));
 }
+}  // namespace Atropisomers
+}  // namespace v2
+}  // namespace RDKit
