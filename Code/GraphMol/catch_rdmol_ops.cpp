@@ -31,6 +31,7 @@
 #include <algorithm>
 #include <exception>
 #include <functional>
+#include <map>
 #include <memory>
 #include <random>
 #include <set>
@@ -859,62 +860,75 @@ const std::vector<std::string> &sanitizationSmiles() {
   return smiles;
 }
 
-//! Runs every step on \c smiles prepared for it, and on the sanitized
-//! molecule. The conversions recompute the valences that sanitizeMol leaves
-//! stale between its steps, so a prepared molecule can lose hydrogens that
-//! sanitizeMol keeps with adjustHs; the sanitized molecule has them.
-void checkSteps(const std::string &smiles, std::vector<int> &changed) {
-  INFO(smiles);
-  const auto &steps = sanitizationSteps();
-  const auto sanitized = parse(smiles);
-  REQUIRE(sanitized);
-  for (size_t i = 0; i < steps.size(); ++i) {
-    if (const auto mol = prepare(smiles, steps[i]); mol) {
-      changed[i] += checkStep(steps[i], *mol);
-    }
-    checkStep(steps[i], *sanitized);
+//! Returns parse(smiles), parsing each SMILES once for all the steps.
+const RWMol &parsedOnce(const std::string &smiles) {
+  static std::map<std::string, std::unique_ptr<RWMol>> parsed;
+  auto &mol = parsed[smiles];
+  if (!mol) {
+    mol = parse(smiles);
+    REQUIRE(mol);
   }
+  return *mol;
 }
 
-//! Checks that every step changed at least one molecule.
-void checkAllChanged(const std::vector<int> &changed) {
-  const auto &steps = sanitizationSteps();
-  for (size_t i = 0; i < steps.size(); ++i) {
-    INFO(steps[i].name);
-    CHECK(changed[i] > 0);
+//! Runs \c step on \c smiles prepared for it, and on the sanitized molecule.
+//! The conversions recompute the valences that sanitizeMol leaves stale
+//! between its steps, so a prepared molecule can lose hydrogens that
+//! sanitizeMol keeps with adjustHs; the sanitized molecule has them. Returns
+//! whether the step changed the prepared molecule.
+bool checkStepOn(const SanitizationStep &step, const std::string &smiles) {
+  INFO(smiles);
+  bool changed = false;
+  if (const auto mol = prepare(smiles, step); mol) {
+    changed = checkStep(step, *mol);
   }
+  checkStep(step, parsedOnce(smiles));
+  return changed;
 }
 
 }  // namespace
 
+// Each test case runs each step in a section named for the step, so that
+// `-c "<step name>"` runs one step.
+
 TEST_CASE("Sanitization steps match v1 on their branch examples") {
-  std::vector<int> changed(sanitizationSteps().size());
-  for (const auto &smiles : sanitizationSmiles()) {
-    checkSteps(smiles, changed);
+  for (const auto &step : sanitizationSteps()) {
+    DYNAMIC_SECTION(step.name) {
+      int changed = 0;
+      for (const auto &smiles : sanitizationSmiles()) {
+        changed += checkStepOn(step, smiles);
+      }
+      CHECK(changed > 0);
+    }
   }
-  checkAllChanged(changed);
 }
 
 TEST_CASE("Sanitization steps match v1 on the corpus and ring examples") {
   std::vector<std::string> smiles = corpus();
   smiles.insert(smiles.end(), ringSmiles().begin(), ringSmiles().end());
-  std::vector<int> changed(sanitizationSteps().size());
-  for (const auto &s : smiles) {
-    checkSteps(s, changed);
+  for (const auto &step : sanitizationSteps()) {
+    DYNAMIC_SECTION(step.name) {
+      for (const auto &s : smiles) {
+        checkStepOn(step, s);
+      }
+    }
   }
 }
 
 TEST_CASE("Sanitization steps match v1 on the benchmark sets") {
-  std::vector<int> changed(sanitizationSteps().size());
-  for (const auto &[smiles, label] : benchSmiles()) {
-    INFO(label);
-    checkSteps(smiles, changed);
+  for (const auto &step : sanitizationSteps()) {
+    DYNAMIC_SECTION(step.name) {
+      for (const auto &[smiles, label] : benchSmiles()) {
+        INFO(label);
+        checkStepOn(step, smiles);
+      }
+    }
   }
 }
 
 TEST_CASE("Sanitization steps match v1 on an empty molecule") {
   for (const auto &step : sanitizationSteps()) {
-    checkStep(step, RWMol());
+    DYNAMIC_SECTION(step.name) { checkStep(step, RWMol()); }
   }
 }
 
