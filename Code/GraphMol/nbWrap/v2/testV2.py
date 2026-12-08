@@ -10,9 +10,11 @@
 """Tests for the rdkit.Chem.v2 bindings to RDMol and the ported MolOps."""
 
 import gc
+import logging
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 
-from rdkit import Chem
+from rdkit import Chem, rdBase
 from rdkit.Chem import v2
 
 SMILES = [
@@ -235,9 +237,11 @@ class TestMolOps(unittest.TestCase):
     params = Chem.SmilesParserParams()
     params.removeHs = False
     # AddHs marks the hydrogens it adds as implicit; the SMILES hydrogens are not.
-    molecules = (Chem.AddHs(Chem.MolFromSmiles("CO")), Chem.MolFromSmiles("[H]C([H])([H])O", params))
+    molecules = (Chem.AddHs(Chem.MolFromSmiles("CO")),
+                 Chem.MolFromSmiles("[H]C([H])([H])O", params))
     for v1 in molecules:
-      for kwargs in ({}, {"implicitOnly": True}, {"updateExplicitCount": True}, {"sanitize": False}):
+      options = ({}, {"implicitOnly": True}, {"updateExplicitCount": True}, {"sanitize": False})
+      for kwargs in options:
         with self.subTest(smiles=Chem.MolToSmiles(v1), kwargs=kwargs):
           self.assertEqual(Chem.MolToSmiles(v2.RemoveHs(v2.Mol(v1), **kwargs).ToV1()),
                            Chem.MolToSmiles(Chem.RemoveHs(v1, **kwargs)))
@@ -277,6 +281,68 @@ class TestMolOps(unittest.TestCase):
     rings = mol.GetRingInfo()
     v2.FastFindRings(mol)
     self.assertEqual(rings.NumRings(), 2)
+
+
+class TestThreads(unittest.TestCase):
+
+  def run_threads(self, *workers):
+    """Runs each worker on its own thread and fails if any takes over a minute."""
+    with ThreadPoolExecutor(len(workers)) as pool:
+      futures = [pool.submit(worker) for worker in workers]
+      return [future.result(timeout=60) for future in futures]
+
+  def test_concurrent_reads(self):
+    mol = v2.Mol(Chem.MolFromSmiles("c1ccc2ccccc2c1"))
+
+    def copy_and_convert():
+      return {Chem.MolToSmiles(v2.Mol(mol).ToV1()) for _ in range(100)}
+
+    results = self.run_threads(*[copy_and_convert] * 8)
+    self.assertEqual(set().union(*results), {"c1ccc2ccccc2c1"})
+
+  def test_reads_during_writes(self):
+    mol = v2.Mol(Chem.MolFromSmiles("c1ccc2ccccc2c1"))
+
+    def write():
+      for _ in range(200):
+        v2.Kekulize(mol, clearAromaticFlags=True)
+        v2.SetAromaticity(mol)
+
+    def read():
+      seen = set()
+      for _ in range(200):
+        seen.add(Chem.MolToSmiles(v2.Mol(mol).ToV1()))
+        mol.GetAtomWithIdx(0).GetIsAromatic()
+      return seen
+
+    results = self.run_threads(write, read, read, read, read)
+    self.assertLessEqual(set().union(*results[1:]), {"c1ccc2ccccc2c1", "C1=CC=C2C=CC=CC2=C1"})
+
+  def test_logging_writer_does_not_deadlock(self):
+    # A failed Kekulization logs while SanitizeMol holds the exclusive lock.
+    # Logging to Python takes the GIL, so a reader that waited on the lock
+    # while holding the GIL would deadlock against it.
+    logger = logging.getLogger("rdkit")
+    handler = logging.NullHandler()
+    logger.addHandler(handler)
+    propagate, logger.propagate = logger.propagate, False
+    rdBase.LogToPythonLogger()
+    try:
+      mol = v2.Mol(Chem.MolFromSmiles("c1cccc1", sanitize=False))
+
+      def write():
+        for _ in range(100):
+          v2.SanitizeMol(mol, catchErrors=True)
+
+      def read():
+        for _ in range(2000):
+          mol.GetAtomWithIdx(0).GetAtomicNum()
+
+      self.run_threads(write, read, read, read)
+    finally:
+      rdBase.LogToCppStreams()
+      logger.propagate = propagate
+      logger.removeHandler(handler)
 
 
 if __name__ == "__main__":

@@ -59,6 +59,7 @@ New types are in new files, in the `RDKit::v2` namespace. Algorithms that both m
   - Sanitization: `sanitizeMol`, with v1's `SanitizeFlags` and `operationThatFailed` (`MolOps.cpp`, sharing v1's body).
   - Hydrogen removal: `removeHs`, with v1's `RemoveHsParameters`, and `removeAllHs` (`AddHs.cpp`, sharing v1's body).
 - `RDKit::v2::QueryOps` (`Code/GraphMol/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, and `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, as v1 has them for v1 atoms and bond queries.
+- `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol` and `v2::MolOps`, which [Python](#python) describes.
 - `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` compares each port with v1.
 
 ## Hydrogens
@@ -86,6 +87,33 @@ New types are in new files, in the `RDKit::v2` namespace. Algorithms that both m
 - A substance group's properties change only through a non-`const` group.
 - CI checks this. The `rdmol` job fails on `mutable` or `const_cast` in the core v2 files, and the `rdmol-tsan` job runs the tests that start threads under ThreadSanitizer, such as one that reads each test molecule from four threads at once.
 - Ported v1 code that stores results on a `const` molecule (computed properties, lazily found rings) takes a non-`const` `RDMol` or returns the result.
+
+## Python
+
+`rdkit.Chem.v2` binds `RDMol` and the ported `v2::MolOps` functions with nanobind, under v1's Python names (skearnes/rdkit#39). It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
+
+```pycon
+>>> from rdkit import Chem
+>>> from rdkit.Chem import v2
+>>> mol = v2.Mol(Chem.MolFromSmiles("c1ccccc1O"))
+>>> mol.GetNumAtoms(), mol.GetNumBonds()
+(7, 7)
+>>> v2.Kekulize(mol, clearAromaticFlags=True)
+>>> Chem.MolToSmiles(mol.ToV1(), kekuleSmiles=True)
+'OC1=CC=CC=C1'
+```
+
+### Python API changes
+
+Compared with v1's `rdkit.Chem`:
+
+- **Molecules come from v1.** v2 has no parser yet. `v2.Mol(chem_mol)` converts a `Chem.Mol`, `v2.Mol(v2_mol)` copies, and `mol.ToV1()` converts back to a `Chem.Mol`.
+- **One hydrogen count.** `Atom.GetNumImplicitHs()` counts every hydrogen outside the graph, including those v1 counts as explicit, and `GetImplicitHsFixed`/`SetImplicitHsFixed` say whether the count is fixed. `SetNumImplicitHs(n)` fixes it at `n`. `GetNoImplicit`, `SetNoImplicit`, `GetNumExplicitHs`, and `SetNumExplicitHs` are gone. `GetTotalNumHs`, `GetDegree`, and `GetTotalDegree` keep v1's meanings.
+- **Atoms and bonds are handles.** A `v2.Atom` or `v2.Bond` holds its molecule and an index, so it keeps the molecule alive and never dangles. `GetAtoms()` and `GetBonds()` return lists.
+- **v2's own enums.** `v2.BondType`, `v2.BondDir`, `v2.BondStereo`, `v2.HybridizationType`, and `v2.ChiralType` have v1's value names but are separate types, so `bond.GetBondType() == Chem.BondType.SINGLE` is `False`. Compare with the `v2` enum or by `.name`.
+- **v1's types where v2 shares them.** Arguments and results that v2 shares with v1 are v1's Python types: `Chem.SanitizeFlags`, `Chem.AromaticityModel`, `Chem.SymmetrizeSSSRAlgorithm`, `Chem.RemoveHsParameters`, and the sanitization exceptions. `GetRingInfo()` returns a copy, as a `Chem.RingInfo`.
+- **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them; [Threads](#threads) gives the rule in C++. v1's MolOps functions hold the GIL.
+- **Not bound yet.** Properties, conformer coordinates, stereo and substance groups, editing, pickling, and everything outside `MolOps`. Use `ToV1()` for these.
 
 ## Branch-only files
 

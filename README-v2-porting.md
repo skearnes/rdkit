@@ -1,0 +1,153 @@
+# Porting Python code to RDKit v2
+
+This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdkit.Chem.v2`. v2 binds only part of v1's API so far ([README-v2.md](README-v2.md#python) lists what), so a port converts at the edges: build a v2 molecule from a v1 one, run the v2 functions, and convert back for anything v2 does not have yet. The examples run in CI, in order, sharing one namespace.
+
+## Checklist
+
+1. Parse with v1 and convert: `v2.Mol(Chem.MolFromSmiles(smiles))`.
+2. Replace `Chem.F(mol, ...)` with `v2.F(mol, ...)` for each [bound function](#molops-functions). Arguments, keywords, and defaults are unchanged.
+3. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
+4. Compare enums with `v2`'s enums or by name ([Enums](#enums)).
+5. Convert back with `mol.ToV1()` for everything else, such as writing SMILES.
+
+## Molecules
+
+v2 has no parser yet, so a v2 molecule starts as a v1 one:
+
+```pycon
+>>> from rdkit import Chem
+>>> from rdkit.Chem import v2
+>>> mol = v2.Mol(Chem.MolFromSmiles("c1ccccc1O"))
+>>> copy = v2.Mol(mol)
+>>> Chem.MolToSmiles(copy.ToV1())
+'Oc1ccccc1'
+```
+
+`v2.Mol` of a `Chem.Mol` converts it; `v2.Mol` of a `v2.Mol` copies it. `ToV1()` returns a new `Chem.Mol`; call `Chem.RWMol(mol.ToV1())` for an editable one.
+
+Atoms and bonds read as in v1:
+
+```pycon
+>>> [atom.GetAtomicNum() for atom in mol.GetAtoms()]
+[6, 6, 6, 6, 6, 6, 8]
+>>> atom = mol.GetAtomWithIdx(6)
+>>> atom.GetDegree(), atom.GetTotalNumHs(), [n.GetIdx() for n in atom.GetNeighbors()]
+(1, 1, [5])
+>>> mol.GetBondBetweenAtoms(5, 6).GetIdx()
+5
+```
+
+A `v2.Atom` or `v2.Bond` holds its molecule, so it stays valid after the molecule's last name is gone.
+
+## MolOps functions
+
+These take a `v2.Mol` where v1's take a `Chem.Mol`:
+
+| Changes the molecule in place | Returns a new molecule |
+| --- | --- |
+| `SanitizeMol`, `Kekulize`, `KekulizeIfPossible`, `SetAromaticity`, `Cleanup`, `CleanupOrganometallics`, `AssignRadicals`, `SetConjugation`, `SetHybridization`, `CleanupChirality`, `CleanupAtropisomers`, `FastFindRings`, `FindRingFamilies`, `GetSSSR`, `GetSymmSSSR` | `RemoveHs`, `RemoveAllHs` |
+
+```pycon
+>>> mol = v2.Mol(Chem.MolFromSmiles("c1ccccc1C1CC1", sanitize=False))
+>>> v2.SanitizeMol(mol)
+SanitizeFlags.SANITIZE_NONE
+>>> v2.GetSSSR(mol)
+[[6, 7, 8], [0, 1, 2, 3, 4, 5]]
+>>> with_hs = v2.Mol(Chem.AddHs(Chem.MolFromSmiles("CO")))
+>>> without_hs = v2.RemoveHs(with_hs)
+>>> with_hs.GetNumAtoms(), without_hs.GetNumAtoms()
+(6, 2)
+```
+
+Failures raise v1's exceptions, and `catchErrors` works as in v1:
+
+```pycon
+>>> bad = v2.Mol(Chem.MolFromSmiles("c1cccc1", sanitize=False))
+>>> v2.SanitizeMol(bad)
+Traceback (most recent call last):
+    ...
+rdkit.Chem.rdchem.KekulizeException: Can't kekulize mol.  Unkekulized atoms: 0 1 2 3 4
+>>> v2.SanitizeMol(v2.Mol(Chem.MolFromSmiles("c1cccc1", sanitize=False)), catchErrors=True)
+SanitizeFlags.SANITIZE_KEKULIZE
+```
+
+As in v1, a failed sanitization can leave the molecule partly changed (here, its ring's bonds become single), so retry on a fresh copy.
+
+## Hydrogens
+
+v1 gives an atom two hydrogen counts, explicit (stored) and implicit (computed), and a `noImplicit` flag that turns the computed one off. v2 gives it one count of hydrogens outside the graph, either computed or fixed:
+
+| v1 | v2 |
+| --- | --- |
+| `atom.GetNumExplicitHs() + atom.GetNumImplicitHs()` | `atom.GetNumImplicitHs()` |
+| `atom.GetNoImplicit()` | `atom.GetImplicitHsFixed()` |
+| `atom.SetNumExplicitHs(n)` and `atom.SetNoImplicit(True)` | `atom.SetNumImplicitHs(n)` |
+| `atom.SetNoImplicit(False)` | `atom.SetImplicitHsFixed(False)` |
+| `atom.GetTotalNumHs()` | `atom.GetTotalNumHs()` |
+
+```pycon
+>>> v1 = Chem.MolFromSmiles("[CH3]C")
+>>> [(a.GetNumExplicitHs(), a.GetNumImplicitHs(), a.GetNoImplicit()) for a in v1.GetAtoms()]
+[(3, 0, True), (0, 3, False)]
+>>> mol = v2.Mol(v1)
+>>> [(a.GetNumImplicitHs(), a.GetImplicitHsFixed()) for a in mol.GetAtoms()]
+[(3, True), (3, False)]
+```
+
+`GetNumImplicitHs` keeps its name but changes its meaning: for the bracket atom above, v1 returns 0 and v2 returns 3. Port each call by what it meant, using the table.
+
+A v1 atom with explicit hydrogens but without `noImplicit`, like pyrrole's `[nH]`, becomes fixed in v2, so it comes back with `noImplicit` set. Its hydrogen count does not change:
+
+```pycon
+>>> pyrrole = Chem.MolFromSmiles("c1cc[nH]c1")
+>>> n = pyrrole.GetAtomWithIdx(3)
+>>> n.GetNoImplicit(), n.GetTotalNumHs()
+(False, 1)
+>>> n = v2.Mol(pyrrole).ToV1().GetAtomWithIdx(3)
+>>> n.GetNoImplicit(), n.GetTotalNumHs()
+(True, 1)
+```
+
+## Enums
+
+v2's enums have v1's value names but are different types:
+
+```pycon
+>>> bond = v2.Mol(Chem.MolFromSmiles("CO")).GetBondWithIdx(0)
+>>> bond.GetBondType()
+BondType.SINGLE
+>>> bond.GetBondType() == v2.BondType.SINGLE
+True
+>>> bond.GetBondType() == Chem.BondType.SINGLE
+False
+>>> bond.GetBondType().name == Chem.BondType.SINGLE.name
+True
+```
+
+Arguments that v2 shares with v1, such as `Chem.SanitizeFlags` and `Chem.AromaticityModel`, take v1's enums.
+
+## Threads
+
+v1's MolOps functions hold the GIL, so Python threads take turns running them. v2's release it: calls that only read a molecule run at the same time, and a call that changes a molecule waits until no other call is using it. Here, eight threads copy one shared molecule at once and kekulize their own copies:
+
+```pycon
+>>> from concurrent.futures import ThreadPoolExecutor
+>>> shared = v2.Mol(Chem.MolFromSmiles("c1ccc2ccccc2c1"))
+>>> def kekulized_copy(_):
+...     copy = v2.Mol(shared)
+...     v2.Kekulize(copy, clearAromaticFlags=True)
+...     return Chem.MolToSmiles(copy.ToV1())
+>>> with ThreadPoolExecutor(8) as pool:
+...     sorted(set(pool.map(kekulized_copy, range(100))))
+['C1=CC=C2C=CC=CC2=C1']
+```
+
+## Not bound yet
+
+Convert with `ToV1()` to use these with a v2 molecule:
+
+- parsing and writing (`MolFromSmiles`, `MolToSmiles`, mol blocks);
+- properties (`GetProp`, `SetProp`, and their kinds);
+- conformer coordinates, stereo groups, and substance groups;
+- editing (`RWMol`), pickling, and copying with `copy.deepcopy`;
+- everything outside `MolOps`: substructure search, fingerprints, descriptors, and drawing.

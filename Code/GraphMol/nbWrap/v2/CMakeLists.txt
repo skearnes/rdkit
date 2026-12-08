@@ -16,3 +16,8 @@ rdkit_nanobind_extension(v2rdmolops
 set_target_properties(v2rdmolops PROPERTIES OUTPUT_NAME rdmolops)
 
 add_pytest(pyV2 ${CMAKE_CURRENT_SOURCE_DIR}/testV2.py)
+add_pytest(pyV2Docs ${CMAKE_CURRENT_SOURCE_DIR}/testDocs.py)
+if(RDK_BUILD_NANOBIND_WRAPPERS)
+  # A deadlock in the thread tests shows up as a timeout.
+  set_tests_properties(pyV2 PROPERTIES TIMEOUT 300)
+endif()
