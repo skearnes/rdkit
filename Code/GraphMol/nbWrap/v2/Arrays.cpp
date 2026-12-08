@@ -31,8 +31,8 @@ using namespace nb::literals;
 // The views below point into the RDMol and are owned by the Python v2.Mol, so
 // they stay valid for the molecule's life only because no binding adds or
 // removes atoms, bonds, or conformers in place, and none writes the arrays
-// they cover; the functions that change a molecule's atoms or bonds return a
-// new one. That is also why a view needs no lock once it is made.
+// they cover; the functions that add or remove atoms, such as RemoveHs, return
+// a new molecule. That is also why a view needs no lock once it is made.
 
 namespace RDKit::v2::python {
 namespace {

@@ -296,9 +296,9 @@ class TestMolOps(unittest.TestCase):
     self.assertEqual(rings.NumRings(), 2)
 
 
-def with_conformers(smi, ids, add_hs=False):
-  """Returns a v1 molecule with a conformer for each id, its positions distinct per conformer."""
-  mol = Chem.MolFromSmiles(smi)
+def with_conformers(smi, ids, add_hs=False, sanitize=True):
+  """Returns a v1 molecule with one conformer per ID, each with distinct positions."""
+  mol = Chem.MolFromSmiles(smi, sanitize=sanitize)
   if add_hs:
     mol = Chem.AddHs(mol)
   n = mol.GetNumAtoms()
@@ -340,6 +340,26 @@ class TestArrays(unittest.TestCase):
     gc.collect()
     self.assertEqual(starts.tolist(), [0, 1, 3, 4])
     self.assertEqual(positions[2].tolist(), [6.0, 7.0, 8.0])
+
+  def test_views_survive_in_place_functions(self):
+    in_place = [
+      v2.SanitizeMol, v2.Kekulize, v2.KekulizeIfPossible, v2.SetAromaticity, v2.Cleanup,
+      v2.CleanupOrganometallics, v2.AssignRadicals, v2.SetConjugation, v2.SetHybridization,
+      v2.CleanupChirality, v2.CleanupAtropisomers, v2.FastFindRings, v2.FindRingFamilies,
+      v2.GetSSSR, v2.GetSymmSSSR
+    ]
+    # SanitizeMol turns the second molecule's Pt-N bond into a dative N->Pt bond.
+    for smi, sanitize in (("c1ccc2ccccc2c1O", True), ("[Pt]N(C)(C)C", False)):
+      with self.subTest(smiles=smi):
+        mol = v2.Mol(with_conformers(smi, [0, 1], sanitize=sanitize))
+        views = [*mol.GetAdjacency(), mol.GetAllConformerPositions()]
+        before = [view.tolist() for view in views]
+        for function in in_place:
+          function(mol)
+        after = [*mol.GetAdjacency(), mol.GetAllConformerPositions()]
+        for view, fresh, values in zip(views, after, before):
+          self.assertTrue(np.shares_memory(view, fresh))
+          self.assertEqual(view.tolist(), values)
 
   def test_positions(self):
     v1 = with_conformers("CCO", [3, 7])
