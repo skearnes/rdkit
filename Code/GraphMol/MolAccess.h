@@ -105,6 +105,9 @@ inline unsigned int endAtomIndex(const v2::RDMol &mol, std::uint32_t bondIdx) {
 inline Atom *atomWithIndex(ROMol &mol, unsigned int atomIdx) {
   return mol.getAtomWithIdx(atomIdx);
 }
+inline const Atom *atomWithIndex(const ROMol &mol, unsigned int atomIdx) {
+  return mol.getAtomWithIdx(atomIdx);
+}
 inline atomindex_t atomWithIndex(const v2::RDMol &, unsigned int atomIdx) {
   return atomIdx;
 }
@@ -479,6 +482,11 @@ inline auto &substanceGroups(v2::RDMol &mol) {
 inline auto &substanceGroups(const v2::RDMol &mol) {
   return mol.getSubstanceGroups();
 }
+
+//! The ring information that ring finding fills. ROMol's is writable through
+//! a const molecule, as v1's ring finding expects.
+inline RingInfo *ringInfo(const ROMol &mol) { return mol.getRingInfo(); }
+inline RingInfo *ringInfo(v2::RDMol &mol) { return &mol.getRingInfo(); }
 
 //! Removes the atom and its bonds, leaving computed properties for the
 //! caller to clear.
