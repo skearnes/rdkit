@@ -229,7 +229,7 @@ rdkit_catch_test(rdmolConversionCatch catch_rdmol_conversion.cpp
         LINK_LIBRARIES SmilesParse GraphMol)
 
 rdkit_catch_test(rdmolOpsCatch catch_rdmol_ops.cpp
-        LINK_LIBRARIES SmilesParse GraphMol)
+        LINK_LIBRARIES FileParsers SmilesParse GraphMol)
 
 rdkit_catch_test(graphmolAdjustQueryCatch catch_adjustquery.cpp
         LINK_LIBRARIES SubstructMatch FileParsers SmilesParse GraphMol)
