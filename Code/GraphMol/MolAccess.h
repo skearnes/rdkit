@@ -30,6 +30,7 @@
 #include <GraphMol/Chirality.h>
 #include <GraphMol/GraphMolEnums.h>
 #include <GraphMol/MolOps.h>
+#include <GraphMol/QueryOps.h>
 #include <GraphMol/RDMol.h>
 #include <GraphMol/RDMolOps.h>
 #include <GraphMol/ROMol.h>
@@ -175,6 +176,13 @@ inline bool hasBond(std::uint32_t bondIdx) {
   return bondIdx != std::numeric_limits<std::uint32_t>::max();
 }
 
+//! A bond descriptor that hasBond rejects.
+inline Bond *noBond(ROMol &) { return nullptr; }
+inline const Bond *noBond(const ROMol &) { return nullptr; }
+inline std::uint32_t noBond(const v2::RDMol &) {
+  return std::numeric_limits<std::uint32_t>::max();
+}
+
 //! The number of bonds in the graph, without implicit hydrogens.
 inline unsigned int degree(const ROMol &, const Atom *atom) {
   return atom->getDegree();
@@ -199,12 +207,51 @@ inline int formalCharge(const v2::RDMol &mol, atomindex_t atomIdx) {
   return mol.getAtom(atomIdx).getFormalCharge();
 }
 
+inline void setFormalCharge(ROMol &, Atom *atom, int charge) {
+  atom->setFormalCharge(charge);
+}
+inline void setFormalCharge(v2::RDMol &mol, atomindex_t atomIdx, int charge) {
+  mol.getAtom(atomIdx).setFormalCharge(charge);
+}
+
 inline unsigned int numRadicalElectrons(const ROMol &, const Atom *atom) {
   return atom->getNumRadicalElectrons();
 }
 inline unsigned int numRadicalElectrons(const v2::RDMol &mol,
                                         atomindex_t atomIdx) {
   return mol.getAtom(atomIdx).getNumRadicalElectrons();
+}
+
+inline void setNumRadicalElectrons(ROMol &, Atom *atom, unsigned int num) {
+  atom->setNumRadicalElectrons(num);
+}
+inline void setNumRadicalElectrons(v2::RDMol &mol, atomindex_t atomIdx,
+                                   unsigned int num) {
+  mol.getAtom(atomIdx).setNumRadicalElectrons(num);
+}
+
+//! The atom's own aromatic flag. isAromaticAtom also counts aromatic bonds.
+inline bool atomIsAromatic(const ROMol &, const Atom *atom) {
+  return atom->getIsAromatic();
+}
+inline bool atomIsAromatic(const v2::RDMol &mol, atomindex_t atomIdx) {
+  return mol.getAtom(atomIdx).getIsAromatic();
+}
+
+inline void setAtomIsAromatic(ROMol &, Atom *atom, bool aromatic) {
+  atom->setIsAromatic(aromatic);
+}
+inline void setAtomIsAromatic(v2::RDMol &mol, atomindex_t atomIdx,
+                              bool aromatic) {
+  mol.getAtom(atomIdx).setIsAromatic(aromatic);
+}
+
+//! Whether the atom is a metal, by the definition of v1's \c M query.
+inline bool isMetal(const ROMol &, const Atom *atom) {
+  return QueryOps::isMetal(*atom);
+}
+inline bool isMetal(const v2::RDMol &mol, atomindex_t atomIdx) {
+  return v2::QueryOps::isMetal(mol.getAtom(atomIdx));
 }
 
 inline AtomEnums::ChiralType chiralTag(const ROMol &, const Atom *atom) {
@@ -347,6 +394,44 @@ inline unsigned int totalValence(const v2::RDMol &mol, atomindex_t atomIdx) {
   return mol.getAtomValence(atomIdx);
 }
 
+//! Whether the atom's hydrogen count is fixed rather than computed from the
+//! valence model: v1's noImplicit.
+inline bool hydrogenCountFixed(const ROMol &, const Atom *atom) {
+  return atom->getNoImplicit();
+}
+inline bool hydrogenCountFixed(const v2::RDMol &mol, atomindex_t atomIdx) {
+  return mol.getAtom(atomIdx).getImplicitHsFixed();
+}
+
+//! v1's explicit-hydrogen count. For RDMol, its counterpart: the fixed
+//! hydrogen count, or 0 when the count is computed.
+inline unsigned int numExplicitHs(const ROMol &, const Atom *atom) {
+  return atom->getNumExplicitHs();
+}
+inline unsigned int numExplicitHs(const v2::RDMol &mol, atomindex_t atomIdx) {
+  const auto &atom = mol.getAtom(atomIdx);
+  return atom.getImplicitHsFixed() ? atom.getNumImplicitHs() : 0;
+}
+
+//! v1's explicit valence, which counts the explicit hydrogens. For RDMol, the
+//! explicit valence plus numExplicitHs. Needs the explicit valence.
+inline unsigned int explicitValence(const ROMol &, const Atom *atom) {
+  return atom->getValence(Atom::ValenceType::EXPLICIT);
+}
+inline unsigned int explicitValence(const v2::RDMol &mol, atomindex_t atomIdx) {
+  return v2::MolOps::details::explicitValenceWithFixedHs(mol, atomIdx);
+}
+
+//! Recalculates the atom's explicit valence without checking it, and returns
+//! it as explicitValence does.
+inline unsigned int calcExplicitValence(ROMol &, Atom *atom) {
+  return atom->calcExplicitValence(false);
+}
+inline unsigned int calcExplicitValence(v2::RDMol &mol, atomindex_t atomIdx) {
+  mol.calcAtomExplicitValence(atomIdx, false);
+  return v2::MolOps::details::explicitValenceWithFixedHs(mol, atomIdx);
+}
+
 inline int countAtomElec(const ROMol &, const Atom *atom) {
   return MolOps::countAtomElec(atom);
 }
@@ -362,6 +447,30 @@ inline BondEnums::BondType bondType(const ROMol &, const Bond *bond) {
 inline BondEnums::BondType bondType(const v2::RDMol &mol,
                                     std::uint32_t bondIdx) {
   return mol.getBond(bondIdx).getBondType();
+}
+
+inline void setBondType(ROMol &, Bond *bond, BondEnums::BondType bondType) {
+  bond->setBondType(static_cast<Bond::BondType>(bondType));
+}
+inline void setBondType(v2::RDMol &mol, std::uint32_t bondIdx,
+                        BondEnums::BondType bondType) {
+  mol.getBond(bondIdx).setBondType(bondType);
+}
+
+inline void setBeginAtom(ROMol &, Bond *bond, Atom *atom) {
+  bond->setBeginAtom(atom);
+}
+inline void setBeginAtom(v2::RDMol &mol, std::uint32_t bondIdx,
+                         atomindex_t atomIdx) {
+  mol.getBond(bondIdx).setBeginAtomIdx(atomIdx);
+}
+
+inline void setEndAtom(ROMol &, Bond *bond, Atom *atom) {
+  bond->setEndAtom(atom);
+}
+inline void setEndAtom(v2::RDMol &mol, std::uint32_t bondIdx,
+                       atomindex_t atomIdx) {
+  mol.getBond(bondIdx).setEndAtomIdx(atomIdx);
 }
 
 inline bool bondIsAromatic(const ROMol &, const Bond *bond) {
