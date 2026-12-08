@@ -12,16 +12,18 @@ flowchart TB
   v2entry["v2 entry point<br/>v2::MolOps::f(RDMol)"]
   body["Shared body in v1's file<br/>a template over the molecule type"]
   access["MolAccess.h<br/>free functions overloaded for both types"]
+  unported["v1 functions not yet ported<br/>such as canonical ranking"]
   romol[("ROMol / RWMol<br/>a graph of Atom and Bond objects")]
   rdmol[("RDMol<br/>flat arrays addressed by index")]
-  unported["v1 functions not yet ported<br/>such as canonical ranking"]
+  convert["toRWMol / toRDMol<br/>copy a molecule between the types"]
   v1entry --> body
   v2entry --> body
   body --> access
+  body -.->|"for an RDMol, on a toRWMol copy"| unported
   access -->|"Atom*, Bond*"| romol
   access -->|"atom and bond indices"| rdmol
-  rdmol <-->|"toRWMol / toRDMol"| romol
-  body -.->|"for an RDMol, on a toRWMol copy"| unported
+  romol <--> convert
+  rdmol <--> convert
 ```
 
 - **One body, two entry points.** An algorithm that both molecule types run is a template over the molecule type in v1's own file. v1's entry point and v2's both call it, so a fix to one reaches both (skearnes/rdkit#29). v1's behavior and speed stay as they were.
