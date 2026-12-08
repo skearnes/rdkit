@@ -14,6 +14,8 @@ import logging
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
+
 from rdkit import Chem, rdBase
 from rdkit.Chem import v2
 
@@ -292,6 +294,111 @@ class TestMolOps(unittest.TestCase):
     rings = mol.GetRingInfo()
     v2.FastFindRings(mol)
     self.assertEqual(rings.NumRings(), 2)
+
+
+def with_conformers(smi, ids, add_hs=False):
+  """Returns a v1 molecule with a conformer for each id, its positions distinct per conformer."""
+  mol = Chem.MolFromSmiles(smi)
+  if add_hs:
+    mol = Chem.AddHs(mol)
+  n = mol.GetNumAtoms()
+  for k, conf_id in enumerate(ids):
+    conf = Chem.Conformer(n)
+    conf.SetId(conf_id)
+    conf.SetPositions(np.arange(3 * n, dtype=np.float64).reshape(n, 3) + 100.0 * k)
+    mol.AddConformer(conf, assignId=False)
+  return mol
+
+
+class TestArrays(unittest.TestCase):
+
+  def test_adjacency(self):
+    for smi in SMILES + [""]:
+      with self.subTest(smiles=smi):
+        mol = v2.Mol(Chem.MolFromSmiles(smi))
+        starts, neighbors, bonds = mol.GetAdjacency()
+        self.assertEqual((starts.dtype, neighbors.dtype, bonds.dtype), (np.uint32,) * 3)
+        self.assertEqual(starts.shape, (mol.GetNumAtoms() + 1,))
+        self.assertEqual(neighbors.shape, (2 * mol.GetNumBonds(),))
+        self.assertEqual(bonds.shape, neighbors.shape)
+        self.assertEqual(np.diff(starts).tolist(), [a.GetDegree() for a in mol.GetAtoms()])
+        for atom in mol.GetAtoms():
+          span = slice(starts[atom.GetIdx()], starts[atom.GetIdx() + 1])
+          self.assertEqual(neighbors[span].tolist(), [a.GetIdx() for a in atom.GetNeighbors()])
+          self.assertEqual(bonds[span].tolist(), [b.GetIdx() for b in atom.GetBonds()])
+
+  def test_views_are_read_only_zero_copy_and_keep_mol_alive(self):
+    mol = v2.Mol(Chem.MolFromSmiles("CCO"))
+    starts = mol.GetAdjacency()[0]
+    with self.assertRaisesRegex(ValueError, "read-only"):
+      starts[0] = 1
+    self.assertTrue(np.shares_memory(starts, mol.GetAdjacency()[0]))
+    positions = v2.Mol(with_conformers("CCO", [0])).GetConformerPositions()
+    with self.assertRaisesRegex(ValueError, "read-only"):
+      positions[0, 0] = 1.0
+    del mol
+    gc.collect()
+    self.assertEqual(starts.tolist(), [0, 1, 3, 4])
+    self.assertEqual(positions[2].tolist(), [6.0, 7.0, 8.0])
+
+  def test_positions(self):
+    v1 = with_conformers("CCO", [3, 7])
+    mol = v2.Mol(v1)
+    self.assertEqual([mol.GetConformerId(k) for k in range(2)], [3, 7])
+    every = mol.GetAllConformerPositions()
+    self.assertEqual((every.dtype, every.shape), (np.float64, (2, 3, 3)))
+    for k, conf_id in enumerate([3, 7]):
+      expected = v1.GetConformer(conf_id).GetPositions()
+      np.testing.assert_array_equal(mol.GetConformerPositions(conf_id), expected)
+      np.testing.assert_array_equal(every[k], expected)
+    np.testing.assert_array_equal(mol.GetConformerPositions(), v1.GetConformer().GetPositions())
+    self.assertTrue(np.shares_memory(every, mol.GetConformerPositions(7)))
+    with self.assertRaisesRegex(Chem.ConformerException, "Can't find conformation with ID: 5"):
+      mol.GetConformerPositions(5)
+
+  def test_positions_after_remove_hs(self):
+    v1 = with_conformers("CCO", [0, 1], add_hs=True)
+    mol = v2.RemoveHs(v2.Mol(v1))
+    expected = Chem.RemoveHs(v1)
+    every = mol.GetAllConformerPositions()
+    self.assertEqual(every.shape, (2, 3, 3))
+    # Each conformer keeps room for the removed hydrogens, so the slices are padded.
+    self.assertGreater(every.strides[0], every.shape[1] * 3 * every.itemsize)
+    for k in range(2):
+      np.testing.assert_array_equal(every[k], expected.GetConformer(k).GetPositions())
+      np.testing.assert_array_equal(mol.GetConformerPositions(k), every[k])
+
+  def test_no_conformers(self):
+    mol = v2.Mol(Chem.MolFromSmiles("CO"))
+    for method in (mol.GetConformerPositions, mol.GetAllConformerPositions):
+      with self.subTest(method=method.__name__):
+        with self.assertRaisesRegex(Chem.ConformerException, "No conformations available"):
+          method()
+    with self.assertRaisesRegex(RuntimeError, "Range Error"):
+      mol.GetConformerId(0)
+
+  def test_copied_arrays(self):
+    for smi in SMILES:
+      with self.subTest(smiles=smi):
+        mol = v2.Mol(Chem.MolFromSmiles(smi))
+        atoms, bonds = mol.GetAtoms(), mol.GetBonds()
+        arrays = {
+          "GetAtomicNums": (np.uint8, [a.GetAtomicNum() for a in atoms]),
+          "GetFormalCharges": (np.int8, [a.GetFormalCharge() for a in atoms]),
+          "GetBondAtomIndices":
+          (np.uint32, [[b.GetBeginAtomIdx(), b.GetEndAtomIdx()] for b in bonds]),
+          "GetBondTypes": (np.uint8, [b.GetBondType().value for b in bonds]),
+        }
+        for name, (dtype, expected) in arrays.items():
+          array = getattr(mol, name)()
+          self.assertEqual(array.dtype, dtype, name)
+          self.assertEqual(array.tolist(), expected, name)
+          self.assertTrue(array.flags.writeable, name)
+    mol = v2.Mol(Chem.MolFromSmiles("CO"))
+    self.assertEqual(mol.GetBondAtomIndices().shape, (1, 2))
+    atomic_nums = mol.GetAtomicNums()
+    atomic_nums[0] = 7
+    self.assertEqual(mol.GetAtomWithIdx(0).GetAtomicNum(), 6)
 
 
 class TestThreads(unittest.TestCase):

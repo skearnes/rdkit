@@ -88,8 +88,6 @@ V1Enum bondEnum(BondHandle &bond) {
   return static_cast<V1Enum>(bondField<Getter>(bond));
 }
 
-nb::object ownerOf(MolHolder &holder) { return nb::find(&holder); }
-
 std::vector<AtomHandle> atomHandles(const nb::object &owner,
                                     const std::vector<uint32_t> &indices) {
   std::vector<AtomHandle> res;

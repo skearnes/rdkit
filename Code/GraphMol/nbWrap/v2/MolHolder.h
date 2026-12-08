@@ -42,6 +42,11 @@ struct MolHolder {
   std::shared_mutex lock;
 };
 
+//! Returns the Python v2.Mol that holds \c holder. Needs the GIL.
+inline nanobind::object ownerOf(MolHolder &holder) {
+  return nanobind::find(&holder);
+}
+
 //! Calls \c f with the molecule under the shared lock and returns its result.
 /*!
   With \c releaseGil the GIL is released for the whole call, so other Python
