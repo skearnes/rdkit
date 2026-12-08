@@ -749,7 +749,8 @@ std::map<unsigned int, std::vector<unsigned int>> getIsoMap(Mol &mol) {
 }
 
 template <class Mol, class AtomRef>
-bool may_need_extra_H(const Mol &mol, AtomRef atom, unsigned int totalValence) {
+bool may_need_extra_H(const Mol &mol, AtomRef atom,
+                      const HydrogenCounts<Mol> &counts) {
   unsigned single_bonds = 0;
   unsigned aromatic_bonds = 0;
   for (const auto bond : atomBonds(mol, atom)) {
@@ -761,15 +762,8 @@ bool may_need_extra_H(const Mol &mol, AtomRef atom, unsigned int totalValence) {
       return false;
     }
   }
-  return single_bonds == 1 && aromatic_bonds == 2 && totalValence == 3;
-}
-
-template <class Mol, class AtomRef>
-bool hasNonTetrahedralStereo(const Mol &mol, AtomRef atom) {
-  const auto tag = chiralTag(mol, atom);
-  return tag == ChiralType::CHI_SQUAREPLANAR ||
-         tag == ChiralType::CHI_TRIGONALBIPYRAMIDAL ||
-         tag == ChiralType::CHI_OCTAHEDRAL;
+  return single_bonds == 1 && aromatic_bonds == 2 &&
+         counts.cachedValence(mol, atom) == 3;
 }
 
 // returns whether or not an adjustment was made, in case we want that info
@@ -846,14 +840,14 @@ void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
       // the heavy atom it is connected to is not in its default
       // valence state, we need to be *sure* to increment the
       // explicit count, even if the H itself isn't marked as explicit
-      const unsigned int totalValence = counts.cachedValence(mol, heavyAtom);
       const INT_VECT &defaultVs =
           PeriodicTable::getTable()->getValenceList(heavyAtomNum);
       if (((heavyAtomNum == 7 || heavyAtomNum == 15 ||
-            may_need_extra_H(mol, heavyAtom, totalValence)) &&
+            may_need_extra_H(mol, heavyAtom, counts)) &&
            isAromaticAtom(mol, heavyAtom)) ||
           (std::find(defaultVs.begin() + 1, defaultVs.end(),
-                     static_cast<int>(totalValence)) != defaultVs.end())) {
+                     counts.cachedValence(mol, heavyAtom)) !=
+           defaultVs.end())) {
         counts.keepHydrogen(mol, heavyAtom);
       }
     }

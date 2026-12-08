@@ -19,13 +19,15 @@
 //! indices.
 //!
 //! Enumerations are the AtomEnums and BondEnums types, which the v1 accessors
-//! convert to and from Atom's and Bond's.
+//! cast to and from Atom's and Bond's. RDMolConversion.cpp checks that their
+//! values match.
 #include <RDGeneral/export.h>
 #ifndef RD_MOLACCESS_H
 #define RD_MOLACCESS_H
 
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
+#include <GraphMol/Chirality.h>
 #include <GraphMol/GraphMolEnums.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/RDMol.h>
@@ -208,6 +210,18 @@ inline AtomEnums::ChiralType chiralTag(const ROMol &, const Atom *atom) {
 inline AtomEnums::ChiralType chiralTag(const v2::RDMol &mol,
                                        atomindex_t atomIdx) {
   return mol.getAtom(atomIdx).getChiralTag();
+}
+
+//! Whether the atom has square-planar, trigonal-bipyramidal, or octahedral
+//! stereo.
+inline bool hasNonTetrahedralStereo(const ROMol &, const Atom *atom) {
+  return Chirality::hasNonTetrahedralStereo(atom);
+}
+inline bool hasNonTetrahedralStereo(const v2::RDMol &mol, atomindex_t atomIdx) {
+  const auto tag = mol.getAtom(atomIdx).getChiralTag();
+  return tag == AtomEnums::ChiralType::CHI_SQUAREPLANAR ||
+         tag == AtomEnums::ChiralType::CHI_TRIGONALBIPYRAMIDAL ||
+         tag == AtomEnums::ChiralType::CHI_OCTAHEDRAL;
 }
 
 inline void setHybridization(ROMol &, Atom *atom,
@@ -484,10 +498,7 @@ inline void sanitizeMol(RWMol &mol) { MolOps::sanitizeMol(mol); }
 inline void sanitizeMol(v2::RDMol &mol) { v2::MolOps::sanitizeMol(mol); }
 
 inline bool isDative(BondEnums::BondType bondType) {
-  return bondType == BondEnums::BondType::DATIVE ||
-         bondType == BondEnums::BondType::DATIVEL ||
-         bondType == BondEnums::BondType::DATIVER ||
-         bondType == BondEnums::BondType::DATIVEONE;
+  return RDKit::isDative(static_cast<Bond::BondType>(bondType));
 }
 
 }  // namespace MolAccess
