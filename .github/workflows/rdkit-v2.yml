@@ -39,7 +39,7 @@ jobs:
               Code/GraphMol/RDMol.h Code/GraphMol/RDMol.cpp \
               Code/GraphMol/RDMolOps.h Code/GraphMol/RDMolFindRings.cpp \
               Code/GraphMol/RDMolMolOps.cpp Code/GraphMol/RDMolConjugHybrid.cpp \
-              Code/GraphMol/RDMolAromaticity.cpp \
+              Code/GraphMol/RDMolAromaticity.cpp Code/GraphMol/RDMolKekulize.cpp \
               Code/GraphMol/RDMolSubstanceGroup.h \
               Code/GraphMol/RDMolSubstanceGroup.cpp \
               Code/GraphMol/GraphMolEnums.h \
