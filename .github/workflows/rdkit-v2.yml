@@ -114,10 +114,12 @@ jobs:
           key: ccache-rdkit-v2-${{ github.sha }}
       - name: Show ccache stats
         run: ccache -s
+      # rdmolOpsCatch runs as Catch2 shards named rdmolOpsCatch-shard-<i>/<n-1>,
+      # which ctest runs side by side with the other tests.
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch|${V1_TESTS// /|})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|${V1_TESTS// /|})$"
 
   # Runs the v2 tests under ThreadSanitizer, which reports any write that
   # races with the reads in the threaded test.
@@ -195,4 +197,4 @@ jobs:
         env:
           RDBASE: ${{ github.workspace }}
           TSAN_OPTIONS: halt_on_error=1
-        run: ctest --test-dir build --output-on-failure --no-tests=error -R '^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch)$'
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R '^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+)$'

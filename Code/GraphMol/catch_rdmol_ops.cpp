@@ -53,7 +53,10 @@ using namespace RDKit;
 using RDKit::v2::RDMol;
 using RDKit::v2::toRDMol;
 using RDKit::v2::test::benchSmiles;
+using RDKit::v2::test::chemistryBenchSets;
 using RDKit::v2::test::corpus;
+using RDKit::v2::test::ringBenchSets;
+using RDKit::v2::test::sizeBenchSets;
 using SymmetrizeSSSRAlgorithm = RDKit::MolOps::SymmetrizeSSSRAlgorithm;
 
 namespace {
@@ -1244,15 +1247,35 @@ TEST_CASE("Sanitization steps match v1 on the corpus and ring examples") {
   }
 }
 
-TEST_CASE("Sanitization steps match v1 on the benchmark sets") {
+namespace {
+
+//! Checks each sanitization step on the molecules of the named benchmark sets.
+void checkSanitizationOn(const std::vector<std::string> &sets) {
+  const auto molecules = benchSmiles(sets);
   for (const auto &step : sanitizationSteps()) {
     DYNAMIC_SECTION(step.name) {
-      for (const auto &[smiles, label] : benchSmiles()) {
+      for (const auto &[smiles, label] : molecules) {
         INFO(label);
         checkStepOn(step, smiles);
       }
     }
   }
+}
+
+}  // namespace
+
+// The benchmark sets are split across test cases so that sharded runs spread
+// them over processes.
+TEST_CASE("Sanitization steps match v1 on the ring benchmark sets") {
+  checkSanitizationOn(ringBenchSets());
+}
+
+TEST_CASE("Sanitization steps match v1 on the size benchmark sets") {
+  checkSanitizationOn(sizeBenchSets());
+}
+
+TEST_CASE("Sanitization steps match v1 on the chemistry benchmark sets") {
+  checkSanitizationOn(chemistryBenchSets());
 }
 
 TEST_CASE("Sanitization steps match v1 on an empty molecule") {
@@ -2529,10 +2552,14 @@ TEST_CASE("removeHs matches v1 on the corpus and ring examples") {
   }
 }
 
-TEST_CASE("removeHs matches v1 on the benchmark sets") {
+namespace {
+
+//! Checks each removeHs step on the molecules of the named benchmark sets.
+void checkRemoveHsOn(const std::vector<std::string> &sets) {
+  const auto molecules = benchSmiles(sets);
   for (const auto &step : removeHsSteps()) {
     DYNAMIC_SECTION(step.name) {
-      for (const auto &[smiles, label] : benchSmiles()) {
+      for (const auto &[smiles, label] : molecules) {
         INFO(label);
         if (const auto mol = withHydrogens(smiles); mol) {
           checkStep(step, *mol);
@@ -2540,6 +2567,21 @@ TEST_CASE("removeHs matches v1 on the benchmark sets") {
       }
     }
   }
+}
+
+}  // namespace
+
+// Split by benchmark set, as the sanitization test cases are.
+TEST_CASE("removeHs matches v1 on the ring benchmark sets") {
+  checkRemoveHsOn(ringBenchSets());
+}
+
+TEST_CASE("removeHs matches v1 on the size benchmark sets") {
+  checkRemoveHsOn(sizeBenchSets());
+}
+
+TEST_CASE("removeHs matches v1 on the chemistry benchmark sets") {
+  checkRemoveHsOn(chemistryBenchSets());
 }
 
 TEST_CASE("removeHs matches v1 on an empty molecule") {
