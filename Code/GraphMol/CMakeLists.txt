@@ -15,8 +15,8 @@ rdkit_library(GraphMol
         WedgeBonds.cpp MolProps.cpp Subset.cpp Bridgeheads.cpp
         JointRing.cpp
         RDMol.cpp RDMolSubstanceGroup.cpp RDMolConversion.cpp RDMolFindRings.cpp
-        RDMolMolOps.cpp RDMolConjugHybrid.cpp RDMolAromaticity.cpp
-        RDMolKekulize.cpp RDMolChirality.cpp RDMolAddHs.cpp
+        RDMolMolOps.cpp RDMolAromaticity.cpp
+        RDMolKekulize.cpp RDMolChirality.cpp
         SHARED
         LINK_LIBRARIES RDGeometryLib RDGeneral)
 target_compile_definitions(GraphMol PRIVATE RDKIT_GRAPHMOL_BUILD)
@@ -37,6 +37,7 @@ rdkit_headers(Atom.h
         Conformer.h
         details.h
         GraphMol.h
+        MolAccess.h
         MolOps.h
         MolPickler.h
         PeriodicTable.h

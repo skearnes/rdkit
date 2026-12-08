@@ -38,9 +38,10 @@ jobs:
           if grep -nwE 'mutable|const_cast' \
               Code/GraphMol/RDMol.h Code/GraphMol/RDMol.cpp \
               Code/GraphMol/RDMolOps.h Code/GraphMol/RDMolFindRings.cpp \
-              Code/GraphMol/RDMolMolOps.cpp Code/GraphMol/RDMolConjugHybrid.cpp \
+              Code/GraphMol/RDMolMolOps.cpp Code/GraphMol/ConjugHybrid.cpp \
+              Code/GraphMol/MolAccess.h \
               Code/GraphMol/RDMolAromaticity.cpp Code/GraphMol/RDMolKekulize.cpp \
-              Code/GraphMol/RDMolChirality.cpp Code/GraphMol/RDMolAddHs.cpp \
+              Code/GraphMol/RDMolChirality.cpp Code/GraphMol/AddHs.cpp \
               Code/GraphMol/RDMolSubstanceGroup.h \
               Code/GraphMol/RDMolSubstanceGroup.cpp \
               Code/GraphMol/GraphMolEnums.h \
