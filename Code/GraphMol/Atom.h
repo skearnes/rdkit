@@ -38,6 +38,9 @@ namespace RDKit {
 class ROMol;
 class RWMol;
 class AtomMonomerInfo;
+namespace v2::detail {
+class ValenceCaches;
+}
 //! The class for representing atoms
 /*!
 
@@ -79,6 +82,8 @@ class RDKIT_GRAPHMOL_EXPORT Atom : public RDProps {
   friend std::ostream &(::operator<<)(std::ostream &target,
                                       const ::RDKit::Atom &at);
   friend int calculateImplicitValence(const Atom &, bool, bool);
+  //! copies the valence caches to and from RDKit::v2::RDMol
+  friend class v2::detail::ValenceCaches;
 
  public:
   // used to mark missing atoms, e.g. in Chirality::StereoInfo

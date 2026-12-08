@@ -15,6 +15,7 @@
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/RDMolConversion.h>
+#include <GraphMol/RDMolOps.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/rdmol_test_molecules.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
@@ -428,6 +429,38 @@ TEST_CASE("Computed v1 hydrogens join the fixed count") {
   const RWMol back = toRWMol(converted);
   CHECK(back.getAtomWithIdx(0)->getNoImplicit());
   CHECK(back.getAtomWithIdx(0)->getNumExplicitHs() == 3);
+}
+
+TEST_CASE("Conversion copies cached hydrogen counts") {
+  // setAromaticity leaves the valence caches as they were, so the nitrogen of
+  // a Kekule pyrrole keeps its hydrogen once aromatic, where recomputing the
+  // counts of an aromatic nitrogen gives it none.
+  SmilesParserParams params;
+  params.sanitize = false;
+  const std::unique_ptr<RWMol> kekule(SmilesToMol("C1=CNC=C1", params));
+  REQUIRE(kekule);
+  kekule->updatePropertyCache(false);
+  constexpr uint32_t nitrogen = 2;
+
+  SECTION("v1 to RDMol") {
+    RWMol mol(*kekule);
+    RDKit::MolOps::setAromaticity(mol);
+    REQUIRE(mol.getAtomWithIdx(nitrogen)->getIsAromatic());
+    REQUIRE(mol.getAtomWithIdx(nitrogen)->getTotalNumHs() == 1);
+    const RDMol converted = toRDMol(mol);
+    CHECK(converted.getAtomNumHs(nitrogen) == 1);
+    roundTrip(mol);
+  }
+
+  SECTION("RDMol to v1") {
+    RDMol mol = toRDMol(*kekule);
+    v2::MolOps::setAromaticity(mol);
+    REQUIRE(mol.getAtom(nitrogen).getIsAromatic());
+    REQUIRE(mol.getAtomNumHs(nitrogen) == 1);
+    const RWMol back = toRWMol(mol);
+    CHECK(back.getAtomWithIdx(nitrogen)->getTotalNumHs() == 1);
+    checkSame(back, mol);
+  }
 }
 
 TEST_CASE("Ring families are kept") {

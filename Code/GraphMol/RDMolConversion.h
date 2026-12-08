@@ -20,8 +20,9 @@
   conformers, molecule, atom, and bond properties with their computed flags,
   stereo groups, substance groups, ring information with ring families,
   monomer information, bookmarks, and whether stereochemistry has been
-  assigned. An atom's valence cache is recomputed, without strict checking,
-  when the source atom's cache is set.
+  assigned. An atom's valence cache is copied when the source atom's cache is
+  set, so a cache that recomputing would change, as after setAromaticity,
+  stays as it was.
 
   A v1 atom with noImplicit, or with explicit hydrogens, becomes an atom whose
   implicit hydrogen count is fixed at its v1 total; toRWMol writes a fixed
