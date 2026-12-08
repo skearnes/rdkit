@@ -40,45 +40,71 @@ struct LabeledSmiles {
   std::string label;
 };
 
-//! The curated sets in $RDBASE/Code/Bench/data, from NVIDIA's RDMol branch.
+//! The sets of ring systems in $RDBASE/Code/Bench/data.
+inline const std::vector<std::string> &ringBenchSets() {
+  static const std::vector<std::string> sets = {"rings_2", "rings_3", "rings_4",
+                                                "rings_5", "rings_6"};
+  return sets;
+}
+
+//! The sets of molecules by heavy-atom count in $RDBASE/Code/Bench/data.
+inline const std::vector<std::string> &sizeBenchSets() {
+  static const std::vector<std::string> sets = {"size_00_20", "size_20_40",
+                                                "size_40_60", "size_60_80"};
+  return sets;
+}
+
+//! The sets in $RDBASE/Code/Bench/data of chemistry that is hard to perceive.
+inline const std::vector<std::string> &chemistryBenchSets() {
+  static const std::vector<std::string> sets = {
+      "atropisomers",  "hypervalent_halogens", "hypervalent_p",
+      "kekulize_hard", "organometallics",      "pre_canonical_no2_azide",
+      "radicals"};
+  return sets;
+}
+
+//! The molecules in the named sets of $RDBASE/Code/Bench/data.
 /*!
-  Each line of a file is a SMILES or CXSMILES, a tab, and a name. Throws if
-  RDBASE is unset or a file cannot be read.
+  The curated sets come from NVIDIA's RDMol branch. Each line of a set's file is
+  a SMILES or CXSMILES, a tab, and a name. Throws if RDBASE is unset or a file
+  cannot be read.
+
+  \param sets the set names, without the ".smi" suffix of their files
 */
+inline std::vector<LabeledSmiles> benchSmiles(
+    const std::vector<std::string> &sets) {
+  const char *rdbase = std::getenv("RDBASE");
+  if (!rdbase) {
+    throw std::runtime_error("RDBASE is required to find Code/Bench/data");
+  }
+  std::vector<LabeledSmiles> molecules;
+  for (const auto &set : sets) {
+    const std::string path =
+        std::string(rdbase) + "/Code/Bench/data/" + set + ".smi";
+    std::ifstream in(path);
+    if (!in) {
+      throw std::runtime_error("cannot read " + path);
+    }
+    std::string line;
+    while (std::getline(in, line)) {
+      const auto tab = line.find('\t');
+      if (tab == std::string::npos) {
+        throw std::runtime_error("no tab in a line of " + path);
+      }
+      molecules.push_back(
+          {line.substr(0, tab), set + ":" + line.substr(tab + 1)});
+    }
+  }
+  return molecules;
+}
+
+//! The molecules in every set of $RDBASE/Code/Bench/data.
 inline const std::vector<LabeledSmiles> &benchSmiles() {
   static const std::vector<LabeledSmiles> result = [] {
-    const char *rdbase = std::getenv("RDBASE");
-    if (!rdbase) {
-      throw std::runtime_error("RDBASE is required to find Code/Bench/data");
-    }
-    const std::vector<std::string> files = {
-        "atropisomers",     "hypervalent_halogens",
-        "hypervalent_p",    "kekulize_hard",
-        "organometallics",  "pre_canonical_no2_azide",
-        "radicals",         "rings_2",
-        "rings_3",          "rings_4",
-        "rings_5",          "rings_6",
-        "size_00_20",       "size_20_40",
-        "size_40_60",       "size_60_80"};
-    std::vector<LabeledSmiles> molecules;
-    for (const auto &file : files) {
-      const std::string path =
-          std::string(rdbase) + "/Code/Bench/data/" + file + ".smi";
-      std::ifstream in(path);
-      if (!in) {
-        throw std::runtime_error("cannot read " + path);
-      }
-      std::string line;
-      while (std::getline(in, line)) {
-        const auto tab = line.find('\t');
-        if (tab == std::string::npos) {
-          throw std::runtime_error("no tab in a line of " + path);
-        }
-        molecules.push_back(
-            {line.substr(0, tab), file + ":" + line.substr(tab + 1)});
-      }
-    }
-    return molecules;
+    std::vector<std::string> sets = chemistryBenchSets();
+    sets.insert(sets.end(), ringBenchSets().begin(), ringBenchSets().end());
+    sets.insert(sets.end(), sizeBenchSets().begin(), sizeBenchSets().end());
+    return benchSmiles(sets);
   }();
   return result;
 }
