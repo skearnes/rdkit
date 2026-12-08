@@ -193,9 +193,9 @@ std::vector<HybridizationType> hybridizations(const RDMol &mol) {
   }
 
   // Otherwise compute them on a copy so the input isn't disturbed, with the
-  // steps that sanitizeMol runs for these flags.
+  // steps that sanitizeMol runs for these flags. Neither step reads the rings
+  // or computed properties that sanitizeMol clears first.
   RDMol molCopy(mol);
-  molCopy.clearComputedProps();
   molCopy.updatePropertyCache(false);
   setConjugation(molCopy);
   setHybridization(molCopy);
@@ -287,7 +287,8 @@ void cleanupAtropisomerStereoGroups(RDMol &mol) {
     }
 
     if (okbonds.empty()) {
-      // A group without atropisomer bonds stays as it is, IDs included.
+      // A group with no atom on an atropisomer bond stays as it is, IDs
+      // included.
       auto [origAtomBegin, origAtomEnd] = sgs->getAtoms(groupIdx);
       auto [origBondBegin, origBondEnd] = sgs->getBonds(groupIdx);
       std::vector<uint32_t> origAtoms(origAtomBegin, origAtomEnd);
