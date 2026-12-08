@@ -394,6 +394,24 @@ inline unsigned int totalValence(const v2::RDMol &mol, atomindex_t atomIdx) {
   return mol.getAtomValence(atomIdx);
 }
 
+//! The number of hydrogens on the atom that are not in the graph: v1's
+//! explicit and implicit hydrogens, an RDMol's implicit count.
+inline unsigned int totalNumHs(const ROMol &, const Atom *atom) {
+  return atom->getTotalNumHs();
+}
+inline unsigned int totalNumHs(const v2::RDMol &mol, atomindex_t atomIdx) {
+  return mol.getAtomNumHs(atomIdx, AtomEnums::NeighborType::IMPLICIT);
+}
+
+//! Recalculates the atom's implicit valence without checking it, and returns
+//! it.
+inline unsigned int calcImplicitValence(ROMol &, Atom *atom) {
+  return atom->calcImplicitValence(false);
+}
+inline unsigned int calcImplicitValence(v2::RDMol &mol, atomindex_t atomIdx) {
+  return mol.calcAtomImplicitValence(atomIdx, false);
+}
+
 //! Whether the atom's hydrogen count is fixed rather than computed from the
 //! valence model: v1's noImplicit.
 inline bool hydrogenCountFixed(const ROMol &, const Atom *atom) {
@@ -478,6 +496,22 @@ inline bool bondIsAromatic(const ROMol &, const Bond *bond) {
 }
 inline bool bondIsAromatic(const v2::RDMol &mol, std::uint32_t bondIdx) {
   return mol.getBond(bondIdx).getIsAromatic();
+}
+
+inline void setBondIsAromatic(ROMol &, Bond *bond, bool aromatic) {
+  bond->setIsAromatic(aromatic);
+}
+inline void setBondIsAromatic(v2::RDMol &mol, std::uint32_t bondIdx,
+                              bool aromatic) {
+  mol.getBond(bondIdx).setIsAromatic(aromatic);
+}
+
+//! Whether the bond has a query that matches on bond type.
+inline bool hasBondTypeQuery(const ROMol &, const Bond *bond) {
+  return QueryOps::hasBondTypeQuery(*bond);
+}
+inline bool hasBondTypeQuery(const v2::RDMol &mol, std::uint32_t bondIdx) {
+  return v2::QueryOps::hasBondTypeQuery(mol.getBondQuery(bondIdx));
 }
 
 inline bool bondIsConjugated(const ROMol &, const Bond *bond) {

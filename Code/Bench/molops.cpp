@@ -199,3 +199,44 @@ TEST_CASE("MolOps::sanitizeMol", "[molops]") {
     return total;
   };
 }
+
+TEST_CASE("MolOps::Kekulize", "[molops]") {
+  auto samples = bench_common::load_samples();
+  // The copy alone, to subtract from the Kekulize times. Kekulize clears the
+  // aromatic flags, so each run kekulizes a fresh copy.
+  BENCHMARK("RWMol copy") {
+    auto total_atoms = 0;
+    for (const auto &mol : samples) {
+      RWMol mol_copy(mol);
+      total_atoms += mol_copy.getNumAtoms();
+    }
+    return total_atoms;
+  };
+  BENCHMARK("MolOps::Kekulize") {
+    auto total_atoms = 0;
+    for (const auto &mol : samples) {
+      RWMol mol_copy(mol);
+      MolOps::Kekulize(mol_copy);
+      total_atoms += mol_copy.getNumAtoms();
+    }
+    return total_atoms;
+  };
+  BENCHMARK("MolOps::Kekulize in index order") {
+    auto total_atoms = 0;
+    for (const auto &mol : samples) {
+      RWMol mol_copy(mol);
+      MolOps::Kekulize(mol_copy, /*markAtomsBonds=*/true, /*canonical=*/false);
+      total_atoms += mol_copy.getNumAtoms();
+    }
+    return total_atoms;
+  };
+  BENCHMARK("MolOps::KekulizeIfPossible") {
+    auto total_atoms = 0;
+    for (const auto &mol : samples) {
+      RWMol mol_copy(mol);
+      MolOps::KekulizeIfPossible(mol_copy);
+      total_atoms += mol_copy.getNumAtoms();
+    }
+    return total_atoms;
+  };
+}
