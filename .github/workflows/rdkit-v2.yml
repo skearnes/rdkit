@@ -247,10 +247,10 @@ jobs:
           restore-keys: |
             ccache-rdkit-v2-python-
       # The modules install into the checkout (RDK_INSTALL_INTREE), where the
-      # tests import them from.
+      # tests import them from. The v2 bindings' CMakeLists.txt compiles them
+      # with -Wall -Wextra and warnings as errors; v1's modules keep their
+      # usual flags.
       - name: Configure
-        env:
-          CXXFLAGS: -Wall -Wextra -Werror
         run: >
           cmake -S . -B build -G Ninja
           -DCMAKE_BUILD_TYPE=Release
