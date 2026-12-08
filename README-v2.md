@@ -2,6 +2,35 @@
 
 The `rdkit-v2` branch of [skearnes/rdkit](https://github.com/skearnes/rdkit) moves RDKit onto a new base molecule type, `RDMol`, from NVIDIA's RDMol work. The plan is skearnes/rdkit#3, and `CLAUDE.md` describes how the work proceeds. This file summarizes what v2 adds and tracks what to keep in mind when the branch's work goes upstream to rdkit/rdkit.
 
+## Overview
+
+v1 and v2 live side by side on the branch. v1's molecule, `ROMol` (and `RWMol`), is a graph of `Atom` and `Bond` objects. v2's, `RDMol`, holds the same chemistry in flat arrays addressed by atom and bond index. The branch ports v1's algorithms to `RDMol` one at a time (skearnes/rdkit#14), working toward v1 itself adopting `RDMol`.
+
+```mermaid
+flowchart TB
+  v1entry["v1 entry point<br/>MolOps::f(ROMol or RWMol)"]
+  v2entry["v2 entry point<br/>v2::MolOps::f(RDMol)"]
+  body["Shared body in v1's file<br/>a template over the molecule type"]
+  access["MolAccess.h<br/>free functions overloaded for both types"]
+  romol[("ROMol / RWMol<br/>a graph of Atom and Bond objects")]
+  rdmol[("RDMol<br/>flat arrays addressed by index")]
+  unported["v1 functions not yet ported<br/>such as canonical ranking"]
+  v1entry --> body
+  v2entry --> body
+  body --> access
+  access -->|"Atom*, Bond*"| romol
+  access -->|"atom and bond indices"| rdmol
+  rdmol <-->|"toRWMol / toRDMol"| romol
+  body -.->|"for an RDMol, on a toRWMol copy"| unported
+```
+
+- **One body, two entry points.** An algorithm that both molecule types run is a template over the molecule type in v1's own file. v1's entry point and v2's both call it, so a fix to one reaches both (skearnes/rdkit#29). v1's behavior and speed stay as they were.
+- **MolAccess hides the representation.** The template reads and edits the molecule only through `MolAccess`'s free functions, overloaded for both types. An atom is an `Atom*` for an `ROMol` and an index for an `RDMol`. Where the types mean different things, as for hydrogen counts, a local overload or class in the algorithm's file carries the difference.
+- **Conversions fill the gaps.** `toRDMol` and `toRWMol` copy a molecule between the types, keeping atom and bond order. A shared body that needs a v1 function not yet ported runs it on a `toRWMol` copy of an `RDMol`. Ports not yet shared, such as aromaticity (`RDMolAromaticity.cpp`), are separate `RDMol` copies until skearnes/rdkit#29 moves them into shared bodies.
+- **v2 changes two rules.** Each atom holds one implicit-hydrogen count, computed or fixed, in place of v1's explicit and implicit counts ([Hydrogens](#hydrogens)). `const` methods on an `RDMol` are safe to call from several threads at once ([Threads](#threads)).
+- **Tests compare the two.** `catch_rdmol_ops.cpp` runs each ported function on both types for the same molecules and checks that the results match. v1's own tests of each shared algorithm run beside it in the `rdmol` CI job, and `Code/Bench/molops.cpp` benchmarks the shared v1 functions.
+- **Where it ends.** Once v1's functions take `RDMol` and `ROMol` is retired, the templates need only `RDMol`, and `MolAccess`, the conversions, and the v1 comparisons go ([Temporary code](#temporary-code)).
+
 ## What v2 adds
 
 New types are in new files, in the `RDKit::v2` namespace. Algorithms that both molecule types run share one body in v1's file; [v1 files the branch changes](#v1-files-the-branch-changes) lists them.
