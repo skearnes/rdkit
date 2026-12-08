@@ -16,7 +16,7 @@ rdkit_library(GraphMol
         JointRing.cpp
         RDMol.cpp RDMolSubstanceGroup.cpp RDMolConversion.cpp RDMolFindRings.cpp
         RDMolMolOps.cpp RDMolConjugHybrid.cpp RDMolAromaticity.cpp
-        RDMolKekulize.cpp RDMolChirality.cpp
+        RDMolKekulize.cpp RDMolChirality.cpp RDMolAddHs.cpp
         SHARED
         LINK_LIBRARIES RDGeometryLib RDGeneral)
 target_compile_definitions(GraphMol PRIVATE RDKIT_GRAPHMOL_BUILD)
@@ -229,7 +229,7 @@ rdkit_catch_test(rdmolConversionCatch catch_rdmol_conversion.cpp
         LINK_LIBRARIES SmilesParse GraphMol)
 
 rdkit_catch_test(rdmolOpsCatch catch_rdmol_ops.cpp
-        LINK_LIBRARIES SmilesParse GraphMol)
+        LINK_LIBRARIES FileParsers SmilesParse GraphMol)
 
 rdkit_catch_test(graphmolAdjustQueryCatch catch_adjustquery.cpp
         LINK_LIBRARIES SubstructMatch FileParsers SmilesParse GraphMol)

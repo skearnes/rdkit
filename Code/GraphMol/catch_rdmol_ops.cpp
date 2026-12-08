@@ -14,6 +14,8 @@
 
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/Chirality.h>
+#include <GraphMol/Conformer.h>
+#include <GraphMol/FileParsers/FileParsers.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/QueryAtom.h>
 #include <GraphMol/QueryBond.h>
@@ -26,6 +28,7 @@
 #include <GraphMol/SanitException.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/StereoGroup.h>
+#include <GraphMol/SubstanceGroup.h>
 #include <GraphMol/rdmol_test_molecules.h>
 #include <GraphMol/test_fixtures.h>
 #include <Query/OrQuery.h>
@@ -703,13 +706,14 @@ const SanitizationStep &step(const char *name) {
   return *it;
 }
 
-//! Describes the atom, bond, stereo group, and ring fields the sanitization
-//! steps set, one string per atom, bond, or group, and one for the rings.
+//! Describes the atom, bond, stereo group, substance group, conformer, and
+//! ring fields the sanitization steps and removeHs set, one string per atom,
+//! bond, group, or conformer, and one for the rings.
 /*!
   Hydrogen counts are totals from a copy with an updated property cache. With
   \c exactStoredHs, the description says how each atom stores its hydrogens;
-  without it, only whether it stores any, since v1's adjustHs raises the
-  explicit-hydrogen count where v2's fixes the count.
+  without it, only whether it stores any, since where v1's adjustHs and
+  removeHs raise the explicit-hydrogen count, v2's fix the count.
 */
 std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
   RWMol copy(mol);
@@ -721,14 +725,28 @@ std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
     out << "atom " << atom->getIdx() << ": Z " << atom->getAtomicNum()
         << " charge " << atom->getFormalCharge() << " radicals "
         << atom->getNumRadicalElectrons() << " hybridization "
-        << atom->getHybridization() << " aromatic " << atom->getIsAromatic()
+        << static_cast<int>(atom->getHybridization()) << " aromatic "
+        << atom->getIsAromatic()
         << " Hs " << atom->getTotalNumHs() << " cached "
         << !stored->needsUpdatePropertyCache() << " chiral "
-        << static_cast<int>(atom->getChiralTag());
+        << static_cast<int>(atom->getChiralTag()) << " isotope "
+        << atom->getIsotope() << " map " << atom->getAtomMapNum();
     unsigned int permutation = 0;
     if (atom->getPropIfPresent(common_properties::_chiralPermutation,
                                permutation)) {
       out << " permutation " << permutation;
+    }
+    std::vector<unsigned int> isotopicHs;
+    if (atom->getPropIfPresent(common_properties::_isotopicHs, isotopicHs)) {
+      out << " isotopic Hs";
+      for (const auto isotope : isotopicHs) {
+        out << " " << isotope;
+      }
+    }
+    int unknownStereo = 0;
+    if (atom->getPropIfPresent(common_properties::_UnknownStereo,
+                               unknownStereo)) {
+      out << " unknown stereo " << unknownStereo;
     }
     if (exactStoredHs) {
       out << " noImplicit " << stored->getNoImplicit() << " explicit Hs "
@@ -742,11 +760,15 @@ std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
   for (const auto bond : copy.bonds()) {
     std::ostringstream out;
     out << "bond " << bond->getIdx() << ": " << bond->getBeginAtomIdx()
-        << "-" << bond->getEndAtomIdx() << " type " << bond->getBondType()
-        << " dir " << bond->getBondDir() << " aromatic "
+        << "-" << bond->getEndAtomIdx() << " type "
+        << static_cast<int>(bond->getBondType()) << " dir "
+        << static_cast<int>(bond->getBondDir()) << " aromatic "
         << bond->getIsAromatic() << " conjugated "
         << bond->getIsConjugated() << " stereo "
-        << static_cast<int>(bond->getStereo());
+        << static_cast<int>(bond->getStereo()) << " stereo atoms";
+    for (const auto atomIdx : bond->getStereoAtoms()) {
+      out << " " << atomIdx;
+    }
     res.push_back(out.str());
   }
   for (const auto &group : mol.getStereoGroups()) {
@@ -760,6 +782,43 @@ std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
     out << " bonds";
     for (const auto bond : group.getBonds()) {
       out << " " << bond->getIdx();
+    }
+    res.push_back(out.str());
+  }
+  for (const auto &group : getSubstanceGroups(mol)) {
+    std::string type;
+    group.getPropIfPresent("TYPE", type);
+    std::ostringstream out;
+    out << "substance group: type " << type << " atoms";
+    for (const auto atomIdx : group.getAtoms()) {
+      out << " " << atomIdx;
+    }
+    out << " parent atoms";
+    for (const auto atomIdx : group.getParentAtoms()) {
+      out << " " << atomIdx;
+    }
+    out << " bonds";
+    for (const auto bondIdx : group.getBonds()) {
+      out << " " << bondIdx;
+    }
+    out << " attach points";
+    for (const auto &point : group.getAttachPoints()) {
+      out << " (" << point.aIdx << " " << point.lvIdx << " " << point.id
+          << ")";
+    }
+    out << " cstates";
+    for (const auto &cstate : group.getCStates()) {
+      out << " " << cstate.bondIdx;
+    }
+    res.push_back(out.str());
+  }
+  for (auto conf = mol.beginConformers(); conf != mol.endConformers();
+       ++conf) {
+    std::ostringstream out;
+    out << "conformer " << (*conf)->getId() << ":";
+    for (const auto &position : (*conf)->getPositions()) {
+      out << " (" << position.x << " " << position.y << " " << position.z
+          << ")";
     }
     res.push_back(out.str());
   }
@@ -1981,4 +2040,542 @@ TEST_CASE("sanitizeMol matches v1 on atropisomer stereo it clears") {
       DYNAMIC_SECTION(step.name) { checkStep(step, mol); }
     }
   }
+}
+
+namespace {
+
+using RemoveHsParameters = RDKit::MolOps::RemoveHsParameters;
+
+//! Parses as parse does, keeping the hydrogen atoms in the SMILES.
+std::unique_ptr<RWMol> parseWithHs(const std::string &smiles) {
+  SmilesParserParams params;
+  params.removeHs = false;
+  try {
+    if (std::unique_ptr<RWMol> mol(SmilesToMol(smiles, params)); mol) {
+      return mol;
+    }
+  } catch (const MolSanitizeException &) {
+  }
+  params.sanitize = false;
+  return std::unique_ptr<RWMol>(SmilesToMol(smiles, params));
+}
+
+//! A step that runs v1's and v2's removeHs with \c ps.
+SanitizationStep removeHsStep(std::string name, const RemoveHsParameters &ps,
+                              bool sanitize) {
+  return {std::move(name),
+          [=](RWMol &mol) { RDKit::MolOps::removeHs(mol, ps, sanitize); },
+          [=](RDMol &mol) { v2::MolOps::removeHs(mol, ps, sanitize); },
+          [](RWMol &) {},
+          {},
+          true};
+}
+
+//! removeHs with the default parameters and with each one flipped, and
+//! removeAllHs, each with and without sanitization.
+const std::vector<SanitizationStep> &removeHsSteps() {
+  static const std::vector<SanitizationStep> steps = [] {
+    const std::vector<std::pair<std::string, bool RemoveHsParameters::*>>
+        fields = {
+            {"removeDegreeZero", &RemoveHsParameters::removeDegreeZero},
+            {"removeHigherDegrees", &RemoveHsParameters::removeHigherDegrees},
+            {"removeOnlyHNeighbors",
+             &RemoveHsParameters::removeOnlyHNeighbors},
+            {"removeIsotopes", &RemoveHsParameters::removeIsotopes},
+            {"removeAndTrackIsotopes",
+             &RemoveHsParameters::removeAndTrackIsotopes},
+            {"removeDummyNeighbors",
+             &RemoveHsParameters::removeDummyNeighbors},
+            {"removeDefiningBondStereo",
+             &RemoveHsParameters::removeDefiningBondStereo},
+            {"removeWithWedgedBond",
+             &RemoveHsParameters::removeWithWedgedBond},
+            {"removeWithQuery", &RemoveHsParameters::removeWithQuery},
+            {"removeMapped", &RemoveHsParameters::removeMapped},
+            {"removeInSGroups", &RemoveHsParameters::removeInSGroups},
+            {"showWarnings", &RemoveHsParameters::showWarnings},
+            {"removeNonimplicit", &RemoveHsParameters::removeNonimplicit},
+            {"updateExplicitCount",
+             &RemoveHsParameters::updateExplicitCount},
+            {"removeHydrides", &RemoveHsParameters::removeHydrides},
+            {"removeNontetrahedralNeighbors",
+             &RemoveHsParameters::removeNontetrahedralNeighbors},
+        };
+    std::vector<SanitizationStep> res;
+    for (const bool sanitize : {true, false}) {
+      const std::string suffix = sanitize ? "" : " without sanitization";
+      res.push_back(
+          removeHsStep("removeHs" + suffix, RemoveHsParameters(), sanitize));
+      for (const auto &[name, field] : fields) {
+        RemoveHsParameters ps;
+        ps.*field = !(ps.*field);
+        res.push_back(removeHsStep("removeHs with " + name + " " +
+                                       (ps.*field ? "true" : "false") + suffix,
+                                   ps, sanitize));
+      }
+      res.push_back(
+          {"removeAllHs" + suffix,
+           [=](RWMol &mol) { RDKit::MolOps::removeAllHs(mol, sanitize); },
+           [=](RDMol &mol) { v2::MolOps::removeAllHs(mol, sanitize); },
+           [](RWMol &) {},
+           {},
+           true});
+    }
+    return res;
+  }();
+  return steps;
+}
+
+//! SMILES with hydrogens in the graph for the removeHs branches.
+const std::vector<std::string> &removeHsSmiles() {
+  static const std::vector<std::string> smiles = {
+      // No neighbors, two neighbors, and only hydrogen neighbors
+      "[H]", "[H].C", "[2H]", "[CH3][H-][CH3]", "[BH2]1[H][BH2][H]1",
+      "[H][H]", "[H][H].[H]C", "[2H][H]",
+      // Isotopes, including stereocenters whose hydrogens differ only in
+      // isotope
+      "[2H]C([2H])([2H])C", "[2H]C([H])([H])[H]", "[2H][C@]([H])(F)Cl",
+      "[3H][C@@]([2H])(F)Cl",
+      // Map numbers
+      "[H:1]C", "[2H:2]CC",
+      // Dummy and non-tetrahedral neighbors
+      "[H]*", "*[H]", "F[Pt@SP1]([H])(Cl)Br", "[H][As@TB1](F)(Cl)(Br)I",
+      "[H][Co@OH1](F)(Cl)(Br)(I)N", "[H][Pt@SP3](F)(Cl)Br",
+      // Hydrides
+      "[H-].[Na+]", "[H-][B](F)(F)F", "[Li][H-]",
+      // Hydrogens on double bonds with stereo
+      "[H]/N=C/C", "[H]/N=C(/F)Cl", "[H]/C(F)=C/F", "F/C([H])=C/F",
+      "[H]/C=C/[H]", "C/C([H])=N/O", "[H]/C(C)=C(/F)Cl",
+      // Stereocenters that lose one or two hydrogens
+      "[H][C@@](F)(Cl)Br", "[H][C@]1(F)CCC1", "F[C@@]([H])([H])Cl",
+      "C[C@@H]([H])F", "[H][C@@]([H])([H])F",
+      // Aromatic N and P, and atoms outside their default valence
+      "[H]n1cccc1", "[H]p1cccc1", "[H]c1ccccc1", "[H][c-]1cccc1",
+      "[H][c+]1cccccc1", "[H]S(=O)(=O)C", "[H]S([H])(=O)=O",
+      "[H]P(=O)(O)O", "[H]P([H])(=O)O", "[H]I(=O)=O", "[H][N+](C)(C)C",
+      "[H]S(F)(F)(F)F",
+      // A directed bond to a hydrogen whose direction moves to another bond
+      // from the same atom, and is flipped
+      "F/C=C(/[H])Cl",
+      // Stereo groups
+      "[H][C@@](F)(Cl)C[C@H](F)Cl |o1:1,5|",
+      "[H][C@@](F)(Cl)C([H])([H])[C@H](F)Cl |&1:1,7|"};
+  return smiles;
+}
+
+//! Mol blocks with coordinates, a wedged or wavy bond to a hydrogen, and
+//! hydrogens that set double-bond stereo.
+const std::vector<std::string> &removeHsMolBlocks() {
+  static const std::vector<std::string> blocks = {
+      R"MOL(
+  wedged hydrogen on a stereocenter
+
+  5  4  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    0.0000    1.5000    0.0000 F   0  0  0  0  0  0  0  0  0  0  0  0
+    1.2990   -0.7500    0.0000 Cl  0  0  0  0  0  0  0  0  0  0  0  0
+   -1.2990   -0.7500    0.0000 Br  0  0  0  0  0  0  0  0  0  0  0  0
+    0.5000   -0.2000    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0
+  1  3  1  0
+  1  4  1  0
+  1  5  1  1
+M  END
+)MOL",
+      R"MOL(
+  wavy bond to a hydrogen
+
+  4  3  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.5000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.7500    1.2990    0.0000 F   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.7500   -1.2990    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0
+  1  3  1  0
+  1  4  1  4
+M  END
+)MOL",
+      R"MOL(
+  hydrogens on a double bond with stereo
+
+  6  5  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.5000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.7500    1.2990    0.0000 F   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.7500   -1.2990    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+    2.2500   -1.2990    0.0000 F   0  0  0  0  0  0  0  0  0  0  0  0
+    2.2500    1.2990    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  2  0
+  1  3  1  0
+  1  4  1  0
+  2  5  1  0
+  2  6  1  0
+M  END
+)MOL",
+      R"MOL(
+  imine hydrogen that sets double-bond stereo
+
+  5  4  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 N   0  0  0  0  0  0  0  0  0  0  0  0
+    1.5000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+   -0.7500    1.2990    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+    2.2500    1.2990    0.0000 F   0  0  0  0  0  0  0  0  0  0  0  0
+    2.2500   -1.2990    0.0000 Cl  0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  2  0
+  1  3  1  0
+  2  4  1  0
+  2  5  1  0
+M  END
+)MOL"};
+  return blocks;
+}
+
+//! A bond, by its atoms, and the direction to give it.
+struct BondDirection {
+  unsigned int begin;
+  unsigned int end;
+  Bond::BondDir dir;
+};
+
+//! Returns parseWithHs(smiles), with each bond in \c directions given its
+//! direction.
+RWMol withBondDirs(const std::string &smiles,
+                   const std::vector<BondDirection> &directions) {
+  const auto parsed = parseWithHs(smiles);
+  REQUIRE(parsed);
+  RWMol mol(*parsed);
+  for (const auto &direction : directions) {
+    Bond *bond = mol.getBondBetweenAtoms(direction.begin, direction.end);
+    REQUIRE(bond);
+    bond->setBondDir(direction.dir);
+  }
+  return mol;
+}
+
+//! Returns parseWithHs(smiles), with its bond between \c begin and \c end
+//! given direction \c dir.
+RWMol withBondDir(const std::string &smiles, unsigned int begin,
+                  unsigned int end, Bond::BondDir dir) {
+  return withBondDirs(smiles, {{begin, end, dir}});
+}
+
+//! Returns parseWithHs(smiles), with atom \c atomIdx given \c tag. A bare
+//! atom in SMILES has a computed count, which a bracket atom with a chiral tag
+//! cannot.
+RWMol withChiralTag(const std::string &smiles, unsigned int atomIdx,
+                    Atom::ChiralType tag) {
+  const auto parsed = parseWithHs(smiles);
+  REQUIRE(parsed);
+  RWMol mol(*parsed);
+  mol.getAtomWithIdx(atomIdx)->setChiralTag(tag);
+  return mol;
+}
+
+//! Returns parseWithHs(smiles), with atom \c atomIdx given a computed count,
+//! which a charged atom in SMILES cannot have.
+RWMol withComputedCount(const std::string &smiles, unsigned int atomIdx) {
+  const auto parsed = parseWithHs(smiles);
+  REQUIRE(parsed);
+  RWMol mol(*parsed);
+  mol.getAtomWithIdx(atomIdx)->setNoImplicit(false);
+  mol.updatePropertyCache(false);
+  return mol;
+}
+
+//! Returns parseWithHs(smiles), with bond \c bondIdx given stereo atoms
+//! \c first and \c second and stereo \c stereo.
+RWMol withBondStereo(const std::string &smiles, unsigned int bondIdx,
+                     unsigned int first, unsigned int second,
+                     Bond::BondStereo stereo) {
+  const auto parsed = parseWithHs(smiles);
+  REQUIRE(parsed);
+  RWMol mol(*parsed);
+  Bond *bond = mol.getBondWithIdx(bondIdx);
+  bond->setStereoAtoms(first, second);
+  bond->setStereo(stereo);
+  return mol;
+}
+
+//! Returns parseWithHs(smiles), with atom \c atomIdx given a stale
+//! _isotopicHs entry, which removeHs with removeAndTrackIsotopes clears
+//! before it records the isotopes of the hydrogens it removes.
+RWMol withIsotopicHs(const std::string &smiles, unsigned int atomIdx) {
+  const auto parsed = parseWithHs(smiles);
+  REQUIRE(parsed);
+  RWMol mol(*parsed);
+  mol.getAtomWithIdx(atomIdx)->setProp(common_properties::_isotopicHs,
+                                       std::vector<unsigned int>{3});
+  return mol;
+}
+
+//! A substance group's members, for withSubstanceGroup.
+struct GroupMembers {
+  std::string type;
+  std::vector<unsigned int> atoms = {};
+  std::vector<unsigned int> parentAtoms = {};
+  std::vector<unsigned int> bonds = {};
+  std::vector<std::pair<unsigned int, int>> attachPoints = {};
+  std::vector<unsigned int> cstates = {};
+};
+
+//! Returns parseWithHs(smiles) with a substance group of \c members.
+RWMol withSubstanceGroup(const std::string &smiles,
+                         const GroupMembers &members) {
+  const auto parsed = parseWithHs(smiles);
+  REQUIRE(parsed);
+  RWMol mol(*parsed);
+  SubstanceGroup group(&mol, members.type);
+  for (const auto atomIdx : members.atoms) {
+    group.addAtomWithIdx(atomIdx);
+  }
+  for (const auto atomIdx : members.parentAtoms) {
+    group.addParentAtomWithIdx(atomIdx);
+  }
+  for (const auto bondIdx : members.bonds) {
+    group.addBondWithIdx(bondIdx);
+  }
+  for (const auto &[atomIdx, leavingIdx] : members.attachPoints) {
+    group.addAttachPoint(atomIdx, leavingIdx, "1");
+  }
+  for (const auto bondIdx : members.cstates) {
+    group.addCState(bondIdx, RDGeom::Point3D(1, 0, 0));
+  }
+  addSubstanceGroup(mol, group);
+  return mol;
+}
+
+//! Molecules with hydrogens in the graph for the removeHs branches, with a
+//! label for each: removeHsSmiles, removeHsMolBlocks, and molecules edited to
+//! reach the branches neither can. The conversions do not carry queries, so
+//! a hydrogen query has a test of its own.
+const std::vector<std::pair<std::string, RWMol>> &removeHsMolecules() {
+  static const std::vector<std::pair<std::string, RWMol>> molecules = [] {
+    std::vector<std::pair<std::string, RWMol>> res;
+    for (const auto &smiles : removeHsSmiles()) {
+      const auto mol = parseWithHs(smiles);
+      REQUIRE(mol);
+      res.emplace_back(smiles, *mol);
+    }
+    for (const auto &block : removeHsMolBlocks()) {
+      v2::FileParsers::MolFileParserParams params;
+      params.removeHs = false;
+      const auto mol = v2::FileParsers::MolFromMolBlock(block, params);
+      REQUIRE(mol);
+      res.emplace_back(block.substr(0, block.find('\n', 1)), *mol);
+    }
+
+    res.emplace_back("wedged bond to a hydrogen",
+                     withBondDir("[H][C@@](F)(Cl)Br", 1, 0,
+                                 Bond::BondDir::BEGINWEDGE));
+    res.emplace_back("dashed bond to a hydrogen",
+                     withBondDir("[H][C@@](F)(Cl)Br", 1, 0,
+                                 Bond::BondDir::BEGINDASH));
+    res.emplace_back("wavy bond from a heavy atom",
+                     withBondDir("FC(Cl)[H]", 1, 3, Bond::BondDir::UNKNOWN));
+    res.emplace_back("wavy bond from a hydrogen",
+                     withBondDir("[H]C(F)Cl", 0, 1, Bond::BondDir::UNKNOWN));
+    res.emplace_back(
+        "directed bond to a hydrogen beside another directed bond",
+        withBondDirs("[H]C(F)Cl", {{0, 1, Bond::BondDir::ENDUPRIGHT},
+                                   {1, 2, Bond::BondDir::ENDUPRIGHT}}));
+    res.emplace_back("directed bond to a hydrogen on an imine without stereo",
+                     withBondDir("[H]N=CC", 0, 1, Bond::BondDir::ENDUPRIGHT));
+
+    for (const auto &smiles :
+         {"FC(Cl)(Br)[H]", "FC(Cl)([H])[H]", "FC([H])([H])[H]",
+          "FC(Cl)([2H])[H]", "FC(Cl)([2H])[2H]", "FC([2H])([H])[H]"}) {
+      res.emplace_back(std::string(smiles) + " with a computed count",
+                       withChiralTag(smiles, 1,
+                                     Atom::ChiralType::CHI_TETRAHEDRAL_CW));
+    }
+
+    // A hydrogen that is a stereo atom of a bond. In [H]C(F)=CF bond 2 is
+    // the double bond, between atoms 1 and 3; in FC=C(F)[H] it is bond 1,
+    // between atoms 1 and 2; in [H]C(=CF)F it is bond 1, and the double-bond
+    // partner precedes the other neighbor; in [H]N=CC it is bond 1, at an
+    // atom with no other neighbor; in [H]C(F)CF bond 2 is single.
+    const std::vector<std::tuple<std::string, std::string, unsigned int,
+                                 unsigned int, unsigned int, Bond::BondStereo>>
+        stereoAtoms = {
+            {"hydrogen first stereo atom of a trans bond", "[H]C(F)=CF", 2, 0,
+             4, Bond::BondStereo::STEREOTRANS},
+            {"hydrogen first stereo atom of a cis bond", "[H]C(F)=CF", 2, 0, 4,
+             Bond::BondStereo::STEREOCIS},
+            {"hydrogen first stereo atom of an E bond", "[H]C(F)=CF", 2, 0, 4,
+             Bond::BondStereo::STEREOE},
+            {"hydrogen stereo atom of an any bond", "[H]C(F)=CF", 2, 0, 4,
+             Bond::BondStereo::STEREOANY},
+            {"hydrogen second stereo atom of a trans bond", "FC=C(F)[H]", 1, 0,
+             4, Bond::BondStereo::STEREOTRANS},
+            {"hydrogen stereo atom beside the double-bond partner",
+             "[H]C(=CF)F", 1, 0, 3, Bond::BondStereo::STEREOCIS},
+            {"hydrogen stereo atom of a single bond", "[H]C(F)CF", 2, 0, 4,
+             Bond::BondStereo::STEREOATROPCW},
+            {"hydrogen stereo atom on a directed bond", "[H]/C(F)=C/F", 2, 0,
+             4, Bond::BondStereo::STEREOTRANS},
+            {"hydrogen stereo atom of an imine without directions", "[H]N=CC",
+             1, 0, 3, Bond::BondStereo::STEREOTRANS},
+        };
+    for (const auto &[label, smiles, bondIdx, first, second, stereo] :
+         stereoAtoms) {
+      res.emplace_back(label,
+                       withBondStereo(smiles, bondIdx, first, second, stereo));
+    }
+
+    res.emplace_back("stale isotopic hydrogens", withIsotopicHs("CC[H]", 0));
+
+    // Computed counts on atoms that keep a removed hydrogen for one reason
+    // only: aromatic carbons in valence 3 for may_need_extra_H, and aromatic
+    // N and P in valence 4 for their element.
+    for (const auto &smiles : {"[H][c-]1cccc1", "[H][c+]1cccccc1",
+                               "[H][n+]1ccccc1", "[H][p+]1ccccc1"}) {
+      res.emplace_back(std::string(smiles) + " with a computed count",
+                       withComputedCount(smiles, 1));
+    }
+    // A lone hydrogen with a computed count and no radical has an implicit
+    // hydrogen.
+    RWMol loneHydrogen = withComputedCount("[H]", 0);
+    loneHydrogen.getAtomWithIdx(0)->setNumRadicalElectrons(0);
+    loneHydrogen.updatePropertyCache(false);
+    res.emplace_back("[H] with a computed count", loneHydrogen);
+
+    // Atoms 0 C, 1 C, 2 H, 3 H, 4 O, 5 H; bonds 0 C-C, 1 C-H2, 2 C-H3,
+    // 3 C-O, 4 O-H5.
+    const std::vector<std::pair<std::string, GroupMembers>> groups = {
+        {"hydrogens in a substance group",
+         {.type = "SRU", .atoms = {1, 2, 3}}},
+        {"substance group of hydrogens only", {.type = "DAT", .atoms = {5}}},
+        {"substance group with hydrogen parent atoms",
+         {.type = "SRU", .atoms = {1, 2, 3}, .parentAtoms = {2, 3}}},
+        {"substance group of hydrogen parent atoms only",
+         {.type = "SRU", .atoms = {2, 3}, .parentAtoms = {2, 3}}},
+        {"substance group crossing a bond to a hydrogen",
+         {.type = "SUP", .atoms = {4}, .bonds = {4}}},
+        {"hydrogen attach point",
+         {.type = "SUP", .atoms = {0, 1, 2}, .attachPoints = {{2, -1}}}},
+        {"hydrogen leaving atom",
+         {.type = "SUP", .atoms = {0, 1}, .attachPoints = {{1, 3}}}},
+        {"cstate on a bond to a hydrogen",
+         {.type = "SUP", .atoms = {1}, .bonds = {2}, .cstates = {2}}},
+    };
+    for (const auto &[label, members] : groups) {
+      res.emplace_back(label, withSubstanceGroup("CC([H])([H])O[H]", members));
+    }
+
+    const auto conformers = parseWithHs("[H]C([H])([H])O[H]");
+    REQUIRE(conformers);
+    RWMol conformerMol(*conformers);
+    for (const int sign : {1, -1}) {
+      auto conf = new Conformer(conformerMol.getNumAtoms());
+      for (unsigned int atomIdx = 0; atomIdx < conformerMol.getNumAtoms();
+           ++atomIdx) {
+        conf->setAtomPos(atomIdx,
+                         RDGeom::Point3D(sign * atomIdx, 2.0 * atomIdx, 0.5));
+      }
+      conformerMol.addConformer(conf, true);
+    }
+    res.emplace_back("two conformers", conformerMol);
+    return res;
+  }();
+  return molecules;
+}
+
+//! Returns parse(smiles) with v1's addHs, or null if addHs throws. Molecules
+//! with conformers get coordinates for the hydrogens.
+std::unique_ptr<RWMol> withHydrogens(const std::string &smiles) {
+  auto mol = parse(smiles);
+  REQUIRE(mol);
+  mol->updatePropertyCache(false);
+  RDKit::MolOps::AddHsParameters params;
+  params.addCoords = mol->getNumConformers() > 0;
+  try {
+    RDKit::MolOps::addHs(*mol, params);
+  } catch (const std::exception &) {
+    return nullptr;
+  }
+  return mol;
+}
+
+}  // namespace
+
+TEST_CASE("removeHs matches v1 on its branch examples") {
+  for (const auto &step : removeHsSteps()) {
+    DYNAMIC_SECTION(step.name) {
+      int changed = 0;
+      for (const auto &[label, mol] : removeHsMolecules()) {
+        INFO(label);
+        changed += checkStep(step, mol);
+      }
+      CHECK(changed > 0);
+    }
+  }
+}
+
+TEST_CASE("removeHs matches v1 on the corpus and ring examples") {
+  std::vector<std::string> smiles = corpus();
+  smiles.insert(smiles.end(), ringSmiles().begin(), ringSmiles().end());
+  for (const auto &step : removeHsSteps()) {
+    DYNAMIC_SECTION(step.name) {
+      for (const auto &s : smiles) {
+        INFO(s);
+        const auto parsed = parseWithHs(s);
+        REQUIRE(parsed);
+        checkStep(step, *parsed);
+        if (const auto mol = withHydrogens(s); mol) {
+          checkStep(step, *mol);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("removeHs matches v1 on the benchmark sets") {
+  for (const auto &step : removeHsSteps()) {
+    DYNAMIC_SECTION(step.name) {
+      for (const auto &[smiles, label] : benchSmiles()) {
+        INFO(label);
+        if (const auto mol = withHydrogens(smiles); mol) {
+          checkStep(step, *mol);
+        }
+      }
+    }
+  }
+}
+
+TEST_CASE("removeHs matches v1 on an empty molecule") {
+  for (const auto &step : removeHsSteps()) {
+    DYNAMIC_SECTION(step.name) { checkStep(step, RWMol()); }
+  }
+}
+
+TEST_CASE("removeHs treats a hydrogen query as v1 does") {
+  // removeHs without removeWithQuery keeps the query; removeAllHs removes it.
+  const std::string removal = GENERATE(as<std::string>{}, "removeHs",
+                                       "removeHs with removeWithQuery",
+                                       "removeAllHs");
+  CAPTURE(removal);
+  const auto parsed = parseWithHs("[H]C");
+  REQUIRE(parsed);
+  RWMol mol(*parsed);
+  RDMol rdmol = toRDMol(mol);
+  QueryAtom queryAtom(1);
+  mol.replaceAtom(0, &queryAtom);
+  auto rdQuery = std::make_unique<RDMol::QUERYATOM_QUERY>();
+  rdQuery->setDescription("AtomAtomicNum");
+  rdmol.setAtomQuery(0, std::move(rdQuery));
+  if (removal == "removeAllHs") {
+    RDKit::MolOps::removeAllHs(mol);
+    v2::MolOps::removeAllHs(rdmol);
+  } else {
+    RemoveHsParameters ps;
+    ps.removeWithQuery = removal == "removeHs with removeWithQuery";
+    RDKit::MolOps::removeHs(mol, ps);
+    v2::MolOps::removeHs(rdmol, ps);
+  }
+  REQUIRE(mol.getNumAtoms() == (removal == "removeHs" ? 2 : 1));
+  CHECK(rdmol.getNumAtoms() == mol.getNumAtoms());
+  const unsigned int carbon = mol.getNumAtoms() - 1;
+  rdmol.updatePropertyCache(false);
+  CHECK(rdmol.getAtomNumHs(carbon, v2::AtomEnums::NeighborType::IMPLICIT) ==
+        mol.getAtomWithIdx(carbon)->getTotalNumHs());
 }
