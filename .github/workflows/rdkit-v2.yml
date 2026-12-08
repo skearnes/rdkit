@@ -49,8 +49,15 @@ jobs:
             echo "::error::mutable or const_cast in a core v2 file"
             exit 1
           fi
+      # Runners hosted on AWS list an EC2 package mirror first, and it can
+      # stall for minutes, so apt starts from archive.ubuntu.com, the next
+      # mirror in the list. The step fails after 10 minutes rather than
+      # holding the job.
       - name: Install dependencies
+        timeout-minutes: 10
         run: |
+          sudo sed -i '/\.ec2\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
+          cat /etc/apt/apt-mirrors.txt
           sudo apt-get update
           sudo apt-get install -y ninja-build ccache catch2 libboost-dev \
             libboost-iostreams-dev libboost-serialization-dev
@@ -116,8 +123,15 @@ jobs:
       CCACHE_SLOPPINESS: time_macros
     steps:
       - uses: actions/checkout@v7
+      # Runners hosted on AWS list an EC2 package mirror first, and it can
+      # stall for minutes, so apt starts from archive.ubuntu.com, the next
+      # mirror in the list. The step fails after 10 minutes rather than
+      # holding the job.
       - name: Install dependencies
+        timeout-minutes: 10
         run: |
+          sudo sed -i '/\.ec2\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
+          cat /etc/apt/apt-mirrors.txt
           sudo apt-get update
           sudo apt-get install -y ninja-build ccache catch2 libboost-dev \
             libboost-iostreams-dev libboost-serialization-dev
