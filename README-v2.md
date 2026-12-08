@@ -22,7 +22,8 @@ Everything is in new files, in the `RDKit::v2` namespace; v1 code is unchanged.
   - Ring finding: `findSSSR`, `symmetrizeSSSR`, `fastFindRings`, and `findRingFamilies` (`RDMolFindRings.cpp`).
   - The sanitization steps that need no aromaticity: `cleanUp`, `cleanUpOrganometallics`, `assignRadicals`, and `adjustHs` (`RDMolMolOps.cpp`); `setConjugation`, `setHybridization`, and `atomHasConjugatedBond` (`RDMolConjugHybrid.cpp`); and `countAtomElec` (`RDMolAromaticity.cpp`).
   - Kekulization: `Kekulize`, `KekulizeIfPossible`, and `details::KekulizeFragment` (`RDMolKekulize.cpp`).
-- `RDKit::v2::QueryOps` (`Code/GraphMol/RDMol.h`): `isMetal` for an `AtomData`, and `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, as v1's `QueryOps` has them for v1 atoms and bond queries.
+  - Aromaticity: `setAromaticity`, with every v1 model, and `setMMFFAromaticity` (`RDMolAromaticity.cpp`).
+- `RDKit::v2::QueryOps` (`Code/GraphMol/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, and `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, as v1 has them for v1 atoms and bond queries.
 - `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` compares each port with v1.
 
 ## Hydrogens
@@ -36,8 +37,8 @@ Everything is in new files, in the `RDKit::v2` namespace; v1 code is unchanged.
   - A fixed count stays as set when the atom's bonds change, as a bracket atom's hydrogen count does in v1.
 - Explicit valence counts graph bonds only. A computed atom gets the implicit count v1 gives an atom with no explicit hydrogens; a fixed atom's bonds plus its count must make an allowed valence, as for v1's `noImplicit` atoms.
 - `RDMol::getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take one `AtomEnums::NeighborType`: `EXPLICIT` (graph neighbors), `IMPLICIT`, or `ALL`. `ALL` is the default for all three, so `getAtomDegree()` counts implicit hydrogens, unlike v1's `Atom::getDegree()`.
-- Where v1 raises an atom's explicit count so that a hydrogen is not lost (`adjustHs` after aromaticity perception, and `removeHs` on stereocenters, on aromatic N or P, and on atoms outside their default valence), v2 fixes the atom's count instead.
-- v1's explicit valence includes an atom's explicit-hydrogen count, and `assignRadicals` looks only at `noImplicit` atoms. Ported code uses the fixed count in both places: `MolOps::details::explicitValenceWithFixedHs` adds it wherever v1 compares an explicit valence with allowed valences, and `assignRadicals` looks at atoms with fixed counts.
+- Where v1 raises an atom's explicit count so that a hydrogen is not lost (`adjustHs` after aromaticity perception, `setMMFFAromaticity` on heteroatoms in aromatic rings, and `removeHs` on stereocenters, on aromatic N or P, and on atoms outside their default valence), v2 fixes the atom's count instead.
+- v1's explicit valence includes an atom's explicit-hydrogen count, and `assignRadicals` looks only at `noImplicit` atoms. Ported code uses the fixed count in both places: `MolOps::details::explicitValenceWithFixedHs` adds it wherever v1 compares an explicit valence with allowed valences or with the degree, and `assignRadicals` looks at atoms with fixed counts.
 - v1's implicit valence leaves out the explicit-hydrogen count, so where `Kekulize` reads it, v2 reads the computed count, or zero for a fixed count. Where v1's `Kekulize` clears the explicit hydrogen of a neutral N or P that loses its aromatic flag (GitHub Issue 141), v2 makes the atom's count computed again.
 - The conversions map v1's `noImplicit` to and from a fixed count. A v1 atom with explicit hydrogens and without `noImplicit` becomes fixed at its total implicit count, so a round trip through `RDMol` changes that atom.
 
@@ -79,7 +80,7 @@ Existing v1 code is unchanged; these files only build the new ones:
 - `RDKit::v2::AtomEnums` and `RDKit::v2::BondEnums` (`GraphMolEnums.h`) repeat the enums nested in v1's `Atom` and `Bond`. NVIDIA's branch defines `Atom`'s and `Bond`'s enumerators from them.
 - `RDKit::v2::PropToken` and its tokens (`RDGeneral/PropToken.{h,cpp}`) live in `types.h` and `types.cpp` on NVIDIA's branch.
 - `RDMolFindRings.cpp`, `RDMolMolOps.cpp`, `RDMolConjugHybrid.cpp`, `RDMolAromaticity.cpp`, and `RDMolKekulize.cpp` hold the parts of v1's `FindRings.cpp`, `MolOps.cpp`, `ConjugHybrid.cpp`, `Aromaticity.cpp`, and `Kekulize.cpp` ported so far, with `RDMol` in place of `ROMol`.
-- `RDKit::v2::QueryOps::isMetal` repeats the element list of v1's `M` query, and `RDKit::v2::QueryOps::hasBondTypeQuery` and `hasComplexBondTypeQuery` repeat v1's functions of those names for `RDMol` queries.
+- `RDKit::v2::QueryOps::isMetal` repeats the element list of v1's `M` query, and `RDKit::v2::QueryOps::isAtomDummy`, `hasBondTypeQuery`, and `hasComplexBondTypeQuery` repeat v1's functions of those names for `RDMol` atoms and queries.
 
 ## Temporary code
 
@@ -88,7 +89,7 @@ Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 - `Code/GraphMol/RDMolConversion.{h,cpp}` and `Code/GraphMol/catch_rdmol_conversion.cpp`.
 - The v1 comparisons in `Code/GraphMol/catch_rdmol_ops.cpp`, which need the conversions and v1's functions.
 - In `RDMolMolOps.cpp`, `cleanUpOrganometallics` ranks atoms with v1's `Canon::rankMolAtoms` on `toRWMol` of the molecule, when a bond needs changing, until canonical ranking is ported.
-- In `RDMolKekulize.cpp`, `canonical` Kekulization ranks atoms with v1's `Canon::rankFragmentAtoms` on `toRWMol` of the molecule, so it throws for a molecule with queries and aromatic atoms or bonds, until canonical ranking is ported.
+- In `RDMolKekulize.cpp`, `canonical` Kekulization ranks atoms with v1's `Canon::rankFragmentAtoms` on `toRWMol` of the molecule, so it throws for a molecule with queries and aromatic atoms or bonds, until canonical ranking is ported. `setAromaticity`'s MMFF94 model kekulizes this way.
 - `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks`, unless other code has come to use them.
 
 ## Changes to NVIDIA's code
