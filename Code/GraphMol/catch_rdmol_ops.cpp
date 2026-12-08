@@ -542,6 +542,74 @@ SanitizationStep kekulizeIfPossibleStep(std::string name,
           false};
 }
 
+//! Runs \c sanitize, which sanitizes with an operationThatFailed, and passes
+//! that to \c store, also when \c sanitize throws.
+template <typename Sanitize, typename Store>
+void sanitizeAndStore(Sanitize sanitize, Store store) {
+  unsigned int failed = 0;
+  try {
+    sanitize(failed);
+  } catch (...) {
+    store(static_cast<int>(failed));
+    throw;
+  }
+  store(static_cast<int>(failed));
+}
+
+//! A step that runs v1's sanitizeMol and v2's with \c ops on a molecule as
+//! the parser leaves it, and stores operationThatFailed.
+SanitizationStep sanitizeStep(std::string name, unsigned int ops) {
+  return {std::move(name),
+          [=](RWMol &mol) {
+            sanitizeAndStore(
+                [&](unsigned int &failed) {
+                  RDKit::MolOps::sanitizeMol(mol, failed, ops);
+                },
+                [&](int failed) { mol.setProp(stepResult, failed); });
+          },
+          [=](RDMol &mol) {
+            sanitizeAndStore(
+                [&](unsigned int &failed) {
+                  v2::MolOps::sanitizeMol(mol, failed, ops);
+                },
+                [&](int failed) {
+                  mol.setMolProp(v2::PropToken(stepResult), failed);
+                });
+          },
+          [](RWMol &) {},
+          {},
+          (ops & SanitizeFlags::SANITIZE_ADJUSTHS) != 0};
+}
+
+//! Appends to \c steps sanitizeMol with every operation, with none, and
+//! without each one.
+std::vector<SanitizationStep> withSanitizeSteps(
+    std::vector<SanitizationStep> steps) {
+  const std::vector<std::pair<std::string, unsigned int>> operations = {
+      {"cleanUp", SanitizeFlags::SANITIZE_CLEANUP},
+      {"cleanUpOrganometallics",
+       SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS},
+      {"strict property cache", SanitizeFlags::SANITIZE_PROPERTIES},
+      {"symmetrizeSSSR", SanitizeFlags::SANITIZE_SYMMRINGS},
+      {"Kekulize", SanitizeFlags::SANITIZE_KEKULIZE},
+      {"assignRadicals", SanitizeFlags::SANITIZE_FINDRADICALS},
+      {"setAromaticity", SanitizeFlags::SANITIZE_SETAROMATICITY},
+      {"setConjugation", SanitizeFlags::SANITIZE_SETCONJUGATION},
+      {"setHybridization", SanitizeFlags::SANITIZE_SETHYBRIDIZATION},
+      {"cleanupAtropisomers", SanitizeFlags::SANITIZE_CLEANUPATROPISOMERS},
+      {"cleanupChirality", SanitizeFlags::SANITIZE_CLEANUPCHIRALITY},
+      {"adjustHs", SanitizeFlags::SANITIZE_ADJUSTHS},
+  };
+  steps.push_back(sanitizeStep("sanitizeMol", SanitizeFlags::SANITIZE_ALL));
+  steps.push_back(sanitizeStep("sanitizeMol with no operations",
+                               SanitizeFlags::SANITIZE_NONE));
+  for (const auto &[name, flag] : operations) {
+    steps.push_back(sanitizeStep("sanitizeMol without " + name,
+                                 SanitizeFlags::SANITIZE_ALL & ~flag));
+  }
+  return steps;
+}
+
 const std::vector<SanitizationStep> &sanitizationSteps() {
   constexpr unsigned int beforeKekulize =
       SanitizeFlags::SANITIZE_CLEANUP |
@@ -570,7 +638,7 @@ const std::vector<SanitizationStep> &sanitizationSteps() {
        SanitizeFlags::SANITIZE_CLEANUPCHIRALITY) &
       ~(SanitizeFlags::SANITIZE_CLEANUP |
         SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS);
-  static const std::vector<SanitizationStep> steps = {
+  static const std::vector<SanitizationStep> steps = withSanitizeSteps({
       {"cleanUp", RDKit::MolOps::cleanUp, v2::MolOps::cleanUp,
        [](RWMol &) {}, {}, false},
       {"cleanUpOrganometallics", RDKit::MolOps::cleanUpOrganometallics,
@@ -623,7 +691,7 @@ const std::vector<SanitizationStep> &sanitizationSteps() {
        false, false},
       {"cleanupChirality", RDKit::MolOps::cleanupChirality,
        v2::MolOps::cleanupChirality, sanitizeWith(beforeChirality), {}, false},
-  };
+  });
   return steps;
 }
 
@@ -635,8 +703,8 @@ const SanitizationStep &step(const char *name) {
   return *it;
 }
 
-//! Describes the atom, bond, and stereo group fields the sanitization steps
-//! set, one string per atom, bond, or group.
+//! Describes the atom, bond, stereo group, and ring fields the sanitization
+//! steps set, one string per atom, bond, or group, and one for the rings.
 /*!
   Hydrogen counts are totals from a copy with an updated property cache. With
   \c exactStoredHs, the description says how each atom stores its hydrogens;
@@ -692,6 +760,28 @@ std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
     out << " bonds";
     for (const auto bond : group.getBonds()) {
       out << " " << bond->getIdx();
+    }
+    res.push_back(out.str());
+  }
+  const auto rings = mol.getRingInfo();
+  if (rings->isInitialized()) {
+    std::ostringstream out;
+    out << "rings: type " << static_cast<int>(rings->getRingType())
+        << " families " << rings->areRingFamiliesInitialized() << " atoms";
+    for (const auto &ring : toVectors(rings->atomRings())) {
+      out << " (";
+      for (const auto atomIdx : ring) {
+        out << " " << atomIdx;
+      }
+      out << " )";
+    }
+    out << " bonds";
+    for (const auto &ring : toVectors(rings->bondRings())) {
+      out << " (";
+      for (const auto bondIdx : ring) {
+        out << " " << bondIdx;
+      }
+      out << " )";
     }
     res.push_back(out.str());
   }
@@ -1030,6 +1120,12 @@ const std::vector<std::string> &sanitizationSmiles() {
       "F[S@OH9](F)(F)(F)(F)F",
       "F[S@OH1](F)(F)(F)(F)(F)F",
       "C=[C@](F)C[C@H](F)Cl |&1:1,4,o2:4|",
+      // sanitizeMol: a valence error, and a ring system that index-order
+      // Kekulization cannot kekulize within its backtracking budget, from
+      // rdkit/rdkit discussion 8606.
+      "C(C)(C)(C)(C)C",
+      "O=c1c2c(c(=O)c3c1c1c4cccc5cccc(c54)c1c1c4cccc5cccc(c54)c31)c1c3cccc4"
+      "cccc(c43)c1c1c3cccc4cccc(c43)c21",
   };
   return smiles;
 }
@@ -1829,5 +1925,35 @@ TEST_CASE("cleanupAtropisomers matches v1 on a molecule built atom by atom") {
     REQUIRE(setAtropisomer(mol, bond->getIdx(), Bond::STEREOATROPCW));
   }
   addStereoGroup(mol, StereoGroupType::STEREO_OR, {3, 18}, {}, 1, 2);
-  CHECK_FALSE(checkStep(step("cleanupAtropisomers"), mol));
+  checkStep(step("cleanupAtropisomers"), mol);
+  // v1 finds the rings and keeps both bonds' stereo.
+  RWMol v1Mol(mol);
+  RDKit::MolOps::cleanupAtropisomers(v1Mol);
+  CHECK(v1Mol.getRingInfo()->isInitialized());
+  for (const auto [begin, end] : {std::pair{3u, 5u}, std::pair{18u, 19u}}) {
+    CHECK(v1Mol.getBondBetweenAtoms(begin, end)->getStereo() ==
+          Bond::STEREOATROPCW);
+  }
+}
+
+TEST_CASE("sanitizeMol matches v1 on molecules with ring information") {
+  // The second ring closes only through dative bonds, which sanitizeMol's
+  // ring finding leaves out.
+  SmilesParserParams params;
+  params.sanitize = false;
+  std::unique_ptr<RWMol> mol(
+      SmilesToMol("C1CCCCC1C1CN->[Cu]<-NC1", params));
+  REQUIRE(mol);
+  VECT_INT_VECT rings;
+  SECTION("from fastFindRings") { RDKit::MolOps::fastFindRings(*mol); }
+  SECTION("from findSSSR with dative bonds") {
+    RDKit::MolOps::findSSSR(*mol, rings, true);
+    CHECK(rings.size() == 2);
+  }
+  SECTION("from symmetrizeSSSR with dative bonds") {
+    RDKit::MolOps::symmetrizeSSSR(*mol, rings, true);
+    CHECK(rings.size() == 2);
+  }
+  REQUIRE(mol->getRingInfo()->isInitialized());
+  CHECK(checkStep(step("sanitizeMol"), *mol));
 }
