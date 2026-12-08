@@ -36,8 +36,10 @@ void cleanupAtropisomerStereoGroups(Mol &mol) {
   if (!numGroups) {
     return;
   }
-  using AtomRef = std::ranges::range_value_t<decltype(stereoGroupAtoms(mol, 0))>;
-  using BondRef = std::ranges::range_value_t<decltype(stereoGroupBonds(mol, 0))>;
+  using AtomRef =
+      std::ranges::range_value_t<decltype(stereoGroupAtoms(mol, 0))>;
+  using BondRef =
+      std::ranges::range_value_t<decltype(stereoGroupBonds(mol, 0))>;
   auto newGroups = newStereoGroups(mol);
   for (unsigned int groupIdx = 0; groupIdx < numGroups; ++groupIdx) {
     std::vector<AtomRef> okatoms;

@@ -587,8 +587,8 @@ bool checkBond(Mol &mol, BondRef bond, Hybs &hybs) {
       static_cast<AtomEnums::HybridizationType>(
           hybs[endAtomIndex(mol, bond)]) !=
           AtomEnums::HybridizationType::SP2 ||
-      // do not clear bonds that part of a macrocycle
-      // because they can be linking actual atropisomeric portions
+      // do not clear bonds that are part of a macrocycle: those bonds may
+      // be linking actual atropisomeric portions of the molecule.
       (ri->numBondRings(bondIdx) > 0 &&
        ri->minBondRingSize(bondIdx) <
            Chirality::minRingSizeForDoubleBondStereo)) {
