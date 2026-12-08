@@ -23,6 +23,7 @@ Everything is in new files, in the `RDKit::v2` namespace; v1 code is unchanged.
   - The sanitization steps that need no aromaticity: `cleanUp`, `cleanUpOrganometallics`, `assignRadicals`, and `adjustHs` (`RDMolMolOps.cpp`); `setConjugation`, `setHybridization`, and `atomHasConjugatedBond` (`RDMolConjugHybrid.cpp`); and `countAtomElec` (`RDMolAromaticity.cpp`).
   - Kekulization: `Kekulize`, `KekulizeIfPossible`, and `details::KekulizeFragment` (`RDMolKekulize.cpp`).
   - Aromaticity: `setAromaticity`, with every v1 model, and `setMMFFAromaticity` (`RDMolAromaticity.cpp`).
+  - Stereochemistry cleanup: `cleanupChirality` and `cleanupAtropisomers` (`RDMolChirality.cpp`), with `RDKit::v2::Chirality::cleanupStereoGroups` and `RDKit::v2::Atropisomers::cleanupAtropisomerStereoGroups`. v1's `MolOps::Hybridizations` has no counterpart: `cleanupAtropisomers` computes the hybridizations itself, as v1's overload without one does.
 - `RDKit::v2::QueryOps` (`Code/GraphMol/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, and `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, as v1 has them for v1 atoms and bond queries.
 - `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` compares each port with v1.
 
@@ -79,7 +80,7 @@ Existing v1 code is unchanged; these files only build the new ones:
 - `RDKit::v2::SubstanceGroup` (`RDMolSubstanceGroup.{h,cpp}`) mirrors `RDKit::SubstanceGroup` with an `RDMol` owner in place of a `ROMol`.
 - `RDKit::v2::AtomEnums` and `RDKit::v2::BondEnums` (`GraphMolEnums.h`) repeat the enums nested in v1's `Atom` and `Bond`. NVIDIA's branch defines `Atom`'s and `Bond`'s enumerators from them.
 - `RDKit::v2::PropToken` and its tokens (`RDGeneral/PropToken.{h,cpp}`) live in `types.h` and `types.cpp` on NVIDIA's branch.
-- `RDMolFindRings.cpp`, `RDMolMolOps.cpp`, `RDMolConjugHybrid.cpp`, `RDMolAromaticity.cpp`, and `RDMolKekulize.cpp` hold the parts of v1's `FindRings.cpp`, `MolOps.cpp`, `ConjugHybrid.cpp`, `Aromaticity.cpp`, and `Kekulize.cpp` ported so far, with `RDMol` in place of `ROMol`.
+- `RDMolFindRings.cpp`, `RDMolMolOps.cpp`, `RDMolConjugHybrid.cpp`, `RDMolAromaticity.cpp`, and `RDMolKekulize.cpp` hold the parts of v1's `FindRings.cpp`, `MolOps.cpp`, `ConjugHybrid.cpp`, `Aromaticity.cpp`, and `Kekulize.cpp` ported so far, with `RDMol` in place of `ROMol`. `RDMolChirality.cpp` holds those of `Chirality.cpp`, `MolOps.cpp`, and `Atropisomers.cpp` that clean up stereochemistry.
 - `RDKit::v2::QueryOps::isMetal` repeats the element list of v1's `M` query, and `RDKit::v2::QueryOps::isAtomDummy`, `hasBondTypeQuery`, and `hasComplexBondTypeQuery` repeat v1's functions of those names for `RDMol` atoms and queries.
 
 ## Temporary code
