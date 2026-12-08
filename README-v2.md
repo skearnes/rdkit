@@ -109,7 +109,7 @@ NVIDIA's ports test for metals with an `RDMol` atom query (`makeMAtomQuery2`). `
 - `numFusedBonds` counts each shared bond once per ring, where `RingInfoCache` counts it once per other ring sharing it; the two differ for a bond in three or more rings.
 - `areRingsFused` and `numFusedBonds` compute fused-ring information on first use, so they are not `const`.
 
-Fixes that NVIDIA's `rietmann-nv/rdkit:rdmol_upload` branch (a superset of rdkit/rdkit#9059's) does not have, each with a test in `catch_rdmol.cpp` or `catch_rdmol_conversion.cpp`:
+Fixes that NVIDIA's `rietmann-nv/rdkit:rdmol_upload` branch (a superset of rdkit/rdkit#9059's) does not have, each with a test in `catch_rdmol.cpp`, `catch_rdmol_conversion.cpp`, or `catch_rdmol_ops.cpp`:
 
 - `RDMol` copy assignment copies queries and replaces the monomer info; the move operations carry queries.
 - `clear()` and the move operations leave `atomBondStarts` holding its leading entry.
@@ -119,6 +119,7 @@ Fixes that NVIDIA's `rietmann-nv/rdkit:rdmol_upload` branch (a superset of rdkit
 - The implicit-valence calculation uses the explicit valence it computes when the atom's cache is unset, rather than the unset cache, so `hasAtomValenceViolation` accepts valid atoms that have no cache. v1's `calculateImplicitValence` in `Atom.cpp` reads its cache the same way.
 - `getTwiceBondType` gives `DATIVEL`, `DATIVER`, `OTHER`, and `THREECENTER` bonds v1's valence contributions, where NVIDIA's fails on them.
 - `PropToken::computeHash` copies bytes instead of reading through a misaligned `uint64_t` pointer; null tokens compare unequal to non-null ones and to strings; the conversion to `bool` is explicit.
+- Aromaticity perception counts each bond of a fused ring system once, as v1 does, so its search over ring combinations stops once every bond is aromatic. NVIDIA's counts a bond once per ring that holds it, so its search never stops early when rings share bonds, and its `numArom` counts the central ring of [4]circulene, which v1's does not.
 
 ## Merging
 

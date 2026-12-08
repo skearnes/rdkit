@@ -916,10 +916,11 @@ const std::vector<std::string> &sanitizationSmiles() {
       // charged N or S, or an exocyclic double bond; a four-membered ring
       // fused to rings of 24 and 26 atoms, aromatic only as a pair and only
       // when the large ring is small enough to join a fused system;
-      // [4]circulene, whose central ring is aromatic only with two of its
-      // neighbors, after every bond in the system is aromatic; ladders of six
-      // and seven four-membered rings, aromatic only as a whole and only up
-      // to six rings; and dummy atoms with exocyclic and ring double bonds.
+      // [4]circulene, whose central ring passes Huckel only with two of its
+      // neighbors, a set the search reaches after every bond is aromatic;
+      // ladders of six and seven four-membered rings, aromatic only as a
+      // whole and only up to six rings; and dummy atoms with exocyclic and
+      // ring double bonds.
       "c1ccc2cccc2cc1",
       "C1=CC2=CC=C3C2=C1C=C3",
       "c1ccc2c(c1)c1ccccc1c1ccccc21",
