@@ -26,11 +26,11 @@ flowchart TB
   rdmol <--> convert
 ```
 
-- **One body, two entry points.** An algorithm that both molecule types run is a template over the molecule type in v1's own file. v1's entry point and v2's both call it, so a fix to one reaches both (skearnes/rdkit#29). v1's behavior and speed stay as they were.
+- **One body, two entry points.** An algorithm that both molecule types run is a template over the molecule type in v1's own file. v1's entry point and v2's both call it, so a fix to one reaches both (skearnes/rdkit#29). The template keeps v1's behavior and speed.
 - **MolAccess hides the representation.** The template reads and edits the molecule only through `MolAccess`'s free functions, overloaded for both types. An atom is an `Atom*` for an `ROMol` and an index for an `RDMol`. Where the types mean different things, as for hydrogen counts, a local overload or class in the algorithm's file carries the difference.
 - **Conversions fill the gaps.** `toRDMol` and `toRWMol` copy a molecule between the types, keeping atom and bond order. A shared body that needs a v1 function not yet ported runs it on a `toRWMol` copy of an `RDMol`. Ports not yet shared, such as aromaticity (`RDMolAromaticity.cpp`), are separate `RDMol` copies until skearnes/rdkit#29 moves them into shared bodies.
 - **v2 changes two rules.** Each atom holds one implicit-hydrogen count, computed or fixed, in place of v1's explicit and implicit counts ([Hydrogens](#hydrogens)). `const` methods on an `RDMol` are safe to call from several threads at once ([Threads](#threads)).
-- **Tests compare the two.** `catch_rdmol_ops.cpp` runs each ported function on both types for the same molecules and checks that the results match. v1's own tests of each shared algorithm run beside it in the `rdmol` CI job, and `Code/Bench/molops.cpp` benchmarks the shared v1 functions.
+- **Tests compare the two.** `catch_rdmol_ops.cpp` runs each ported function on both types for the same molecules and checks that the results match. The `rdmol` CI job also runs v1's own tests of each shared algorithm, and `Code/Bench/molops.cpp` benchmarks the shared v1 functions.
 - **Where it ends.** Once v1's functions take `RDMol` and `ROMol` is retired, the templates need only `RDMol`, and `MolAccess`, the conversions, and the v1 comparisons go ([Temporary code](#temporary-code)).
 
 ## What v2 adds
