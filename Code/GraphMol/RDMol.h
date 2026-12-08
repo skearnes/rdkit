@@ -2297,6 +2297,10 @@ RDKIT_GRAPHMOL_EXPORT bool hasComplexBondTypeQuery(
 //! Returns whether an atom is a metal by the definition of v1's \c M query,
 //! as v1's \c RDKit::QueryOps::isMetal does. Dummy atoms are not metals.
 RDKIT_GRAPHMOL_EXPORT bool isMetal(const AtomData &atom);
+//! Returns whether an atom is a dummy atom, as v1's \c RDKit::isAtomDummy
+//! does: atomic number 0 without a query, or an \c AtomNull query that is not
+//! negated.
+RDKIT_GRAPHMOL_EXPORT bool isAtomDummy(const RDMol &mol, uint32_t atomIndex);
 }  // namespace QueryOps
 
 }  // namespace RDKit::v2

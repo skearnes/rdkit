@@ -13,6 +13,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <GraphMol/MolOps.h>
+#include <GraphMol/QueryAtom.h>
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/RDMol.h>
@@ -31,6 +32,7 @@
 #include <algorithm>
 #include <exception>
 #include <functional>
+#include <map>
 #include <memory>
 #include <random>
 #include <set>
@@ -446,6 +448,7 @@ TEST_CASE("Ring finding matches v1 for bonds that may not close rings") {
 
 namespace {
 using SanitizeFlags = RDKit::MolOps::SanitizeFlags;
+using AromaticityModel = RDKit::MolOps::AromaticityModel;
 
 //! A sanitization step's v1 and v2 functions, and how to prepare a molecule
 //! for it.
@@ -474,6 +477,28 @@ std::function<void(RWMol &)> sanitizeWith(unsigned int ops) {
     RDKit::MolOps::sanitizeMol(mol, failed,
                                ops & ~SanitizeFlags::SANITIZE_PROPERTIES);
   };
+}
+
+//! The molecule property in which a step stores what its function returns.
+constexpr const char *stepResult = "stepResult";
+
+//! A step that runs v1's setAromaticity and v2's with the same model, and
+//! stores the count each returns.
+SanitizationStep aromaticityStep(std::string name, unsigned int prepareOps,
+                                 AromaticityModel model,
+                                 bool movesHydrogens = false) {
+  return {std::move(name),
+          [=](RWMol &mol) {
+            mol.setProp(stepResult,
+                        RDKit::MolOps::setAromaticity(mol, model));
+          },
+          [=](RDMol &mol) {
+            mol.setMolProp(v2::PropToken(stepResult),
+                           v2::MolOps::setAromaticity(mol, model));
+          },
+          sanitizeWith(prepareOps),
+          {},
+          movesHydrogens};
 }
 
 //! A step that runs v1's Kekulize and v2's with the same arguments.
@@ -518,9 +543,14 @@ const std::vector<SanitizationStep> &sanitizationSteps() {
       SanitizeFlags::SANITIZE_CLEANUP |
       SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS |
       SanitizeFlags::SANITIZE_KEKULIZE | SanitizeFlags::SANITIZE_SYMMRINGS;
+  constexpr unsigned int beforeAromaticity =
+      beforeRadicals | SanitizeFlags::SANITIZE_FINDRADICALS;
   constexpr unsigned int beforeConjugation =
-      beforeRadicals | SanitizeFlags::SANITIZE_FINDRADICALS |
-      SanitizeFlags::SANITIZE_SETAROMATICITY;
+      beforeAromaticity | SanitizeFlags::SANITIZE_SETAROMATICITY;
+  // MMFF94's model reads hybridization, which sanitizeMol sets after
+  // aromaticity.
+  constexpr unsigned int beforeMMFF = SanitizeFlags::SANITIZE_ALL &
+                                      ~SanitizeFlags::SANITIZE_SETAROMATICITY;
   constexpr unsigned int beforeHybridization =
       beforeConjugation | SanitizeFlags::SANITIZE_SETCONJUGATION;
   constexpr unsigned int perceptionBeforeAdjustHs =
@@ -559,6 +589,18 @@ const std::vector<SanitizationStep> &sanitizationSteps() {
       kekulizeIfPossibleStep("KekulizeIfPossible", beforeKekulize, false),
       kekulizeIfPossibleStep("KekulizeIfPossible canonical", beforeKekulize,
                              true),
+      aromaticityStep("setAromaticity", beforeAromaticity,
+                      AromaticityModel::AROMATICITY_DEFAULT),
+      aromaticityStep("setAromaticity simple", beforeAromaticity,
+                      AromaticityModel::AROMATICITY_SIMPLE),
+      aromaticityStep("setAromaticity MDL", beforeAromaticity,
+                      AromaticityModel::AROMATICITY_MDL),
+      aromaticityStep("setAromaticity MMFF94", beforeMMFF,
+                      AromaticityModel::AROMATICITY_MMFF94, true),
+      aromaticityStep("setAromaticity without ring information",
+                      beforeKekulize, AromaticityModel::AROMATICITY_DEFAULT),
+      {"setMMFFAromaticity", RDKit::MolOps::setMMFFAromaticity,
+       v2::MolOps::setMMFFAromaticity, sanitizeWith(beforeMMFF), {}, true},
   };
   return steps;
 }
@@ -609,6 +651,14 @@ std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
         << bond->getIsAromatic() << " conjugated "
         << bond->getIsConjugated();
     res.push_back(out.str());
+  }
+  for (const auto key :
+       {common_properties::numArom, common_properties::_MMFFSanitized,
+        std::string_view(stepResult)}) {
+    int value = 0;
+    if (mol.getPropIfPresent(key, value)) {
+      res.push_back(std::string(key) + " " + std::to_string(value));
+    }
   }
   return res;
 }
@@ -855,66 +905,145 @@ const std::vector<std::string> &sanitizationSmiles() {
       "n1cccc1",
       "c1ccccc1-c1cccc1",
       "C1=CC=Cc2c1cccc2",
+      // setAromaticity: fused systems whose rings share one bond, more than
+      // one bond, or an atom; macrocycles alone and fused to benzene; neutral
+      // and charged ethers and thioethers in macrocycles; exocyclic double
+      // bonds to more and less electronegative atoms; charged rings and
+      // radicals, including radical carbons with no electron of their own;
+      // third-row, Se, Te, and As atoms; triple and cumulated double bonds in
+      // rings; an atom above its default valence only with its hydrogens;
+      // rings whose aromaticity MMFF94 decides from a neighboring ring, a
+      // charged N or S, or an exocyclic double bond; a four-membered ring
+      // fused to rings of 24 and 26 atoms, aromatic only as a pair and only
+      // when the large ring is small enough to join a fused system;
+      // [4]circulene, whose central ring passes Huckel only with two of its
+      // neighbors, a set the search reaches after every bond is aromatic;
+      // ladders of six and seven four-membered rings, aromatic only as a
+      // whole and only up to six rings; and dummy atoms with exocyclic and
+      // ring double bonds.
+      "c1ccc2cccc2cc1",
+      "C1=CC2=CC=C3C2=C1C=C3",
+      "c1ccc2c(c1)c1ccccc1c1ccccc21",
+      "c1cc2ccc3cccc4ccc(c1)c2c34",
+      "C1=CC2=CC=C1C=C2",
+      "C1=CC2C=CC1C2",
+      "C1=CC2=NC1=CC3=CC=C(N3)C=C4C=CC(=N4)C=C5C=CC(=C2)N5",
+      "C1=CC=CC=CC=CC=CC=CC=CC=CC=CC=CC=CC=C1",
+      "c1ccc2c(c1)C=CC=CC=CC=CC=CC=CC=CC=CC=CC=CC=C2",
+      "C1=CC=COC=CC=C1",
+      "C1=CC=CSC=CC=C1",
+      "C1=CC=CC=CSC=CC=CC=C1",
+      "C1=CC=C[O+]=CC=CC1",
+      "C1=CC=C[O-]C=CC=C1",
+      "O=c1cccc[nH]1",
+      "S=c1cccc[nH]1",
+      "C=C1C=CC=C1",
+      "O=C1C=CC=C1",
+      "O=C1C=CC=CC=C1",
+      "C=C1C=CC=CC=C1",
+      "O=C1C=CC(=O)C=C1",
+      "C1=CC=C[CH+]C=C1",
+      "C1=C[CH+]1",
+      "C1=CC=C[CH-]1",
+      "C1=CC=C[CH]1",
+      "C1=C[N]C=C1",
+      "c1cc[se]c1",
+      "c1cc[te]c1",
+      "C1=C[SiH2]C=C1",
+      "C1=C[AsH]C=C1",
+      "C1#CC=CC=C1",
+      "C1=C=NC=N1",
+      "C[n+]1ccccc1",
+      "C1=CC=CC1=C1C=CC=C1",
+      "C1=CC=C2C=CC=CC2=C1",
+      "C1=CC=CC=CC=CC=CNC2=C(C=C2)NC=CC=CC=CC=CC=C1",
+      "C1=CC=CC=CC=CC=CC=CNC2=C(C=C2)NC=CC=CC=CC=CC=C1",
+      "C1=CC2=C3C4=C1C=CC1=C4C3=C(C=C2)C=C1",
+      "C=C1NN2N1N1N2N2N3N4NC(=C)N4N3N12",
+      "C=C1NN2N1N1N2N2N3N4N5NC(=C)N5N4N3N12",
+      "C=*1C=CC=C1",
+      "*1=CC(=C)C=C1",
+      "C=C1C=CC=C=C1",
+      "[NH]1=CC=CC=C1",
+      "C1=CC=C[OH+]C=CC=C1",
+      "CC1=CC=CC=C1 |^1:1|",
+      "C=C1C=CC=CC=C1 |^1:1|",
+      "C1=CC=C[SH+]1",
+      "C1=CC=C[N+]1=O",
+      "O=C1C=CC=N1",
   };
   return smiles;
 }
 
-//! Runs every step on \c smiles prepared for it, and on the sanitized
-//! molecule. The conversions recompute the valences that sanitizeMol leaves
-//! stale between its steps, so a prepared molecule can lose hydrogens that
-//! sanitizeMol keeps with adjustHs; the sanitized molecule has them.
-void checkSteps(const std::string &smiles, std::vector<int> &changed) {
-  INFO(smiles);
-  const auto &steps = sanitizationSteps();
-  const auto sanitized = parse(smiles);
-  REQUIRE(sanitized);
-  for (size_t i = 0; i < steps.size(); ++i) {
-    if (const auto mol = prepare(smiles, steps[i]); mol) {
-      changed[i] += checkStep(steps[i], *mol);
-    }
-    checkStep(steps[i], *sanitized);
+//! Returns parse(smiles), parsing each SMILES once for all the steps.
+const RWMol &parsedOnce(const std::string &smiles) {
+  static std::map<std::string, std::unique_ptr<RWMol>> parsed;
+  auto &mol = parsed[smiles];
+  if (!mol) {
+    mol = parse(smiles);
+    REQUIRE(mol);
   }
+  return *mol;
 }
 
-//! Checks that every step changed at least one molecule.
-void checkAllChanged(const std::vector<int> &changed) {
-  const auto &steps = sanitizationSteps();
-  for (size_t i = 0; i < steps.size(); ++i) {
-    INFO(steps[i].name);
-    CHECK(changed[i] > 0);
+//! Runs \c step on \c smiles prepared for it, and on the sanitized molecule.
+//! The conversions recompute the valences that sanitizeMol leaves stale
+//! between its steps, so a prepared molecule can lose hydrogens that
+//! sanitizeMol keeps with adjustHs; the sanitized molecule has them. Returns
+//! whether the step changed the prepared molecule.
+bool checkStepOn(const SanitizationStep &step, const std::string &smiles) {
+  INFO(smiles);
+  bool changed = false;
+  if (const auto mol = prepare(smiles, step); mol) {
+    changed = checkStep(step, *mol);
   }
+  checkStep(step, parsedOnce(smiles));
+  return changed;
 }
 
 }  // namespace
 
+// Each test case runs each step in a section named for the step, so that
+// `-c "<step name>"` runs one step.
+
 TEST_CASE("Sanitization steps match v1 on their branch examples") {
-  std::vector<int> changed(sanitizationSteps().size());
-  for (const auto &smiles : sanitizationSmiles()) {
-    checkSteps(smiles, changed);
+  for (const auto &step : sanitizationSteps()) {
+    DYNAMIC_SECTION(step.name) {
+      int changed = 0;
+      for (const auto &smiles : sanitizationSmiles()) {
+        changed += checkStepOn(step, smiles);
+      }
+      CHECK(changed > 0);
+    }
   }
-  checkAllChanged(changed);
 }
 
 TEST_CASE("Sanitization steps match v1 on the corpus and ring examples") {
   std::vector<std::string> smiles = corpus();
   smiles.insert(smiles.end(), ringSmiles().begin(), ringSmiles().end());
-  std::vector<int> changed(sanitizationSteps().size());
-  for (const auto &s : smiles) {
-    checkSteps(s, changed);
+  for (const auto &step : sanitizationSteps()) {
+    DYNAMIC_SECTION(step.name) {
+      for (const auto &s : smiles) {
+        checkStepOn(step, s);
+      }
+    }
   }
 }
 
 TEST_CASE("Sanitization steps match v1 on the benchmark sets") {
-  std::vector<int> changed(sanitizationSteps().size());
-  for (const auto &[smiles, label] : benchSmiles()) {
-    INFO(label);
-    checkSteps(smiles, changed);
+  for (const auto &step : sanitizationSteps()) {
+    DYNAMIC_SECTION(step.name) {
+      for (const auto &[smiles, label] : benchSmiles()) {
+        INFO(label);
+        checkStepOn(step, smiles);
+      }
+    }
   }
 }
 
 TEST_CASE("Sanitization steps match v1 on an empty molecule") {
   for (const auto &step : sanitizationSteps()) {
-    checkStep(step, RWMol());
+    DYNAMIC_SECTION(step.name) { checkStep(step, RWMol()); }
   }
 }
 
@@ -1259,4 +1388,134 @@ TEST_CASE("Kekulize leaves rings with bond order queries alone") {
           atom->getIsAromatic());
   }
   CHECK(anyDouble == !bondOrderQuery);
+}
+
+namespace {
+//! Parses \c smiles, kekulizes it, and returns it with a copy converted to
+//! RDMol and back, so that both store hydrogens the same way.
+std::pair<RWMol, RDMol> kekulized(const std::string &smiles) {
+  const auto parsed = parse(smiles);
+  REQUIRE(parsed);
+  RDKit::MolOps::Kekulize(*parsed, true);
+  RDMol rdmol = toRDMol(*parsed);
+  return {v2::toRWMol(rdmol), std::move(rdmol)};
+}
+}  // namespace
+
+TEST_CASE("setAromaticity matches v1 for the models the steps leave out") {
+  const std::string smiles = "C1=CC=CC=C1.C1=CC=CN1.O=C1C=CC=C1";
+
+  SECTION("the RDKit model") {
+    auto [mol, rdmol] = kekulized(smiles);
+    const int v1Count = RDKit::MolOps::setAromaticity(
+        mol, AromaticityModel::AROMATICITY_RDKIT);
+    const int v2Count = v2::MolOps::setAromaticity(
+        rdmol, AromaticityModel::AROMATICITY_RDKIT);
+    CHECK(v2Count == v1Count);
+    CHECK(v1Count == 2);
+    CHECK(describe(v2::toRWMol(rdmol), true) == describe(mol, true));
+  }
+  SECTION("a custom function") {
+    auto [mol, rdmol] = kekulized(smiles);
+    const int v1Count = RDKit::MolOps::setAromaticity(
+        mol, AromaticityModel::AROMATICITY_CUSTOM,
+        [](RWMol &m) { return int(m.getNumBonds()); });
+    const int v2Count = v2::MolOps::setAromaticity(
+        rdmol, AromaticityModel::AROMATICITY_CUSTOM,
+        [](RDMol &m) { return int(m.getNumBonds()); });
+    CHECK(v2Count == v1Count);
+    CHECK(v1Count == int(mol.getNumBonds()));
+    CHECK(describe(v2::toRWMol(rdmol), true) == describe(mol, true));
+  }
+  SECTION("a custom model without a function, or an unknown model") {
+    const auto model = GENERATE(AromaticityModel::AROMATICITY_CUSTOM,
+                                static_cast<AromaticityModel>(0x3));
+    CAPTURE(model);
+    auto [mol, rdmol] = kekulized(smiles);
+    const auto v1Error =
+        errorFrom([&] { RDKit::MolOps::setAromaticity(mol, model); });
+    const auto v2Error =
+        errorFrom([&] { v2::MolOps::setAromaticity(rdmol, model); });
+    CHECK(!v1Error.empty());
+    CHECK(v2Error == v1Error);
+  }
+}
+
+TEST_CASE("setAromaticity skips rings of dummy query atoms as v1 does") {
+  // A ring counts for aromaticity only if one of its atoms is not a dummy:
+  // atomic number 0 without a query, or an AtomNull query that is not negated.
+  const auto [description, negated] =
+      GENERATE(std::make_pair(std::string("AtomNull"), false),
+               std::make_pair(std::string("AtomNull"), true),
+               std::make_pair(std::string("AtomAtomicNum"), false));
+  CAPTURE(description, negated);
+  auto [mol, rdmol] = kekulized("C1=CC=CC=C1");
+  for (unsigned int atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
+    QueryAtom queryAtom(*mol.getAtomWithIdx(atomIdx));
+    queryAtom.setQuery(description == "AtomNull" ? makeAtomNullQuery()
+                                                 : makeAtomNumQuery(6));
+    queryAtom.getQuery()->setNegation(negated);
+    mol.replaceAtom(atomIdx, &queryAtom);
+    auto rdQuery = std::make_unique<RDMol::QUERYATOM_QUERY>();
+    rdQuery->setDescription(description);
+    rdQuery->setNegation(negated);
+    rdmol.setAtomQuery(atomIdx, std::move(rdQuery));
+    CHECK(v2::QueryOps::isAtomDummy(rdmol, atomIdx) ==
+          isAtomDummy(mol.getAtomWithIdx(atomIdx)));
+  }
+  const int v1Count = RDKit::MolOps::setAromaticity(mol);
+  CHECK(v2::MolOps::setAromaticity(rdmol) == v1Count);
+  CHECK(v1Count == (description == "AtomNull" && !negated ? 0 : 1));
+  for (const auto atom : mol.atoms()) {
+    CHECK(rdmol.getAtom(atom->getIdx()).getIsAromatic() ==
+          atom->getIsAromatic());
+  }
+}
+
+TEST_CASE("isAtomDummy matches v1 for atoms without queries") {
+  const auto mol = parse("*C");
+  REQUIRE(mol);
+  const RDMol rdmol = toRDMol(*mol);
+  for (const auto atom : mol->atoms()) {
+    CAPTURE(atom->getIdx());
+    CHECK(v2::QueryOps::isAtomDummy(rdmol, atom->getIdx()) ==
+          isAtomDummy(atom));
+  }
+  CHECK(v2::QueryOps::isAtomDummy(rdmol, 0));
+}
+
+TEST_CASE("setAromaticity stops at pairs of rings in systems over 300 rings") {
+  // A row of 302 five-membered carbon rings, each sharing a bond with the
+  // next. No ring or pair of rings has 4n+2 electrons, so without the limit
+  // the search would go on to every set of up to six rings.
+  constexpr unsigned int numRings = 302;
+  RWMol mol;
+  // Ring i has the atoms a[i], b[i], c[i], b[i + 1], and a[i + 1].
+  std::vector<unsigned int> a, b, c;
+  for (unsigned int i = 0; i <= numRings; ++i) {
+    a.push_back(mol.addAtom(new Atom(6), false, true));
+    b.push_back(mol.addAtom(new Atom(6), false, true));
+    if (i < numRings) {
+      c.push_back(mol.addAtom(new Atom(6), false, true));
+    }
+  }
+  const auto addBond = [&mol](unsigned int begin, unsigned int end,
+                              bool isDouble) {
+    mol.addBond(begin, end, isDouble ? Bond::DOUBLE : Bond::SINGLE);
+  };
+  // Each atom gets one double bond: a[0]=b[0], c[i]=b[i + 1], and
+  // a[2k + 1]=a[2k + 2].
+  addBond(a[0], b[0], true);
+  for (unsigned int i = 0; i < numRings; ++i) {
+    addBond(b[i], c[i], false);
+    addBond(c[i], b[i + 1], true);
+    addBond(a[i], a[i + 1], i % 2 == 1);
+    addBond(a[i + 1], b[i + 1], false);
+  }
+  mol.updatePropertyCache();
+  RDMol rdmol = toRDMol(mol);
+  RWMol v1Mol = v2::toRWMol(rdmol);
+  CHECK(RDKit::MolOps::setAromaticity(v1Mol) == 0);
+  CHECK(v2::MolOps::setAromaticity(rdmol) == 0);
+  CHECK(rdmol.getRingInfo().numRings() == numRings);
 }

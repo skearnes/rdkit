@@ -234,6 +234,45 @@ RDKIT_GRAPHMOL_EXPORT bool KekulizeIfPossible(RDMol &mol,
 
 //! @}
 
+//! \name Aromaticity
+//! @{
+
+using RDKit::MolOps::AromaticityModel;
+
+//! Marks the atoms and bonds of the rings that an aromaticity model finds
+//! aromatic.
+/*!
+  \param mol the molecule of interest
+  \param model the aromaticity model, as for v1's \c setAromaticity
+  \param func the function that \c AROMATICITY_CUSTOM calls
+
+  \return the number of aromatic rings, or for \c AROMATICITY_CUSTOM what \c
+      func returns. As in v1, \c AROMATICITY_MMFF94 returns one more than the
+      number of rings whose atoms are all aromatic.
+
+  Finds the symmetrized SSSR if the molecule has no ring information. Needs
+  the property cache. Leaves aromatic flags already set in place. The RDKit,
+  simple, and MDL models store the count as the \c numArom property. The
+  MMFF94 model first kekulizes a molecule with aromatic atoms that lacks the
+  \c _MMFFSanitized property, which it then sets; see setMMFFAromaticity.
+  Throws Invar::Invariant for \c AROMATICITY_CUSTOM without \c func, and
+  ValueErrorException for an unknown model.
+*/
+RDKIT_GRAPHMOL_EXPORT int setAromaticity(
+    RDMol &mol, AromaticityModel model = AromaticityModel::AROMATICITY_DEFAULT,
+    int (*func)(RDMol &) = nullptr);
+
+//! Marks the atoms and bonds of the rings that MMFF94 finds aromatic.
+/*!
+  Needs the property cache, ring information, and hybridization. A ring
+  atom other than carbon in an aromatic ring that computes hydrogens gets a
+  fixed count of the hydrogens it computed before the ring's bonds became
+  aromatic, where v1 sets its explicit-hydrogen count.
+*/
+RDKIT_GRAPHMOL_EXPORT void setMMFFAromaticity(RDMol &mol);
+
+//! @}
+
 namespace details {
 //! Kekulizes the rings whose atoms and bonds are all in play, as Kekulize
 //! does for the whole molecule.

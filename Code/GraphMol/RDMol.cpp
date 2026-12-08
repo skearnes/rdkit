@@ -936,6 +936,14 @@ bool isMetal(const AtomData &atom) {
       17, 18, 33, 34, 35, 36, 52, 53, 54, 85, 86};
   return std::ranges::find(nonMetals, atom.getAtomicNum()) == nonMetals.end();
 }
+
+bool isAtomDummy(const RDMol &mol, uint32_t atomIndex) {
+  const auto query = mol.getAtomQuery(atomIndex);
+  if (query == nullptr) {
+    return mol.getAtom(atomIndex).getAtomicNum() == 0;
+  }
+  return !query->getNegation() && query->getDescription() == "AtomNull";
+}
 }  // namespace QueryOps
 
 int RDMol::calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
