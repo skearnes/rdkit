@@ -16,8 +16,7 @@
 
 namespace RDKit::v2::python {
 
-//! Binds v2.Atom, v2.Bond, and their enums, and adds the Mol methods that
-//! return them.
+//! Binds v2.Atom and v2.Bond and adds the Mol methods that return them.
 void defineAtomsAndBonds(nanobind::module_ &m,
                          nanobind::class_<MolHolder> &mol);
 

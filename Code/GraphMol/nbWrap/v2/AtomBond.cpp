@@ -11,6 +11,8 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/vector.h>
 
+#include <GraphMol/Atom.h>
+#include <GraphMol/Bond.h>
 #include <GraphMol/GraphMolEnums.h>
 #include <GraphMol/RDMol.h>
 #include <GraphMol/RingInfo.h>
@@ -74,6 +76,18 @@ auto bondField(BondHandle &bond) {
   });
 }
 
+// The enum getters return v1's Python enums. RDMolConversion.cpp asserts that
+// the v2 enums have v1's values.
+template <class V1Enum, auto Getter>
+V1Enum atomEnum(AtomHandle &atom) {
+  return static_cast<V1Enum>(atomField<Getter>(atom));
+}
+
+template <class V1Enum, auto Getter>
+V1Enum bondEnum(BondHandle &bond) {
+  return static_cast<V1Enum>(bondField<Getter>(bond));
+}
+
 nb::object ownerOf(MolHolder &holder) { return nb::find(&holder); }
 
 std::vector<AtomHandle> atomHandles(const nb::object &owner,
@@ -104,69 +118,6 @@ std::vector<uint32_t> range(uint32_t count) {
   return res;
 }
 
-void defineEnums(nb::module_ &m) {
-  nb::enum_<AtomEnums::HybridizationType>(m, "HybridizationType")
-      .value("UNSPECIFIED", AtomEnums::UNSPECIFIED)
-      .value("S", AtomEnums::S)
-      .value("SP", AtomEnums::SP)
-      .value("SP2", AtomEnums::SP2)
-      .value("SP3", AtomEnums::SP3)
-      .value("SP2D", AtomEnums::SP2D)
-      .value("SP3D", AtomEnums::SP3D)
-      .value("SP3D2", AtomEnums::SP3D2)
-      .value("OTHER", AtomEnums::OTHER);
-  nb::enum_<AtomEnums::ChiralType>(m, "ChiralType")
-      .value("CHI_UNSPECIFIED", AtomEnums::CHI_UNSPECIFIED)
-      .value("CHI_TETRAHEDRAL_CW", AtomEnums::CHI_TETRAHEDRAL_CW)
-      .value("CHI_TETRAHEDRAL_CCW", AtomEnums::CHI_TETRAHEDRAL_CCW)
-      .value("CHI_OTHER", AtomEnums::CHI_OTHER)
-      .value("CHI_TETRAHEDRAL", AtomEnums::CHI_TETRAHEDRAL)
-      .value("CHI_ALLENE", AtomEnums::CHI_ALLENE)
-      .value("CHI_SQUAREPLANAR", AtomEnums::CHI_SQUAREPLANAR)
-      .value("CHI_TRIGONALBIPYRAMIDAL", AtomEnums::CHI_TRIGONALBIPYRAMIDAL)
-      .value("CHI_OCTAHEDRAL", AtomEnums::CHI_OCTAHEDRAL);
-  nb::enum_<BondEnums::BondType>(m, "BondType")
-      .value("UNSPECIFIED", BondEnums::UNSPECIFIED)
-      .value("SINGLE", BondEnums::SINGLE)
-      .value("DOUBLE", BondEnums::DOUBLE)
-      .value("TRIPLE", BondEnums::TRIPLE)
-      .value("QUADRUPLE", BondEnums::QUADRUPLE)
-      .value("QUINTUPLE", BondEnums::QUINTUPLE)
-      .value("HEXTUPLE", BondEnums::HEXTUPLE)
-      .value("ONEANDAHALF", BondEnums::ONEANDAHALF)
-      .value("TWOANDAHALF", BondEnums::TWOANDAHALF)
-      .value("THREEANDAHALF", BondEnums::THREEANDAHALF)
-      .value("FOURANDAHALF", BondEnums::FOURANDAHALF)
-      .value("FIVEANDAHALF", BondEnums::FIVEANDAHALF)
-      .value("AROMATIC", BondEnums::AROMATIC)
-      .value("IONIC", BondEnums::IONIC)
-      .value("HYDROGEN", BondEnums::HYDROGEN)
-      .value("THREECENTER", BondEnums::THREECENTER)
-      .value("DATIVEONE", BondEnums::DATIVEONE)
-      .value("DATIVE", BondEnums::DATIVE)
-      .value("DATIVEL", BondEnums::DATIVEL)
-      .value("DATIVER", BondEnums::DATIVER)
-      .value("OTHER", BondEnums::OTHER)
-      .value("ZERO", BondEnums::ZERO);
-  nb::enum_<BondEnums::BondDir>(m, "BondDir")
-      .value("NONE", BondEnums::NONE)
-      .value("BEGINWEDGE", BondEnums::BEGINWEDGE)
-      .value("BEGINDASH", BondEnums::BEGINDASH)
-      .value("ENDDOWNRIGHT", BondEnums::ENDDOWNRIGHT)
-      .value("ENDUPRIGHT", BondEnums::ENDUPRIGHT)
-      .value("EITHERDOUBLE", BondEnums::EITHERDOUBLE)
-      .value("UNKNOWN", BondEnums::UNKNOWN);
-  nb::enum_<BondEnums::BondStereo>(m, "BondStereo")
-      .value("STEREONONE", BondEnums::STEREONONE)
-      .value("STEREOANY", BondEnums::STEREOANY)
-      .value("STEREOZ", BondEnums::STEREOZ)
-      .value("STEREOE", BondEnums::STEREOE)
-      .value("STEREOCIS", BondEnums::STEREOCIS)
-      .value("STEREOTRANS", BondEnums::STEREOTRANS)
-      .value("STEREOATROPCW", BondEnums::STEREOATROPCW)
-      .value("STEREOATROPCCW", BondEnums::STEREOATROPCCW);
-}
-
 const char *atomDoc = R"DOC(An atom of a v2.Mol, which it keeps alive.
 
 Hydrogens not in the graph are implicit hydrogens: their count is either
@@ -186,8 +137,9 @@ void defineAtom(nb::module_ &m) {
       .def("GetIsotope", &atomField<&AtomData::getIsotope>)
       .def("GetNumRadicalElectrons",
            &atomField<&AtomData::getNumRadicalElectrons>)
-      .def("GetHybridization", &atomField<&AtomData::getHybridization>)
-      .def("GetChiralTag", &atomField<&AtomData::getChiralTag>)
+      .def("GetHybridization",
+           &atomEnum<Atom::HybridizationType, &AtomData::getHybridization>)
+      .def("GetChiralTag", &atomEnum<Atom::ChiralType, &AtomData::getChiralTag>)
       .def("GetNumImplicitHs", &atomField<&AtomData::getNumImplicitHs>,
            "Returns the number of hydrogens on this atom that are not in the "
            "graph. Raises if the count is computed and has not been computed.")
@@ -270,9 +222,9 @@ void defineBond(nb::module_ &m) {
       .def("GetIdx", [](BondHandle &bond) { return bond.index; })
       .def("GetBeginAtomIdx", &bondField<&BondData::getBeginAtomIdx>)
       .def("GetEndAtomIdx", &bondField<&BondData::getEndAtomIdx>)
-      .def("GetBondType", &bondField<&BondData::getBondType>)
-      .def("GetBondDir", &bondField<&BondData::getBondDir>)
-      .def("GetStereo", &bondField<&BondData::getStereo>)
+      .def("GetBondType", &bondEnum<Bond::BondType, &BondData::getBondType>)
+      .def("GetBondDir", &bondEnum<Bond::BondDir, &BondData::getBondDir>)
+      .def("GetStereo", &bondEnum<Bond::BondStereo, &BondData::getStereo>)
       .def("GetIsAromatic", &bondField<&BondData::getIsAromatic>)
       .def("GetIsConjugated", &bondField<&BondData::getIsConjugated>)
       .def(
@@ -359,7 +311,6 @@ void defineMolMethods(nb::class_<MolHolder> &mol) {
 }  // namespace
 
 void defineAtomsAndBonds(nb::module_ &m, nb::class_<MolHolder> &mol) {
-  defineEnums(m);
   defineAtom(m);
   defineBond(m);
   defineMolMethods(mol);

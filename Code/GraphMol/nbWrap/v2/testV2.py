@@ -77,8 +77,8 @@ class TestAtomsAndBonds(unittest.TestCase):
         atom.GetTotalDegree(),
         atom.GetTotalNumHs(),
         atom.GetTotalNumHs(includeNeighbors=True),
-        atom.GetHybridization().name,
-        atom.GetChiralTag().name,
+        atom.GetHybridization(),
+        atom.GetChiralTag(),
         sorted(neighbor.GetIdx() for neighbor in atom.GetNeighbors()),
         sorted(bond.GetIdx() for bond in atom.GetBonds()),
       )
@@ -98,9 +98,9 @@ class TestAtomsAndBonds(unittest.TestCase):
         bond.GetIdx(),
         bond.GetBeginAtomIdx(),
         bond.GetEndAtomIdx(),
-        bond.GetBondType().name,
-        bond.GetBondDir().name,
-        bond.GetStereo().name,
+        bond.GetBondType(),
+        bond.GetBondDir(),
+        bond.GetStereo(),
         bond.GetIsAromatic(),
         bond.GetIsConjugated(),
       )
@@ -119,6 +119,17 @@ class TestAtomsAndBonds(unittest.TestCase):
             self.assertEqual(actual is None, expected is None)
             if expected is not None:
               self.assertEqual(actual.GetIdx(), expected.GetIdx())
+
+  def test_enums_are_v1s(self):
+    mol = v2.Mol(Chem.MolFromSmiles("C[C@H](F)/C=C/Cl"))
+    atom, bond = mol.GetAtomWithIdx(1), mol.GetBondWithIdx(3)
+    self.assertIs(atom.GetHybridization(), Chem.HybridizationType.SP3)
+    self.assertIs(atom.GetChiralTag(), Chem.ChiralType.CHI_TETRAHEDRAL_CCW)
+    self.assertIs(bond.GetBondType(), Chem.BondType.DOUBLE)
+    self.assertIs(bond.GetBondDir(), Chem.BondDir.NONE)
+    self.assertIs(bond.GetStereo(), Chem.BondStereo.STEREOE)
+    for name in ("HybridizationType", "ChiralType", "BondType", "BondDir", "BondStereo"):
+      self.assertFalse(hasattr(v2, name), name)
 
   def test_hydrogen_model(self):
     mol = v2.Mol(Chem.MolFromSmiles("[CH3]C"))
@@ -162,10 +173,10 @@ class TestAtomsAndBonds(unittest.TestCase):
 def describe(mol):
   """Returns the atom, bond, and ring facts the MolOps functions set, for a v1 or v2 molecule."""
   atoms = [(atom.GetAtomicNum(), atom.GetFormalCharge(), atom.GetIsAromatic(),
-            atom.GetHybridization().name, atom.GetNumRadicalElectrons(),
-            atom.GetChiralTag().name, atom.GetTotalNumHs()) for atom in mol.GetAtoms()]
-  bonds = [(bond.GetBondType().name, bond.GetIsAromatic(), bond.GetIsConjugated(),
-            bond.GetStereo().name) for bond in mol.GetBonds()]
+            atom.GetHybridization(), atom.GetNumRadicalElectrons(),
+            atom.GetChiralTag(), atom.GetTotalNumHs()) for atom in mol.GetAtoms()]
+  bonds = [(bond.GetBondType(), bond.GetIsAromatic(), bond.GetIsConjugated(),
+            bond.GetStereo()) for bond in mol.GetBonds()]
   try:
     ring_atoms = sorted(sorted(ring) for ring in mol.GetRingInfo().AtomRings())
   except RuntimeError:  # ring information not initialized

@@ -7,8 +7,7 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 1. Parse with v1 and convert: `v2.Mol(Chem.MolFromSmiles(smiles))`.
 2. Replace `Chem.F(mol, ...)` with `v2.F(mol, ...)` for each [bound function](#molops-functions). Arguments, keywords, and defaults are unchanged.
 3. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
-4. Compare enums with `v2`'s enums or by name ([Enums](#enums)).
-5. Convert back with `mol.ToV1()` for everything else, such as writing SMILES.
+4. Convert back with `mol.ToV1()` for everything else, such as writing SMILES.
 
 ## Molecules
 
@@ -107,24 +106,6 @@ A v1 atom with explicit hydrogens but without `noImplicit`, like pyrrole's `[nH]
 >>> n.GetNoImplicit(), n.GetTotalNumHs()
 (True, 1)
 ```
-
-## Enums
-
-v2's enums have v1's value names but are different types:
-
-```pycon
->>> bond = v2.Mol(Chem.MolFromSmiles("CO")).GetBondWithIdx(0)
->>> bond.GetBondType()
-BondType.SINGLE
->>> bond.GetBondType() == v2.BondType.SINGLE
-True
->>> bond.GetBondType() == Chem.BondType.SINGLE
-False
->>> bond.GetBondType().name == Chem.BondType.SINGLE.name
-True
-```
-
-Arguments that v2 shares with v1, such as `Chem.SanitizeFlags` and `Chem.AromaticityModel`, take v1's enums.
 
 ## Threads
 
