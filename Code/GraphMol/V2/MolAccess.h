@@ -23,6 +23,7 @@
 #include <GraphMol/V2/PropToken.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/Rings.h>
+#include <GraphMol/V2/new_canon.h>
 #include <GraphMol/details.h>
 #include <RDGeneral/types.h>
 #include <RDGeneral/utils.h>
@@ -668,6 +669,20 @@ struct MolAccessor<v2::RDMol> {
 
   static int symmetrizeSSSR(v2::RDMol &mol) {
     return v2::MolOps::symmetrizeSSSR(mol);
+  }
+
+  //! Ranks the atoms canonically.
+  static void rankMolAtoms(const v2::RDMol &mol,
+                           std::vector<unsigned int> &ranks) {
+    v2::Canon::rankMolAtoms(mol, ranks);
+  }
+
+  //! Ranks the atoms of a fragment canonically.
+  static void rankFragmentAtoms(const v2::RDMol &mol,
+                                std::vector<unsigned int> &ranks,
+                                const boost::dynamic_bitset<> &atomsInPlay,
+                                const boost::dynamic_bitset<> &bondsInPlay) {
+    v2::Canon::rankFragmentAtoms(mol, ranks, atomsInPlay, bondsInPlay);
   }
 
   //! Converts each ring from atom indices to bond indices.

@@ -27,6 +27,7 @@
 #include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>
+#include <GraphMol/new_canon.h>
 #include <RDGeneral/types.h>
 
 #include <string_view>
@@ -597,6 +598,19 @@ struct MolAccessor<ROMol> {
   static void setConjugation(ROMol &mol) { MolOps::setConjugation(mol); }
 
   static void setHybridization(ROMol &mol) { MolOps::setHybridization(mol); }
+
+  //! Ranks the atoms canonically.
+  static void rankMolAtoms(const ROMol &mol, std::vector<unsigned int> &ranks) {
+    Canon::rankMolAtoms(mol, ranks);
+  }
+
+  //! Ranks the atoms of a fragment canonically.
+  static void rankFragmentAtoms(const ROMol &mol,
+                                std::vector<unsigned int> &ranks,
+                                const boost::dynamic_bitset<> &atomsInPlay,
+                                const boost::dynamic_bitset<> &bondsInPlay) {
+    Canon::rankFragmentAtoms(mol, ranks, atomsInPlay, bondsInPlay);
+  }
 
   static void cleanupAtropisomerStereoGroups(ROMol &mol) {
     Atropisomers::cleanupAtropisomerStereoGroups(mol);

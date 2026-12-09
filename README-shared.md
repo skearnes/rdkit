@@ -26,7 +26,7 @@ Every algorithm ported so far uses it:
 - **A v2 copy of each algorithm** never conflicts with upstream changes to v1's file, but misses them without notice. A shared body turns each upstream change into a merge conflict on `master`, which is the point at which someone has to look.
 - **A standalone v2 codebase** would duplicate most of v1's core unchanged, and every later port would drift from v1's fixes.
 - **NVIDIA's design, `ROMol` as a view over `RDMol` storage,** conflicts across the core files when merged into `master`, and ties `RDMol` to `ROMol`'s semantics.
-- **Converting an `RDMol` to `ROMol`, running v1, and converting back** copies the molecule twice per call, and gives v2 none of `RDMol`'s speed or its thread-safety rule. v2 does this only where a port is pending, such as canonical ranking (README-v2.md's "Temporary code").
+- **Converting an `RDMol` to `ROMol`, running v1, and converting back** copies the molecule twice per call, and gives v2 none of `RDMol`'s speed or its thread-safety rule.
 
 ## Anatomy of a port
 

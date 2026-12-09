@@ -39,7 +39,6 @@
 #include <Geometry/point.h>
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/ROMol.h>
-#include <GraphMol/new_canon.h>
 #include <GraphMol/FileParsers/MolSGroupParsing.h>
 #include "Subset.h"
 #include <GraphMol/MolAccess.h>
@@ -50,11 +49,6 @@ const int ci_LOCAL_INF = static_cast<int>(1e8);
 namespace RDKit {
 namespace Shared::Sanitize {
 namespace {
-template <>
-void rankAtoms(const RWMol &mol, std::vector<unsigned int> &ranks) {
-  Canon::rankMolAtoms(mol, ranks);
-}
-
 template <>
 struct LostHydrogens<RWMol> {
   static unsigned int implicitHs(const RWMol &, const Atom *atom) {

@@ -10,8 +10,6 @@
 #include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/RDMol.h>
-#include <GraphMol/V2/RDMolConversion.h>
-#include <GraphMol/new_canon.h>
 #include <GraphMol/Shared/Kekulize.h>
 #include <boost/dynamic_bitset.hpp>
 #include <utility>
@@ -32,15 +30,6 @@ struct KekuleHydrogens<v2::RDMol> {
     mol.getAtom(atomIdx).setImplicitHsFixed(false);
   }
 };
-
-// Canonical ranking is not ported to RDMol, so an RDMol's atoms are ranked on
-// a v1 copy of it.
-template <>
-void rankFragment(const v2::RDMol &mol, UINT_VECT &atomRanks,
-                  const boost::dynamic_bitset<> &atomsToUse,
-                  const boost::dynamic_bitset<> &bondsToUse) {
-  Canon::rankFragmentAtoms(toRWMol(mol), atomRanks, atomsToUse, bondsToUse);
-}
 }  // namespace
 }  // namespace Shared::Kekulize
 

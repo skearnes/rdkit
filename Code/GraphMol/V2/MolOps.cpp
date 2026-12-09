@@ -10,9 +10,7 @@
 #include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/RDMol.h>
-#include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/Shared/Sanitize.h>
-#include <GraphMol/new_canon.h>
 
 #include <vector>
 
@@ -28,13 +26,6 @@ unsigned int explicitValenceWithFixedHs(const RDMol &mol,
 
 namespace Shared::Sanitize {
 namespace {
-// Canonical ranking is not ported to RDMol, so an RDMol's atoms are ranked on
-// a v1 copy of it.
-template <>
-void rankAtoms(const v2::RDMol &mol, std::vector<unsigned int> &ranks) {
-  Canon::rankMolAtoms(toRWMol(mol), ranks);
-}
-
 template <>
 struct LostHydrogens<v2::RDMol> {
   static unsigned int implicitHs(const v2::RDMol &mol, atomindex_t atomIdx) {

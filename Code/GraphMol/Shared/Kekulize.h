@@ -11,7 +11,7 @@
 //! The bodies of Kekulize, KekulizeIfPossible, and KekulizeFragment, as
 //! templates over the molecule type. Kekulize.cpp builds them for RWMol and
 //! V2/Kekulize.cpp for v2's molecule; each includes its MolAccessor
-//! specialization first and specializes KekuleHydrogens and rankFragment.
+//! specialization first and specializes KekuleHydrogens.
 #ifndef RD_SHARED_KEKULIZE_H
 #define RD_SHARED_KEKULIZE_H
 
@@ -89,13 +89,6 @@ void backTrack(Mol &mol, INT_INT_DEQ_MAP &, int lastOpt, INT_VECT &done,
 //! aromatic flag with one hydrogen fixed on it (GitHub Issue 141).
 template <class Mol>
 struct KekuleHydrogens;
-
-//! Ranks the fragment's atoms canonically. Kekulize.cpp and V2/Kekulize.cpp
-//! specialize it.
-template <class Mol>
-void rankFragment(const Mol &mol, UINT_VECT &atomRanks,
-                  const boost::dynamic_bitset<> &atomsToUse,
-                  const boost::dynamic_bitset<> &bondsToUse);
 
 template <class Mol>
 void markDbondCands(Mol &mol, const INT_VECT &allAtms,
@@ -669,7 +662,7 @@ void KekulizeFragment(Mol &mol, const boost::dynamic_bitset<> &atomsToUse,
   }
   UINT_VECT atomRanks(A::numAtoms(mol));
   if (canonical) {
-    rankFragment(mol, atomRanks, atomsToUse, bondsToUse);
+    A::rankFragmentAtoms(mol, atomRanks, atomsToUse, bondsToUse);
   } else {
     // When canonical=false (e.g. during sanitization), we skip the
     // expensive ranking step and use atom indices directly.  This is
