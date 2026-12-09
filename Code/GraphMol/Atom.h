@@ -38,8 +38,8 @@ namespace RDKit {
 class ROMol;
 class RWMol;
 class AtomMonomerInfo;
-namespace v2::detail {
-class ValenceCaches;
+namespace detail {
+class AtomValenceCaches;
 }
 //! The class for representing atoms
 /*!
@@ -82,8 +82,8 @@ class RDKIT_GRAPHMOL_EXPORT Atom : public RDProps {
   friend std::ostream &(::operator<<)(std::ostream &target,
                                       const ::RDKit::Atom &at);
   friend int calculateImplicitValence(const Atom &, bool, bool);
-  //! copies the valence caches to and from RDKit::v2::RDMol
-  friend class v2::detail::ValenceCaches;
+  //! reads and sets the valence caches for code that copies them
+  friend class detail::AtomValenceCaches;
 
  public:
   // used to mark missing atoms, e.g. in Chirality::StereoInfo
@@ -443,6 +443,27 @@ class RDKIT_GRAPHMOL_EXPORT Atom : public RDProps {
   void initAtom();
   void initFromOther(const Atom &other);
 };
+
+namespace detail {
+//! Reads and sets the valence caches that Atom keeps private, so that code
+//! converting an atom to or from another representation can copy them rather
+//! than recompute them. -1 marks a cache that is not set.
+class AtomValenceCaches {
+ public:
+  //! The cached explicit valence, which counts the explicit hydrogens.
+  static int explicitValence(const Atom &atom) {
+    return atom.d_explicitValence;
+  }
+  //! The cached implicit valence, which noImplicit does not zero.
+  static int implicitValence(const Atom &atom) {
+    return atom.d_implicitValence;
+  }
+  static void set(Atom &atom, int explicitValence, int implicitValence) {
+    atom.d_explicitValence = static_cast<std::int8_t>(explicitValence);
+    atom.d_implicitValence = static_cast<std::int8_t>(implicitValence);
+  }
+};
+}  // namespace detail
 
 //! Set the atom's MDL integer RLabel
 ///  Setting to 0 clears the rlabel.  Rlabel must be in the range [0..99]
