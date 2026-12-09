@@ -9,10 +9,10 @@
 //
 //! \file Shared/Chirality.h
 //! The bodies of cleanupStereoGroups, cleanupChirality, and findStereoAtoms,
-//! as templates over the molecule type. Chirality.cpp builds them for v1's molecules and
-//! V2/Chirality.cpp for v2's; each includes its MolAccessor specialization
-//! first. The namespace is not Shared::Chirality, which would hide
-//! RDKit::Chirality from the other Shared namespaces.
+//! as templates over the molecule type. Chirality.cpp builds them for v1's
+//! molecules and V2/Chirality.cpp for v2's; each includes its MolAccessor
+//! specialization first. The namespace is not Shared::Chirality, which would
+//! hide RDKit::Chirality from the other Shared namespaces.
 #ifndef RD_SHARED_CHIRALITY_H
 #define RD_SHARED_CHIRALITY_H
 
@@ -146,7 +146,8 @@ void cleanupChirality(Mol &mol) {
 namespace RDKit::Shared::StereoAtoms {
 namespace {
 //! The neighbor of \c atom, other than \c skipAtom, with the highest
-//! _CIPRank, or no atom if a neighbor has no rank or two tie for the highest.
+//! _CIPRank, or no atom if a neighbor has no rank or the highest is tied. A
+//! neighbor after a tie takes its place, whatever its rank.
 template <class Mol, class AtomRef>
 auto findHighestCIPNeighbor(const Mol &mol, AtomRef atom, AtomRef skipAtom) {
   using A = MolAccessor<Mol>;

@@ -9,10 +9,11 @@
 //
 //! \file Shared/Atropisomers.h
 //! The bodies of cleanupAtropisomerStereoGroups and
-//! getAtropisomerAtomsAndBonds, as templates over the molecule type. Atropisomers.cpp builds it for v1's molecules and
-//! V2/Atropisomers.cpp for v2's; each includes its MolAccessor specialization
-//! first. The namespace is not Shared::Atropisomers, which would hide
-//! RDKit::Atropisomers from the other Shared namespaces.
+//! getAtropisomerAtomsAndBonds, as templates over the molecule type.
+//! Atropisomers.cpp builds them for v1's molecules and V2/Atropisomers.cpp for
+//! v2's; each includes its MolAccessor specialization first. The namespace is
+//! not Shared::Atropisomers, which would hide RDKit::Atropisomers from the
+//! other Shared namespaces.
 #ifndef RD_SHARED_ATROPISOMERS_H
 #define RD_SHARED_ATROPISOMERS_H
 
