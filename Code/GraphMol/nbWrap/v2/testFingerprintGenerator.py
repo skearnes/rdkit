@@ -10,6 +10,7 @@
 """Checks that v2's fingerprint generators match v1's in Python."""
 
 import contextlib
+import re
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
@@ -171,8 +172,17 @@ def fingerprints(generator, mol, **kwargs):
 
 class GeneratorTestCase(unittest.TestCase):
 
+  def assertJSONMatches(self, v1_generator, v2_generator):
+    """Checks that v2 writes v1's JSON, and that each version reads the other's."""
+    json = v1_generator.ToJSON()
+    self.assertEqual(v2_generator.ToJSON(), json)
+    self.assertEqual(v2FingerprintGenerator.FingerprintGeneratorFromJSON(json).ToJSON(), json)
+    self.assertEqual(
+      rdFingerprintGenerator.FingerprintGeneratorFromJSON(v2_generator.ToJSON()).ToJSON(), json)
+
   def assertMatches(self, v1_generator, v2_generator, pairs=None, **kwargs):
     self.assertEqual(v2_generator.GetInfoString(), v1_generator.GetInfoString())
+    self.assertJSONMatches(v1_generator, v2_generator)
     for v1_mol, v2_mol in molecules() if pairs is None else pairs:
       with self.subTest(smiles=Chem.MolToSmiles(v1_mol)):
         self.assertEqual(fingerprints(v2_generator, v2_mol, **kwargs),
@@ -189,6 +199,7 @@ class GeneratorTestCase(unittest.TestCase):
     v2 raises where v1 assigns a molecule's stereochemistry or CIP labels, and ignores the
     legacy setting.
     """
+    self.assertJSONMatches(v1_generator, v2_generator)
     labeled = molecules(labeled=True)
     with legacy_stereo(False):
       self.assertMatches(v1_generator, v2_generator, pairs=labeled)
@@ -505,6 +516,35 @@ class TestTopologicalTorsion(GeneratorTestCase):
     self.assertChiralityMatches(
       rdFingerprintGenerator.GetTopologicalTorsionGenerator(includeChirality=True),
       v2FingerprintGenerator.GetTopologicalTorsionGenerator(includeChirality=True))
+
+
+class TestJSON(GeneratorTestCase):
+
+  def test_read_generators_match_v1(self):
+    json = rdFingerprintGenerator.GetMorganGenerator(radius=3, countSimulation=True,
+                                                     fpSize=1024).ToJSON()
+    generator = v2FingerprintGenerator.FingerprintGeneratorFromJSON(json)
+    self.assertIsInstance(generator, v2FingerprintGenerator.FingerprintGenerator64)
+    self.assertMatches(rdFingerprintGenerator.FingerprintGeneratorFromJSON(json), generator)
+
+  def test_errors_match_v1(self):
+    json = rdFingerprintGenerator.GetMorganGenerator(radius=2).ToJSON()
+    for bad in (json.replace('"MorganEnvGenerator"', '"NoSuchGenerator"'),
+                json.replace('"type":"MorganBondInvGenerator",', ""), "{"):
+      with self.subTest(json=bad):
+        with self.assertRaises(Exception) as v1_error:
+          rdFingerprintGenerator.FingerprintGeneratorFromJSON(bad)
+        with self.assertRaisesRegex(type(v1_error.exception), re.escape(str(v1_error.exception))):
+          v2FingerprintGenerator.FingerprintGeneratorFromJSON(bad)
+
+  def test_unsupported_parts(self):
+    json = rdFingerprintGenerator.GetMorganGenerator(
+      radius=2, atomInvariantsGenerator=rdFingerprintGenerator.GetMorganFeatureAtomInvGen()).ToJSON()
+    with self.assertRaisesRegex(ValueError, "feature invariants need substructure matching"):
+      v2FingerprintGenerator.FingerprintGeneratorFromJSON(json)
+    with self.assertRaisesRegex(ValueError, "no atomEnvironmentGenerator"):
+      v2FingerprintGenerator.FingerprintGeneratorFromJSON(
+        '{"fingerprintArguments": {"type": "MorganArguments"}}')
 
 
 class TestDefaultFingerprints(unittest.TestCase):
