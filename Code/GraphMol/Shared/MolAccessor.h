@@ -21,6 +21,10 @@
 //! Enumerations are v1's: Atom::ChiralType, Atom::HybridizationType,
 //! Bond::BondType, Bond::BondDir, and Bond::BondStereo.
 //!
+//! Members named for an entry point, such as findSSSR, Kekulize, and
+//! sanitizeMol, call that entry point for the molecule type, so a body can
+//! run another algorithm on the molecule.
+//!
 //! GraphMol/MolAccess.h specializes it for ROMol and RWMol, and
 //! GraphMol/V2/MolAccess.h for v2's molecule. A file that builds a body
 //! includes the specialization for the type it builds it for. Nothing in

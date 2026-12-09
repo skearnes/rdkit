@@ -16,6 +16,7 @@ rdkit_library(GraphMol
         JointRing.cpp
         V2/RDMol.cpp V2/SubstanceGroup.cpp V2/RDMolConversion.cpp
         V2/PropToken.cpp V2/ConjugHybrid.cpp V2/AddHs.cpp V2/FindRings.cpp
+        V2/MolOps.cpp
         SHARED
         LINK_LIBRARIES RDGeometryLib RDGeneral)
 target_compile_definitions(GraphMol PRIVATE RDKIT_GRAPHMOL_BUILD)
