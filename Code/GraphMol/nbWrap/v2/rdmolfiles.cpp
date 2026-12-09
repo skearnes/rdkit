@@ -11,15 +11,22 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/vector.h>
 
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/RDMolConversion.h>
+#include <GraphMol/V2/new_canon.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
+#include <RDGeneral/Exceptions.h>
+
+#include <boost/dynamic_bitset.hpp>
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "MolHolder.h"
 
@@ -104,13 +111,121 @@ void defineSmiles(nb::module_ &m) {
       nb::rv_policy::take_ownership, molFromSmilesDoc);
 }
 
+//! Returns the items of \c obj as indices, or none for None.
+std::vector<int> readIndices(const nb::object &obj) {
+  std::vector<int> res;
+  if (!obj.is_none()) {
+    for (nb::handle item : obj) {
+      res.push_back(nb::cast<int>(item));
+    }
+  }
+  return res;
+}
+
+//! Returns a bitset of \c count bits with \c indices set.
+/*!
+  Throws ValueErrorException for an index outside [0, count), with v1's
+  message for one past the end.
+*/
+boost::dynamic_bitset<> toBitset(const std::vector<int> &indices,
+                                 unsigned int count) {
+  boost::dynamic_bitset<> res(count);
+  for (int idx : indices) {
+    if (idx < 0) {
+      throw ValueErrorException("list element is negative");
+    }
+    if (static_cast<unsigned int>(idx) >= count) {
+      throw ValueErrorException("list element larger than allowed value");
+    }
+    res.set(idx);
+  }
+  return res;
+}
+
+std::vector<int> canonicalRankAtomsInFragment(
+    MolHolder &holder, const nb::object &atomsToUse,
+    const nb::object &bondsToUse, const nb::object &atomSymbols, bool breakTies,
+    bool includeChirality, bool includeIsotopes, bool includeAtomMaps,
+    bool includeChiralPresence) {
+  const std::vector<int> atoms = readIndices(atomsToUse);
+  const std::vector<int> bonds = readIndices(bondsToUse);
+  std::optional<std::vector<std::string>> symbols;
+  if (!atomSymbols.is_none()) {
+    symbols.emplace();
+    for (nb::handle item : atomSymbols) {
+      symbols->push_back(nb::cast<std::string>(item));
+    }
+  }
+  return readMol(holder, [&](const RDMol &mol) {
+    // v1's checks, in v1's order.
+    const auto atomsInPlay = toBitset(atoms, mol.getNumAtoms());
+    if (atoms.empty()) {
+      throw ValueErrorException("atomsToUse must not be empty");
+    }
+    const auto bondsInPlay = toBitset(bonds, mol.getNumBonds());
+    if (symbols && symbols->size() != mol.getNumAtoms()) {
+      throw ValueErrorException(
+          "length of atom symbol list != number of atoms");
+    }
+    std::vector<unsigned int> ranks(mol.getNumAtoms());
+    Canon::rankFragmentAtoms(mol, ranks, atomsInPlay, bondsInPlay,
+                             symbols ? &*symbols : nullptr, breakTies,
+                             includeChirality, includeIsotopes, includeAtomMaps,
+                             includeChiralPresence);
+    std::vector<int> res(ranks.size(), -1);
+    for (size_t i = 0; i < ranks.size(); ++i) {
+      if (atomsInPlay[i]) {
+        res[i] = static_cast<int>(ranks[i]);
+      }
+    }
+    return res;
+  });
+}
+
+void defineRanking(nb::module_ &m) {
+  m.def(
+      "CanonicalRankAtoms",
+      [](MolHolder &holder, bool breakTies, bool includeChirality,
+         bool includeIsotopes, bool includeAtomMaps,
+         bool includeChiralPresence) {
+        return readMol(holder, [&](const RDMol &mol) {
+          std::vector<unsigned int> ranks(mol.getNumAtoms());
+          Canon::rankMolAtoms(mol, ranks, breakTies, includeChirality,
+                              includeIsotopes, includeAtomMaps,
+                              includeChiralPresence);
+          return ranks;
+        });
+      },
+      "mol"_a, "breakTies"_a = true, "includeChirality"_a = true,
+      "includeIsotopes"_a = true, "includeAtomMaps"_a = true,
+      "includeChiralPresence"_a = false,
+      "Returns each atom's canonical rank, as Chem.CanonicalRankAtoms does.\n\n"
+      "Without breakTies, atoms the molecular graph cannot tell apart share a "
+      "rank. The molecule's rings are found for the call if it has none, and "
+      "not stored.");
+  m.def("CanonicalRankAtomsInFragment", canonicalRankAtomsInFragment, "mol"_a,
+        "atomsToUse"_a, "bondsToUse"_a = nb::none(),
+        "atomSymbols"_a = nb::none(), "breakTies"_a = true,
+        "includeChirality"_a = true, "includeIsotopes"_a = true,
+        "includeAtomMaps"_a = true, "includeChiralPresence"_a = false,
+        "Returns the canonical rank of each atom in a fragment, and -1 for "
+        "the others, as Chem.CanonicalRankAtomsInFragment does.\n\n"
+        "The fragment is the atoms in atomsToUse and the bonds in bondsToUse, "
+        "or no bonds without it. atomSymbols holds a symbol for each atom, "
+        "which ranking compares in place of the atom's element and the "
+        "invariants after it. A negative index raises ValueError.");
+}
+
 }  // namespace
 }  // namespace RDKit::v2::python
 
 NB_MODULE(rdmolfiles, m) {
-  m.doc() = "RDKit v2's molecule parsers, with v1's Python names.";
+  m.doc() =
+      "RDKit v2's molecule parsers and canonical ranking, with v1's Python "
+      "names.";
   // v2.Mol, and v1's SmilesParserParams.
   nb::module_::import_("rdkit.Chem.v2.rdchem");
   nb::module_::import_("rdkit.Chem.rdmolfiles");
   RDKit::v2::python::defineSmiles(m);
+  RDKit::v2::python::defineRanking(m);
 }
