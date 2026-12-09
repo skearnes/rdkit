@@ -19,7 +19,7 @@ flowchart LR
 Every algorithm ported so far uses it:
 - Ring finding, sanitization, Kekulization, aromaticity, and adding and removing hydrogens.
 - Stereo cleanup, conjugation and hybridization, and the distance matrix.
-- Subgraph enumeration and the fingerprint generators.
+- Subgraph enumeration, the fingerprint generators, and CIP labeling.
 
 ## Why one body
 
@@ -43,7 +43,7 @@ Every algorithm ported so far uses it:
 Conventions the bodies rely on:
 - **Descriptors, not indices.** An atom is an `Atom*` for `ROMol` and an `atomindex_t` for `RDMol`; a bond is a `Bond*` or a `std::uint32_t`. `A::atomBonds(mol, atom)` and the other iterating members yield descriptors, and `A::atomIndex` and `A::bondIndex` turn one into an index. `ROMol` finds a bond by index in linear time, so a body walks descriptors.
 - **v1's enumerations.** `Atom::HybridizationType`, `Bond::BondType`, `Bond::BondStereo`, and the rest are v1's in both instantiations.
-- **Static members that take the molecule.** An `Atom*` already knows its molecule, so v1's members ignore the argument, and v2's need it to read an index. Overloads on `const Mol &` and `Mol &` keep a body that holds a `const` molecule from calling a mutator. A body passes the molecule on to other bodies and to entry-point members anyway, and inlined, a passed argument costs the same as a stored reference. A class-heavy port can bind the molecule once in its own wrapper, which then makes every accessor call.
+- **Static members that take the molecule.** An `Atom*` already knows its molecule, so v1's members ignore the argument, and v2's need it to read an index. Overloads on `const Mol &` and `Mol &` keep a body that holds a `const` molecule from calling a mutator. A body passes the molecule on to other bodies and to entry-point members anyway, and inlined, a passed argument costs the same as a stored reference. A class-heavy port can bind the molecule once in its own wrapper, which then makes every accessor call, as CIPLabeler's `CIPMol<Mol>` does.
 - **An unnamed namespace.** Internal linkage, as for a function local to the including file, lets the compiler inline the body into each entry point.
 - **v1 names nothing from v2.** v1's files include the bodies, so nothing under `Shared/` includes a `V2/` header or names `RDMol`, `AtomEnums`, `BondEnums`, `PropToken`, or `v2::detail`. The `rdmol` CI job checks every v1 file for these.
 
@@ -314,7 +314,7 @@ The body's v1 instantiation compiles to the same code as v1's function before th
 
 ## Example 3: behavior that differs by type
 
-Some behavior can't be shared, because v1 does something that v2's rules forbid or that v2 has not ported. A class template that each type's file specializes carries the difference. Morgan's chirality options read CIP labels. v1 assigns missing labels by writing to its `const` input; v2 forbids that (README-v2.md's "Threads") and has no `CIPLabeler` yet, so it raises instead:
+Some behavior can't be shared, because v1 does something that v2's rules forbid or that v2 has not ported. A class template that each type's file specializes carries the difference. Morgan's chirality options read CIP labels. v1 assigns missing labels by writing to its `const` input; v2 forbids that (README-v2.md's "Threads"), so it raises instead, and the caller labels the molecule with v2's `CIPLabeler`:
 
 ```cpp
 // Code/GraphMol/Fingerprints/Shared/MorganGenerator.h
@@ -363,7 +363,7 @@ The ways a port handles a difference, from lightest to heaviest:
 | v1 names nothing from v2 | The `rdmol` CI job's "Check that v1 names nothing from v2" step |
 | No writes behind `const` in v2 or `Shared/` | The `rdmol` CI job's "Check for writes behind const" step; the `rdmol-tsan` job runs the threaded tests under ThreadSanitizer |
 | v1's behavior is unchanged | v1's own tests of each shared algorithm, which the `rdmol` job runs; the v1-versus-v2 comparisons |
-| v1's speed is unchanged | The object code of each v1 function, compared before and after a port; `Code/Bench/molops.cpp` and `Code/Bench/fingerprint.cpp` |
+| v1's speed is unchanged | The object code of each v1 function, compared before and after a port; `Code/Bench/molops.cpp`, `Code/Bench/fingerprint.cpp`, and `Code/Bench/stereo.cpp` |
 | v2 has no legacy modes | `hasLegacyModes`; comparisons against v1 with each legacy switch off |
 | Where v2 lacks a port, it raises rather than guessing | Tests that v2 raises wherever v1 would run the missing code |
 
