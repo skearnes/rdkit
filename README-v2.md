@@ -58,8 +58,9 @@ New types are in new files, in the `RDKit::v2` namespace. Algorithms that both m
   - Stereochemistry cleanup: `cleanupChirality` and `cleanupAtropisomers`, with `RDKit::v2::Chirality::cleanupStereoGroups` and `RDKit::v2::Atropisomers::cleanupAtropisomerStereoGroups` (`Chirality.cpp`, `MolOps.cpp`, and `Atropisomers.cpp`, sharing v1's bodies). v1's `MolOps::Hybridizations` has no counterpart: `cleanupAtropisomers` computes the hybridizations itself, with the body of `Hybridizations`' constructor, as v1's overload without one does.
   - Sanitization: `sanitizeMol`, with v1's `SanitizeFlags` and `operationThatFailed` (`MolOps.cpp`, sharing v1's body).
   - Hydrogen removal: `removeHs`, with v1's `RemoveHsParameters`, and `removeAllHs` (`AddHs.cpp`, sharing v1's body).
+- `RDKit::v2::SmilesParse::RDMolFromSmiles` (declared in `Code/GraphMol/SmilesParse/SmilesParse.h`, defined in `RDMolSmilesParse.cpp`): parses a SMILES into an `RDMol` with v1's `MolFromSmiles` and `toRDMol`, taking the same `SmilesParserParams` (skearnes/rdkit#45). It returns null and throws where `MolFromSmiles` does, and throws `ValueErrorException` for a molecule with queries.
 - `RDKit::v2::QueryOps` (`Code/GraphMol/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, and `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, as v1 has them for v1 atoms and bond queries.
-- `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol` and `v2::MolOps`, which [Python](#python) describes.
+- `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol`, `v2::MolOps`, and `RDMolFromSmiles`, which [Python](#python) describes.
 - `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` compares each port with v1.
 
 ## Hydrogens
@@ -90,12 +91,12 @@ New types are in new files, in the `RDKit::v2` namespace. Algorithms that both m
 
 ## Python
 
-`rdkit.Chem.v2` binds `RDMol` and the ported `v2::MolOps` functions with nanobind, under v1's Python names (skearnes/rdkit#39). It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
+`rdkit.Chem.v2` binds `RDMol`, the ported `v2::MolOps` functions, and `RDMolFromSmiles` with nanobind, under v1's Python names (skearnes/rdkit#39). It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
 
 ```pycon
 >>> from rdkit import Chem
 >>> from rdkit.Chem import v2
->>> mol = v2.Mol(Chem.MolFromSmiles("c1ccccc1O"))
+>>> mol = v2.MolFromSmiles("c1ccccc1O")
 >>> mol.GetNumAtoms(), mol.GetNumBonds()
 (7, 7)
 >>> v2.Kekulize(mol, clearAromaticFlags=True)
@@ -107,13 +108,13 @@ New types are in new files, in the `RDKit::v2` namespace. Algorithms that both m
 
 Compared with v1's `rdkit.Chem`:
 
-- **Molecules come from v1.** v2 has no parser yet. `v2.Mol(chem_mol)` converts a `Chem.Mol`, `v2.Mol(v2_mol)` copies, and `mol.ToV1()` converts back to a `Chem.Mol`.
+- **Molecules come from v1's parser.** `v2.MolFromSmiles` parses as `Chem.MolFromSmiles` does and converts, so it returns `None` where v1's does; a molecule with queries raises `ValueError`. `v2.Mol(chem_mol)` converts a `Chem.Mol`, `v2.Mol(v2_mol)` copies, and `mol.ToV1()` converts back to a `Chem.Mol`.
 - **One hydrogen count.** `Atom.GetNumImplicitHs()` counts every hydrogen outside the graph, including those v1 counts as explicit, and `GetImplicitHsFixed`/`SetImplicitHsFixed` say whether the count is fixed. `SetNumImplicitHs(n)` fixes it at `n`. `GetNoImplicit`, `SetNoImplicit`, `GetNumExplicitHs`, and `SetNumExplicitHs` are gone. `GetTotalNumHs`, `GetDegree`, and `GetTotalDegree` keep v1's meanings.
 - **Atoms and bonds are handles.** A `v2.Atom` or `v2.Bond` holds its molecule and an index, so it keeps the molecule alive and never dangles. `GetAtoms()` and `GetBonds()` return lists.
 - **v1's types where v2 shares them.** Arguments and results that v2 shares with v1 are v1's Python types: the enums (`Chem.BondType`, `Chem.HybridizationType`, and the rest), `Chem.SanitizeFlags`, `Chem.AromaticityModel`, `Chem.SymmetrizeSSSRAlgorithm`, `Chem.RemoveHsParameters`, and the sanitization exceptions. `GetRingInfo()` returns a copy, as a `Chem.RingInfo`.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them; [Threads](#threads) gives the rule in C++. v1's MolOps functions hold the GIL.
 - **Arrays.** A `v2.Mol` returns its adjacency and conformer positions as read-only numpy views, and per-atom and per-bond fields as new arrays ([Arrays](#arrays)).
-- **Not bound yet.** Properties, conformer objects and writing positions, stereo and substance groups, editing, pickling, and everything outside `MolOps`. Use `ToV1()` for these.
+- **Not bound yet.** Properties, conformer objects and writing positions, stereo and substance groups, editing, pickling, and everything outside `MolOps` and `MolFromSmiles`. Use `ToV1()` for these.
 
 ### Arrays
 
@@ -158,9 +159,12 @@ Leave these out of pull requests to rdkit/rdkit:
 These files build the new ones:
 
 - `Code/GraphMol/CMakeLists.txt`
+- `Code/GraphMol/SmilesParse/CMakeLists.txt`
 - `Code/RDGeneral/CMakeLists.txt`
 
 `Code/GraphMol/Atom.h` makes `v2::detail::ValenceCaches` a friend, so `toRDMol` and `toRWMol` can copy an atom's valence cache, which `Atom` keeps private.
+
+`Code/GraphMol/SmilesParse/SmilesParse.h` declares `RDKit::v2::SmilesParse::RDMolFromSmiles` next to `MolFromSmiles`.
 
 `Code/GraphMol/Rings.h` declares an `RDMol` overload of `RingUtils::convertToBonds`, which the shared aromaticity body calls.
 
@@ -195,6 +199,7 @@ Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 - `Code/GraphMol/MolAccess.h`, and the templates over the molecule type that call it, which then need only `RDMol`.
 - In `MolOps.cpp`, `cleanUpOrganometallics` ranks an `RDMol`'s atoms with v1's `Canon::rankMolAtoms` on `toRWMol` of the molecule, when a bond needs changing, until canonical ranking is ported.
 - In `Kekulize.cpp`, `canonical` Kekulization of an `RDMol` ranks atoms with v1's `Canon::rankFragmentAtoms` on `toRWMol` of the molecule, so it throws for a molecule with queries and aromatic atoms or bonds, until canonical ranking is ported. `setAromaticity`'s MMFF94 model kekulizes this way, as does `sanitizeMol` when index-order Kekulization fails.
+- `RDMolFromSmiles` parses with v1's `MolFromSmiles` and converts with `toRDMol`, so it throws for SMILES with queries, until the parser builds an `RDMol`. #14 has NVIDIA's parser as a later fast path.
 - `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks`, unless other code has come to use them.
 
 ## Changes to NVIDIA's code

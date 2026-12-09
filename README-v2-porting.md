@@ -4,22 +4,24 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 
 ## Checklist
 
-1. Parse with v1 and convert: `v2.Mol(Chem.MolFromSmiles(smiles))`.
+1. Parse with `v2.MolFromSmiles(smiles)`, or convert a v1 molecule with `v2.Mol(mol)`.
 2. Replace `Chem.F(mol, ...)` with `v2.F(mol, ...)` for each [bound function](#molops-functions). Arguments, keywords, and defaults are unchanged.
 3. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
 4. Convert back with `mol.ToV1()` for everything else, such as writing SMILES.
 
 ## Molecules
 
-v2 has no parser yet, so a v2 molecule starts as a v1 one:
+`v2.MolFromSmiles` takes the arguments of `Chem.MolFromSmiles` and returns `None` where it does. It parses with v1's parser and converts, so a SMILES with queries, such as a `~` bond, raises `ValueError`.
 
 ```pycon
 >>> from rdkit import Chem
 >>> from rdkit.Chem import v2
->>> mol = v2.Mol(Chem.MolFromSmiles("c1ccccc1O"))
+>>> mol = v2.MolFromSmiles("c1ccccc1O")
 >>> copy = v2.Mol(mol)
 >>> Chem.MolToSmiles(copy.ToV1())
 'Oc1ccccc1'
+>>> v2.MolFromSmiles("c1cccc1") is None
+True
 ```
 
 `v2.Mol` of a `Chem.Mol` converts it; `v2.Mol` of a `v2.Mol` copies it. `ToV1()` returns a new `Chem.Mol`; call `Chem.RWMol(mol.ToV1())` for an editable one.
@@ -154,7 +156,7 @@ v1's MolOps functions hold the GIL, so Python threads take turns running them. v
 
 Convert with `ToV1()` to use these with a v2 molecule:
 
-- parsing and writing (`MolFromSmiles`, `MolToSmiles`, mol blocks);
+- writing (`MolToSmiles`), and parsing anything but SMILES (`MolFromSmarts`, mol blocks);
 - properties (`GetProp`, `SetProp`, and their kinds);
 - conformer objects (`GetConformer`, `GetConformers`) and writing positions, stereo groups, and substance groups;
 - editing (`RWMol`), pickling, and copying with `copy.deepcopy`;

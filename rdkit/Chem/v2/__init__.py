@@ -11,3 +11,4 @@
 
 from rdkit.Chem.v2.rdchem import *
 from rdkit.Chem.v2.rdmolops import *
+from rdkit.Chem.v2.rdmolfiles import *
