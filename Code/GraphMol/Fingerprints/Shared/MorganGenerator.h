@@ -17,6 +17,7 @@
 #define RD_SHARED_MORGANGENERATOR_H
 
 #include <GraphMol/Bond.h>
+#include <GraphMol/Chirality.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
 #include <GraphMol/Fingerprints/MorganGenerator.h>
@@ -40,15 +41,25 @@ namespace RDKit::Shared::Morgan {
 // header, lets the compiler inline each body into its caller.
 namespace {
 
-//! The CIP labels that the chirality options read, for each molecule type.
-//! useCIPLabeler() says whether they read CIPLabeler's labels, which
-//! ensureLabels(mol) makes sure the molecule has; atomCode(mol, atom) and
-//! bondCode(mol, bond) return the stored label, or an empty string. v1
-//! reads CIPLabeler's labels unless legacy stereo perception is on, and
-//! labels the input molecule unless it has _CIPComputed. v2 always reads
-//! them, and raises there, as it has no CIPLabeler.
+//! The CIP labels that the chirality options read, for each molecule type:
+//! ensureLabels(mol) makes sure the molecule has CIPLabeler's labels, and
+//! atomCode(mol, atom) and bondCode(mol, bond) return the stored label, or
+//! an empty string. v1 labels the input molecule unless it has
+//! _CIPComputed; v2, which has no CIPLabeler, raises there.
 template <class Mol>
 class MorganChirality;
+
+//! Whether the chirality options read CIPLabeler's labels: v1's do unless
+//! legacy stereo perception is on, and v2's, without legacy modes, always
+//! do.
+template <class Mol>
+bool useCIPLabeler() {
+  if constexpr (MolAccessor<Mol>::hasLegacyModes) {
+    return !RDKit::Chirality::getUseLegacyStereoPerception();
+  } else {
+    return true;
+  }
+}
 
 //! The stereo a double bond contributes to its invariant: its bond stereo,
 //! or STEREOE or STEREOZ for a bond with that label from CIPLabeler.
@@ -56,7 +67,7 @@ template <class Mol, class BondRef>
 int32_t doubleBondStereo(const Mol &mol, BondRef bond) {
   using A = MolAccessor<Mol>;
   auto bondStereo = static_cast<int32_t>(A::bondStereo(mol, bond));
-  if (MorganChirality<Mol>::useCIPLabeler()) {
+  if (useCIPLabeler<Mol>()) {
     MorganChirality<Mol>::ensureLabels(mol);
     // for backwards compatibility, if we are E or Z, set those,
     // otherwise just use whatever the bondStereo is set to.
@@ -159,8 +170,7 @@ std::vector<Environment> getEnvironments(
   result.reserve(maxNumResults);
 
   // if we are using chirality, we need to make sure the atoms have R/S labels
-  if (morganArguments->df_includeChirality &&
-      MorganChirality<Mol>::useCIPLabeler()) {
+  if (morganArguments->df_includeChirality && useCIPLabeler<Mol>()) {
     MorganChirality<Mol>::ensureLabels(mol);
   }
 

@@ -1109,28 +1109,36 @@ int symmetrizeSSSR(Mol &mol, VECT_INT_VECT &res,
                    bool includeDativeBonds, bool includeHydrogenBonds) {
   using A = MolAccessor<std::remove_const_t<Mol>>;
   using MolOps::SymmetrizeSSSRAlgorithm;
+  if constexpr (!A::hasLegacyModes) {
+    if (algorithm == SymmetrizeSSSRAlgorithm::LEGACY) {
+      throw ValueErrorException(
+          "v2 has no legacy ring finding: use the RDL or DEFAULT algorithm");
+    }
+  }
   auto ringInfo = A::ringInfo(mol);
   if (ringInfo->isInitialized()) {
     ringInfo->reset(recalcSSSR);
   }
   ringInfo->initialize(FIND_RING_TYPE_SYMM_SSSR);
 
-  if (algorithm == SymmetrizeSSSRAlgorithm::DEFAULT) {
-    algorithm = MolOps::getUseLegacyRingFinding()
-                    ? SymmetrizeSSSRAlgorithm::LEGACY
-                    : SymmetrizeSSSRAlgorithm::RDL;
+  if constexpr (A::hasLegacyModes) {
+    if (algorithm == SymmetrizeSSSRAlgorithm::DEFAULT) {
+      algorithm = MolOps::getUseLegacyRingFinding()
+                      ? SymmetrizeSSSRAlgorithm::LEGACY
+                      : SymmetrizeSSSRAlgorithm::RDL;
+    }
+    if (algorithm == SymmetrizeSSSRAlgorithm::LEGACY) {
+      legacySymmetrizeSSSR(mol, res, includeDativeBonds, includeHydrogenBonds);
+      return rdcast<int>(res.size());
+    }
   }
 
-  if (algorithm != SymmetrizeSSSRAlgorithm::LEGACY) {
-    if (!ringInfo->areRingFamiliesInitialized()) {
-      ringInfo->preallocate(A::numAtoms(mol), A::numBonds(mol));
-      findRingFamilies(mol, includeDativeBonds, includeHydrogenBonds);
-    }
-    res = ringInfo->atomRelevantCycles();
-    storeRingsInfo(mol, res);
-  } else {
-    legacySymmetrizeSSSR(mol, res, includeDativeBonds, includeHydrogenBonds);
+  if (!ringInfo->areRingFamiliesInitialized()) {
+    ringInfo->preallocate(A::numAtoms(mol), A::numBonds(mol));
+    findRingFamilies(mol, includeDativeBonds, includeHydrogenBonds);
   }
+  res = ringInfo->atomRelevantCycles();
+  storeRingsInfo(mol, res);
   return rdcast<int>(res.size());
 }
 

@@ -37,6 +37,8 @@ namespace RDKit {
 
 template <>
 struct MolAccessor<ROMol> {
+  static constexpr bool hasLegacyModes = true;
+
   // Topology
 
   static auto atoms(ROMol &mol) { return mol.atoms(); }

@@ -25,6 +25,10 @@
 //! sanitizeMol, call that entry point for the molecule type, so a body can
 //! run another algorithm on the molecule.
 //!
+//! hasLegacyModes says whether the type follows v1's legacy switches, such
+//! as MolOps::getUseLegacyRingFinding(). A body tests it with if constexpr,
+//! so v2's molecule, which has no legacy modes, builds no legacy code.
+//!
 //! GraphMol/MolAccess.h specializes it for ROMol and RWMol, and
 //! GraphMol/V2/MolAccess.h for v2's molecule. A file that builds a body
 //! includes the specialization for the type it builds it for. Nothing in
