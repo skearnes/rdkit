@@ -9,7 +9,6 @@
 //
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/new_canon.h>
 #include <GraphMol/Shared/Kekulize.h>
 #include <boost/dynamic_bitset.hpp>
 #include <utility>
@@ -30,13 +29,6 @@ struct KekuleHydrogens<RWMol> {
     atom->setNumExplicitHs(0);
   }
 };
-
-template <>
-void rankFragment(const RWMol &mol, UINT_VECT &atomRanks,
-                  const boost::dynamic_bitset<> &atomsToUse,
-                  const boost::dynamic_bitset<> &bondsToUse) {
-  Canon::rankFragmentAtoms(mol, atomRanks, atomsToUse, bondsToUse);
-}
 }  // namespace
 }  // namespace Shared::Kekulize
 

@@ -12,7 +12,7 @@
 //! sanitizeMol, cleanupAtropisomers, and Hybridizations' constructor, as
 //! templates over the molecule type. MolOps.cpp builds them for RWMol and
 //! V2/MolOps.cpp for v2's molecule; each includes its MolAccessor
-//! specialization first and specializes rankAtoms and LostHydrogens.
+//! specialization first and specializes LostHydrogens.
 #ifndef RD_SHARED_SANITIZE_H
 #define RD_SHARED_SANITIZE_H
 
@@ -331,10 +331,6 @@ void cleanUp(Mol &mol) {
   }
 }
 
-//! Ranks the atoms canonically. MolOps.cpp and V2/MolOps.cpp specialize it.
-template <class Mol>
-void rankAtoms(const Mol &mol, std::vector<unsigned int> &ranks);
-
 template <class Mol>
 void cleanUpOrganometallics(Mol &mol) {
   using A = MolAccessor<Mol>;
@@ -365,7 +361,7 @@ void cleanUpOrganometallics(Mol &mol) {
   A::updatePropertyCaches(mol, false);
   // First see if anything needs doing
   std::vector<unsigned int> ranks(A::numAtoms(mol));
-  rankAtoms(mol, ranks);
+  A::rankMolAtoms(mol, ranks);
   std::vector<std::pair<int, int>> atom_ranks;
   for (size_t i = 0; i < ranks.size(); ++i) {
     atom_ranks.push_back(std::make_pair(i, ranks[i]));

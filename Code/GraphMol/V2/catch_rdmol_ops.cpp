@@ -1574,7 +1574,8 @@ TEST_CASE("hasBondTypeQuery matches v1") {
 
 TEST_CASE("Kekulize leaves rings with bond order queries alone") {
   const bool bondOrderQuery = GENERATE(true, false);
-  CAPTURE(bondOrderQuery);
+  const bool canonical = GENERATE(false, true);
+  CAPTURE(bondOrderQuery, canonical);
   const auto parsed = parse("Cc1ccccc1");
   REQUIRE(parsed);
   RDMol rdmol = toRDMol(*parsed);
@@ -1595,14 +1596,8 @@ TEST_CASE("Kekulize leaves rings with bond order queries alone") {
   rdmol.setBondQuery(1, std::move(rdQuery));
   REQUIRE(mol.getBondWithIdx(1)->getIsAromatic());
 
-  // Ranking atoms for a canonical result converts the molecule with toRWMol,
-  // which rejects query bonds.
-  RDMol canonical(rdmol);
-  CHECK_THROWS_WITH(v2::MolOps::Kekulize(canonical, true, true),
-                    "toRWMol does not support query bonds");
-
-  RDKit::MolOps::Kekulize(mol, true, false);
-  v2::MolOps::Kekulize(rdmol, true, false);
+  RDKit::MolOps::Kekulize(mol, true, canonical);
+  v2::MolOps::Kekulize(rdmol, true, canonical);
   bool anyDouble = false;
   for (const auto bond : mol.bonds()) {
     CAPTURE(bond->getIdx());
@@ -1617,6 +1612,29 @@ TEST_CASE("Kekulize leaves rings with bond order queries alone") {
           atom->getIsAromatic());
   }
   CHECK(anyDouble == !bondOrderQuery);
+}
+
+TEST_CASE("Canonical Kekulize of a molecule with an aromatic query atom") {
+  const auto parsed = parse("Cc1ccc(O)cc1");
+  REQUIRE(parsed);
+  RDMol rdmol = toRDMol(*parsed);
+  RWMol mol = v2::toRWMol(rdmol);
+  const unsigned int atomIdx = 2;
+  QueryAtom queryAtom(*mol.getAtomWithIdx(atomIdx));
+  queryAtom.setQuery(makeAtomNumQuery(6));
+  mol.replaceAtom(atomIdx, &queryAtom);
+  auto rdQuery = std::make_unique<RDMol::QUERYATOM_QUERY>();
+  rdQuery->setDescription("AtomAtomicNum");
+  rdmol.setAtomQuery(atomIdx, std::move(rdQuery));
+  REQUIRE(mol.getAtomWithIdx(atomIdx)->getIsAromatic());
+
+  RDKit::MolOps::Kekulize(mol, true, true);
+  v2::MolOps::Kekulize(rdmol, true, true);
+  for (const auto bond : mol.bonds()) {
+    CAPTURE(bond->getIdx());
+    CHECK(int(rdmol.getBond(bond->getIdx()).getBondType()) ==
+          int(bond->getBondType()));
+  }
 }
 
 namespace {
