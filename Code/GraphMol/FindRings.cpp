@@ -617,6 +617,7 @@ int greatestComFac(long curfac, long nfac) {
 
 bool _atomSearchBFS(const ROMol &tMol, unsigned int startAtomIdx,
                     unsigned int endAtomIdx, boost::dynamic_bitset<> &ringAtoms,
+                    const boost::dynamic_bitset<> &candidateBonds,
                     INT_VECT &res, RINGINVAR_SET &invars) {
   res.clear();
   std::deque<INT_VECT> bfsq;
@@ -636,8 +637,11 @@ bool _atomSearchBFS(const ROMol &tMol, unsigned int startAtomIdx,
     bfsq.pop_front();
 
     unsigned int currAtomIdx = tv.back();
-    for (auto nbr : tMol.atomNeighbors(tMol.getAtomWithIdx(currAtomIdx))) {
-      auto nbrIdx = nbr->getIdx();
+    for (auto bond : tMol.atomBonds(tMol.getAtomWithIdx(currAtomIdx))) {
+      if (!candidateBonds[bond->getIdx()]) {
+        continue;
+      }
+      auto nbrIdx = bond->getOtherAtomIdx(currAtomIdx);
       if (nbrIdx == endAtomIdx) {
         if (currAtomIdx != startAtomIdx) {
           INT_VECT nv(tv);
@@ -668,15 +672,17 @@ bool _atomSearchBFS(const ROMol &tMol, unsigned int startAtomIdx,
 bool findRingConnectingAtoms(const ROMol &tMol, const Bond *bond,
                              VECT_INT_VECT &res, RINGINVAR_SET &invars,
                              boost::dynamic_bitset<> &ringBonds,
-                             boost::dynamic_bitset<> &ringAtoms) {
+                             boost::dynamic_bitset<> &ringAtoms,
+                             const boost::dynamic_bitset<> &candidateBonds) {
   PRECONDITION(bond, "bad bond");
+  PRECONDITION(candidateBonds[bond->getIdx()], "not a candidate bond");
   PRECONDITION(!ringBonds[bond->getIdx()], "not a ring bond");
   PRECONDITION(ringAtoms[bond->getBeginAtomIdx()], "not a ring atom");
   PRECONDITION(ringAtoms[bond->getEndAtomIdx()], "not a ring atom");
 
   INT_VECT nring;
   if (_atomSearchBFS(tMol, bond->getBeginAtomIdx(), bond->getEndAtomIdx(),
-                     ringAtoms, nring, invars)) {
+                     ringAtoms, candidateBonds, nring, invars)) {
     auto invr = RingUtils::computeRingInvariant(nring, tMol.getNumAtoms());
     if (invars.find(invr) == invars.end()) {
       res.push_back(nring);
@@ -733,6 +739,8 @@ void findRingsFigueras(const ROMol &mol, VECT_INT_VECT &res,
       activeBonds[bond->getIdx()] = 0;
     }
   }
+  // trimming clears activeBonds, so keep a copy for the Issue 3514824 repair
+  const auto candidateBonds = activeBonds;
 
   const unsigned int nats = mol.getNumAtoms();
   INT_VECT atomDegrees(nats);
@@ -869,7 +877,7 @@ void findRingsFigueras(const ROMol &mol, VECT_INT_VECT &res,
       // that terminates in ring atoms. Find those bonds:
       std::vector<const Bond *> possibleBonds;
       for (unsigned int i = 0; i < nbnds; ++i) {
-        if (!ringBonds[i]) {
+        if (candidateBonds[i] && !ringBonds[i]) {
           const Bond *bnd = mol.getBondWithIdx(i);
           if (ringAtoms[bnd->getBeginAtomIdx()] &&
               ringAtoms[bnd->getEndAtomIdx()]) {
@@ -881,14 +889,15 @@ void findRingsFigueras(const ROMol &mol, VECT_INT_VECT &res,
       boost::dynamic_bitset<> deadBonds(mol.getNumBonds());
       while (possibleBonds.size()) {
         bool ringFound = FindRings::findRingConnectingAtoms(
-            mol, possibleBonds[0], fragRes, invars, ringBonds, ringAtoms);
+            mol, possibleBonds[0], fragRes, invars, ringBonds, ringAtoms,
+            candidateBonds);
         if (!ringFound) {
           deadBonds.set(possibleBonds[0]->getIdx(), 1);
         }
         possibleBonds.clear();
         // check if we need to repeat the process:
         for (unsigned int i = 0; i < nbnds; ++i) {
-          if (!ringBonds[i]) {
+          if (candidateBonds[i] && !ringBonds[i]) {
             const Bond *bnd = mol.getBondWithIdx(i);
             if (!deadBonds[bnd->getIdx()] &&
                 ringAtoms[bnd->getBeginAtomIdx()] &&

@@ -5612,3 +5612,68 @@ TEST_CASE("Bond copy assignment matches copy construction") {
   CHECK(!copied.hasOwningMol());
   CHECK(!assigned.hasOwningMol());
 }
+
+TEST_CASE("Legacy symmetrizeSSSR ignores bonds excluded from ring finding",
+          "[rings][bug]") {
+  // The bond graph of Code/GraphMol/FileParsers/test_data/Issue3514824.mol,
+  // a fused cage whose rings the Figueras search only completes in its
+  // Issue 3514824 repair step.
+  constexpr int numCageAtoms = 26;
+  const std::vector<std::pair<int, int>> cageBonds{
+      {0, 2},   {0, 23},  {1, 4},   {1, 22},  {1, 23},  {2, 4},   {3, 21},
+      {3, 4},   {3, 24},  {3, 25},  {4, 15},  {5, 20},  {5, 9},   {5, 22},
+      {6, 7},   {6, 16},  {6, 24},  {7, 18},  {7, 25},  {8, 19},  {8, 14},
+      {9, 16},  {9, 11},  {10, 14}, {10, 21}, {11, 15}, {12, 19}, {12, 13},
+      {13, 18}, {14, 17}, {14, 18}, {15, 20}, {16, 17}};
+  // Each ring as sorted atom indices, in sorted order.
+  auto legacyRings = [](RWMol &mol) {
+    VECT_INT_VECT rings;
+    MolOps::symmetrizeSSSR(mol, rings, MolOps::SymmetrizeSSSRAlgorithm::LEGACY);
+    for (auto &ring : rings) {
+      std::ranges::sort(ring);
+    }
+    std::ranges::sort(rings);
+    return rings;
+  };
+
+  RWMol cage;
+  for (int i = 0; i < numCageAtoms; ++i) {
+    cage.addAtom(new Atom(6), false, true);
+  }
+  for (const auto &[begin, end] : cageBonds) {
+    cage.addBond(begin, end, Bond::SINGLE);
+  }
+  const auto cageRings = legacyRings(cage);
+  REQUIRE(cageRings.size() == 8);
+
+  // Zero-order bonds, and by default dative and hydrogen bonds, are not ring
+  // bonds, so joining two cage atoms with one must leave the rings unchanged.
+  // The repair step can use such a bond to close a ring when it has the first
+  // bond index, and as a step on the path when it has the last.
+  const auto bondType = GENERATE(Bond::ZERO, Bond::DATIVE, Bond::HYDROGEN);
+  const bool excludedBondFirst = GENERATE(false, true);
+  INFO("bond type " << static_cast<int>(bondType)
+                    << (excludedBondFirst ? ", first bond" : ", last bond"));
+  for (int begin = 0; begin < numCageAtoms; ++begin) {
+    for (int end = begin + 1; end < numCageAtoms; ++end) {
+      if (cage.getBondBetweenAtoms(begin, end)) {
+        continue;
+      }
+      INFO("excluded bond " << begin << "-" << end);
+      RWMol mol;
+      for (int i = 0; i < numCageAtoms; ++i) {
+        mol.addAtom(new Atom(6), false, true);
+      }
+      if (excludedBondFirst) {
+        mol.addBond(begin, end, bondType);
+      }
+      for (const auto &[cageBegin, cageEnd] : cageBonds) {
+        mol.addBond(cageBegin, cageEnd, Bond::SINGLE);
+      }
+      if (!excludedBondFirst) {
+        mol.addBond(begin, end, bondType);
+      }
+      CHECK(legacyRings(mol) == cageRings);
+    }
+  }
+}
