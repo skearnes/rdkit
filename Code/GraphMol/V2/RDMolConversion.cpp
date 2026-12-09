@@ -37,26 +37,29 @@ namespace detail {
   them with the implicit hydrogens.
 */
 class ValenceCaches {
+  using AtomValenceCaches = RDKit::detail::AtomValenceCaches;
+
  public:
   //! Copies the set caches of \c from to \c to, which toRDMol made from it.
   static void copy(const Atom &from, AtomData &to) {
     PRECONDITION(!from.needsUpdatePropertyCache(), "the caches are not set");
-    CHECK_INVARIANT(from.d_explicitValence >= from.d_numExplicitHs,
+    const int explicitValence = AtomValenceCaches::explicitValence(from);
+    const int numExplicitHs = from.getNumExplicitHs();
+    CHECK_INVARIANT(explicitValence >= numExplicitHs,
                     "the explicit valence omits the stored hydrogens");
-    to.explicitValence =
-        static_cast<uint8_t>(from.d_explicitValence - from.d_numExplicitHs);
+    to.explicitValence = static_cast<uint8_t>(explicitValence - numExplicitHs);
     if (!to.implicitHsFixed) {
-      to.numImplicitHs = static_cast<uint8_t>(from.d_implicitValence);
+      to.numImplicitHs =
+          static_cast<uint8_t>(AtomValenceCaches::implicitValence(from));
     }
   }
 
   //! Copies the set caches of \c from to \c to, which toRWMol made from it.
   static void copy(const AtomData &from, Atom &to) {
     PRECONDITION(!from.needsUpdatePropertyCache(), "the caches are not set");
-    to.d_explicitValence =
-        static_cast<int8_t>(from.explicitValence + to.d_numExplicitHs);
-    to.d_implicitValence =
-        to.df_noImplicit ? 0 : static_cast<int8_t>(from.numImplicitHs);
+    const int numExplicitHs = to.getNumExplicitHs();
+    AtomValenceCaches::set(to, from.explicitValence + numExplicitHs,
+                           to.getNoImplicit() ? 0 : from.numImplicitHs);
   }
 };
 

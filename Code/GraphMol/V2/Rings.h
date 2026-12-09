@@ -22,7 +22,7 @@ class RDMol;
 namespace RingUtils {
 //! Converts each ring from atom indices to bond indices, as Rings.h's
 //! overload for ROMol does.
-RDKIT_GRAPHMOL_EXPORT void convertToBonds(const VECT_INT_VECT &res,
+RDKIT_GRAPHMOLV2_EXPORT void convertToBonds(const VECT_INT_VECT &res,
                                           VECT_INT_VECT &brings,
                                           const RDKit::v2::RDMol &mol);
 }  // namespace RingUtils

@@ -1,0 +1,37 @@
+//
+//  Copyright (C) 2026 RDKit contributors
+//
+//   @@ All Rights Reserved @@
+//  This file is part of the RDKit.
+//  The contents are covered by the terms of the BSD license
+//  which is included in the file license.txt, found at the root
+//  of the RDKit source tree.
+//
+//! \file SmilesParse/V2/SmilesParse.h
+//! Parsing SMILES into v2's molecule.
+#include <RDGeneral/export.h>
+#ifndef RD_SMILESPARSE_V2_SMILESPARSE_H
+#define RD_SMILESPARSE_V2_SMILESPARSE_H
+
+#include <GraphMol/SmilesParse/SmilesParse.h>
+#include <GraphMol/V2/RDMol.h>
+
+#include <memory>
+#include <string>
+
+namespace RDKit::v2::SmilesParse {
+
+//! Parses a SMILES into an RDMol, with MolFromSmiles and then toRDMol.
+/*!
+  Returns null for a SMILES syntax error. A CXSMILES error or a failed
+  sanitization throws as it does for MolFromSmiles.
+
+  \throws ValueErrorException if the molecule has query atoms or bonds, which
+  toRDMol does not convert, such as a \c ~ bond or a CXSMILES atom list.
+*/
+RDKIT_SMILESPARSEV2_EXPORT std::unique_ptr<RDMol> RDMolFromSmiles(
+    const std::string &smi,
+    const SmilesParserParams &params = SmilesParserParams());
+
+}  // namespace RDKit::v2::SmilesParse
+#endif

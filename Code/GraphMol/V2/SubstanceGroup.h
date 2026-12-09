@@ -47,7 +47,7 @@ using RDKit::SubstanceGroupException;
 
 */
 
-class RDKIT_GRAPHMOL_EXPORT SubstanceGroup : private RDProps {
+class RDKIT_GRAPHMOLV2_EXPORT SubstanceGroup : private RDProps {
  public:
   using RDProps::getDict;
   using RDProps::getProp;
@@ -263,7 +263,7 @@ using RDKit::SubstanceGroupChecks::sGroupConnectTypes;
 using RDKit::SubstanceGroupChecks::sGroupSubtypes;
 using RDKit::SubstanceGroupChecks::sGroupTypes;
 
-RDKIT_GRAPHMOL_EXPORT bool isSubstanceGroupIdFree(const RDMol &mol,
+RDKIT_GRAPHMOLV2_EXPORT bool isSubstanceGroupIdFree(const RDMol &mol,
                                                   unsigned int id);
 
 }  // namespace SubstanceGroupChecks
@@ -271,9 +271,9 @@ RDKIT_GRAPHMOL_EXPORT bool isSubstanceGroupIdFree(const RDMol &mol,
 //! \name SubstanceGroups and molecules
 //! @{
 
-RDKIT_GRAPHMOL_EXPORT std::vector<SubstanceGroup> &getSubstanceGroups(
+RDKIT_GRAPHMOLV2_EXPORT std::vector<SubstanceGroup> &getSubstanceGroups(
     RDMol &mol);
-RDKIT_GRAPHMOL_EXPORT const std::vector<SubstanceGroup> &getSubstanceGroups(
+RDKIT_GRAPHMOLV2_EXPORT const std::vector<SubstanceGroup> &getSubstanceGroups(
     const RDMol &mol);
 
 //! Add a new SubstanceGroup. A copy is added, so we can be sure that no other
@@ -281,7 +281,7 @@ RDKIT_GRAPHMOL_EXPORT const std::vector<SubstanceGroup> &getSubstanceGroups(
 /*!
   \param sgroup - SubstanceGroup to be added to the molecule.
 */
-RDKIT_GRAPHMOL_EXPORT unsigned int addSubstanceGroup(RDMol &mol,
+RDKIT_GRAPHMOLV2_EXPORT unsigned int addSubstanceGroup(RDMol &mol,
                                                      SubstanceGroup sgroup);
 
 //! Removes SubstanceGroups which reference a particular atom index
@@ -289,20 +289,20 @@ RDKIT_GRAPHMOL_EXPORT unsigned int addSubstanceGroup(RDMol &mol,
   \param mol - molecule to be edited.
   \param idx - atom index
 */
-RDKIT_GRAPHMOL_EXPORT void removeSubstanceGroupsReferencingAtom(
+RDKIT_GRAPHMOLV2_EXPORT void removeSubstanceGroupsReferencingAtom(
     RDMol &mol, unsigned int idx);
 //! Removes SubstanceGroups which reference a particular bond index
 /*!
   \param mol - molecule to be edited.
   \param idx - bond index
 */
-RDKIT_GRAPHMOL_EXPORT void removeSubstanceGroupsReferencingBond(
+RDKIT_GRAPHMOLV2_EXPORT void removeSubstanceGroupsReferencingBond(
     RDMol &mol, unsigned int idx);
 //! @}
 
 }  // namespace RDKit::v2
 
 //! allows SubstanceGroup objects to be dumped to streams
-RDKIT_GRAPHMOL_EXPORT std::ostream &operator<<(
+RDKIT_GRAPHMOLV2_EXPORT std::ostream &operator<<(
     std::ostream &target, const RDKit::v2::SubstanceGroup &sg);
 #endif

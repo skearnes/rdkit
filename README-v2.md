@@ -27,7 +27,7 @@ flowchart TB
 ```
 
 - **One body, two entry points.** An algorithm that both molecule types run is a template over the molecule type in a header in `Code/GraphMol/Shared/`, in an unnamed namespace so the compiler can inline it into each entry point. v1's file builds it for `ROMol` and defines v1's entry point; the file of the same name in `V2/` builds it for `RDMol` and defines v2's. A fix to one reaches both (skearnes/rdkit#29), and the template keeps v1's behavior and speed.
-- **v1 names nothing from v2.** No v1 file includes a `V2/` header or names `RDMol`, `AtomEnums`, `BondEnums`, `PropToken`, or `v2::detail`. The `rdmol` job checks this, allowing the files that later steps of skearnes/rdkit#47 change.
+- **v1 names nothing from v2.** No v1 file includes a `V2/` header or names `RDMol`, `AtomEnums`, `BondEnums`, `PropToken`, or `v2::detail`, and no v1 library builds v2 code. The `rdmol` job checks the files.
 - **MolAccessor hides the representation.** A body in `Shared/` reads and edits the molecule only through the static members of `MolAccessor<Mol>`, which `MolAccess.h` specializes for `ROMol` and `RWMol` and `V2/MolAccess.h` for `RDMol`. An atom is an `Atom*` for an `ROMol` and an index for an `RDMol`, and the enums are v1's. Where the types mean different things, as for hydrogen counts, the shared header declares a class template that each entry point's file specializes.
 - **v2 runs on the RDMol itself.** `toRDMol` and `toRWMol` copy a molecule between the types, keeping atom and bond order. v2 code does not convert an `RDMol` to run v1 code on it, except for canonical ranking until it is ported ([Temporary code](#temporary-code)).
 - **v2 changes two rules.** Each atom holds one implicit-hydrogen count, computed or fixed, in place of v1's explicit and implicit counts ([Hydrogens](#hydrogens)). `const` methods on an `RDMol` are safe to call from several threads at once ([Threads](#threads)).
@@ -36,7 +36,7 @@ flowchart TB
 
 ## What v2 adds
 
-New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds into the `GraphMol` library until no v1 file defines v2 code (skearnes/rdkit#47). Algorithms that both molecule types run share one body; [v1 files the branch changes](#v1-files-the-branch-changes) lists them.
+New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds the `GraphMolV2` library on top of `GraphMol`; `Code/GraphMol/SmilesParse/V2/` builds `SmilesParseV2` on top of `SmilesParse`. Algorithms that both molecule types run share one body; [v1 files the branch changes](#v1-files-the-branch-changes) lists them.
 
 - `RDMol` (`Code/GraphMol/V2/RDMol.{h,cpp}`): a molecule stored in flat arrays rather than as a graph of `Atom` and `Bond` objects.
   - Atoms and bonds are `AtomData` and `BondData` records addressed by index, with each atom's bonds and neighbors in compressed adjacency arrays.
@@ -59,7 +59,7 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
   - Stereochemistry cleanup: `cleanupChirality` and `cleanupAtropisomers`, with `RDKit::v2::Chirality::cleanupStereoGroups` and `RDKit::v2::Atropisomers::cleanupAtropisomerStereoGroups` (`Shared/Chirality.h` and `Shared/Atropisomers.h`, built in `V2/Chirality.cpp` and `V2/Atropisomers.cpp`; `cleanupAtropisomers` from `Shared/Sanitize.h`, built in `V2/MolOps.cpp`). v1's `MolOps::Hybridizations` has no counterpart: `cleanupAtropisomers` computes the hybridizations itself, with the body of `Hybridizations`' constructor, as v1's overload without one does.
   - Sanitization: `sanitizeMol`, with v1's `SanitizeFlags` and `operationThatFailed` (`Shared/Sanitize.h`, built in `V2/MolOps.cpp`).
   - Hydrogen removal: `removeHs`, with v1's `RemoveHsParameters`, and `removeAllHs` (`Shared/AddHs.h`, built in `V2/AddHs.cpp`).
-- `RDKit::v2::SmilesParse::RDMolFromSmiles` (declared in `Code/GraphMol/SmilesParse/SmilesParse.h`, defined in `RDMolSmilesParse.cpp`): parses a SMILES into an `RDMol` with v1's `MolFromSmiles` and `toRDMol`, taking the same `SmilesParserParams` (skearnes/rdkit#45). It returns null and throws where `MolFromSmiles` does, and throws `ValueErrorException` for a molecule with queries.
+- `RDKit::v2::SmilesParse::RDMolFromSmiles` (`Code/GraphMol/SmilesParse/V2/SmilesParse.h`): parses a SMILES into an `RDMol` with v1's `MolFromSmiles` and `toRDMol`, taking the same `SmilesParserParams` (skearnes/rdkit#45). It returns null and throws where `MolFromSmiles` does, and throws `ValueErrorException` for a molecule with queries.
 - `RDKit::v2::QueryOps` (`Code/GraphMol/V2/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, and `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, as v1 has them for v1 atoms and bond queries.
 - `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol`, `v2::MolOps`, and `RDMolFromSmiles`, which [Python](#python) describes.
 - `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` compares each port with v1.
@@ -162,9 +162,7 @@ These files build the new ones:
 - `Code/GraphMol/CMakeLists.txt`
 - `Code/GraphMol/SmilesParse/CMakeLists.txt`
 
-`Code/GraphMol/Atom.h` makes `v2::detail::ValenceCaches` a friend, so `toRDMol` and `toRWMol` can copy an atom's valence cache, which `Atom` keeps private.
-
-`Code/GraphMol/SmilesParse/SmilesParse.h` declares `RDKit::v2::SmilesParse::RDMolFromSmiles` next to `MolFromSmiles`.
+`Code/GraphMol/Atom.h` defines `detail::AtomValenceCaches` and makes it a friend. It reads and sets an atom's valence caches, which `Atom` keeps private, so that `toRDMol` and `toRWMol` can copy them.
 
 `Code/GraphMol/MolAccess.h` specializes `MolAccessor` for `ROMol` and `RWMol`. These build a body from `Code/GraphMol/Shared/` for v1's molecules through it and define v1's entry points; the file of the same name in `V2/` builds the body for `RDMol`. v1's behavior is unchanged.
 

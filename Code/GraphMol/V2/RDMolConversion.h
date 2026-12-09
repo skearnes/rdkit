@@ -47,7 +47,7 @@ namespace RDKit::v2 {
   with macro atom information, or a conformer whose ID does not fit in an
   int32_t.
 */
-RDKIT_GRAPHMOL_EXPORT RDMol toRDMol(const ROMol &mol);
+RDKIT_GRAPHMOLV2_EXPORT RDMol toRDMol(const ROMol &mol);
 
 //! Returns an RWMol with the same contents as \c mol.
 /*!
@@ -56,6 +56,6 @@ RDKIT_GRAPHMOL_EXPORT RDMol toRDMol(const ROMol &mol);
   \throws ValueErrorException if \c mol has query atoms or bonds, or an atom
   whose bonds are not in index order, which ROMol cannot represent.
 */
-RDKIT_GRAPHMOL_EXPORT RWMol toRWMol(const RDMol &mol);
+RDKIT_GRAPHMOLV2_EXPORT RWMol toRWMol(const RDMol &mol);
 
 }  // namespace RDKit::v2
