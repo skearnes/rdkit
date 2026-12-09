@@ -25,10 +25,12 @@
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Rings.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>
 #include <RDGeneral/types.h>
 
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace RDKit {
@@ -139,6 +141,21 @@ struct MolAccessor<ROMol> {
 
   static Atom::ChiralType chiralTag(const ROMol &, const Atom *atom) {
     return atom->getChiralTag();
+  }
+
+  static void setChiralTag(ROMol &, Atom *atom, Atom::ChiralType tag) {
+    atom->setChiralTag(tag);
+  }
+
+  //! The atom's common_properties::_chiralPermutation, or 0 without one.
+  static unsigned int chiralPermutation(const ROMol &, const Atom *atom) {
+    unsigned int perm = 0;
+    atom->getPropIfPresent(common_properties::_chiralPermutation, perm);
+    return perm;
+  }
+
+  static void setChiralPermutation(ROMol &, Atom *atom, unsigned int perm) {
+    atom->setProp(common_properties::_chiralPermutation, perm);
   }
 
   static Atom::HybridizationType hybridization(const ROMol &,
@@ -365,6 +382,55 @@ struct MolAccessor<ROMol> {
 
   static void clearStereoAtoms(ROMol &, Bond *bond) {
     bond->getStereoAtoms().clear();
+  }
+
+  // Stereo groups, by index. The atoms and bonds of a group are descriptors.
+
+  static unsigned int numStereoGroups(const ROMol &mol) {
+    return mol.getStereoGroups().size();
+  }
+
+  static StereoGroupType stereoGroupType(const ROMol &mol,
+                                         unsigned int groupIdx) {
+    return mol.getStereoGroups()[groupIdx].getGroupType();
+  }
+
+  static unsigned int stereoGroupReadId(const ROMol &mol,
+                                        unsigned int groupIdx) {
+    return mol.getStereoGroups()[groupIdx].getReadId();
+  }
+
+  static const std::vector<Atom *> &stereoGroupAtoms(const ROMol &mol,
+                                                     unsigned int groupIdx) {
+    return mol.getStereoGroups()[groupIdx].getAtoms();
+  }
+
+  static const std::vector<Bond *> &stereoGroupBonds(const ROMol &mol,
+                                                     unsigned int groupIdx) {
+    return mol.getStereoGroups()[groupIdx].getBonds();
+  }
+
+  //! An empty set of stereo groups for the molecule, which copyStereoGroup
+  //! and addStereoGroup fill and setStereoGroups installs.
+  static std::vector<StereoGroup> newStereoGroups(const ROMol &) { return {}; }
+
+  //! Appends a copy of one of the molecule's stereo groups, IDs included.
+  static void copyStereoGroup(const ROMol &mol, unsigned int groupIdx,
+                              std::vector<StereoGroup> &groups) {
+    groups.push_back(mol.getStereoGroups()[groupIdx]);
+  }
+
+  //! Appends a stereo group with the given read ID and no write ID.
+  static void addStereoGroup(std::vector<StereoGroup> &groups,
+                             StereoGroupType type, std::vector<Atom *> &&atoms,
+                             std::vector<Bond *> &&bonds,
+                             unsigned int readId = 0) {
+    groups.emplace_back(type, std::move(atoms), std::move(bonds), readId);
+  }
+
+  //! Replaces the molecule's stereo groups.
+  static void setStereoGroups(ROMol &mol, std::vector<StereoGroup> &&groups) {
+    mol.setStereoGroups(std::move(groups));
   }
 
   // The molecule

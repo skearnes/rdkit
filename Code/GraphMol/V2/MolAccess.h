@@ -29,9 +29,11 @@
 
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace RDKit {
@@ -147,6 +149,27 @@ struct MolAccessor<v2::RDMol> {
   static Atom::ChiralType chiralTag(const v2::RDMol &mol,
                                     atomindex_t atomIdx) {
     return static_cast<Atom::ChiralType>(mol.getAtom(atomIdx).getChiralTag());
+  }
+
+  static void setChiralTag(v2::RDMol &mol, atomindex_t atomIdx,
+                           Atom::ChiralType tag) {
+    mol.getAtom(atomIdx).setChiralTag(
+        static_cast<v2::AtomEnums::ChiralType>(tag));
+  }
+
+  //! The atom's common_properties::_chiralPermutation, or 0 without one.
+  static unsigned int chiralPermutation(const v2::RDMol &mol,
+                                        atomindex_t atomIdx) {
+    unsigned int perm = 0;
+    mol.getAtomPropIfPresent(v2::common_properties::_chiralPermutationToken,
+                             atomIdx, perm);
+    return perm;
+  }
+
+  static void setChiralPermutation(v2::RDMol &mol, atomindex_t atomIdx,
+                                   unsigned int perm) {
+    mol.setSingleAtomProp(v2::common_properties::_chiralPermutationToken,
+                          atomIdx, perm);
   }
 
   static Atom::HybridizationType hybridization(const v2::RDMol &mol,
@@ -410,6 +433,69 @@ struct MolAccessor<v2::RDMol> {
     mol.clearBondStereoAtoms(bondIdx);
   }
 
+  // Stereo groups, by index. The atoms and bonds of a group are descriptors.
+
+  static unsigned int numStereoGroups(const v2::RDMol &mol) {
+    const auto *groups = mol.getStereoGroups();
+    return groups ? groups->getNumGroups() : 0;
+  }
+
+  static StereoGroupType stereoGroupType(const v2::RDMol &mol,
+                                         unsigned int groupIdx) {
+    return mol.getStereoGroups()->getGroupType(groupIdx);
+  }
+
+  static unsigned int stereoGroupReadId(const v2::RDMol &mol,
+                                        unsigned int groupIdx) {
+    return mol.getStereoGroups()->getReadID(groupIdx);
+  }
+
+  static std::span<const std::uint32_t> stereoGroupAtoms(
+      const v2::RDMol &mol, unsigned int groupIdx) {
+    auto [begin, end] = mol.getStereoGroups()->getAtoms(groupIdx);
+    return {begin, end};
+  }
+
+  static std::span<const std::uint32_t> stereoGroupBonds(
+      const v2::RDMol &mol, unsigned int groupIdx) {
+    auto [begin, end] = mol.getStereoGroups()->getBonds(groupIdx);
+    return {begin, end};
+  }
+
+  //! An empty set of stereo groups for the molecule, which copyStereoGroup
+  //! and addStereoGroup fill and setStereoGroups installs.
+  static std::unique_ptr<v2::StereoGroups> newStereoGroups(const v2::RDMol &) {
+    return std::make_unique<v2::StereoGroups>();
+  }
+
+  //! Appends a copy of one of the molecule's stereo groups, IDs included.
+  static void copyStereoGroup(const v2::RDMol &mol, unsigned int groupIdx,
+                              std::unique_ptr<v2::StereoGroups> &groups) {
+    const auto &source = *mol.getStereoGroups();
+    auto [atomBegin, atomEnd] = source.getAtoms(groupIdx);
+    auto [bondBegin, bondEnd] = source.getBonds(groupIdx);
+    groups->addGroup(source.getGroupType(groupIdx),
+                     std::vector<std::uint32_t>(atomBegin, atomEnd),
+                     std::vector<std::uint32_t>(bondBegin, bondEnd),
+                     source.getReadID(groupIdx));
+    groups->setWriteID(groups->getNumGroups() - 1, source.getWriteID(groupIdx));
+  }
+
+  //! Appends a stereo group with the given read ID and no write ID.
+  static void addStereoGroup(std::unique_ptr<v2::StereoGroups> &groups,
+                             StereoGroupType type,
+                             std::vector<std::uint32_t> &&atoms,
+                             std::vector<std::uint32_t> &&bonds,
+                             unsigned int readId = 0) {
+    groups->addGroup(type, atoms, bonds, readId);
+  }
+
+  //! Replaces the molecule's stereo groups.
+  static void setStereoGroups(v2::RDMol &mol,
+                              std::unique_ptr<v2::StereoGroups> &&groups) {
+    mol.setStereoGroups(std::move(groups));
+  }
+
   // The molecule
 
   static auto &substanceGroups(v2::RDMol &mol) {
@@ -461,7 +547,6 @@ struct MolAccessor<v2::RDMol> {
   static void removeAtom(v2::RDMol &mol, atomindex_t atomIdx) {
     mol.removeAtom(atomIdx, false);
   }
-
 
   // Other entry points
 
