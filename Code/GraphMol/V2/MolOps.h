@@ -389,6 +389,22 @@ RDKIT_GRAPHMOLV2_EXPORT void removeAllHs(RDMol &mol, bool sanitize = true);
 RDKIT_GRAPHMOLV2_EXPORT std::vector<double> getDistanceMat(
     const RDMol &mol, bool useBO = false, bool useAtomWts = false);
 
+//! Returns the distances between a conformer's atoms, as v1's
+//! get3DDistanceMat does.
+/*!
+  \param mol the molecule
+  \param confId the conformer's ID, or -1 for the first conformer
+  \param useAtomWts whether each diagonal entry is 6 over the atom's atomic
+      number rather than 0
+
+  The result holds an entry for each pair of atoms, row by row. It raises
+  ConformerException if the molecule has no conformer with that ID. The
+  matrix is computed on each call and never stored on the molecule, where
+  v1 caches it as a property.
+*/
+RDKIT_GRAPHMOLV2_EXPORT std::vector<double> get3DDistanceMat(
+    const RDMol &mol, int confId = -1, bool useAtomWts = false);
+
 //! @}
 
 namespace details {

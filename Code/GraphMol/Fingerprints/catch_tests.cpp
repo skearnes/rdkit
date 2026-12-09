@@ -795,6 +795,22 @@ TEST_CASE(
   }
 }
 
+TEST_CASE("numPiElectrons and getAtomCode for an atom without a molecule") {
+  Atom aromatic(6);
+  aromatic.setIsAromatic(true);
+  CHECK(numPiElectrons(aromatic) == 1);
+  Atom sp3(6);
+  sp3.setHybridization(Atom::SP3);
+  CHECK(numPiElectrons(sp3) == 0);
+  // Neither atom has bonds, so the codes differ only by the pi electron.
+  auto methane = "C"_smiles;
+  REQUIRE(methane);
+  CHECK(AtomPairs::getAtomCode(&sp3) ==
+        AtomPairs::getAtomCode(methane->getAtomWithIdx(0)));
+  CHECK(AtomPairs::getAtomCode(&aromatic) ==
+        (AtomPairs::getAtomCode(&sp3) | (1 << AtomPairs::numBranchBits)));
+}
+
 TEST_CASE("github #7533: IndexError while computing fingerprint") {
   auto mol = "CC1C(B(C)C)S1(C)(C)=O"_smiles;
   REQUIRE(mol);

@@ -11,6 +11,7 @@
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
+#include <GraphMol/Fingerprints/Shared/AtomPairGenerator.h>
 #include <GraphMol/Fingerprints/Shared/FingerprintUtil.h>
 #include <GraphMol/Fingerprints/Shared/RDKitFPGenerator.h>
 #include <GraphMol/Subgraphs/Subgraphs.h>
@@ -47,34 +48,9 @@ namespace AtomPairs {
 std::uint32_t getAtomCode(const Atom *atom, unsigned int branchSubtract,
                           bool includeChirality) {
   PRECONDITION(atom, "no atom");
-  std::uint32_t code;
-
-  unsigned int numBranches = 0;
-  if (atom->getDegree() > branchSubtract) {
-    numBranches = atom->getDegree() - branchSubtract;
-  }
-
-  code = numBranches % maxNumBranches;
-  unsigned int nPi = numPiElectrons(*atom) % maxNumPi;
-  code |= nPi << numBranchBits;
-
-  unsigned int typeIdx = 0;
-  unsigned int nTypes = 1 << numTypeBits;
-  while (typeIdx < nTypes) {
-    if (atomNumberTypes[typeIdx] ==
-        static_cast<unsigned int>(atom->getAtomicNum())) {
-      break;
-    } else if (atomNumberTypes[typeIdx] >
-               static_cast<unsigned int>(atom->getAtomicNum())) {
-      typeIdx = nTypes;
-      break;
-    }
-    ++typeIdx;
-  }
-  if (typeIdx == nTypes) {
-    --typeIdx;
-  }
-  code |= typeIdx << (numBranchBits + numPiBits);
+  const unsigned int degree = atom->getDegree();
+  const unsigned int numPi = numPiElectrons(*atom);
+  std::string cipCode;
   if (includeChirality) {
     // if we aren't using legacy stereo, we need to compute the CIP codes
     if (!Chirality::getUseLegacyStereoPerception() &&
@@ -82,20 +58,11 @@ std::uint32_t getAtomCode(const Atom *atom, unsigned int branchSubtract,
         !atom->getOwningMol().hasProp(common_properties::_CIPComputed)) {
       CIPLabeler::assignCIPLabels(atom->getOwningMol());
     }
-    std::string cipCode;
-    if (atom->getPropIfPresent(common_properties::_CIPCode, cipCode)) {
-      std::uint32_t offset = numBranchBits + numPiBits + numTypeBits;
-      if (cipCode == "R") {
-        code |= 1 << offset;
-      } else if (cipCode == "S") {
-        code |= 2 << offset;
-      }
-    }
+    atom->getPropIfPresent(common_properties::_CIPCode, cipCode);
   }
-  POSTCONDITION(code < static_cast<std::uint32_t>(
-                           1 << (codeSize + (includeChirality ? 2 : 0))),
-                "code exceeds number of bits");
-  return code;
+  return Shared::AtomPairFingerprint::atomCode(
+      degree, numPi, static_cast<unsigned int>(atom->getAtomicNum()),
+      branchSubtract, includeChirality, cipCode);
 };
 
 std::uint32_t getAtomPairCode(std::uint32_t codeI, std::uint32_t codeJ,

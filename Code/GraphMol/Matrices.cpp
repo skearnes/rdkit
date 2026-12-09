@@ -299,19 +299,12 @@ double *get3DDistanceMat(const ROMol &mol, int confId, bool useAtomWts,
 
   unsigned int nAts = mol.getNumAtoms();
   auto *dMat = new double[nAts * nAts];
-
-  for (unsigned int i = 0; i < nAts; ++i) {
-    if (useAtomWts) {
-      dMat[i * nAts + i] = 6.0 / mol.getAtomWithIdx(i)->getAtomicNum();
-    } else {
-      dMat[i * nAts + i] = 0.0;
-    }
-    for (unsigned int j = i + 1; j < nAts; ++j) {
-      double dist = (conf.getAtomPos(i) - conf.getAtomPos(j)).length();
-      dMat[i * nAts + j] = dist;
-      dMat[j * nAts + i] = dist;
-    }
-  }
+  Shared::Matrices::get3DDistanceMat(
+      mol,
+      [&conf](unsigned int i) -> const RDGeom::Point3D & {
+        return conf.getAtomPos(i);
+      },
+      useAtomWts, dMat);
 
   if (propName != "") {
     sptr.reset(dMat);

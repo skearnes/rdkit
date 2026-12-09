@@ -4,8 +4,10 @@
 #include "bench_common.hpp"
 
 #include <GraphMol/SmilesParse/SmilesParse.h>
+#include <GraphMol/Fingerprints/AtomPairGenerator.h>
 #include <GraphMol/Fingerprints/MorganGenerator.h>
 #include <GraphMol/Fingerprints/RDKitFPGenerator.h>
+#include <GraphMol/Fingerprints/TopologicalTorsionGenerator.h>
 #include <GraphMol/Subgraphs/Subgraphs.h>
 
 using namespace RDKit;
@@ -48,6 +50,39 @@ TEST_CASE("RDKitFPGenerator::getSparseCountFingerprint", "[fingerprint]") {
       RDKitFP::getRDKitFPGenerator<uint64_t>());
 
   BENCHMARK("RDKitFPGenerator::getSparseCountFingerprint") {
+    size_t total = 0;
+    for (const auto &mol : samples) {
+      std::unique_ptr<SparseIntVect<uint64_t>> fp(
+          gen->getSparseCountFingerprint(mol));
+      total += fp->getNonzeroElements().size();
+    }
+    return total;
+  };
+}
+
+TEST_CASE("AtomPairGenerator::getSparseCountFingerprint", "[fingerprint]") {
+  auto samples = bench_common::load_samples();
+  std::unique_ptr<FingerprintGenerator<uint64_t>> gen(
+      AtomPair::getAtomPairGenerator<uint64_t>());
+
+  BENCHMARK("AtomPairGenerator::getSparseCountFingerprint") {
+    size_t total = 0;
+    for (const auto &mol : samples) {
+      std::unique_ptr<SparseIntVect<uint64_t>> fp(
+          gen->getSparseCountFingerprint(mol));
+      total += fp->getNonzeroElements().size();
+    }
+    return total;
+  };
+}
+
+TEST_CASE("TopologicalTorsionGenerator::getSparseCountFingerprint",
+          "[fingerprint]") {
+  auto samples = bench_common::load_samples();
+  std::unique_ptr<FingerprintGenerator<uint64_t>> gen(
+      TopologicalTorsion::getTopologicalTorsionGenerator<uint64_t>());
+
+  BENCHMARK("TopologicalTorsionGenerator::getSparseCountFingerprint") {
     size_t total = 0;
     for (const auto &mol : samples) {
       std::unique_ptr<SparseIntVect<uint64_t>> fp(

@@ -2992,3 +2992,64 @@ TEST_CASE("getDistanceMat matches v1 for bonds without order and dummy atoms") {
   CHECK(std::isinf(distances[1 * 5 + 1]));
   CHECK(distances[3 * 5 + 4] == 1.0 / 3.0);
 }
+
+TEST_CASE("get3DDistanceMat matches v1") {
+  const auto mol = parse("OCC(=O)Nc1ccc(Cl)cc1");
+  REQUIRE(mol);
+  // Two conformers at different positions, the second with ID 7.
+  for (const int id : {0, 7}) {
+    auto *conf = new Conformer(mol->getNumAtoms());
+    conf->setId(id);
+    for (unsigned int i = 0; i < mol->getNumAtoms(); ++i) {
+      conf->setAtomPos(i, RDGeom::Point3D(1.1 * i, 0.4 * ((i * 7) % 5),
+                                          0.3 * (id + 1) * (i % 4)));
+    }
+    mol->addConformer(conf, false);
+  }
+  const RDMol rdmol = toRDMol(*mol);
+  const std::size_t numAtoms = mol->getNumAtoms();
+  for (const int confId : {-1, 0, 7}) {
+    for (const bool useAtomWts : {false, true}) {
+      INFO("confId " << confId << ", useAtomWts " << useAtomWts);
+      const double *expected =
+          RDKit::MolOps::get3DDistanceMat(*mol, confId, useAtomWts, true);
+      const auto actual =
+          v2::MolOps::get3DDistanceMat(rdmol, confId, useAtomWts);
+      REQUIRE(actual.size() == numAtoms * numAtoms);
+      CHECK(std::equal(actual.begin(), actual.end(), expected));
+    }
+  }
+  CHECK_THROWS_WITH(v2::MolOps::get3DDistanceMat(rdmol, 3),
+                    "Can't find conformation with ID: 3");
+  CHECK_THROWS_WITH(v2::MolOps::get3DDistanceMat(toRDMol(*parse("CCO"))),
+                    "No conformations available on the molecule");
+}
+
+TEST_CASE("numPiElectrons matches v1") {
+  std::vector<std::string> smiles = corpus();
+  for (const char *extra : {"C[N+](C)=O", "[NH4+]", "C->[Fe]", "c1cc[nH]c1",
+                            "N#CC=C=C", "O=S(=O)(O)O", "[CH2]C=O"}) {
+    smiles.emplace_back(extra);
+  }
+  for (const auto &s : smiles) {
+    INFO(s);
+    std::unique_ptr<RWMol> mol;
+    try {
+      mol.reset(SmilesToMol(s));
+    } catch (const MolSanitizeException &) {
+      continue;
+    }
+    if (!mol) {
+      continue;
+    }
+    RWMol withHs(*mol);
+    RDKit::MolOps::addHs(withHs);
+    for (const RWMol *m : {mol.get(), &withHs}) {
+      const RDMol rdmol = toRDMol(*m);
+      for (const auto atom : m->atoms()) {
+        CHECK(v2::numPiElectrons(rdmol, atom->getIdx()) ==
+              numPiElectrons(*atom));
+      }
+    }
+  }
+}

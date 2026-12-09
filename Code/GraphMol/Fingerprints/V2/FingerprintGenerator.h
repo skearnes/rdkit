@@ -225,6 +225,44 @@ class RDKIT_FINGERPRINTSV2_EXPORT FingerprintGenerator {
   std::unique_ptr<BondInvariantsGenerator> dp_bondInvariantsGenerator;
 };
 
+using RDKit::FPType;
+
+//! \name Fingerprints from default generators
+//! These fingerprint molecules with a generator of the given type and its
+//! default arguments, Morgan's with radius 2, as v1's functions of the same
+//! names do. They raise UnimplementedFPException for an unknown type. The
+//! \c Bulk forms give a null fingerprint for a null molecule, which v1's do
+//! not accept.
+//! @{
+
+RDKIT_FINGERPRINTSV2_EXPORT std::unique_ptr<SparseIntVect<std::uint64_t>>
+getSparseCountFP(const RDMol &mol, FPType fpType);
+
+RDKIT_FINGERPRINTSV2_EXPORT std::unique_ptr<SparseBitVect> getSparseFP(
+    const RDMol &mol, FPType fpType);
+
+RDKIT_FINGERPRINTSV2_EXPORT std::unique_ptr<SparseIntVect<std::uint32_t>>
+getCountFP(const RDMol &mol, FPType fpType);
+
+RDKIT_FINGERPRINTSV2_EXPORT std::unique_ptr<ExplicitBitVect> getFP(
+    const RDMol &mol, FPType fpType);
+
+RDKIT_FINGERPRINTSV2_EXPORT
+std::vector<std::unique_ptr<SparseIntVect<std::uint64_t>>>
+getSparseCountFPBulk(const std::vector<const RDMol *> &mols, FPType fpType);
+
+RDKIT_FINGERPRINTSV2_EXPORT std::vector<std::unique_ptr<SparseBitVect>>
+getSparseFPBulk(const std::vector<const RDMol *> &mols, FPType fpType);
+
+RDKIT_FINGERPRINTSV2_EXPORT
+std::vector<std::unique_ptr<SparseIntVect<std::uint32_t>>>
+getCountFPBulk(const std::vector<const RDMol *> &mols, FPType fpType);
+
+RDKIT_FINGERPRINTSV2_EXPORT std::vector<std::unique_ptr<ExplicitBitVect>>
+getFPBulk(const std::vector<const RDMol *> &mols, FPType fpType);
+
+//! @}
+
 }  // namespace RDKit::v2
 
 #endif

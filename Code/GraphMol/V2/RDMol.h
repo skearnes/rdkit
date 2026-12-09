@@ -2326,4 +2326,11 @@ RDKIT_GRAPHMOLV2_EXPORT bool isMetal(const AtomData &atom);
 RDKIT_GRAPHMOLV2_EXPORT bool isAtomDummy(const RDMol &mol, uint32_t atomIndex);
 }  // namespace QueryOps
 
+//! Returns an atom's number of pi electrons, as v1's \c numPiElectrons does:
+//! 1 for an aromatic atom, 0 for an sp3 one, and otherwise the explicit
+//! valence less the atom's fixed hydrogens and the bonds that contribute to
+//! its valence. Needs the explicit valence computed.
+RDKIT_GRAPHMOLV2_EXPORT unsigned int numPiElectrons(const RDMol &mol,
+                                                    atomindex_t atomIndex);
+
 }  // namespace RDKit::v2
