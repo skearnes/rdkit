@@ -263,6 +263,16 @@ struct MolAccessor<ROMol> {
     return atom->getTotalNumHs();
   }
 
+  //! totalNumHs plus the hydrogen atoms bonded to the atom in the graph.
+  static unsigned int totalNumHsWithNeighbors(const ROMol &, const Atom *atom) {
+    return atom->getTotalNumHs(true);
+  }
+
+  //! The isotope's mass, or the element's atomic weight without an isotope.
+  static double mass(const ROMol &, const Atom *atom) {
+    return atom->getMass();
+  }
+
   //! Whether the atom carries common_properties::isImplicit.
   static bool isImplicitHydrogen(const ROMol &, const Atom *atom) {
     return atom->hasProp(common_properties::isImplicit);

@@ -11,7 +11,9 @@
 #include <DataStructs/SparseIntVect.h>
 #include <DataStructs/ExplicitBitVect.h>
 #include <DataStructs/SparseBitVect.h>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
+#include <GraphMol/Fingerprints/Shared/FingerprintGenerator.h>
 #include <RDGeneral/hash/hash.hpp>
 #include <cstdint>
 
@@ -129,26 +131,6 @@ FingerprintGenerator<OutputType>::~FingerprintGenerator() {
     delete dp_bondInvariantsGenerator;
   }
 }
-
-namespace {
-void reinitAdditionalOutput(AdditionalOutput &ao, size_t numAtoms) {
-  if (ao.atomCounts) {
-    ao.atomCounts->resize(numAtoms);
-    std::fill(ao.atomCounts->begin(), ao.atomCounts->end(), 0);
-  }
-  if (ao.atomToBits) {
-    ao.atomToBits->resize(numAtoms);
-    std::fill(ao.atomToBits->begin(), ao.atomToBits->end(),
-              std::vector<std::uint64_t>());
-  }
-  if (ao.bitInfoMap) {
-    ao.bitInfoMap->clear();
-  }
-  if (ao.bitPaths) {
-    ao.bitPaths->clear();
-  }
-}
-}  // namespace
 
 template FingerprintGenerator<std::uint32_t>::~FingerprintGenerator();
 
@@ -333,172 +315,11 @@ FingerprintGenerator<OutputType>::getFingerprintHelper(
     MolOps::assignStereochemistry(*tmol);
     lmol = tmol.get();
   }
-
-  if (args.additionalOutput) {
-    reinitAdditionalOutput(*args.additionalOutput, mol.getNumAtoms());
-  }
-
-  bool hashResults = false;
-  if (fpSize != 0) {
-    hashResults = true;
-  }
-
-  std::unique_ptr<std::vector<std::uint32_t>> atomInvariants = nullptr;
-  if (args.customAtomInvariants) {
-    atomInvariants.reset(
-        new std::vector<std::uint32_t>(*args.customAtomInvariants));
-  } else if (dp_atomInvariantsGenerator) {
-    atomInvariants.reset(dp_atomInvariantsGenerator->getAtomInvariants(mol));
-  }
-
-  std::unique_ptr<std::vector<std::uint32_t>> bondInvariants = nullptr;
-  if (args.customBondInvariants) {
-    bondInvariants.reset(
-        new std::vector<std::uint32_t>(*args.customBondInvariants));
-  } else if (dp_bondInvariantsGenerator) {
-    bondInvariants.reset(dp_bondInvariantsGenerator->getBondInvariants(mol));
-  }
-
-  // create all atom environments that will generate the bit-ids that will
-  // make up the fingerprint
-  auto atomEnvironments = dp_atomEnvironmentGenerator->getEnvironments(
-      *lmol, dp_fingerprintArguments, args.fromAtoms, args.ignoreAtoms,
-      args.confId, args.additionalOutput, atomInvariants.get(),
-      bondInvariants.get(), hashResults);
-
-  // allocate the result
-  auto res = std::make_unique<SparseIntVect<OutputType>>(
-      fpSize ? fpSize : dp_atomEnvironmentGenerator->getResultSize());
-
-  // define a mersenne twister with customized parameters.
-  // The standard parameters (used to create boost::mt19937)
-  // result in an RNG that's much too computationally intensive
-  // to seed.
-  // These are the parameters that have been used for the RDKit fingerprint.
-  typedef boost::random::mersenne_twister<std::uint32_t, 32, 4, 2, 31,
-                                          0x9908b0df, 11, 7, 0x9d2c5680, 15,
-                                          0xefc60000, 18, 3346425566U>
-      rng_type;
-  typedef boost::uniform_int<> distrib_type;
-  typedef boost::variate_generator<rng_type &, distrib_type> source_type;
-  std::unique_ptr<rng_type> generator;
-  //
-  // if we generate arbitrarily sized ints then mod them down to the
-  // appropriate size, we can guarantee that a fingerprint of
-  // size x has the same bits set as one of size 2x that's been folded
-  // in half.  This is a nice guarantee to have.
-  //
-  std::unique_ptr<distrib_type> dist;
-  std::unique_ptr<source_type> randomSource;
-  if (dp_fingerprintArguments->d_numBitsPerFeature > 1) {
-    // we will only create the RNG if we're going to need it
-    generator.reset(new rng_type(42u));
-    dist.reset(new distrib_type(0, INT_MAX));
-    randomSource.reset(new source_type(*generator, *dist));
-  }
-
-  // iterate over every atom environment and generate bit-ids that will make
-  // up the fingerprint
-  for (const auto env : atomEnvironments) {
-    OutputType seed = env->getBitId(dp_fingerprintArguments,
-                                    atomInvariants.get(), bondInvariants.get(),
-                                    args.additionalOutput, hashResults, fpSize);
-
-    auto bitId = seed;
-    if (fpSize != 0) {
-      bitId %= fpSize;
-    }
-    res->setVal(bitId, res->getVal(bitId) + 1);
-    if (args.additionalOutput) {
-      env->updateAdditionalOutput(args.additionalOutput, bitId);
-    }
-    // do the additional bits if required:
-    if (dp_fingerprintArguments->d_numBitsPerFeature > 1) {
-      generator->seed(static_cast<rng_type::result_type>(seed));
-
-      for (boost::uint32_t bitN = 1;
-           bitN < dp_fingerprintArguments->d_numBitsPerFeature; ++bitN) {
-        bitId = (*randomSource)();
-        if (fpSize != 0) {
-          bitId %= fpSize;
-        }
-        res->setVal(bitId, res->getVal(bitId) + 1);
-        if (args.additionalOutput) {
-          env->updateAdditionalOutput(args.additionalOutput, bitId);
-        }
-      }
-    }
-    delete env;
-  }
-
-  return res;
+  return Shared::FingerprintAssembly::countEnvironments<OutputType>(
+      mol, *lmol, args, fpSize, dp_fingerprintArguments,
+      *dp_atomEnvironmentGenerator, dp_atomInvariantsGenerator,
+      dp_bondInvariantsGenerator);
 }
-namespace {
-template <typename OutputType>
-void duplicateAdditionalOutputBit(AdditionalOutput &oldAO,
-                                  AdditionalOutput &newAO, OutputType origBitId,
-                                  OutputType newBitId) {
-  PRECONDITION(!((oldAO.bitInfoMap != nullptr) ^ (newAO.bitInfoMap != nullptr)),
-               "bitInfoMap not allocated");
-  PRECONDITION(!((oldAO.atomToBits != nullptr) ^ (newAO.atomToBits != nullptr)),
-               "atomToBits not allocated");
-  PRECONDITION(!((oldAO.bitPaths != nullptr) ^ (newAO.bitPaths != nullptr)),
-               "bitPaths not allocated");
-
-  // we don't need to do anything with atomCounts
-
-  if (oldAO.atomToBits) {
-    if (newAO.atomToBits->empty()) {
-      newAO.atomToBits->resize(oldAO.atomToBits->size());
-    }
-    for (unsigned int i = 0; i < oldAO.atomToBits->size(); ++i) {
-      const auto &nv = oldAO.atomToBits->at(i);
-      if (std::find(nv.begin(), nv.end(), origBitId) != nv.end()) {
-        newAO.atomToBits->at(i).push_back(newBitId);
-      }
-    }
-  }
-  if (oldAO.bitInfoMap) {
-    const auto v = oldAO.bitInfoMap->find(origBitId);
-    if (v != oldAO.bitInfoMap->end()) {
-      (*newAO.bitInfoMap)[newBitId] = v->second;
-    }
-  }
-  if (oldAO.bitPaths) {
-    const auto v = oldAO.bitPaths->find(origBitId);
-    if (v != oldAO.bitPaths->end()) {
-      (*newAO.bitPaths)[newBitId] = v->second;
-    }
-  }
-  if (oldAO.atomsPerBit) {
-    const auto v = oldAO.atomsPerBit->find(origBitId);
-    if (v != oldAO.atomsPerBit->end()) {
-      (*newAO.atomsPerBit)[newBitId] = v->second;
-    }
-  }
-}
-
-void setupTempAdditionalOutput(RDKit::FingerprintFuncArguments &args,
-                               AdditionalOutput &countSimulationOutput,
-                               size_t numAtoms) {
-  if (args.additionalOutput->atomToBits) {
-    countSimulationOutput.allocateAtomToBits();
-  }
-  if (args.additionalOutput->atomCounts) {
-    countSimulationOutput.allocateAtomCounts();
-  }
-  if (args.additionalOutput->bitInfoMap) {
-    countSimulationOutput.allocateBitInfoMap();
-  }
-  if (args.additionalOutput->bitPaths) {
-    countSimulationOutput.allocateBitPaths();
-  }
-  if (args.additionalOutput->atomsPerBit) {
-    countSimulationOutput.allocateAtomsPerBit();
-  }
-  reinitAdditionalOutput(*args.additionalOutput, numAtoms);
-}
-}  // namespace
 
 template <typename OutputType>
 std::unique_ptr<SparseIntVect<OutputType>>
@@ -507,209 +328,39 @@ FingerprintGenerator<OutputType>::getSparseCountFingerprint(
   return getFingerprintHelper(mol, args);
 }
 
-// todo getSparseFingerprint does not completely produce the same output as
-// getSparseCountFingerprint. Count simulation and potential 64 bit outputs
-// makes size limiting necessary for getSparseFingerprint. This can be
-// changed if there is another way to avoid the size limitation of
-// SparseBitVect
 template <typename OutputType>
 std::unique_ptr<SparseBitVect>
 FingerprintGenerator<OutputType>::getSparseFingerprint(
     const ROMol &mol, FingerprintFuncArguments &args) const {
-  // make sure the result will fit into SparseBitVect
-  std::uint32_t resultSize =
-      std::min((std::uint64_t)std::numeric_limits<std::uint32_t>::max(),
-               (std::uint64_t)dp_atomEnvironmentGenerator->getResultSize());
-
-  std::uint32_t effectiveSize = resultSize;
-  if (dp_fingerprintArguments->df_countSimulation) {
-    // effective size needs to be smaller than result size to compansate for
-    // count simulation
-    effectiveSize /= dp_fingerprintArguments->d_countBounds.size();
-  }
-
-  AdditionalOutput countSimulationOutput;
-  AdditionalOutput *origAO = nullptr;
-  if (dp_fingerprintArguments->df_countSimulation && args.additionalOutput) {
-    setupTempAdditionalOutput(args, countSimulationOutput, mol.getNumAtoms());
-    origAO = args.additionalOutput;
-    args.additionalOutput = &countSimulationOutput;
-  }
-
-  auto tempResult = getFingerprintHelper(mol, args, effectiveSize);
-
-  auto result = std::make_unique<SparseBitVect>(resultSize);
-
-  for (auto val : tempResult->getNonzeroElements()) {
-    if (dp_fingerprintArguments->df_countSimulation) {
-      for (unsigned int i = 0;
-           i < dp_fingerprintArguments->d_countBounds.size(); ++i) {
-        // for every bound in the d_countBounds in dp_fingerprintArguments,
-        // set a bit if the occurrence count is equal or higher than the bound
-        // for that bit
-        const auto &bounds_count = dp_fingerprintArguments->d_countBounds;
-        if (val.second >= static_cast<int>(bounds_count[i])) {
-          OutputType nBitId = val.first * bounds_count.size() + i;
-          result->setBit(nBitId);
-          if (args.additionalOutput) {
-            duplicateAdditionalOutputBit(*args.additionalOutput, *origAO,
-                                         static_cast<OutputType>(val.first),
-                                         nBitId);
-          }
-        }
-      }
-    } else {
-      result->setBit(val.first);
-    }
-  }
-  if (origAO) {
-    if (origAO->atomCounts) {
-      *origAO->atomCounts = *countSimulationOutput.atomCounts;
-    }
-    args.additionalOutput = origAO;
-  }
-
-  return result;
+  return Shared::FingerprintAssembly::sparseFingerprint<OutputType>(
+      [&](FingerprintFuncArguments &helperArgs, std::uint64_t fpSize) {
+        return getFingerprintHelper(mol, helperArgs, fpSize);
+      },
+      mol.getNumAtoms(), args, *dp_fingerprintArguments,
+      dp_atomEnvironmentGenerator->getResultSize());
 }
 
 template <typename OutputType>
 std::unique_ptr<SparseIntVect<std::uint32_t>>
 FingerprintGenerator<OutputType>::getCountFingerprint(
     const ROMol &mol, FingerprintFuncArguments &args) const {
-  auto tempResult =
-      getFingerprintHelper(mol, args, dp_fingerprintArguments->d_fpSize);
-
-  auto result = std::make_unique<SparseIntVect<std::uint32_t>>(
-      dp_fingerprintArguments->d_fpSize);
-  for (auto val : tempResult->getNonzeroElements()) {
-    result->setVal(val.first, val.second);
-  }
-
-  return result;
+  return Shared::FingerprintAssembly::countFingerprint(
+      [&](FingerprintFuncArguments &helperArgs, std::uint64_t fpSize) {
+        return getFingerprintHelper(mol, helperArgs, fpSize);
+      },
+      args, *dp_fingerprintArguments);
 }
 
 template <typename OutputType>
 std::unique_ptr<ExplicitBitVect>
 FingerprintGenerator<OutputType>::getFingerprint(
     const ROMol &mol, FingerprintFuncArguments &args) const {
-  std::uint32_t effectiveSize = dp_fingerprintArguments->d_fpSize;
-  if (dp_fingerprintArguments->df_countSimulation) {
-    if (dp_fingerprintArguments->d_countBounds.empty()) {
-      throw ValueErrorException("Count bounds are empty");
-    }
-
-    if (dp_fingerprintArguments->d_countBounds.size() >= effectiveSize) {
-      throw ValueErrorException("Count bounds size is >= fingerprint size");
-    }
-
-    // effective size needs to be smaller than result size to compensate for
-    // count simulation
-    effectiveSize /= dp_fingerprintArguments->d_countBounds.size();
-  }
-
-  AdditionalOutput countSimulationOutput;
-  AdditionalOutput *origAO = nullptr;
-  if (dp_fingerprintArguments->df_countSimulation && args.additionalOutput) {
-    setupTempAdditionalOutput(args, countSimulationOutput, mol.getNumAtoms());
-    origAO = args.additionalOutput;
-    args.additionalOutput = &countSimulationOutput;
-  }
-  auto tempResult = getFingerprintHelper(mol, args, effectiveSize);
-
-  auto result =
-      std::make_unique<ExplicitBitVect>(dp_fingerprintArguments->d_fpSize);
-  for (auto val : tempResult->getNonzeroElements()) {
-    if (dp_fingerprintArguments->df_countSimulation) {
-      for (unsigned int i = 0;
-           i < dp_fingerprintArguments->d_countBounds.size(); ++i) {
-        // for every bound in the d_countBounds in dp_fingerprintArguments,
-        // set a bit if the occurrence count is equal or higher than the bound
-        // for that bit
-        const auto &bounds_count = dp_fingerprintArguments->d_countBounds;
-        if (val.second >= static_cast<int>(bounds_count[i])) {
-          OutputType nBitId = val.first * bounds_count.size() + i;
-          result->setBit(nBitId);
-          if (args.additionalOutput) {
-            duplicateAdditionalOutputBit(*args.additionalOutput, *origAO,
-                                         static_cast<OutputType>(val.first),
-                                         nBitId);
-          }
-        }
-      }
-    } else {
-      result->setBit(val.first);
-    }
-  }
-
-  if (origAO) {
-    if (origAO->atomCounts) {
-      *origAO->atomCounts = *countSimulationOutput.atomCounts;
-    }
-    args.additionalOutput = origAO;
-  }
-
-  return result;
+  return Shared::FingerprintAssembly::bitFingerprint<OutputType>(
+      [&](FingerprintFuncArguments &helperArgs, std::uint64_t fpSize) {
+        return getFingerprintHelper(mol, helperArgs, fpSize);
+      },
+      mol.getNumAtoms(), args, *dp_fingerprintArguments);
 }
-
-namespace {
-template <typename ReturnType, typename FuncType>
-std::vector<std::unique_ptr<ReturnType>> mtgetFingerprints(
-    FuncType func, const std::vector<const ROMol *> &mols, int numThreads) {
-  std::vector<std::uint32_t> *fromAtoms = nullptr;
-  std::vector<std::uint32_t> *ignoreAtoms = nullptr;
-  std::vector<std::uint32_t> *customAtomInvariants = nullptr;
-  std::vector<std::uint32_t> *customBondInvariants = nullptr;
-  int confId = -1;
-  AdditionalOutput *additionalOutput = nullptr;
-  FingerprintFuncArguments args(fromAtoms, ignoreAtoms, confId,
-                                additionalOutput, customAtomInvariants,
-                                customBondInvariants);
-
-  std::vector<std::unique_ptr<ReturnType>> result;
-  auto numThreadsToUse = getNumThreadsToUse(numThreads);
-  unsigned int nmols = mols.size();
-  result.reserve(nmols);
-  if (numThreadsToUse == 1) {
-    for (auto i = 0u; i < nmols; ++i) {
-      if (!mols[i]) {
-        result.emplace_back(std::unique_ptr<ReturnType>());
-      } else {
-        result.emplace_back(std::move(func(*mols[i], args)));
-      }
-    }
-  }
-#ifdef RDK_BUILD_THREADSAFE_SSS
-  else {
-    std::vector<std::vector<std::unique_ptr<ReturnType>>> accum(
-        numThreadsToUse);
-    std::vector<std::thread> tg;
-    for (auto ti = 0u; ti < numThreadsToUse; ++ti) {
-      auto lfunc = [&](unsigned int tidx) {
-        for (auto midx = tidx; midx < mols.size(); midx += numThreadsToUse) {
-          if (!mols[midx]) {
-            accum[tidx].emplace_back(std::unique_ptr<ReturnType>());
-          } else {
-            accum[tidx].emplace_back(std::move(func(*mols[midx], args)));
-          }
-        }
-      };
-      tg.emplace_back(std::thread(lfunc, ti));
-    }
-    for (auto &thread : tg) {
-      if (thread.joinable()) {
-        thread.join();
-      }
-    }
-    for (auto midx = 0u; midx < mols.size(); ++midx) {
-      auto tidx = midx % numThreadsToUse;
-      auto jidx = midx / numThreadsToUse;
-      result.emplace_back(std::move(accum[tidx][jidx]));
-    }
-  }
-#endif
-  return result;
-}
-}  // namespace
 
 template <typename OutputType>
 std::vector<std::unique_ptr<ExplicitBitVect>>
@@ -718,8 +369,8 @@ FingerprintGenerator<OutputType>::getFingerprints(
   auto fpfunc = [&](const ROMol &mol, FingerprintFuncArguments &args) {
     return this->getFingerprint(mol, args);
   };
-  return mtgetFingerprints<ExplicitBitVect, decltype(fpfunc)>(fpfunc, mols,
-                                                              numThreads);
+  return Shared::FingerprintAssembly::mtgetFingerprints<ExplicitBitVect>(
+      fpfunc, mols, numThreads);
 }
 
 template <typename OutputType>
@@ -729,8 +380,8 @@ FingerprintGenerator<OutputType>::getSparseFingerprints(
   auto fpfunc = [&](const ROMol &mol, FingerprintFuncArguments &args) {
     return this->getSparseFingerprint(mol, args);
   };
-  return mtgetFingerprints<SparseBitVect, decltype(fpfunc)>(fpfunc, mols,
-                                                            numThreads);
+  return Shared::FingerprintAssembly::mtgetFingerprints<SparseBitVect>(
+      fpfunc, mols, numThreads);
 }
 
 template <typename OutputType>
@@ -740,8 +391,8 @@ FingerprintGenerator<OutputType>::getCountFingerprints(
   auto fpfunc = [&](const ROMol &mol, FingerprintFuncArguments &args) {
     return this->getCountFingerprint(mol, args);
   };
-  return mtgetFingerprints<SparseIntVect<std::uint32_t>, decltype(fpfunc)>(
-      fpfunc, mols, numThreads);
+  return Shared::FingerprintAssembly::mtgetFingerprints<
+      SparseIntVect<std::uint32_t>>(fpfunc, mols, numThreads);
 }
 
 template <typename OutputType>
@@ -751,8 +402,8 @@ FingerprintGenerator<OutputType>::getSparseCountFingerprints(
   auto fpfunc = [&](const ROMol &mol, FingerprintFuncArguments &args) {
     return this->getSparseCountFingerprint(mol, args);
   };
-  return mtgetFingerprints<SparseIntVect<OutputType>, decltype(fpfunc)>(
-      fpfunc, mols, numThreads);
+  return Shared::FingerprintAssembly::mtgetFingerprints<
+      SparseIntVect<OutputType>>(fpfunc, mols, numThreads);
 }
 
 template RDKIT_FINGERPRINTS_EXPORT std::unique_ptr<SparseIntVect<std::uint32_t>>
