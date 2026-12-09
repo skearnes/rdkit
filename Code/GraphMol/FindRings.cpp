@@ -733,6 +733,8 @@ void findRingsFigueras(const ROMol &mol, VECT_INT_VECT &res,
       activeBonds[bond->getIdx()] = 0;
     }
   }
+  // trimming clears activeBonds, so keep a copy for the Issue 3514824 repair
+  const auto candidateBonds = activeBonds;
 
   const unsigned int nats = mol.getNumAtoms();
   INT_VECT atomDegrees(nats);
@@ -770,13 +772,13 @@ void findRingsFigueras(const ROMol &mol, VECT_INT_VECT &res,
     // removals initialized with atoms of degrees 0 and 1
     std::queue<int> changed;
     int bndcnt_with_zero_order_bonds = 0;
-    unsigned int nbnds = 0;
+    unsigned int numFragmentBonds = 0;
     for (auto atom_idx : curFrag) {
       bndcnt_with_zero_order_bonds += atomDegreesWithZeroOrderBonds[atom_idx];
 
       int deg = atomDegrees[atom_idx];
 
-      nbnds += deg;
+      numFragmentBonds += deg;
       if (deg < 2) {
         changed.push(atom_idx);
       }
@@ -791,9 +793,9 @@ void findRingsFigueras(const ROMol &mol, VECT_INT_VECT &res,
       continue;
     }
 
-    CHECK_INVARIANT(nbnds % 2 == 0,
+    CHECK_INVARIANT(numFragmentBonds % 2 == 0,
                     "fragment graph problem when including zero-order bonds");
-    nbnds = nbnds / 2;
+    numFragmentBonds = numFragmentBonds / 2;
 
     boost::dynamic_bitset<> doneAts(nats);
     unsigned int nAtomsDone = 0;
@@ -858,7 +860,7 @@ void findRingsFigueras(const ROMol &mol, VECT_INT_VECT &res,
     }  // done finding rings in this fragment
 
     // calculate the cyclomatic number for the fragment:
-    int nexpt = rdcast<int>((nbnds - curFrag.size() + 1));
+    int nexpt = rdcast<int>((numFragmentBonds - curFrag.size() + 1));
     int ssiz = rdcast<int>(fragRes.size());
 
     // first check that we got at least the number of expected rings
@@ -866,37 +868,29 @@ void findRingsFigueras(const ROMol &mol, VECT_INT_VECT &res,
       // Issue 3514824: in certain highly fused ring systems, the algorithm
       // above would miss rings.
       // for this fix to apply we have to have at least one non-ring bond
-      // that terminates in ring atoms. Find those bonds:
-      std::vector<const Bond *> possibleBonds;
-      for (unsigned int i = 0; i < nbnds; ++i) {
-        if (!ringBonds[i]) {
-          const Bond *bnd = mol.getBondWithIdx(i);
-          if (ringAtoms[bnd->getBeginAtomIdx()] &&
-              ringAtoms[bnd->getEndAtomIdx()]) {
-            possibleBonds.push_back(bnd);
-            break;
-          }
-        }
+      // in this fragment that terminates in ring atoms. Find those bonds,
+      // in bond index order:
+      boost::dynamic_bitset<> fragmentAtoms(nats);
+      for (auto atomIdx : curFrag) {
+        fragmentAtoms.set(atomIdx);
       }
       boost::dynamic_bitset<> deadBonds(mol.getNumBonds());
-      while (possibleBonds.size()) {
-        bool ringFound = FindRings::findRingConnectingAtoms(
-            mol, possibleBonds[0], fragRes, invars, ringBonds, ringAtoms);
-        if (!ringFound) {
-          deadBonds.set(possibleBonds[0]->getIdx(), 1);
-        }
-        possibleBonds.clear();
-        // check if we need to repeat the process:
-        for (unsigned int i = 0; i < nbnds; ++i) {
-          if (!ringBonds[i]) {
-            const Bond *bnd = mol.getBondWithIdx(i);
-            if (!deadBonds[bnd->getIdx()] &&
-                ringAtoms[bnd->getBeginAtomIdx()] &&
-                ringAtoms[bnd->getEndAtomIdx()]) {
-              possibleBonds.push_back(bnd);
-              break;
-            }
+      auto nextPossibleBond = [&]() -> const Bond * {
+        for (const auto bnd : mol.bonds()) {
+          const auto bondIdx = bnd->getIdx();
+          if (candidateBonds[bondIdx] && !ringBonds[bondIdx] &&
+              !deadBonds[bondIdx] && fragmentAtoms[bnd->getBeginAtomIdx()] &&
+              ringAtoms[bnd->getBeginAtomIdx()] &&
+              ringAtoms[bnd->getEndAtomIdx()]) {
+            return bnd;
           }
+        }
+        return nullptr;
+      };
+      while (const Bond *bnd = nextPossibleBond()) {
+        if (!FindRings::findRingConnectingAtoms(mol, bnd, fragRes, invars,
+                                                ringBonds, ringAtoms)) {
+          deadBonds.set(bnd->getIdx());
         }
       }
       ssiz = rdcast<int>(fragRes.size());

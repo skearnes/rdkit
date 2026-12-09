@@ -5612,3 +5612,84 @@ TEST_CASE("Bond copy assignment matches copy construction") {
   CHECK(!copied.hasOwningMol());
   CHECK(!assigned.hasOwningMol());
 }
+
+TEST_CASE("Figueras ring finding repairs a fragment whose bonds come last",
+          "[rings][bug]") {
+  // The bond graph of Code/GraphMol/FileParsers/test_data/Issue3514824.mol,
+  // a fused cage whose rings the Figueras search only completes in its
+  // Issue 3514824 repair step.
+  constexpr int numCageAtoms = 26;
+  const std::vector<std::pair<int, int>> cageBonds{
+      {0, 2},   {0, 23},  {1, 4},   {1, 22},  {1, 23},  {2, 4},   {3, 21},
+      {3, 4},   {3, 24},  {3, 25},  {4, 15},  {5, 20},  {5, 9},   {5, 22},
+      {6, 7},   {6, 16},  {6, 24},  {7, 18},  {7, 25},  {8, 19},  {8, 14},
+      {9, 16},  {9, 11},  {10, 14}, {10, 21}, {11, 15}, {12, 19}, {12, 13},
+      {13, 18}, {14, 17}, {14, 18}, {15, 20}, {16, 17}};
+  auto addCage = [&](RWMol &mol) {
+    const int offset = mol.getNumAtoms();
+    for (int i = 0; i < numCageAtoms; ++i) {
+      mol.addAtom(new Atom(6), false, true);
+    }
+    for (const auto &[begin, end] : cageBonds) {
+      mol.addBond(offset + begin, offset + end, Bond::SINGLE);
+    }
+  };
+  // Each ring as sorted atom indices, shifted down by offset, in sorted order.
+  auto legacyRings = [](RWMol &mol, int offset) {
+    VECT_INT_VECT rings;
+    MolOps::symmetrizeSSSR(mol, rings, MolOps::SymmetrizeSSSRAlgorithm::LEGACY);
+    for (auto &ring : rings) {
+      for (auto &idx : ring) {
+        idx -= offset;
+      }
+      std::ranges::sort(ring);
+    }
+    std::ranges::sort(rings);
+    return rings;
+  };
+
+  RWMol cage;
+  addCage(cage);
+  const auto cageRings = legacyRings(cage, 0);
+  REQUIRE(cageRings.size() == 8);
+
+  SECTION("after a chain") {
+    // The chain takes the first bond indices, so the cage's bond indices
+    // start at chainLength - 1.
+    const int chainLength = GENERATE(2, 40);
+    CAPTURE(chainLength);
+    RWMol mol;
+    for (int i = 0; i < chainLength; ++i) {
+      mol.addAtom(new Atom(6), false, true);
+      if (i > 0) {
+        mol.addBond(i - 1, i, Bond::SINGLE);
+      }
+    }
+    addCage(mol);
+    CHECK(legacyRings(mol, chainLength) == cageRings);
+  }
+  SECTION("after another cage") {
+    RWMol mol;
+    addCage(mol);
+    addCage(mol);
+    auto expected = cageRings;
+    for (auto ring : cageRings) {
+      for (auto &idx : ring) {
+        idx += numCageAtoms;
+      }
+      expected.push_back(ring);
+    }
+    CHECK(legacyRings(mol, 0) == expected);
+  }
+  SECTION("with an excluded bond between cage atoms") {
+    // Zero-order bonds, and by default dative and hydrogen bonds, are not
+    // ring bonds, so the repair step must not close a ring with one. Atoms 9
+    // and 23 are a pair it would close a ring through.
+    const auto bondType = GENERATE(Bond::ZERO, Bond::DATIVE, Bond::HYDROGEN);
+    INFO("bond type " << static_cast<int>(bondType));
+    RWMol mol;
+    addCage(mol);
+    mol.addBond(9, 23, bondType);
+    CHECK(legacyRings(mol, 0) == cageRings);
+  }
+}
