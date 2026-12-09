@@ -176,11 +176,11 @@ bool getBondFrameOfReference(const Mol &mol, BondRef bond, ConfRef conf,
   return true;
 }
 
-//! Sets \c bondVec to the projection, onto the plane of \c yAxis and \c zAxis,
-//! of the first bond out of one end of an atropisomer bond, or the opposite of
-//! the second when the first is collinear with the atropisomer bond. Returns
-//! false, with a warning, if the end's two bonds are on the same side or both
-//! are collinear.
+//! Sets \c bondVec to the normalized projection, onto the plane of \c yAxis
+//! and \c zAxis, of the first bond out of one end of an atropisomer bond, or
+//! the opposite of the second's when the first is collinear with the
+//! atropisomer bond. Returns false, with a warning, if the end's two bonds are
+//! on the same side or both are collinear.
 template <class Mol, class AtomAndBonds, class ConfRef>
 bool getAtropIsomerEndVect(const Mol &mol, const AtomAndBonds &atomAndBondVec,
                            const RDGeom::Point3D &yAxis,
@@ -237,8 +237,9 @@ bool getAtropIsomerEndVect(const Mol &mol, const AtomAndBonds &atomAndBondVec,
 }
 
 //! The wedge direction of one end of atropisomer bond \c bond: the direction
-//! of the end's first bond, or the opposite of its second's. The first member
-//! is false, with a warning, if the two bonds have the same direction.
+//! of the end's first bond, or the opposite of its second's, or NONE if
+//! neither is wedged. The first member is false, with a warning, if the two
+//! bonds have the same direction.
 template <class Mol, class BondRef, class AtomAndBonds>
 std::pair<bool, BondDir> getBondDir(const Mol &mol, BondRef bond,
                                     const AtomAndBonds &atomAndBondVec) {
