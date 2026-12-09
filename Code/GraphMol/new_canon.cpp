@@ -167,9 +167,6 @@ void rankWithFunctor(T &ftor, bool breakTies, std::vector<int> &order,
       ftor, *ftor.dp_mol->getRingInfo(), breakTies, order, useSpecial,
       useChirality, includeRingStereo, atomsInPlay, bondsInPlay);
 }
-template void rankWithFunctor<AtomCompareFunctor>(
-    AtomCompareFunctor &, bool, std::vector<int> &, bool, bool, bool,
-    const boost::dynamic_bitset<> *, const boost::dynamic_bitset<> *);
 }  // namespace detail
 
 namespace {
@@ -247,19 +244,6 @@ void initCanonAtoms(const ROMol &mol, std::vector<Canon::canon_atom> &atoms,
                                    includeStereoGroups);
 }
 namespace detail {
-
-void initFragmentCanonAtoms(const ROMol &mol,
-                            std::vector<Canon::canon_atom> &atoms,
-                            bool includeChirality,
-                            const std::vector<std::string> *atomSymbols,
-                            const std::vector<std::string> *bondSymbols,
-                            const boost::dynamic_bitset<> &atomsInPlay,
-                            const boost::dynamic_bitset<> &bondsInPlay,
-                            std::span<int> neighborIds, bool needsInit) {
-  Shared::NewCanon::initFragmentCanonAtoms(
-      mol, atoms, includeChirality, atomSymbols, bondSymbols, atomsInPlay,
-      bondsInPlay, neighborIds, needsInit);
-}
 
 void initChiralCanonAtoms(const ROMol &mol,
                           std::vector<Canon::canon_atom> &atoms,

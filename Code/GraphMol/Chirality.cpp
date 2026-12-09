@@ -17,6 +17,7 @@
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/Shared/Chirality.h>
+#include <GraphMol/Shared/FindStereo.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
 #include <RDGeneral/types.h>
@@ -43,10 +44,6 @@ bool shouldDetectDoubleBondStereo(const Bond *bond) {
   return (!ri->numBondRings(bond->getIdx()) ||
           ri->minBondRingSize(bond->getIdx()) >=
               Chirality::minRingSizeForDoubleBondStereo);
-}
-
-bool is_regular_h(const Atom &atom) {
-  return atom.getAtomicNum() == 1 && atom.getIsotope() == 0;
 }
 
 Bond::BondDir getOppositeBondDir(Bond::BondDir dir) {
@@ -829,37 +826,19 @@ bool getUseLegacyStereoPerception() {
 
 namespace detail {
 bool bondAffectsAtomChirality(const Bond *bond, const Atom *atom) {
-  // FIX consider how to handle organometallics
   PRECONDITION(bond, "bad bond pointer");
   PRECONDITION(atom, "bad atom pointer");
-  if (bond->getBondType() == Bond::BondType::UNSPECIFIED ||
-      bond->getBondType() == Bond::BondType::ZERO ||
-      (bond->getBondType() == Bond::BondType::DATIVE &&
-       bond->getBeginAtomIdx() == atom->getIdx())) {
-    return false;
-  }
-  return true;
+  return Shared::FindStereo::bondAffectsAtomChirality(bond->getOwningMol(),
+                                                      bond, atom);
 }
 unsigned int getAtomNonzeroDegree(const Atom *atom) {
   PRECONDITION(atom, "bad pointer");
   PRECONDITION(atom->hasOwningMol(), "no owning molecule");
-  unsigned int res = 0;
-  for (auto bond : atom->getOwningMol().atomBonds(atom)) {
-    if (!bondAffectsAtomChirality(bond, atom)) {
-      continue;
-    }
-    ++res;
-  }
-  return res;
+  return Shared::FindStereo::getAtomNonzeroDegree(atom->getOwningMol(), atom);
 }
 
 bool has_protium_neighbor(const ROMol &mol, const Atom *atom) {
-  for (const auto nbr : mol.atomNeighbors(atom)) {
-    if (is_regular_h(*nbr)) {
-      return true;
-    }
-  }
-  return false;
+  return Shared::FindStereo::hasProtiumNeighbor(mol, atom);
 }
 
 void setStereoForBond(ROMol &mol, Bond *bond, Bond::BondStereo stereo,
@@ -1410,224 +1389,19 @@ void findAtomNeighborsHelper(const ROMol &mol, const Atom *atom,
   }
 }
 
-// conditions for an atom to be a candidate for ring stereochem:
-//   1) two non-ring neighbors that have different ranks (the ring neighbors
-//      will have the same rank)
-//   2) one non-ring neighbor and two ring neighbors (the ring neighbors will
-//      have the same rank)
-//   3) four ring neighbors with three different ranks
-//   4) three ring neighbors with two different ranks
-//     example for this last one: C[C@H]1CC2CCCC3CCCC(C1)[C@@H]23
-// Note that N atoms are only candidates if they are in a 3-ring
-bool atomIsCandidateForRingStereochem(
-    const ROMol &mol, const Atom *atom,
-    const std::vector<unsigned int> &atomRanks) {
-  PRECONDITION(atom, "bad atom");
-  bool res = false;
-  if (!atom->getPropIfPresent(common_properties::_ringStereochemCand, res)) {
-    const RingInfo *ringInfo = mol.getRingInfo();
-    if (ringInfo->isInitialized() && ringInfo->numAtomRings(atom->getIdx())) {
-      // three-coordinate N additional requirements:
-      //   in a ring of size 3  (from InChI)
-      // OR
-      //   a bridgehead (RDKit extension)
-      if (atom->getAtomicNum() == 7 && atom->getTotalDegree() == 3 &&
-          !ringInfo->isAtomInRingOfSize(atom->getIdx(), 3) &&
-          !queryIsAtomBridgehead(atom)) {
-        return false;
-      }
-      std::vector<const Atom *> nonRingNbrs;
-      std::vector<const Atom *> ringNbrs;
-      std::set<unsigned int> ringNbrRanks;
-      for (const auto bond : mol.atomBonds(atom)) {
-        if (!ringInfo->numBondRings(bond->getIdx())) {
-          nonRingNbrs.push_back(bond->getOtherAtom(atom));
-        } else {
-          const Atom *nbr = bond->getOtherAtom(atom);
-          ringNbrs.push_back(nbr);
-          ringNbrRanks.insert(atomRanks[nbr->getIdx()]);
-        }
-      }
-      // std::cerr << "!!!! " << atom->getIdx() << " " << ringNbrRanks.size() <<
-      // " "
-      //           << ringNbrs.size() << " " << nonRingNbrs.size() << std::endl;
-      switch (nonRingNbrs.size()) {
-        case 2:
-          // the ranks of the non ring neighbors must be different AND
-          // the ranks of the ring neighbors must be the same (see issue #8956)
-          res = atomRanks[nonRingNbrs[0]->getIdx()] !=
-                atomRanks[nonRingNbrs[1]->getIdx()];
-          res &= (ringNbrs.size() != ringNbrRanks.size());
-          break;
-        case 1:
-          if (ringNbrs.size() > ringNbrRanks.size()) {
-            res = true;
-          }
-          break;
-        case 0:
-          if (ringNbrs.size() == 4 && ringNbrRanks.size() == 3) {
-            res = true;
-          } else if (ringNbrs.size() == 3 && ringNbrRanks.size() == 2) {
-            res = true;
-          } else {
-            res = false;
-          }
-          break;
-        default:
-          res = false;
-      }
-    }
-    // std::cerr<<"    candidate? "<<res<<std::endl;
-    atom->setProp(common_properties::_ringStereochemCand, res, 1);
-  }
-  return res;
-}
-
 // finds all possible chiral special cases.
 // at the moment this is just candidates for ring stereochemistry
 void findChiralAtomSpecialCases(ROMol &mol,
                                 boost::dynamic_bitset<> &possibleSpecialCases,
                                 const std::vector<unsigned int> &atomRanks,
                                 bool allowPartialGroups = true) {
-  PRECONDITION(possibleSpecialCases.size() >= mol.getNumAtoms(),
-               "bit vector too small");
-  possibleSpecialCases.reset();
   if (!mol.getRingInfo()->isSymmSssr()) {
     VECT_INT_VECT sssrs;
     MolOps::symmetrizeSSSR(mol, sssrs);
   }
-  boost::dynamic_bitset<> atomsSeen(mol.getNumAtoms());
-  boost::dynamic_bitset<> atomsUsed(mol.getNumAtoms());
-  boost::dynamic_bitset<> bondsSeen(mol.getNumBonds());
-
-  for (const auto atom : mol.atoms()) {
-    if (atomsSeen[atom->getIdx()]) {
-      continue;
-    }
-    if (atom->getChiralTag() == Atom::CHI_UNSPECIFIED ||
-        atom->hasProp(common_properties::_CIPCode) ||
-        !mol.getRingInfo()->numAtomRings(atom->getIdx()) ||
-        !atomIsCandidateForRingStereochem(mol, atom, atomRanks)) {
-      continue;
-    }
-    // do a BFS from this ring atom along ring bonds and find other
-    // stereochemistry candidates.
-    std::list<const Atom *> nextAtoms;
-    // start with finding viable neighbors
-    for (const auto bond : mol.atomBonds(atom)) {
-      unsigned int bidx = bond->getIdx();
-      if (!bondsSeen[bidx]) {
-        bondsSeen.set(bidx);
-        if (mol.getRingInfo()->numBondRings(bidx)) {
-          const Atom *oatom = bond->getOtherAtom(atom);
-          if (!atomsSeen[oatom->getIdx()]) {
-            nextAtoms.push_back(oatom);
-            atomsUsed.set(oatom->getIdx());
-          }
-        }
-      }
-    }
-    INT_VECT ringStereoAtoms(0);
-    std::vector<const Atom *> taggedAtoms{atom};
-    bool completeGroup = true;
-    if (!nextAtoms.empty()) {
-      atom->getPropIfPresent(common_properties::_ringStereoAtoms,
-                             ringStereoAtoms);
-    }
-
-    while (!nextAtoms.empty()) {
-      const Atom *ratom = nextAtoms.front();
-      nextAtoms.pop_front();
-      atomsSeen.set(ratom->getIdx());
-      if (ratom->getChiralTag() != Atom::CHI_UNSPECIFIED) {
-        taggedAtoms.push_back(ratom);
-      }
-      if (ratom->getChiralTag() != Atom::CHI_UNSPECIFIED &&
-          !ratom->hasProp(common_properties::_CIPCode) &&
-          atomIsCandidateForRingStereochem(mol, ratom, atomRanks)) {
-        int same = (ratom->getChiralTag() == atom->getChiralTag()) ? 1 : -1;
-        ringStereoAtoms.push_back(same * (ratom->getIdx() + 1));
-        INT_VECT oringatoms(0);
-        ratom->getPropIfPresent(common_properties::_ringStereoAtoms,
-                                oringatoms);
-        oringatoms.push_back(same * (atom->getIdx() + 1));
-        ratom->setProp(common_properties::_ringStereoAtoms, oringatoms, true);
-        possibleSpecialCases.set(ratom->getIdx());
-        possibleSpecialCases.set(atom->getIdx());
-      } else if (ratom->getChiralTag() != Atom::CHI_UNSPECIFIED) {
-        completeGroup = false;
-      }
-      // now push this atom's neighbors
-      for (const auto bond : mol.atomBonds(ratom)) {
-        unsigned int bidx = bond->getIdx();
-        if (!bondsSeen[bidx]) {
-          bondsSeen.set(bidx);
-          if (mol.getRingInfo()->numBondRings(bidx)) {
-            const Atom *oatom = bond->getOtherAtom(ratom);
-            if (!atomsSeen[oatom->getIdx()] && !atomsUsed[oatom->getIdx()]) {
-              nextAtoms.push_back(oatom);
-              atomsUsed.set(oatom->getIdx());
-            }
-          }
-        }
-      }
-    }  // end of BFS
-    if (!allowPartialGroups && !completeGroup) {
-      // Inverting only part of a coupled ring system can change its stereoisomer.
-      // Discard provisional partner lists as well as any previously cached lists.
-      for (const auto taggedAtom : taggedAtoms) {
-        taggedAtom->clearProp(common_properties::_ringStereoAtoms);
-        possibleSpecialCases.reset(taggedAtom->getIdx());
-      }
-    } else if (ringStereoAtoms.size() != 0) {
-      atom->setProp(common_properties::_ringStereoAtoms, ringStereoAtoms, true);
-      // because we're only going to hit each ring atom once, the first atom we
-      // encounter in a ring is going to end up with all the other atoms set as
-      // stereoAtoms, but each of them will only have the first atom present. We
-      // need to fix that. because the traverse from the first atom only
-      // followed ring bonds, these things are all by definition in one ring
-      // system. (Q: is this true if there's a spiro center in there?)
-      INT_VECT same(mol.getNumAtoms(), 0);
-      for (auto ringAtomEntry : ringStereoAtoms) {
-        int ringAtomIdx =
-            ringAtomEntry < 0 ? -ringAtomEntry - 1 : ringAtomEntry - 1;
-        same[ringAtomIdx] = ringAtomEntry;
-      }
-      for (auto rae = ringStereoAtoms.begin(); rae != ringStereoAtoms.end();
-           ++rae) {
-        int ringAtomEntry = *rae;
-        int ringAtomIdx =
-            ringAtomEntry < 0 ? -ringAtomEntry - 1 : ringAtomEntry - 1;
-        INT_VECT lringatoms(0);
-        mol.getAtomWithIdx(ringAtomIdx)
-            ->getPropIfPresent(common_properties::_ringStereoAtoms, lringatoms);
-        CHECK_INVARIANT(lringatoms.size() > 0, "no other ring atoms found.");
-        for (auto orae = rae + 1; orae != ringStereoAtoms.end(); ++orae) {
-          int oringAtomEntry = *orae;
-          int oringAtomIdx =
-              oringAtomEntry < 0 ? -oringAtomEntry - 1 : oringAtomEntry - 1;
-          int theseDifferent = (ringAtomEntry < 0) ^ (oringAtomEntry < 0);
-          lringatoms.push_back(theseDifferent ? -(oringAtomIdx + 1)
-                                              : (oringAtomIdx + 1));
-          INT_VECT olringatoms(0);
-          mol.getAtomWithIdx(oringAtomIdx)
-              ->getPropIfPresent(common_properties::_ringStereoAtoms,
-                                 olringatoms);
-          CHECK_INVARIANT(olringatoms.size() > 0, "no other ring atoms found.");
-          olringatoms.push_back(theseDifferent ? -(ringAtomIdx + 1)
-                                               : (ringAtomIdx + 1));
-          mol.getAtomWithIdx(oringAtomIdx)
-              ->setProp(common_properties::_ringStereoAtoms, olringatoms);
-        }
-        mol.getAtomWithIdx(ringAtomIdx)
-            ->setProp(common_properties::_ringStereoAtoms, lringatoms);
-      }
-
-    } else {
-      possibleSpecialCases.reset(atom->getIdx());
-    }
-    atomsSeen.set(atom->getIdx());
-  }
+  Shared::FindStereo::findChiralAtomSpecialCases(mol, *mol.getRingInfo(),
+                                                 possibleSpecialCases,
+                                                 atomRanks, allowPartialGroups);
 }
 
 std::pair<bool, bool> isAtomPotentialChiralCenter(
