@@ -87,12 +87,10 @@ RDKIT_GRAPHMOLV2_EXPORT void findRingFamilies(RDMol &mol,
 
   \param mol the molecule of interest
   \param res used to return the rings, each a vector of atom indices
-  \param algorithm \c RDL takes RingDecomposerLib's relevant cycles. \c LEGACY
-      adds to the SSSR each ring the Figueras algorithm finds that could
-      replace an SSSR ring of its size: it shares a bond with that ring and
-      has every bond that only that ring has. \c DEFAULT is \c LEGACY when
-      \c RDKit::MolOps::getUseLegacyRingFinding() is true and \c RDL
-      otherwise.
+  \param algorithm \c RDL or \c DEFAULT, which take RingDecomposerLib's
+      relevant cycles whatever \c RDKit::MolOps::getUseLegacyRingFinding()
+      says. v2 has no legacy ring finding, so \c LEGACY raises
+      ValueErrorException.
   \param recalcSSSR whether to discard ring families already found. If false,
       \c RDL reuses them.
   \param includeDativeBonds whether dative bonds can close rings

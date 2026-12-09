@@ -229,17 +229,6 @@ const std::vector<RingOperation> &ringOperations() {
          return v2::MolOps::symmetrizeSSSR(
              mol, rings, SymmetrizeSSSRAlgorithm::RDL, true, dative, hydrogen);
        }},
-      {"symmetrizeSSSR LEGACY",
-       [](ROMol &mol, VECT_INT_VECT &rings, bool dative, bool hydrogen) {
-         return MolOps::symmetrizeSSSR(
-             mol, rings, SymmetrizeSSSRAlgorithm::LEGACY, true, dative,
-             hydrogen);
-       },
-       [](RDMol &mol, VECT_INT_VECT &rings, bool dative, bool hydrogen) {
-         return v2::MolOps::symmetrizeSSSR(mol, rings,
-                                           SymmetrizeSSSRAlgorithm::LEGACY,
-                                           true, dative, hydrogen);
-       }},
       {"symmetrizeSSSR DEFAULT, legacy ring finding off",
        [](ROMol &mol, VECT_INT_VECT &rings, bool dative, bool hydrogen) {
          UseLegacyRingFindingFixture legacy(false);
@@ -249,9 +238,10 @@ const std::vector<RingOperation> &ringOperations() {
          UseLegacyRingFindingFixture legacy(false);
          return v2::MolOps::symmetrizeSSSR(mol, rings, dative, hydrogen);
        }},
+      // v2 has no legacy ring finding, so it matches v1 with it off.
       {"symmetrizeSSSR DEFAULT, legacy ring finding on",
        [](ROMol &mol, VECT_INT_VECT &rings, bool dative, bool hydrogen) {
-         UseLegacyRingFindingFixture legacy(true);
+         UseLegacyRingFindingFixture legacy(false);
          return MolOps::symmetrizeSSSR(mol, rings, dative, hydrogen);
        },
        [](RDMol &mol, VECT_INT_VECT &rings, bool dative, bool hydrogen) {
@@ -268,19 +258,6 @@ const std::vector<RingOperation> &ringOperations() {
          v2::MolOps::findSSSR(mol, nullptr, dative, hydrogen);
          return v2::MolOps::symmetrizeSSSR(
              mol, rings, SymmetrizeSSSRAlgorithm::RDL, false, dative, hydrogen);
-       }},
-      {"symmetrizeSSSR LEGACY after findSSSR, keeping ring families",
-       [](ROMol &mol, VECT_INT_VECT &rings, bool dative, bool hydrogen) {
-         MolOps::findSSSR(mol, nullptr, dative, hydrogen);
-         return MolOps::symmetrizeSSSR(
-             mol, rings, SymmetrizeSSSRAlgorithm::LEGACY, false, dative,
-             hydrogen);
-       },
-       [](RDMol &mol, VECT_INT_VECT &rings, bool dative, bool hydrogen) {
-         v2::MolOps::findSSSR(mol, nullptr, dative, hydrogen);
-         return v2::MolOps::symmetrizeSSSR(mol, rings,
-                                           SymmetrizeSSSRAlgorithm::LEGACY,
-                                           false, dative, hydrogen);
        }},
       {"fastFindRings",
        [](ROMol &mol, VECT_INT_VECT &, bool, bool) {
@@ -374,6 +351,18 @@ TEST_CASE("Ring finding matches v1 on the benchmark sets") {
   }
 }
 
+TEST_CASE("v2's symmetrizeSSSR has no legacy algorithm") {
+  std::unique_ptr<RWMol> v1Mol(SmilesToMol("C12C3C4C1C5C2C3C45"));
+  RDMol mol = toRDMol(*v1Mol);
+  VECT_INT_VECT rings;
+  REQUIRE(v2::MolOps::findSSSR(mol, rings) == 5);
+  CHECK_THROWS_WITH(
+      v2::MolOps::symmetrizeSSSR(mol, rings, SymmetrizeSSSRAlgorithm::LEGACY),
+      Catch::Matchers::ContainsSubstring("no legacy ring finding"));
+  // It raises before touching the ring information.
+  CHECK(mol.getRingInfo().numRings() == 5);
+}
+
 TEST_CASE("Ring finding matches v1 on an empty molecule") {
   checkRingOperations(RWMol());
 }
@@ -452,7 +441,7 @@ TEST_CASE("Ring finding matches v1 for bonds that may not close rings") {
     RDMol rdmol = toRDMol(*mol);
     VECT_INT_VECT rings;
     const int numRings = v2::MolOps::symmetrizeSSSR(
-        rdmol, rings, SymmetrizeSSSRAlgorithm::LEGACY, true, includeDativeBonds,
+        rdmol, rings, SymmetrizeSSSRAlgorithm::RDL, true, includeDativeBonds,
         includeHydrogenBonds);
     CHECK(numRings == (closesRings ? 2 : 1));
   }

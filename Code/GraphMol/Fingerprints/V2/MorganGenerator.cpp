@@ -27,8 +27,6 @@ namespace {
 template <>
 class MorganChirality<v2::RDMol> {
  public:
-  //! v2 reads CIPLabeler's labels whatever the legacy stereo setting.
-  static bool useCIPLabeler() { return true; }
   //! Raises for a molecule without its labels, as v2 cannot assign them.
   static void ensureLabels(const v2::RDMol &mol) {
     v2::detail::requireCIPLabels(mol);

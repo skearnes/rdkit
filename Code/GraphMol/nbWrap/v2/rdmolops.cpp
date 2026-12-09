@@ -187,7 +187,9 @@ void defineRings(nb::module_ &m) {
       "recalcSSSR"_a = true,
       "Finds the symmetrized SSSR, storing it as the molecule's ring "
       "information, and returns its rings as lists of atom indices, as "
-      "Chem.GetSymmSSSR does.");
+      "Chem.GetSymmSSSR does with legacy ring finding off. DEFAULT is RDL "
+      "whatever Chem.SetUseLegacyRingFinding says, and LEGACY raises "
+      "ValueError.");
 }
 
 void defineHydrogens(nb::module_ &m) {

@@ -42,10 +42,6 @@ namespace {
 template <>
 class MorganChirality<ROMol> {
  public:
-  static bool useCIPLabeler() {
-    return !Chirality::getUseLegacyStereoPerception();
-  }
-
   //! Labels the molecule with CIPLabeler, unless it has its labels.
   static void ensureLabels(const ROMol &mol) {
     if (!mol.hasProp(common_properties::_CIPComputed)) {
