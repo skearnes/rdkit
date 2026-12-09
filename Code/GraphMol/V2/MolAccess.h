@@ -20,12 +20,17 @@
 #include <GraphMol/Bond.h>
 #include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/V2/MolOps.h>
+#include <GraphMol/V2/PropToken.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/details.h>
+#include <RDGeneral/types.h>
+#include <RDGeneral/utils.h>
 
 #include <cstdint>
+#include <limits>
 #include <ranges>
 #include <span>
+#include <vector>
 
 namespace RDKit {
 
@@ -64,6 +69,49 @@ struct MolAccessor<v2::RDMol> {
   static unsigned int endAtomIndex(const v2::RDMol &mol,
                                    std::uint32_t bondIdx) {
     return mol.getBond(bondIdx).getEndAtomIdx();
+  }
+
+  static unsigned int beginAtomIndex(const v2::RDMol &mol,
+                                     std::uint32_t bondIdx) {
+    return mol.getBond(bondIdx).getBeginAtomIdx();
+  }
+
+  static unsigned int bondIndex(const v2::RDMol &, std::uint32_t bondIdx) {
+    return bondIdx;
+  }
+
+  static atomindex_t atomWithIndex(const v2::RDMol &, unsigned int atomIdx) {
+    return atomIdx;
+  }
+
+  static std::uint32_t bondWithIndex(const v2::RDMol &,
+                                     unsigned int bondIdx) {
+    return bondIdx;
+  }
+
+  static std::span<const std::uint32_t> atomNeighbors(const v2::RDMol &mol,
+                                                      atomindex_t atomIdx) {
+    auto [begin, end] = mol.getAtomNeighbors(atomIdx);
+    return {begin, end};
+  }
+
+  static atomindex_t otherAtom(const v2::RDMol &mol, std::uint32_t bondIdx,
+                               atomindex_t atomIdx) {
+    return mol.getBond(bondIdx).getOtherAtomIdx(atomIdx);
+  }
+
+  //! The bond between two atoms, or a descriptor that hasBond rejects.
+  static std::uint32_t bondBetween(const v2::RDMol &mol, unsigned int atom1,
+                                   unsigned int atom2) {
+    return mol.getBondIndexBetweenAtoms(atom1, atom2);
+  }
+  static bool hasBond(std::uint32_t bondIdx) {
+    return bondIdx != std::numeric_limits<std::uint32_t>::max();
+  }
+
+  //! The number of bonds in the graph, without implicit hydrogens.
+  static unsigned int degree(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return mol.getAtomDegree(atomIdx, v2::AtomEnums::NeighborType::EXPLICIT);
   }
 
   // Atom fields
@@ -105,6 +153,64 @@ struct MolAccessor<v2::RDMol> {
     return v2::MolOps::countAtomElec(mol, atomIdx);
   }
 
+  static unsigned int isotope(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return mol.getAtom(atomIdx).getIsotope();
+  }
+
+  static int atomMapNum(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return mol.getAtomMapNum(atomIdx);
+  }
+
+  static bool hasQuery(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return mol.hasAtomQuery(atomIdx);
+  }
+
+  //! Whether the atom or one of its bonds is aromatic.
+  static bool isAromaticAtom(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return mol.isAromaticAtom(atomIdx);
+  }
+
+  //! Whether the atom carries common_properties::isImplicit.
+  static bool isImplicitHydrogen(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return mol.hasAtomProp(v2::PropToken(common_properties::isImplicit),
+                           atomIdx);
+  }
+
+  //! Whether the atom has square-planar, trigonal-bipyramidal, or octahedral
+  //! stereo.
+  static bool hasNonTetrahedralStereo(const v2::RDMol &mol,
+                                      atomindex_t atomIdx) {
+    using v2::AtomEnums::ChiralType;
+    const auto tag = mol.getAtom(atomIdx).getChiralTag();
+    return tag == ChiralType::CHI_SQUAREPLANAR ||
+           tag == ChiralType::CHI_TRIGONALBIPYRAMIDAL ||
+           tag == ChiralType::CHI_OCTAHEDRAL;
+  }
+
+  //! The number of swaps that turn \c probe into the order of the atom's
+  //! bonds.
+  static int perturbationOrder(const v2::RDMol &mol, atomindex_t atomIdx,
+                               const INT_LIST &probe) {
+    auto [begin, end] = mol.getAtomBonds(atomIdx);
+    const INT_LIST ref(begin, end);
+    return static_cast<int>(countSwapsToInterconvert(probe, ref));
+  }
+
+  static void invertChirality(v2::RDMol &mol, atomindex_t atomIdx) {
+    mol.invertAtomChirality(atomIdx);
+  }
+
+  //! Marks the atom with common_properties::_UnknownStereo.
+  static void setUnknownStereo(v2::RDMol &mol, atomindex_t atomIdx) {
+    mol.setSingleAtomProp(v2::PropToken(common_properties::_UnknownStereo),
+                          atomIdx, 1);
+  }
+
+  //! Updates the atom's cached valences without checking them.
+  static void updatePropertyCache(v2::RDMol &mol, atomindex_t atomIdx) {
+    mol.updateAtomPropertyCache(atomIdx, false);
+  }
+
   // Bond fields
 
   static Bond::BondType bondType(const v2::RDMol &mol, std::uint32_t bondIdx) {
@@ -129,6 +235,85 @@ struct MolAccessor<v2::RDMol> {
                                atomindex_t atomIdx) {
     return mol.getBond(bondIdx).getValenceContrib(atomIdx);
   }
+
+  static Bond::BondDir bondDir(const v2::RDMol &mol, std::uint32_t bondIdx) {
+    return static_cast<Bond::BondDir>(mol.getBond(bondIdx).getBondDir());
+  }
+
+  static void setBondDir(v2::RDMol &mol, std::uint32_t bondIdx,
+                         Bond::BondDir dir) {
+    mol.getBond(bondIdx).setBondDir(static_cast<v2::BondEnums::BondDir>(dir));
+  }
+
+  static Bond::BondStereo bondStereo(const v2::RDMol &mol,
+                                     std::uint32_t bondIdx) {
+    return static_cast<Bond::BondStereo>(mol.getBond(bondIdx).getStereo());
+  }
+
+  static void setBondStereo(v2::RDMol &mol, std::uint32_t bondIdx,
+                            Bond::BondStereo stereo) {
+    mol.getBond(bondIdx).setStereo(
+        static_cast<v2::BondEnums::BondStereo>(stereo));
+  }
+
+  //! The slot, 0 or 1, of \c atomIdx among the bond's stereo atoms, or -1.
+  static int stereoAtomSlot(const v2::RDMol &mol, std::uint32_t bondIdx,
+                            unsigned int atomIdx) {
+    if (!mol.hasBondStereoAtoms(bondIdx)) {
+      return -1;
+    }
+    const atomindex_t *stereoAtoms = mol.getBondStereoAtoms(bondIdx);
+    for (int slot = 0; slot < 2; ++slot) {
+      if (stereoAtoms[slot] == atomIdx) {
+        return slot;
+      }
+    }
+    return -1;
+  }
+
+  static void setStereoAtom(v2::RDMol &mol, std::uint32_t bondIdx, int slot,
+                            unsigned int atomIdx) {
+    const atomindex_t *stereoAtoms = mol.getBondStereoAtoms(bondIdx);
+    atomindex_t updated[2] = {stereoAtoms[0], stereoAtoms[1]};
+    updated[slot] = atomIdx;
+    mol.setBondStereoAtoms(bondIdx, updated[0], updated[1]);
+  }
+
+  static void clearStereoAtoms(v2::RDMol &mol, std::uint32_t bondIdx) {
+    mol.clearBondStereoAtoms(bondIdx);
+  }
+
+  // The molecule
+
+  static auto &substanceGroups(v2::RDMol &mol) {
+    return mol.getSubstanceGroups();
+  }
+  static auto &substanceGroups(const v2::RDMol &mol) {
+    return mol.getSubstanceGroups();
+  }
+
+  //! Removes common_properties::_isotopicHs from every atom.
+  static void clearIsotopicHs(v2::RDMol &mol) {
+    mol.clearAtomPropIfPresent(v2::PropToken(common_properties::_isotopicHs));
+  }
+
+  static void setIsotopicHs(v2::RDMol &mol, unsigned int atomIdx,
+                            const std::vector<unsigned int> &isotopes) {
+    mol.setSingleAtomProp(v2::PropToken(common_properties::_isotopicHs),
+                          atomindex_t(atomIdx), isotopes);
+  }
+
+  static void clearComputedProps(v2::RDMol &mol, bool includeRings) {
+    mol.clearComputedProps(includeRings);
+  }
+
+  //! Removes the atom and its bonds, leaving computed properties for the
+  //! caller to clear.
+  static void removeAtom(v2::RDMol &mol, atomindex_t atomIdx) {
+    mol.removeAtom(atomIdx, false);
+  }
+
+  static void sanitizeMol(v2::RDMol &mol) { v2::MolOps::sanitizeMol(mol); }
 };
 
 }  // namespace RDKit
