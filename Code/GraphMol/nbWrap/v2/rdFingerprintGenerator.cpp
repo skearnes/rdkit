@@ -442,8 +442,8 @@ It works as rdFingerprintGenerator.GetMorganGenerator does.
 ARGUMENTS:
     - radius: the number of times environments grow
     - countSimulation: whether the bit fingerprints simulate counts
-    - includeChirality: raises ValueError if set, as v2 does not compute CIP
-      labels yet
+    - includeChirality: whether bit IDs include CIP labels, which the module
+      docstring describes
     - useBondTypes: whether the default bond invariants are bond types
     - onlyNonzeroInvariants: whether only atoms with nonzero invariants set
       bits
@@ -482,8 +482,9 @@ output fills atomToBits, atomCounts, bitInfoMap, and atomsPerBit.)DOC");
       "useBondTypes"_a = true, "useChirality"_a = false,
       "Returns the Morgan bond invariants generator, as "
       "rdFingerprintGenerator.GetMorganBondInvGen does. With useBondTypes, a "
-      "bond's invariant is its type. useChirality raises ValueError, as v2 "
-      "does not compute CIP labels yet.");
+      "bond's invariant is its type. With useChirality, a double bond's "
+      "invariant includes its stereo, from its CIP label as the module "
+      "docstring describes.");
 
   m.def(
       "GetMorganFeatureAtomInvGen",
@@ -569,8 +570,8 @@ It works as rdFingerprintGenerator.GetAtomPairGenerator does.
 ARGUMENTS:
     - minDistance: the shortest distance between the atoms of a pair
     - maxDistance: the longest distance between the atoms of a pair
-    - includeChirality: raises ValueError if set, as v2 does not compute CIP
-      labels yet
+    - includeChirality: whether bit IDs include CIP labels, which the module
+      docstring describes
     - use2D: whether distances are topological, rather than from the
       conformer that confId names
     - countSimulation: whether the bit fingerprints simulate counts
@@ -590,9 +591,9 @@ output fills atomToBits, atomCounts, bitInfoMap, and atomsPerBit.)DOC");
       "includeChirality"_a = false,
       "Returns the atom-pair atom invariants generator, as "
       "rdFingerprintGenerator.GetAtomPairAtomInvGen does: each atom's "
-      "branches, pi electrons, and element. includeChirality raises "
-      "ValueError when the invariants are computed, as v2 does not compute "
-      "CIP labels yet.");
+      "branches, pi electrons, and element. includeChirality adds CIP "
+      "labels, which the module docstring describes, and needs them only "
+      "when some atom has a chiral tag.");
 }
 
 void defineTopologicalTorsion(nb::module_ &m) {
@@ -614,8 +615,8 @@ void defineTopologicalTorsion(nb::module_ &m) {
 It works as rdFingerprintGenerator.GetTopologicalTorsionGenerator does.
 
 ARGUMENTS:
-    - includeChirality: raises ValueError if set, as v2 does not compute CIP
-      labels yet
+    - includeChirality: whether bit IDs include CIP labels, which the module
+      docstring describes
     - torsionAtomCount: the number of atoms in a torsion
     - countSimulation: whether the bit fingerprints simulate counts
     - countBounds: the counts at which simulated counts set each bit
@@ -658,7 +659,14 @@ void defineDefaultFingerprints(nb::module_ &m) {
 NB_MODULE(rdFingerprintGenerator, m) {
   m.doc() =
       "RDKit v2's fingerprint generators, with v1's Python names. They take "
-      "v2 molecules and return v1's fingerprint types.";
+      "v2 molecules and return v1's fingerprint types.\n\n"
+      "The chirality options read the CIP labels that "
+      "rdCIPLabeler.AssignCIPLabels stores, as v1's do without legacy stereo "
+      "perception; v2 ignores that setting. v1 assigns what a molecule "
+      "lacks: its stereochemistry, on a copy, and its labels. v2 cannot "
+      "assign either yet and raises ValueError there: run "
+      "Chem.AssignStereochemistry and rdCIPLabeler.AssignCIPLabels on the "
+      "v1 molecule before converting it.";
   // v2.Mol; v1's fingerprint types; and v1's AdditionalOutput and options,
   // which v2 shares.
   nb::module_::import_("rdkit.Chem.v2.rdchem");

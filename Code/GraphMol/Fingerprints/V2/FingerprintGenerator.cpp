@@ -11,6 +11,7 @@
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/Fingerprints/V2/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/V2/AtomPairGenerator.h>
+#include <GraphMol/Fingerprints/V2/CIPLabels.h>
 #include <GraphMol/Fingerprints/V2/MorganGenerator.h>
 #include <GraphMol/Fingerprints/V2/RDKitFPGenerator.h>
 #include <GraphMol/Fingerprints/V2/TopologicalTorsionGenerator.h>
@@ -21,16 +22,6 @@
 #include <utility>
 
 namespace RDKit::v2 {
-
-namespace {
-//! Raises for the arguments v2 cannot fingerprint with yet.
-void checkSupported(const FingerprintArguments &arguments) {
-  if (arguments.df_includeChirality) {
-    throw ValueErrorException(
-        "includeChirality needs CIP labels, which v2 does not compute yet");
-  }
-}
-}  // namespace
 
 template <typename OutputType>
 FingerprintGenerator<OutputType>::FingerprintGenerator(
@@ -45,7 +36,6 @@ FingerprintGenerator<OutputType>::FingerprintGenerator(
       dp_bondInvariantsGenerator(std::move(bondInvariantsGenerator)) {
   PRECONDITION(dp_atomEnvironmentGenerator, "no atom environment generator");
   PRECONDITION(dp_fingerprintArguments, "no fingerprint arguments");
-  checkSupported(*dp_fingerprintArguments);
   dp_atomEnvironmentGenerator->dp_fingerprintArguments =
       dp_fingerprintArguments.get();
 }
@@ -69,8 +59,9 @@ std::unique_ptr<SparseIntVect<OutputType>>
 FingerprintGenerator<OutputType>::getFingerprintHelper(
     const RDMol &mol, FingerprintFuncArguments &args,
     std::uint64_t fpSize) const {
-  // getOptions() lets a caller change the arguments after construction.
-  checkSupported(*dp_fingerprintArguments);
+  if (dp_fingerprintArguments->df_includeChirality) {
+    detail::requireStereochemistry(mol);
+  }
   return RDKit::Shared::FingerprintAssembly::countEnvironments<OutputType>(
       mol, mol, args, fpSize, dp_fingerprintArguments.get(),
       *dp_atomEnvironmentGenerator, dp_atomInvariantsGenerator.get(),

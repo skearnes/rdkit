@@ -9,13 +9,14 @@
 #
 """Checks that v2's fingerprint generators match v1's in Python."""
 
+import contextlib
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
 from rdkit import Chem, DataStructs
-from rdkit.Chem import rdFingerprintGenerator
+from rdkit.Chem import rdCIPLabeler, rdFingerprintGenerator
 from rdkit.Chem import v2
 from rdkit.Chem.v2 import rdFingerprintGenerator as v2FingerprintGenerator
 
@@ -98,13 +99,33 @@ FP_TYPES = [
 ]
 
 
-def molecules():
-  """Returns pairs of each test molecule in v1 and v2, some with hydrogens."""
+@contextlib.contextmanager
+def legacy_stereo(value):
+  """Sets whether v1 uses legacy stereo perception, restoring the setting on exit."""
+  previous = Chem.GetUseLegacyStereoPerception()
+  Chem.SetUseLegacyStereoPerception(value)
+  try:
+    yield
+  finally:
+    Chem.SetUseLegacyStereoPerception(previous)
+
+
+def molecules(labeled=False):
+  """Returns pairs of each test molecule in v1 and v2, some with hydrogens.
+
+  Args:
+    labeled: whether to assign each molecule's stereochemistry and CIP labels, as v1's
+      chirality options do without legacy stereo perception.
+  """
   pairs = []
   for i, smi in enumerate(SMILES):
     mol = Chem.MolFromSmiles(smi)
     if i % 3 == 0:
       mol = Chem.AddHs(mol)
+    if labeled:
+      with legacy_stereo(False):
+        Chem.AssignStereochemistry(mol)
+        rdCIPLabeler.AssignCIPLabels(mol)
     pairs.append((mol, v2.Mol(mol)))
   return pairs
 
@@ -150,9 +171,9 @@ def fingerprints(generator, mol, **kwargs):
 
 class GeneratorTestCase(unittest.TestCase):
 
-  def assertMatches(self, v1_generator, v2_generator, **kwargs):
+  def assertMatches(self, v1_generator, v2_generator, pairs=None, **kwargs):
     self.assertEqual(v2_generator.GetInfoString(), v1_generator.GetInfoString())
-    for v1_mol, v2_mol in molecules():
+    for v1_mol, v2_mol in molecules() if pairs is None else pairs:
       with self.subTest(smiles=Chem.MolToSmiles(v1_mol)):
         self.assertEqual(fingerprints(v2_generator, v2_mol, **kwargs),
                          fingerprints(v1_generator, v1_mol, **kwargs))
@@ -161,6 +182,43 @@ class GeneratorTestCase(unittest.TestCase):
         v1_generator.GetFingerprint(v1_mol, additionalOutput=v1_output, **kwargs)
         v2_generator.GetFingerprint(v2_mol, additionalOutput=v2_output, **kwargs)
         self.assertEqual(describe_output(v2_output), describe_output(v1_output))
+
+  def assertChiralityMatches(self, v1_generator, v2_generator):
+    """Checks chirality options against v1's without legacy stereo perception.
+
+    v2 raises where v1 assigns a molecule's stereochemistry or CIP labels, and ignores the
+    legacy setting.
+    """
+    labeled = molecules(labeled=True)
+    with legacy_stereo(False):
+      self.assertMatches(v1_generator, v2_generator, pairs=labeled)
+      expected = [fingerprints(v2_generator, v2_mol) for _, v2_mol in labeled]
+    with legacy_stereo(True):
+      self.assertEqual([fingerprints(v2_generator, v2_mol) for _, v2_mol in labeled], expected)
+      v2_mols = [v2_mol for _, v2_mol in labeled]
+      self.assertEqual(
+        [fp.GetNonzeroElements() for fp in v2_generator.GetSparseCountFingerprints(v2_mols, 4)],
+        [fp[3] for fp in expected])
+
+    for v1_mol, v2_mol in molecules():
+      with self.subTest(unlabeled=Chem.MolToSmiles(v1_mol)):
+        copy = Chem.Mol(v1_mol)
+        with legacy_stereo(False):
+          v1_counts = v1_generator.GetSparseCountFingerprint(copy).GetNonzeroElements()
+        message = None
+        if (v2_generator.GetOptions().includeChirality
+            and not v1_mol.HasProp("_StereochemDone")):
+          message = "stereochemistry assigned"
+        elif copy.HasProp("_CIPComputed"):
+          message = "CIPLabeler's labels"
+        for legacy in (False, True):
+          with legacy_stereo(legacy):
+            if message:
+              with self.assertRaisesRegex(ValueError, message):
+                v2_generator.GetSparseCountFingerprint(v2_mol)
+            else:
+              self.assertEqual(
+                v2_generator.GetSparseCountFingerprint(v2_mol).GetNonzeroElements(), v1_counts)
 
 
 class TestMorgan(GeneratorTestCase):
@@ -239,17 +297,27 @@ class TestMorgan(GeneratorTestCase):
       v2FingerprintGenerator.GetMorganGenerator(
         atomInvariantsGenerator=rdFingerprintGenerator.GetMorganAtomInvGen())
 
+  def test_chirality(self):
+    for options in ({"includeChirality": True}, {"includeChirality": True, "radius": 3}):
+      with self.subTest(**options):
+        self.assertChiralityMatches(rdFingerprintGenerator.GetMorganGenerator(**options),
+                                    v2FingerprintGenerator.GetMorganGenerator(**options))
+    with self.subTest("bond invariants"):
+      self.assertChiralityMatches(
+        rdFingerprintGenerator.GetMorganGenerator(
+          bondInvariantsGenerator=rdFingerprintGenerator.GetMorganBondInvGen(useChirality=True)),
+        v2FingerprintGenerator.GetMorganGenerator(
+          bondInvariantsGenerator=v2FingerprintGenerator.GetMorganBondInvGen(useChirality=True)))
+    with self.subTest("options object"):
+      v1_generator = rdFingerprintGenerator.GetMorganGenerator()
+      v1_generator.GetOptions().includeChirality = True
+      generator = v2FingerprintGenerator.GetMorganGenerator()
+      generator.GetOptions().includeChirality = True
+      self.assertChiralityMatches(v1_generator, generator)
+
   def test_unsupported_options(self):
-    with self.assertRaisesRegex(ValueError, "CIP labels"):
-      v2FingerprintGenerator.GetMorganGenerator(includeChirality=True)
-    with self.assertRaisesRegex(ValueError, "CIP labels"):
-      v2FingerprintGenerator.GetMorganBondInvGen(useChirality=True)
     with self.assertRaisesRegex(ValueError, "substructure matching"):
       v2FingerprintGenerator.GetMorganFeatureAtomInvGen()
-    generator = v2FingerprintGenerator.GetMorganGenerator()
-    generator.GetOptions().includeChirality = True
-    with self.assertRaisesRegex(ValueError, "CIP labels"):
-      generator.GetFingerprint(v2.MolFromSmiles("C[C@H](N)O"))
 
 
 class TestRDKitFP(GeneratorTestCase):
@@ -374,14 +442,17 @@ class TestAtomPair(GeneratorTestCase):
     with self.assertRaisesRegex(RuntimeError, "bad distances provided"):
       v2FingerprintGenerator.GetAtomPairGenerator(minDistance=3, maxDistance=2)
 
-  def test_unsupported_options(self):
-    mol = v2.MolFromSmiles("C[C@H](N)O")
-    with self.assertRaisesRegex(ValueError, "CIP labels"):
-      v2FingerprintGenerator.GetAtomPairGenerator(includeChirality=True)
-    generator = v2FingerprintGenerator.GetAtomPairGenerator(
-      atomInvariantsGenerator=v2FingerprintGenerator.GetAtomPairAtomInvGen(includeChirality=True))
-    with self.assertRaisesRegex(ValueError, "CIP labels"):
-      generator.GetFingerprint(mol)
+  def test_chirality(self):
+    for options in ({"includeChirality": True}, {"includeChirality": True, "maxDistance": 4}):
+      with self.subTest(**options):
+        self.assertChiralityMatches(rdFingerprintGenerator.GetAtomPairGenerator(**options),
+                                    v2FingerprintGenerator.GetAtomPairGenerator(**options))
+    with self.subTest("atom invariants"):
+      self.assertChiralityMatches(
+        rdFingerprintGenerator.GetAtomPairGenerator(
+          atomInvariantsGenerator=rdFingerprintGenerator.GetAtomPairAtomInvGen(True)),
+        v2FingerprintGenerator.GetAtomPairGenerator(
+          atomInvariantsGenerator=v2FingerprintGenerator.GetAtomPairAtomInvGen(True)))
 
 
 class TestTopologicalTorsion(GeneratorTestCase):
@@ -430,9 +501,10 @@ class TestTopologicalTorsion(GeneratorTestCase):
       v2FingerprintGenerator.GetTopologicalTorsionGenerator(
         atomInvariantsGenerator=rdFingerprintGenerator.GetAtomPairAtomInvGen())
 
-  def test_unsupported_options(self):
-    with self.assertRaisesRegex(ValueError, "CIP labels"):
-      v2FingerprintGenerator.GetTopologicalTorsionGenerator(includeChirality=True)
+  def test_chirality(self):
+    self.assertChiralityMatches(
+      rdFingerprintGenerator.GetTopologicalTorsionGenerator(includeChirality=True),
+      v2FingerprintGenerator.GetTopologicalTorsionGenerator(includeChirality=True))
 
 
 class TestDefaultFingerprints(unittest.TestCase):

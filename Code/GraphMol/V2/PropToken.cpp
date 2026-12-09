@@ -15,4 +15,6 @@ const PropToken _chiralPermutationToken = PropToken(_chiralPermutation);
 const PropToken _MolFileBondEndPtsToken = PropToken(_MolFileBondEndPts);
 const PropToken _MolFileBondAttachToken = PropToken(_MolFileBondAttach);
 const PropToken molAtomMapNumberToken = PropToken(molAtomMapNumber);
+const PropToken _CIPCodeToken = PropToken(_CIPCode);
+const PropToken _CIPComputedToken = PropToken(_CIPComputed);
 }  // namespace RDKit::v2::common_properties

@@ -42,11 +42,13 @@ namespace {
 template <>
 class MorganChirality<ROMol> {
  public:
-  //! Labels the atoms with CIPLabeler, unless the molecule has its labels
-  //! or the legacy stereo perception is on.
-  static void labelAtoms(const ROMol &mol) {
-    if (!Chirality::getUseLegacyStereoPerception() &&
-        !mol.hasProp(common_properties::_CIPComputed)) {
+  static bool useCIPLabeler() {
+    return !Chirality::getUseLegacyStereoPerception();
+  }
+
+  //! Labels the molecule with CIPLabeler, unless it has its labels.
+  static void ensureLabels(const ROMol &mol) {
+    if (!mol.hasProp(common_properties::_CIPComputed)) {
       CIPLabeler::assignCIPLabels(const_cast<ROMol &>(mol));
     }
   }
@@ -58,28 +60,11 @@ class MorganChirality<ROMol> {
     return cip;
   }
 
-  //! The stereo a double bond contributes to its invariant.
-  static int32_t doubleBondStereo(const ROMol &mol, const Bond *bond) {
-    auto bondStereo = static_cast<int32_t>(bond->getStereo());
-    if (!Chirality::getUseLegacyStereoPerception()) {
-      // if we aren't using legacy stereo, we need to compute the CIP
-      // codes
-      if (!mol.hasProp(common_properties::_CIPComputed)) {
-        CIPLabeler::assignCIPLabels(const_cast<ROMol &>(mol));
-      }
-
-      // for backwards compatibility, if we are E or Z, set those,
-      // otherwise just use whatever the bondStereo is set to.
-      std::string cipCode;
-      if (bond->getPropIfPresent(common_properties::_CIPCode, cipCode)) {
-        if (cipCode == "E") {
-          bondStereo = static_cast<int32_t>(Bond::STEREOE);
-        } else if (cipCode == "Z") {
-          bondStereo = static_cast<int32_t>(Bond::STEREOZ);
-        }
-      }
-    }
-    return bondStereo;
+  //! The bond's CIP label, or an empty string.
+  static std::string bondCode(const ROMol &, const Bond *bond) {
+    std::string cip = "";
+    bond->getPropIfPresent(common_properties::_CIPCode, cip);
+    return cip;
   }
 };
 }  // namespace
