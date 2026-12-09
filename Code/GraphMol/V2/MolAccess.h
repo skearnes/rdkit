@@ -113,6 +113,11 @@ struct MolAccessor<v2::RDMol> {
     return bondIdx != std::numeric_limits<std::uint32_t>::max();
   }
 
+  //! A bond descriptor that hasBond rejects.
+  static std::uint32_t noBond(const v2::RDMol &) {
+    return std::numeric_limits<std::uint32_t>::max();
+  }
+
   static RingInfo *ringInfo(v2::RDMol &mol) { return &mol.getRingInfo(); }
   static const RingInfo *ringInfo(const v2::RDMol &mol) {
     return &mol.getRingInfo();
@@ -143,6 +148,12 @@ struct MolAccessor<v2::RDMol> {
     return static_cast<Atom::ChiralType>(mol.getAtom(atomIdx).getChiralTag());
   }
 
+  static Atom::HybridizationType hybridization(const v2::RDMol &mol,
+                                               atomindex_t atomIdx) {
+    return static_cast<Atom::HybridizationType>(
+        mol.getAtom(atomIdx).getHybridization());
+  }
+
   static void setHybridization(v2::RDMol &mol, atomindex_t atomIdx,
                                Atom::HybridizationType hybridization) {
     mol.getAtom(atomIdx).setHybridization(
@@ -156,6 +167,51 @@ struct MolAccessor<v2::RDMol> {
 
   static unsigned int totalValence(const v2::RDMol &mol, atomindex_t atomIdx) {
     return mol.getAtomValence(atomIdx);
+  }
+
+  //! v1's explicit valence: the explicit valence plus numExplicitHs. Needs
+  //! the explicit valence computed.
+  static unsigned int explicitValence(const v2::RDMol &mol,
+                                      atomindex_t atomIdx) {
+    return v2::MolOps::details::explicitValenceWithFixedHs(mol, atomIdx);
+  }
+
+  //! Recomputes the explicit valence without checking it, and returns it as
+  //! explicitValence does.
+  static unsigned int calcExplicitValence(v2::RDMol &mol,
+                                          atomindex_t atomIdx) {
+    mol.calcAtomExplicitValence(atomIdx, false);
+    return v2::MolOps::details::explicitValenceWithFixedHs(mol, atomIdx);
+  }
+
+  //! Recomputes the implicit valence without checking it, and returns it.
+  static unsigned int calcImplicitValence(v2::RDMol &mol,
+                                          atomindex_t atomIdx) {
+    return mol.calcAtomImplicitValence(atomIdx, false);
+  }
+
+  //! v1's explicit-hydrogen count: the fixed hydrogen count, or 0 when the
+  //! count is computed.
+  static unsigned int numExplicitHs(const v2::RDMol &mol,
+                                    atomindex_t atomIdx) {
+    const auto &atom = mol.getAtom(atomIdx);
+    return atom.getImplicitHsFixed() ? atom.getNumImplicitHs() : 0;
+  }
+
+  //! Whether the hydrogen count is fixed rather than computed from the
+  //! valence model: v1's noImplicit.
+  static bool hydrogenCountFixed(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return mol.getAtom(atomIdx).getImplicitHsFixed();
+  }
+
+  static void setFormalCharge(v2::RDMol &mol, atomindex_t atomIdx,
+                              int charge) {
+    mol.getAtom(atomIdx).setFormalCharge(charge);
+  }
+
+  static void setNumRadicalElectrons(v2::RDMol &mol, atomindex_t atomIdx,
+                                     unsigned int num) {
+    mol.getAtom(atomIdx).setNumRadicalElectrons(num);
   }
 
   static int countAtomElec(const v2::RDMol &mol, atomindex_t atomIdx) {
@@ -177,6 +233,21 @@ struct MolAccessor<v2::RDMol> {
   //! Whether the atom or one of its bonds is aromatic.
   static bool isAromaticAtom(const v2::RDMol &mol, atomindex_t atomIdx) {
     return mol.isAromaticAtom(atomIdx);
+  }
+
+  //! The atom's own aromatic flag, which isAromaticAtom widens to its bonds.
+  static bool atomIsAromatic(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return mol.getAtom(atomIdx).getIsAromatic();
+  }
+
+  static void setAtomIsAromatic(v2::RDMol &mol, atomindex_t atomIdx,
+                                bool aromatic) {
+    mol.getAtom(atomIdx).setIsAromatic(aromatic);
+  }
+
+  //! Whether the atom is a metal, by the definition of v1's \c M query.
+  static bool isMetal(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return v2::QueryOps::isMetal(mol.getAtom(atomIdx));
   }
 
   //! Whether the atom carries common_properties::isImplicit.
@@ -224,6 +295,22 @@ struct MolAccessor<v2::RDMol> {
 
   static Bond::BondType bondType(const v2::RDMol &mol, std::uint32_t bondIdx) {
     return static_cast<Bond::BondType>(mol.getBond(bondIdx).getBondType());
+  }
+
+  static void setBondType(v2::RDMol &mol, std::uint32_t bondIdx,
+                          Bond::BondType type) {
+    mol.getBond(bondIdx).setBondType(
+        static_cast<v2::BondEnums::BondType>(type));
+  }
+
+  static void setBeginAtom(v2::RDMol &mol, std::uint32_t bondIdx,
+                           atomindex_t atomIdx) {
+    mol.getBond(bondIdx).setBeginAtomIdx(atomIdx);
+  }
+
+  static void setEndAtom(v2::RDMol &mol, std::uint32_t bondIdx,
+                         atomindex_t atomIdx) {
+    mol.getBond(bondIdx).setEndAtomIdx(atomIdx);
   }
 
   static bool bondIsAromatic(const v2::RDMol &mol, std::uint32_t bondIdx) {
@@ -316,13 +403,72 @@ struct MolAccessor<v2::RDMol> {
     mol.clearComputedProps(includeRings);
   }
 
+  //! Updates every atom's cached valences, checking them when \c strict.
+  static void updatePropertyCaches(v2::RDMol &mol, bool strict) {
+    mol.updatePropertyCache(strict);
+  }
+
+  //! A copy of the molecule that can be edited.
+  static v2::RDMol editableCopy(const v2::RDMol &mol) {
+    return v2::RDMol(mol);
+  }
+
   //! Removes the atom and its bonds, leaving computed properties for the
   //! caller to clear.
   static void removeAtom(v2::RDMol &mol, atomindex_t atomIdx) {
     mol.removeAtom(atomIdx, false);
   }
 
+
+  // Other entry points
+
+  static int findSSSR(v2::RDMol &mol) { return v2::MolOps::findSSSR(mol); }
+
+  static int symmetrizeSSSR(v2::RDMol &mol, VECT_INT_VECT &res,
+                            MolOps::SymmetrizeSSSRAlgorithm algorithm,
+                            bool recalcSSSR) {
+    return v2::MolOps::symmetrizeSSSR(mol, res, algorithm, recalcSSSR);
+  }
+
+  static void setConjugation(v2::RDMol &mol) {
+    v2::MolOps::setConjugation(mol);
+  }
+
+  static void setHybridization(v2::RDMol &mol) {
+    v2::MolOps::setHybridization(mol);
+  }
+
+  static void cleanupAtropisomerStereoGroups(v2::RDMol &mol) {
+    v2::Atropisomers::cleanupAtropisomerStereoGroups(mol);
+  }
+
   static void sanitizeMol(v2::RDMol &mol) { v2::MolOps::sanitizeMol(mol); }
+
+  static void sanitizeMol(v2::RDMol &mol, unsigned int &operationThatFailed,
+                          unsigned int sanitizeOps) {
+    v2::MolOps::sanitizeMol(mol, operationThatFailed, sanitizeOps);
+  }
+
+  static void Kekulize(v2::RDMol &mol, bool markAtomsBonds, bool canonical) {
+    v2::MolOps::Kekulize(mol, markAtomsBonds, canonical);
+  }
+
+  static bool KekulizeIfPossible(v2::RDMol &mol, bool markAtomsBonds,
+                                 bool canonical) {
+    return v2::MolOps::KekulizeIfPossible(mol, markAtomsBonds, canonical);
+  }
+
+  static void setAromaticity(v2::RDMol &mol) {
+    v2::MolOps::setAromaticity(mol);
+  }
+
+  static void cleanupChirality(v2::RDMol &mol) {
+    v2::MolOps::cleanupChirality(mol);
+  }
+
+  static void cleanupAtropisomers(v2::RDMol &mol) {
+    v2::MolOps::cleanupAtropisomers(mol);
+  }
 };
 
 }  // namespace RDKit

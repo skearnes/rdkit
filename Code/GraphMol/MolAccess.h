@@ -14,9 +14,11 @@
 #define RD_MOLACCESS_H
 
 #include <GraphMol/Atom.h>
+#include <GraphMol/Atropisomers.h>
 #include <GraphMol/Bond.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/MolOps.h>
+#include <GraphMol/QueryOps.h>
 #include <GraphMol/ROMol.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/RingInfo.h>
@@ -106,6 +108,10 @@ struct MolAccessor<ROMol> {
   }
   static bool hasBond(const Bond *bond) { return bond != nullptr; }
 
+  //! A bond descriptor that hasBond rejects.
+  static Bond *noBond(ROMol &) { return nullptr; }
+  static const Bond *noBond(const ROMol &) { return nullptr; }
+
   //! The ring information, writable even through a const ROMol.
   static RingInfo *ringInfo(const ROMol &mol) { return mol.getRingInfo(); }
 
@@ -132,6 +138,11 @@ struct MolAccessor<ROMol> {
     return atom->getChiralTag();
   }
 
+  static Atom::HybridizationType hybridization(const ROMol &,
+                                               const Atom *atom) {
+    return atom->getHybridization();
+  }
+
   static void setHybridization(ROMol &, Atom *atom,
                                Atom::HybridizationType hybridization) {
     atom->setHybridization(hybridization);
@@ -144,6 +155,41 @@ struct MolAccessor<ROMol> {
 
   static unsigned int totalValence(const ROMol &, const Atom *atom) {
     return atom->getTotalValence();
+  }
+
+  //! The explicit valence, counting explicit hydrogens. Needs the explicit
+  //! valence computed.
+  static unsigned int explicitValence(const ROMol &, const Atom *atom) {
+    return atom->getValence(Atom::ValenceType::EXPLICIT);
+  }
+
+  //! Recomputes the explicit valence without checking it, and returns it as
+  //! explicitValence does.
+  static unsigned int calcExplicitValence(ROMol &, Atom *atom) {
+    return atom->calcExplicitValence(false);
+  }
+
+  //! Recomputes the implicit valence without checking it, and returns it.
+  static unsigned int calcImplicitValence(ROMol &, Atom *atom) {
+    return atom->calcImplicitValence(false);
+  }
+
+  static unsigned int numExplicitHs(const ROMol &, const Atom *atom) {
+    return atom->getNumExplicitHs();
+  }
+
+  //! Whether the hydrogen count is fixed rather than computed from the
+  //! valence model: noImplicit.
+  static bool hydrogenCountFixed(const ROMol &, const Atom *atom) {
+    return atom->getNoImplicit();
+  }
+
+  static void setFormalCharge(ROMol &, Atom *atom, int charge) {
+    atom->setFormalCharge(charge);
+  }
+
+  static void setNumRadicalElectrons(ROMol &, Atom *atom, unsigned int num) {
+    atom->setNumRadicalElectrons(num);
   }
 
   static int countAtomElec(const ROMol &, const Atom *atom) {
@@ -165,6 +211,20 @@ struct MolAccessor<ROMol> {
   //! Whether the atom or one of its bonds is aromatic.
   static bool isAromaticAtom(const ROMol &, const Atom *atom) {
     return RDKit::isAromaticAtom(*atom);
+  }
+
+  //! The atom's own aromatic flag, which isAromaticAtom widens to its bonds.
+  static bool atomIsAromatic(const ROMol &, const Atom *atom) {
+    return atom->getIsAromatic();
+  }
+
+  static void setAtomIsAromatic(ROMol &, Atom *atom, bool aromatic) {
+    atom->setIsAromatic(aromatic);
+  }
+
+  //! Whether the atom is a metal, by the definition of the \c M query.
+  static bool isMetal(const ROMol &, const Atom *atom) {
+    return QueryOps::isMetal(*atom);
   }
 
   //! Whether the atom carries common_properties::isImplicit.
@@ -203,6 +263,18 @@ struct MolAccessor<ROMol> {
 
   static Bond::BondType bondType(const ROMol &, const Bond *bond) {
     return bond->getBondType();
+  }
+
+  static void setBondType(ROMol &, Bond *bond, Bond::BondType type) {
+    bond->setBondType(type);
+  }
+
+  static void setBeginAtom(ROMol &, Bond *bond, Atom *atom) {
+    bond->setBeginAtom(atom);
+  }
+
+  static void setEndAtom(ROMol &, Bond *bond, Atom *atom) {
+    bond->setEndAtom(atom);
   }
 
   static bool bondIsAromatic(const ROMol &, const Bond *bond) {
@@ -285,6 +357,32 @@ struct MolAccessor<ROMol> {
   static void clearComputedProps(ROMol &mol, bool includeRings) {
     mol.clearComputedProps(includeRings);
   }
+
+  //! Updates every atom's cached valences, checking them when \c strict.
+  static void updatePropertyCaches(ROMol &mol, bool strict) {
+    mol.updatePropertyCache(strict);
+  }
+
+  //! A copy of the molecule that can be edited.
+  static RWMol editableCopy(const ROMol &mol) { return RWMol(mol); }
+
+  // Other entry points
+
+  static int findSSSR(const ROMol &mol) { return MolOps::findSSSR(mol); }
+
+  static int symmetrizeSSSR(ROMol &mol, VECT_INT_VECT &res,
+                            MolOps::SymmetrizeSSSRAlgorithm algorithm,
+                            bool recalcSSSR) {
+    return MolOps::symmetrizeSSSR(mol, res, algorithm, recalcSSSR);
+  }
+
+  static void setConjugation(ROMol &mol) { MolOps::setConjugation(mol); }
+
+  static void setHybridization(ROMol &mol) { MolOps::setHybridization(mol); }
+
+  static void cleanupAtropisomerStereoGroups(ROMol &mol) {
+    Atropisomers::cleanupAtropisomerStereoGroups(mol);
+  }
 };
 
 template <>
@@ -296,6 +394,27 @@ struct MolAccessor<RWMol> : MolAccessor<ROMol> {
   }
 
   static void sanitizeMol(RWMol &mol) { MolOps::sanitizeMol(mol); }
+  static void sanitizeMol(RWMol &mol, unsigned int &operationThatFailed,
+                          unsigned int sanitizeOps) {
+    MolOps::sanitizeMol(mol, operationThatFailed, sanitizeOps);
+  }
+
+  static void Kekulize(RWMol &mol, bool markAtomsBonds, bool canonical) {
+    MolOps::Kekulize(mol, markAtomsBonds, canonical);
+  }
+
+  static bool KekulizeIfPossible(RWMol &mol, bool markAtomsBonds,
+                                 bool canonical) {
+    return MolOps::KekulizeIfPossible(mol, markAtomsBonds, canonical);
+  }
+
+  static void setAromaticity(RWMol &mol) { MolOps::setAromaticity(mol); }
+
+  static void cleanupChirality(RWMol &mol) { MolOps::cleanupChirality(mol); }
+
+  static void cleanupAtropisomers(RWMol &mol) {
+    MolOps::cleanupAtropisomers(mol);
+  }
 };
 
 }  // namespace RDKit
