@@ -43,6 +43,7 @@ Every algorithm ported so far uses it:
 Conventions the bodies rely on:
 - **Descriptors, not indices.** An atom is an `Atom*` for `ROMol` and an `atomindex_t` for `RDMol`; a bond is a `Bond*` or a `std::uint32_t`. `A::atomBonds(mol, atom)` and the other iterating members yield descriptors, and `A::atomIndex` and `A::bondIndex` turn one into an index. `ROMol` finds a bond by index in linear time, so a body walks descriptors.
 - **v1's enumerations.** `Atom::HybridizationType`, `Bond::BondType`, `Bond::BondStereo`, and the rest are v1's in both instantiations.
+- **Static members that take the molecule.** An `Atom*` already knows its molecule, so v1's members ignore the argument, and v2's need it to read an index. Overloads on `const Mol &` and `Mol &` keep a body that holds a `const` molecule from calling a mutator. A body passes the molecule on to other bodies and to entry-point members anyway, and inlined, a passed argument costs the same as a stored reference. A class-heavy port can bind the molecule once in its own wrapper, which then makes every accessor call.
 - **An unnamed namespace.** Internal linkage, as for a function local to the including file, lets the compiler inline the body into each entry point.
 - **v1 names nothing from v2.** v1's files include the bodies, so nothing under `Shared/` includes a `V2/` header or names `RDMol`, `AtomEnums`, `BondEnums`, `PropToken`, or `v2::detail`. The `rdmol` CI job checks every v1 file for these.
 
@@ -384,4 +385,5 @@ The ways a port handles a difference, from lightest to heaviest:
 Open questions for review:
 - Should `hasLegacyModes` stay one trait, or become one per switch if some legacy modes are worth keeping?
 - Should a body that differs between the types by more than a member or a trait be shared at all, or split into a v2 implementation?
+- Should `MolAccessor` become an object bound to one molecule, so calls read `a.atomicNum(atom)`? Every shared body and both accessors would change, for shorter calls and no change in speed.
 - Is internal linkage worth the code size, or should a body that several files call get one explicit instantiation per type?
