@@ -39,7 +39,8 @@ jobs:
         smiTest1 smiTestCatch testMMFFForceField testMMFFForceFieldHelpers
         testAtropisomers atropisomersCatch testSubgraphs1 testSubgraphs2
         subgraphsCatch testFingerprints testFingerprintGenerators fpTestCatch
-        fpGenTestCatch testCIPLabeler
+        fpGenTestCatch testCIPLabeler testEnumerateStereoisomers
+        molfileStereoCatchTest
     steps:
       - uses: actions/checkout@v7
       # Const RDMol methods stay safe to call from several threads at once

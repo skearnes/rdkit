@@ -594,14 +594,6 @@ RDKIT_GRAPHMOL_EXPORT void initCanonAtoms(const ROMol &mol,
                                           bool includeStereoGroups = true);
 
 namespace detail {
-void initFragmentCanonAtoms(const ROMol &mol,
-                            std::vector<Canon::canon_atom> &atoms,
-                            bool includeChirality,
-                            const std::vector<std::string> *atomSymbols,
-                            const std::vector<std::string> *bondSymbols,
-                            const boost::dynamic_bitset<> &atomsInPlay,
-                            const boost::dynamic_bitset<> &bondsInPlay,
-                            std::span<int> neighborIds, bool needsInit);
 template <typename T>
 void rankWithFunctor(T &ftor, bool breakTies, std::vector<int> &order,
                      bool useSpecial = false, bool useChirality = false,

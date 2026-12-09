@@ -30,6 +30,7 @@
 #include <GraphMol/new_canon.h>
 #include <RDGeneral/types.h>
 
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -150,6 +151,11 @@ struct MolAccessor<ROMol> {
     return atom->getAtomicNum();
   }
 
+  //! The element symbol, or a dummy atom's label.
+  static std::string symbol(const ROMol &, const Atom *atom) {
+    return atom->getSymbol();
+  }
+
   static int formalCharge(const ROMol &, const Atom *atom) {
     return atom->getFormalCharge();
   }
@@ -264,6 +270,14 @@ struct MolAccessor<ROMol> {
   //! Whether the atom is a metal, by the definition of the \c M query.
   static bool isMetal(const ROMol &, const Atom *atom) {
     return QueryOps::isMetal(*atom);
+  }
+
+  //! Whether the atom is a bridgehead, found in the molecule's own rings,
+  //! which queryIsAtomBridgehead symmetrizes first if needed. \c rings, the
+  //! same rings, goes unused.
+  static bool isAtomBridgehead(const ROMol &, const RingInfo &,
+                               const Atom *atom) {
+    return queryIsAtomBridgehead(atom);
   }
 
   //! Whether the atom is a dummy: atomic number 0 without a query, or a query
@@ -545,6 +559,13 @@ struct MolAccessor<ROMol> {
   static bool atomPropIfPresent(const ROMol &, const Atom *atom,
                                 std::string_view key, T &value) {
     return atom->getPropIfPresent(key, value);
+  }
+
+  //! Reads the bond's property into \c value, if the bond has it.
+  template <class T>
+  static bool bondPropIfPresent(const ROMol &, const Bond *bond,
+                                std::string_view key, T &value) {
+    return bond->getPropIfPresent(key, value);
   }
 
   template <class T>
