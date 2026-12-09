@@ -113,10 +113,16 @@ class RDKIT_FINGERPRINTSV2_EXPORT BondInvariantsGenerator {
 //! Generates one style of fingerprint in each output format, as v1's
 //! FingerprintGenerator does.
 /*!
-  Its methods return v1's results and fill v1's AdditionalOutput. They raise
-  ValueErrorException for \c includeChirality, which needs CIP labels that
-  v2 does not compute yet. Calls on one generator may run concurrently, each
-  with its own additional output, on the same molecule or different ones.
+  Its methods return v1's results and fill v1's AdditionalOutput. Calls on
+  one generator may run concurrently, each with its own additional output,
+  on the same molecule or different ones.
+
+  The chirality options read the CIP labels that CIPLabeler stores on the
+  molecule, as v1's do without legacy stereo perception; v2 ignores that
+  setting. v1 assigns what the molecule lacks: its stereochemistry, on a
+  copy, when it has no _StereochemDone, and its labels when it has no
+  _CIPComputed. v2 cannot assign either yet and raises ValueErrorException
+  there.
 */
 template <typename OutputType>
 class RDKIT_FINGERPRINTSV2_EXPORT FingerprintGenerator {

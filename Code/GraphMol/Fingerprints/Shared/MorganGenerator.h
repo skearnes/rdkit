@@ -41,10 +41,34 @@ namespace RDKit::Shared::Morgan {
 namespace {
 
 //! The CIP labels that the chirality options read, for each molecule type.
-//! v1 labels the input molecule with CIPLabeler; v2 raises, as it has no
-//! CIPLabeler.
+//! useCIPLabeler() says whether they read CIPLabeler's labels, which
+//! ensureLabels(mol) makes sure the molecule has; atomCode(mol, atom) and
+//! bondCode(mol, bond) return the stored label, or an empty string. v1
+//! reads CIPLabeler's labels unless legacy stereo perception is on, and
+//! labels the input molecule unless it has _CIPComputed. v2 always reads
+//! them, and raises there, as it has no CIPLabeler.
 template <class Mol>
 class MorganChirality;
+
+//! The stereo a double bond contributes to its invariant: its bond stereo,
+//! or STEREOE or STEREOZ for a bond with that label from CIPLabeler.
+template <class Mol, class BondRef>
+int32_t doubleBondStereo(const Mol &mol, BondRef bond) {
+  using A = MolAccessor<Mol>;
+  auto bondStereo = static_cast<int32_t>(A::bondStereo(mol, bond));
+  if (MorganChirality<Mol>::useCIPLabeler()) {
+    MorganChirality<Mol>::ensureLabels(mol);
+    // for backwards compatibility, if we are E or Z, set those,
+    // otherwise just use whatever the bondStereo is set to.
+    const std::string cipCode = MorganChirality<Mol>::bondCode(mol, bond);
+    if (cipCode == "E") {
+      bondStereo = static_cast<int32_t>(Bond::STEREOE);
+    } else if (cipCode == "Z") {
+      bondStereo = static_cast<int32_t>(Bond::STEREOZ);
+    }
+  }
+  return bondStereo;
+}
 
 //! The body of MorganBondInvGenerator::getBondInvariants, which fills
 //! \c result with an invariant for each bond.
@@ -60,8 +84,7 @@ void getBondInvariants(const Mol &mol, std::vector<std::uint32_t> &result,
           A::bondStereo(mol, bond) == Bond::STEREONONE) {
         bondInvariant = static_cast<int32_t>(A::bondType(mol, bond));
       } else {
-        const int32_t bondStereo =
-            MorganChirality<Mol>::doubleBondStereo(mol, bond);
+        const int32_t bondStereo = doubleBondStereo(mol, bond);
         const int32_t stereoOffset = 100;
         const int32_t bondTypeOffset = 10;
         bondInvariant =
@@ -136,8 +159,9 @@ std::vector<Environment> getEnvironments(
   result.reserve(maxNumResults);
 
   // if we are using chirality, we need to make sure the atoms have R/S labels
-  if (morganArguments->df_includeChirality) {
-    MorganChirality<Mol>::labelAtoms(mol);
+  if (morganArguments->df_includeChirality &&
+      MorganChirality<Mol>::useCIPLabeler()) {
+    MorganChirality<Mol>::ensureLabels(mol);
   }
 
   std::vector<OutputType> currentInvariants(atomInvariants->size());

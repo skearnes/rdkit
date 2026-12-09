@@ -171,7 +171,24 @@ True
 True
 ```
 
-The chirality options raise `ValueError` until v2 computes CIP labels.
+The chirality options read the CIP labels that `rdCIPLabeler.AssignCIPLabels` stores, as v1's do without legacy stereo perception, and v2 ignores that setting. v1 assigns the labels, and the stereochemistry of a molecule without it, where they are missing; v2 cannot yet, and raises `ValueError` there. Assign them before converting:
+
+```pycon
+>>> from rdkit.Chem import rdCIPLabeler
+>>> alanine = Chem.MolFromSmiles("C[C@H](N)C(=O)O")
+>>> chiral = v2FingerprintGenerator.GetMorganGenerator(includeChirality=True)
+>>> chiral.GetFingerprint(v2.Mol(alanine))
+Traceback (most recent call last):
+    ...
+rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels, which v2 cannot assign yet: assign them in v1 first
+>>> rdCIPLabeler.AssignCIPLabels(alanine)
+>>> legacy = Chem.GetUseLegacyStereoPerception()
+>>> Chem.SetUseLegacyStereoPerception(False)
+>>> v1_chiral = rdFingerprintGenerator.GetMorganGenerator(includeChirality=True)
+>>> chiral.GetFingerprint(v2.Mol(alanine)) == v1_chiral.GetFingerprint(alanine)
+True
+>>> Chem.SetUseLegacyStereoPerception(legacy)
+```
 
 ## Threads
 

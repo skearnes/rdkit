@@ -28,8 +28,9 @@ using RDKit::AtomPair::AtomPairArguments;
 //! Atom invariants from each atom's branches, pi electrons, and element, as
 //! v1's AtomPairAtomInvGenerator computes them.
 /*!
-  getAtomInvariants raises ValueErrorException for \c includeChirality,
-  which needs CIP labels that v2 does not compute yet.
+  With \c includeChirality, getAtomInvariants reads the CIP labels as
+  FingerprintGenerator describes. Like v1, it needs them only when some atom
+  has a chiral tag.
 */
 class RDKIT_FINGERPRINTSV2_EXPORT AtomPairAtomInvGenerator
     : public AtomInvariantsGenerator {

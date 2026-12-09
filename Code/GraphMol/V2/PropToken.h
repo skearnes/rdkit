@@ -135,6 +135,8 @@ RDKIT_GRAPHMOLV2_EXPORT extern const PropToken
 RDKIT_GRAPHMOLV2_EXPORT extern const PropToken
     _MolFileBondAttachToken;  // string
 RDKIT_GRAPHMOLV2_EXPORT extern const PropToken molAtomMapNumberToken;  // int
+RDKIT_GRAPHMOLV2_EXPORT extern const PropToken _CIPCodeToken;  // string
+RDKIT_GRAPHMOLV2_EXPORT extern const PropToken _CIPComputedToken;  // bool
 }  // namespace common_properties
 
 }  // namespace RDKit::v2

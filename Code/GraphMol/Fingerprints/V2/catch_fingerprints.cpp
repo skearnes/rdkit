@@ -14,6 +14,7 @@
 #include <DataStructs/SparseBitVect.h>
 #include <DataStructs/SparseIntVect.h>
 #include <Geometry/point.h>
+#include <GraphMol/CIPLabeler/CIPLabeler.h>
 #include <GraphMol/Conformer.h>
 #include <GraphMol/Fingerprints/AtomPairGenerator.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
@@ -36,6 +37,7 @@
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/V2/rdmol_test_molecules.h>
+#include <GraphMol/test_fixtures.h>
 #include <RDGeneral/Exceptions.h>
 
 #include <cstdint>
@@ -96,6 +98,19 @@ const std::vector<std::unique_ptr<ROMol>> &testMolecules() {
   return mols;
 }
 
+//! Copies of the test molecules with the stereochemistry and CIP labels
+//! that v1's chirality options assign, without legacy stereo perception.
+std::vector<std::unique_ptr<ROMol>> labeledTestMolecules() {
+  UseLegacyStereoPerceptionFixture newStereo(false);
+  std::vector<std::unique_ptr<ROMol>> result;
+  for (const auto &mol : testMolecules()) {
+    auto &labeled = result.emplace_back(new ROMol(*mol));
+    MolOps::assignStereochemistry(*labeled);
+    CIPLabeler::assignCIPLabels(*labeled);
+  }
+  return result;
+}
+
 template <typename OutputType>
 using V1Generator = RDKit::FingerprintGenerator<OutputType>;
 template <typename OutputType>
@@ -124,11 +139,12 @@ std::vector<int> onBits(const SparseBitVect &fp) {
 }
 
 //! Checks that v2's generator returns v1's four kinds of fingerprint for
-//! each test molecule, with and without the additional output.
+//! each molecule, with and without the additional output.
 template <typename OutputType>
-void checkFingerprints(const V1Generator<OutputType> &v1,
-                       const V2Generator<OutputType> &v2) {
-  for (const auto &mol : testMolecules()) {
+void checkFingerprints(
+    const V1Generator<OutputType> &v1, const V2Generator<OutputType> &v2,
+    const std::vector<std::unique_ptr<ROMol>> &mols = testMolecules()) {
+  for (const auto &mol : mols) {
     INFO(MolToSmiles(*mol));
     const RDMol rdmol = toRDMol(*mol);
     std::unique_ptr<ExplicitBitVect> v1Bits(v1.getFingerprint(*mol));
@@ -155,6 +171,69 @@ void checkFingerprints(const V1Generator<OutputType> &v1,
     CHECK(*v2.getSparseCountFingerprint(rdmol, nullptr, nullptr, -1,
                                         &v2Output) == *v1SparseCounts);
     checkSameOutput(v1Output, v2Output);
+  }
+}
+
+//! Checks a generator with chirality options against v1's without legacy
+//! stereo perception, which v2 matches whatever that setting. For each test
+//! molecule, v2 raises where v1 assigns its stereochemistry or CIP labels,
+//! and otherwise matches v1; with them assigned, v2 matches v1.
+template <typename OutputType>
+void checkChirality(const V1Generator<OutputType> &v1,
+                    const V2Generator<OutputType> &v2) {
+  CHECK(v2.infoString() == v1.infoString());
+  for (const auto &mol : testMolecules()) {
+    INFO(MolToSmiles(*mol));
+    ROMol copy(*mol);
+    std::unique_ptr<SparseIntVect<OutputType>> v1Counts;
+    {
+      UseLegacyStereoPerceptionFixture newStereo(false);
+      v1Counts.reset(v1.getSparseCountFingerprint(copy));
+    }
+    std::string message;
+    if (v2.getOptions()->df_includeChirality &&
+        !mol->hasProp(common_properties::_StereochemDone)) {
+      message = "stereochemistry assigned";
+    } else if (copy.hasProp(common_properties::_CIPComputed)) {
+      message = "CIPLabeler's labels";
+    }
+    const RDMol rdmol = toRDMol(*mol);
+    for (const bool legacy : {false, true}) {
+      INFO("legacy stereo perception " << legacy);
+      UseLegacyStereoPerceptionFixture stereo(legacy);
+      if (message.empty()) {
+        CHECK(*v2.getSparseCountFingerprint(rdmol) == *v1Counts);
+      } else {
+        CHECK_THROWS_WITH(v2.getSparseCountFingerprint(rdmol),
+                          ContainsSubstring(message));
+      }
+    }
+  }
+
+  const auto labeled = labeledTestMolecules();
+  {
+    UseLegacyStereoPerceptionFixture newStereo(false);
+    checkFingerprints(v1, v2, labeled);
+  }
+  // Legacy stereo perception can change v1's results, but not v2's.
+  std::vector<std::unique_ptr<SparseIntVect<OutputType>>> v2Counts;
+  for (const auto &mol : labeled) {
+    v2Counts.emplace_back(v2.getSparseCountFingerprint(toRDMol(*mol)));
+  }
+  UseLegacyStereoPerceptionFixture legacyStereo(true);
+  std::vector<RDMol> rdmols;
+  for (const auto &mol : labeled) {
+    rdmols.push_back(toRDMol(*mol));
+  }
+  std::vector<const RDMol *> pointers;
+  for (const auto &rdmol : rdmols) {
+    pointers.push_back(&rdmol);
+  }
+  const auto threaded = v2.getSparseCountFingerprints(pointers, 4);
+  for (std::size_t i = 0; i < labeled.size(); ++i) {
+    INFO("legacy stereo perception: " << MolToSmiles(*labeled[i]));
+    CHECK(*v2.getSparseCountFingerprint(rdmols[i]) == *v2Counts[i]);
+    CHECK(*threaded[i] == *v2Counts[i]);
   }
 }
 
@@ -481,21 +560,37 @@ TEST_CASE("Morgan fingerprints of an empty molecule") {
             .empty());
 }
 
-TEST_CASE("Morgan's chirality options raise") {
-  CHECK_THROWS_WITH(v2Morgan::getMorganGenerator<std::uint32_t>(2, false, true),
-                    ContainsSubstring("CIP labels"));
-  CHECK_THROWS_WITH(v2Morgan::MorganBondInvGenerator(true, true),
-                    ContainsSubstring("CIP labels"));
-  v2Morgan::MorganBondInvGenerator bonds;
-  CHECK_THROWS_WITH(v2Morgan::getMorganGenerator<std::uint32_t>(
-                        2, false, true, true, false, false, nullptr, &bonds),
-                    ContainsSubstring("CIP labels"));
-  // getOptions() lets a caller turn chirality on after construction.
-  auto generator = v2Morgan::getMorganGenerator<std::uint32_t>(2);
-  generator->getOptions()->df_includeChirality = true;
-  const RDMol rdmol = toRDMol(*testMolecules().front());
-  CHECK_THROWS_WITH(generator->getFingerprint(rdmol),
-                    ContainsSubstring("CIP labels"));
+TEST_CASE("Morgan's chirality options match v1") {
+  SECTION("includeChirality") {
+    std::unique_ptr<V1Generator<std::uint32_t>> v1(
+        v1Morgan::getMorganGenerator<std::uint32_t>(2, false, true));
+    auto v2 = v2Morgan::getMorganGenerator<std::uint32_t>(2, false, true);
+    checkChirality(*v1, *v2);
+  }
+  SECTION("includeChirality, 64-bit") {
+    std::unique_ptr<V1Generator<std::uint64_t>> v1(
+        v1Morgan::getMorganGenerator<std::uint64_t>(3, true, true));
+    auto v2 = v2Morgan::getMorganGenerator<std::uint64_t>(3, true, true);
+    checkChirality(*v1, *v2);
+  }
+  SECTION("the bond invariants' useChirality") {
+    v1Morgan::MorganBondInvGenerator v1Bonds(true, true);
+    v2Morgan::MorganBondInvGenerator v2Bonds(true, true);
+    std::unique_ptr<V1Generator<std::uint32_t>> v1(
+        v1Morgan::getMorganGenerator<std::uint32_t>(
+            2, false, false, true, false, false, nullptr, &v1Bonds));
+    checkChirality(*v1, *v2Morgan::getMorganGenerator<std::uint32_t>(
+                            2, false, false, true, false, false, nullptr,
+                            &v2Bonds));
+  }
+  SECTION("includeChirality set through getOptions") {
+    std::unique_ptr<V1Generator<std::uint32_t>> v1(
+        v1Morgan::getMorganGenerator<std::uint32_t>(2));
+    auto v2 = v2Morgan::getMorganGenerator<std::uint32_t>(2);
+    v1->getOptions()->df_includeChirality = true;
+    v2->getOptions()->df_includeChirality = true;
+    checkChirality(*v1, *v2);
+  }
 }
 
 TEST_CASE("RDKit fingerprints match v1 for each option") {
@@ -722,19 +817,45 @@ TEST_CASE(
   checkFingerprints(*v1, *v2);
 }
 
-TEST_CASE("Atom-pair and torsion chirality options raise") {
-  const RDMol rdmol = toRDMol(*testMolecules().front());
-  CHECK_THROWS_WITH(
-      v2AtomPair::AtomPairAtomInvGenerator(true).getAtomInvariants(rdmol),
-      ContainsSubstring("includeChirality needs CIP labels"));
-  CHECK_THROWS_WITH(
-      v2AtomPair::getAtomPairGenerator<std::uint64_t>(1, 30, true)
-          ->getFingerprint(rdmol),
-      ContainsSubstring("includeChirality needs CIP labels"));
-  CHECK_THROWS_WITH(
-      v2Torsion::getTopologicalTorsionGenerator<std::uint64_t>(true)
-          ->getFingerprint(rdmol),
-      ContainsSubstring("includeChirality needs CIP labels"));
+TEST_CASE("Atom-pair and torsion chirality options match v1") {
+  SECTION("atom pairs") {
+    std::unique_ptr<V1Generator<std::uint32_t>> v1(
+        v1AtomPair::getAtomPairGenerator<std::uint32_t>(1, 30, true));
+    checkChirality(
+        *v1, *v2AtomPair::getAtomPairGenerator<std::uint32_t>(1, 30, true));
+  }
+  SECTION("atom pairs, 64-bit") {
+    std::unique_ptr<V1Generator<std::uint64_t>> v1(
+        v1AtomPair::getAtomPairGenerator<std::uint64_t>(2, 8, true, true,
+                                                        nullptr, false));
+    checkChirality(*v1, *v2AtomPair::getAtomPairGenerator<std::uint64_t>(
+                            2, 8, true, true, nullptr, false));
+  }
+  SECTION("topological torsions") {
+    std::unique_ptr<V1Generator<std::uint64_t>> v1(
+        v1Torsion::getTopologicalTorsionGenerator<std::uint64_t>(true));
+    checkChirality(
+        *v1, *v2Torsion::getTopologicalTorsionGenerator<std::uint64_t>(true));
+  }
+}
+
+TEST_CASE("Atom-pair invariants with chirality match v1") {
+  const v1AtomPair::AtomPairAtomInvGenerator v1Atoms(true);
+  const v2AtomPair::AtomPairAtomInvGenerator v2Atoms(true);
+  UseLegacyStereoPerceptionFixture newStereo(false);
+  for (const auto &mol : labeledTestMolecules()) {
+    INFO(MolToSmiles(*mol));
+    std::unique_ptr<std::vector<std::uint32_t>> expected(
+        v1Atoms.getAtomInvariants(*mol));
+    CHECK(v2Atoms.getAtomInvariants(toRDMol(*mol)) == *expected);
+  }
+  std::unique_ptr<ROMol> chiral(SmilesToMol("C[C@H](F)Cl"));
+  CHECK_THROWS_WITH(v2Atoms.getAtomInvariants(toRDMol(*chiral)),
+                    ContainsSubstring("CIPLabeler's labels"));
+  std::unique_ptr<ROMol> achiral(SmilesToMol("CC(F)Cl"));
+  std::unique_ptr<std::vector<std::uint32_t>> expected(
+      v1Atoms.getAtomInvariants(*achiral));
+  CHECK(v2Atoms.getAtomInvariants(toRDMol(*achiral)) == *expected);
 }
 
 TEST_CASE("Atom-pair and torsion environments raise for other arguments") {

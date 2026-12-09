@@ -47,11 +47,10 @@ class RDKIT_FINGERPRINTSV2_EXPORT MorganAtomInvGenerator
 class RDKIT_FINGERPRINTSV2_EXPORT MorganBondInvGenerator
     : public BondInvariantsGenerator {
  public:
-  //! Raises ValueErrorException for \c useChirality, which needs CIP labels
-  //! that v2 does not compute yet.
   /*!
     \param useBondTypes whether a bond's invariant is its type
-    \param useChirality whether a double bond's invariant includes its stereo
+    \param useChirality whether a double bond's invariant includes its
+        stereo, from its CIP label as FingerprintGenerator describes
   */
   explicit MorganBondInvGenerator(bool useBondTypes = true,
                                   bool useChirality = false);
@@ -128,8 +127,8 @@ class RDKIT_FINGERPRINTSV2_EXPORT MorganEnvGenerator
 /*!
   The generator keeps a copy of each invariant generator it is given, and
   uses MorganAtomInvGenerator and MorganBondInvGenerator for those it is not.
-  It raises ValueErrorException for \c includeChirality, which needs CIP
-  labels that v2 does not compute yet. Its additional output fills
+  \c includeChirality reads the atoms' CIP labels as FingerprintGenerator
+  describes. Its additional output fills
   \c atomToBits, \c atomCounts, \c bitInfoMap, and \c atomsPerBit.
 
   \tparam OutputType std::uint32_t or std::uint64_t, the type of the bit IDs

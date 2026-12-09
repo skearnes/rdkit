@@ -10,6 +10,7 @@
 #include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/RDMol.h>
+#include <GraphMol/Fingerprints/V2/CIPLabels.h>
 #include <GraphMol/Fingerprints/V2/MorganGenerator.h>
 #include <GraphMol/Fingerprints/Shared/FingerprintUtil.h>
 #include <GraphMol/Fingerprints/Shared/MorganGenerator.h>
@@ -21,25 +22,22 @@
 
 namespace RDKit {
 
-namespace {
-constexpr const char *chiralityMessage =
-    "Morgan's chirality options need CIP labels, which v2 does not compute "
-    "yet";
-}  // namespace
-
 namespace Shared::Morgan {
 namespace {
 template <>
 class MorganChirality<v2::RDMol> {
  public:
-  static void labelAtoms(const v2::RDMol &) {
-    throw ValueErrorException(chiralityMessage);
+  //! v2 reads CIPLabeler's labels whatever the legacy stereo setting.
+  static bool useCIPLabeler() { return true; }
+  //! Raises for a molecule without its labels, as v2 cannot assign them.
+  static void ensureLabels(const v2::RDMol &mol) {
+    v2::detail::requireCIPLabels(mol);
   }
-  static std::string atomCode(const v2::RDMol &, atomindex_t) {
-    throw ValueErrorException(chiralityMessage);
+  static std::string atomCode(const v2::RDMol &mol, atomindex_t atom) {
+    return v2::detail::atomCIPCode(mol, atom);
   }
-  static int32_t doubleBondStereo(const v2::RDMol &, std::uint32_t) {
-    throw ValueErrorException(chiralityMessage);
+  static std::string bondCode(const v2::RDMol &mol, std::uint32_t bond) {
+    return v2::detail::bondCIPCode(mol, bond);
   }
 };
 }  // namespace
@@ -70,11 +68,7 @@ std::unique_ptr<AtomInvariantsGenerator> MorganAtomInvGenerator::clone()
 
 MorganBondInvGenerator::MorganBondInvGenerator(bool useBondTypes,
                                                bool useChirality)
-    : df_useBondTypes(useBondTypes), df_useChirality(useChirality) {
-  if (useChirality) {
-    throw ValueErrorException(chiralityMessage);
-  }
-}
+    : df_useBondTypes(useBondTypes), df_useChirality(useChirality) {}
 
 std::vector<std::uint32_t> MorganBondInvGenerator::getBondInvariants(
     const RDMol &mol) const {
