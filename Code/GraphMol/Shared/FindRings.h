@@ -971,8 +971,8 @@ void findRingsFigueras(const Mol &mol, VECT_INT_VECT &res,
 }
 
 template <class Mol>
-void findRingFamilies(Mol &mol, bool includeDativeBonds,
-                      bool includeHydrogenBonds);
+void findRingFamilies(const Mol &mol, RingInfo &ringInfo,
+                      bool includeDativeBonds, bool includeHydrogenBonds);
 
 template <class Mol>
 int findSSSR(Mol &mol, VECT_INT_VECT &res, bool includeDativeBonds,
@@ -986,7 +986,7 @@ int findSSSR(Mol &mol, VECT_INT_VECT &res, bool includeDativeBonds,
   ringInfo->initialize(FIND_RING_TYPE_SSSR);
 
   ringInfo->preallocate(A::numAtoms(mol), A::numBonds(mol));
-  findRingFamilies(mol, includeDativeBonds, includeHydrogenBonds);
+  findRingFamilies(mol, *ringInfo, includeDativeBonds, includeHydrogenBonds);
   auto urfdata = ringInfo->dp_urfData.get();
 
   RDL_cycle **sssr = nullptr;
@@ -1110,6 +1110,27 @@ void legacySymmetrizeSSSR(Mol &mol, VECT_INT_VECT &res, bool includeDativeBonds,
   ringInfo->addRings(acceptedAtomRings, acceptedBondRings);
 }
 
+//! Finds \c mol's symmetrized SSSR with RingDecomposerLib's relevant cycles,
+//! into \c ringInfo and \c res. Reuses ring families \c ringInfo holds
+//! unless \c recalcSSSR.
+template <class Mol>
+int symmetrizeSSSR(const Mol &mol, RingInfo &ringInfo, VECT_INT_VECT &res,
+                   bool recalcSSSR, bool includeDativeBonds,
+                   bool includeHydrogenBonds) {
+  using A = MolAccessor<Mol>;
+  if (ringInfo.isInitialized()) {
+    ringInfo.reset(recalcSSSR);
+  }
+  ringInfo.initialize(FIND_RING_TYPE_SYMM_SSSR);
+  if (!ringInfo.areRingFamiliesInitialized()) {
+    ringInfo.preallocate(A::numAtoms(mol), A::numBonds(mol));
+    findRingFamilies(mol, ringInfo, includeDativeBonds, includeHydrogenBonds);
+  }
+  res = ringInfo.atomRelevantCycles();
+  storeRingsInfo(mol, res, ringInfo);
+  return rdcast<int>(res.size());
+}
+
 template <class Mol>
 int symmetrizeSSSR(Mol &mol, VECT_INT_VECT &res,
                    MolOps::SymmetrizeSSSRAlgorithm algorithm, bool recalcSSSR,
@@ -1122,12 +1143,6 @@ int symmetrizeSSSR(Mol &mol, VECT_INT_VECT &res,
           "v2 has no legacy ring finding: use the RDL or DEFAULT algorithm");
     }
   }
-  auto ringInfo = A::ringInfo(mol);
-  if (ringInfo->isInitialized()) {
-    ringInfo->reset(recalcSSSR);
-  }
-  ringInfo->initialize(FIND_RING_TYPE_SYMM_SSSR);
-
   if constexpr (A::hasLegacyModes) {
     if (algorithm == SymmetrizeSSSRAlgorithm::DEFAULT) {
       algorithm = MolOps::getUseLegacyRingFinding()
@@ -1135,18 +1150,17 @@ int symmetrizeSSSR(Mol &mol, VECT_INT_VECT &res,
                       : SymmetrizeSSSRAlgorithm::RDL;
     }
     if (algorithm == SymmetrizeSSSRAlgorithm::LEGACY) {
+      auto ringInfo = A::ringInfo(mol);
+      if (ringInfo->isInitialized()) {
+        ringInfo->reset(recalcSSSR);
+      }
+      ringInfo->initialize(FIND_RING_TYPE_SYMM_SSSR);
       legacySymmetrizeSSSR(mol, res, includeDativeBonds, includeHydrogenBonds);
       return rdcast<int>(res.size());
     }
   }
-
-  if (!ringInfo->areRingFamiliesInitialized()) {
-    ringInfo->preallocate(A::numAtoms(mol), A::numBonds(mol));
-    findRingFamilies(mol, includeDativeBonds, includeHydrogenBonds);
-  }
-  res = ringInfo->atomRelevantCycles();
-  storeRingsInfo(mol, res);
-  return rdcast<int>(res.size());
+  return symmetrizeSSSR(mol, *A::ringInfo(mol), res, recalcSSSR,
+                        includeDativeBonds, includeHydrogenBonds);
 }
 
 //! Finds \c mol's rings as fastFindRings does, into \c ringInfo.
@@ -1169,17 +1183,18 @@ void fastFindRings(Mol &mol) {
   fastFindRings(mol, *A::ringInfo(mol));
 }
 
+//! Finds \c mol's ring families into \c ringInfo, unless it holds them.
 template <class Mol>
-void findRingFamilies(Mol &mol, bool includeDativeBonds,
-                      bool includeHydrogenBonds) {
-  using A = MolAccessor<std::remove_const_t<Mol>>;
-  if (A::ringInfo(mol)->isInitialized()) {
+void findRingFamilies(const Mol &mol, RingInfo &ringInfo,
+                      bool includeDativeBonds, bool includeHydrogenBonds) {
+  using A = MolAccessor<Mol>;
+  if (ringInfo.isInitialized()) {
     // return if we've done this before
-    if (A::ringInfo(mol)->areRingFamiliesInitialized()) {
+    if (ringInfo.areRingFamiliesInitialized()) {
       return;
     }
   } else {
-    A::ringInfo(mol)->initialize();
+    ringInfo.initialize();
   }
 
   // RDL_calculate fails and returns null if the graph is empty,
@@ -1202,10 +1217,10 @@ void findRingFamilies(Mol &mol, bool includeDativeBonds,
   RDL_data *urfdata = RDL_calculate(graph);
   if (urfdata == nullptr) {
     RDL_deleteGraph(graph);
-    A::ringInfo(mol)->dp_urfData.reset();
+    ringInfo.dp_urfData.reset();
     throw ValueErrorException("Cannot get URFs");
   }
-  A::ringInfo(mol)->dp_urfData.reset(urfdata, &RDL_deleteData);
+  ringInfo.dp_urfData.reset(urfdata, &RDL_deleteData);
   for (unsigned int i = 0; i < RDL_getNofURF(urfdata); ++i) {
     RDL_node *nodes = nullptr;
     unsigned nNodes = RDL_getNodesForURF(urfdata, i, &nodes);
@@ -1229,10 +1244,18 @@ void findRingFamilies(Mol &mol, bool includeDativeBonds,
       unsigned int eidx = edges[ridx][1];
       evect[ridx] = A::bondIndex(mol, A::bondBetween(mol, bidx, eidx));
     }
-    A::ringInfo(mol)->addRingFamily(nvect, evect);
+    ringInfo.addRingFamily(nvect, evect);
     free(nodes);
     free(edges);
   }
+}
+
+template <class Mol>
+void findRingFamilies(Mol &mol, bool includeDativeBonds,
+                      bool includeHydrogenBonds) {
+  using A = MolAccessor<std::remove_const_t<Mol>>;
+  findRingFamilies(mol, *A::ringInfo(mol), includeDativeBonds,
+                   includeHydrogenBonds);
 }
 }  // namespace
 }  // namespace RDKit::Shared::FindRings

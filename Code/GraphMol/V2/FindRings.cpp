@@ -90,6 +90,13 @@ void fastFindRings(const RDMol &mol, RingInfo &ringInfo) {
   RDKit::Shared::FindRings::fastFindRings(mol, ringInfo);
 }
 
+int symmetrizeSSSR(const RDMol &mol, RingInfo &ringInfo,
+                   bool includeDativeBonds, bool includeHydrogenBonds) {
+  VECT_INT_VECT res;
+  return RDKit::Shared::FindRings::symmetrizeSSSR(
+      mol, ringInfo, res, true, includeDativeBonds, includeHydrogenBonds);
+}
+
 void findRingFamilies(RDMol &mol, bool includeDativeBonds,
                       bool includeHydrogenBonds) {
   RDKit::Shared::FindRings::findRingFamilies(mol, includeDativeBonds,

@@ -27,6 +27,15 @@ namespace MolOps {
 //! the molecule's own ring info as it is.
 RDKIT_GRAPHMOLV2_EXPORT void fastFindRings(const RDMol &mol,
                                            RingInfo &ringInfo);
+
+//! Finds \c mol's rings as symmetrizeSSSR does, into \c ringInfo, leaving
+//! the molecule's own ring info as it is.
+/*!
+  \return the number of rings found
+*/
+RDKIT_GRAPHMOLV2_EXPORT int symmetrizeSSSR(const RDMol &mol, RingInfo &ringInfo,
+                                           bool includeDativeBonds = false,
+                                           bool includeHydrogenBonds = false);
 }  // namespace MolOps
 }  // namespace RDKit::v2
 
