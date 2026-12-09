@@ -14,6 +14,7 @@
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/Shared/FingerprintGenerator.h>
+#include <GraphMol/Fingerprints/Shared/FingerprintJSON.h>
 #include <RDGeneral/hash/hash.hpp>
 #include <cstdint>
 
@@ -163,23 +164,9 @@ template RDKIT_FINGERPRINTS_EXPORT void FingerprintGenerator<
 template <typename OutputType>
 void FingerprintGenerator<OutputType>::toJSON(
     boost::property_tree::ptree &pt) const {
-  pt.put("name", "FingerprintGenerator");
-  boost::property_tree::ptree argsNode;
-  dp_fingerprintArguments->toJSON(argsNode);
-  pt.add_child("fingerprintArguments", argsNode);
-  boost::property_tree::ptree envGenNode;
-  dp_atomEnvironmentGenerator->toJSON(envGenNode);
-  pt.add_child("atomEnvironmentGenerator", envGenNode);
-  if (dp_atomInvariantsGenerator) {
-    boost::property_tree::ptree atomInvGenNode;
-    dp_atomInvariantsGenerator->toJSON(atomInvGenNode);
-    pt.add_child("atomInvariantsGenerator", atomInvGenNode);
-  }
-  if (dp_bondInvariantsGenerator) {
-    boost::property_tree::ptree bondInvGenNode;
-    dp_bondInvariantsGenerator->toJSON(bondInvGenNode);
-    pt.add_child("bondInvariantsGenerator", bondInvGenNode);
-  }
+  Shared::FingerprintJSON::generatorToJSON(
+      pt, *dp_fingerprintArguments, *dp_atomEnvironmentGenerator,
+      dp_atomInvariantsGenerator, dp_bondInvariantsGenerator);
 }
 
 template void FingerprintGenerator<std::uint32_t>::fromJSON(
@@ -199,107 +186,59 @@ template <typename OutputType>
 std::string generatorToJSON(const FingerprintGenerator<OutputType> &generator) {
   boost::property_tree::ptree pt;
   generator.toJSON(pt);
-  std::ostringstream buf;
-  boost::property_tree::write_json(buf, pt, false);
-  auto str = buf.str();
-  boost::algorithm::trim(str);
-  return str;
+  return Shared::FingerprintJSON::toString(pt);
 }
+
+namespace {
+std::unique_ptr<AtomEnvironmentGenerator<std::uint64_t>> envGeneratorNamed(
+    const std::string &type) {
+  if (type == "MorganEnvGenerator") {
+    return std::make_unique<
+        MorganFingerprint::MorganEnvGenerator<std::uint64_t>>();
+  } else if (type == "RDKitFPEnvGenerator") {
+    return std::make_unique<RDKitFP::RDKitFPEnvGenerator<std::uint64_t>>();
+  } else if (type == "AtomPairEnvGenerator") {
+    return std::make_unique<AtomPair::AtomPairEnvGenerator<std::uint64_t>>();
+  } else if (type == "TopologicalTorsionEnvGenerator") {
+    return std::make_unique<
+        TopologicalTorsion::TopologicalTorsionEnvGenerator<std::uint64_t>>();
+  }
+  return nullptr;
+}
+
+std::unique_ptr<AtomInvariantsGenerator> atomInvGeneratorNamed(
+    const std::string &type) {
+  if (type == "MorganAtomInvGenerator") {
+    return std::make_unique<MorganFingerprint::MorganAtomInvGenerator>();
+  } else if (type == "MorganFeatureAtomInvGenerator") {
+    return std::make_unique<MorganFingerprint::MorganFeatureAtomInvGenerator>();
+  } else if (type == "RDKitFPAtomInvGenerator") {
+    return std::make_unique<RDKitFP::RDKitFPAtomInvGenerator>();
+  } else if (type == "AtomPairAtomInvGenerator") {
+    return std::make_unique<AtomPair::AtomPairAtomInvGenerator>();
+  }
+  return nullptr;
+}
+
+std::unique_ptr<BondInvariantsGenerator> bondInvGeneratorNamed(
+    const std::string &type) {
+  if (type == "MorganBondInvGenerator") {
+    return std::make_unique<MorganFingerprint::MorganBondInvGenerator>();
+  }
+  return nullptr;
+}
+}  // namespace
 
 std::unique_ptr<FingerprintGenerator<std::uint64_t>> generatorFromJSON(
     const std::string &json) {
-  std::istringstream ss;
-  ss.str(json);
-  boost::property_tree::ptree pt;
-  boost::property_tree::read_json(ss, pt);
-
-  std::unique_ptr<AtomEnvironmentGenerator<std::uint64_t>> envGen;
-  std::unique_ptr<FingerprintArguments> fpArgs;
-  std::unique_ptr<AtomInvariantsGenerator> atomInvGen;
-  std::unique_ptr<BondInvariantsGenerator> bondInvGen;
-
-  auto fpArgsNode = pt.get_child_optional("fingerprintArguments");
-  if (fpArgsNode) {
-    auto typ = fpArgsNode->get_optional<std::string>("type");
-    if (!typ) {
-      throw ValueErrorException(
-          "FingerprintArguments type not specified in JSON");
-    }
-    if (*typ == "MorganArguments") {
-      fpArgs.reset(new MorganFingerprint::MorganArguments());
-    } else if (*typ == "RDKitFPArguments") {
-      fpArgs.reset(new RDKitFP::RDKitFPArguments());
-    } else if (*typ == "AtomPairArguments") {
-      fpArgs.reset(new AtomPair::AtomPairArguments());
-    } else if (*typ == "TopologicalTorsionArguments") {
-      fpArgs.reset(new TopologicalTorsion::TopologicalTorsionArguments());
-    } else {
-      throw ValueErrorException("Unknown FingerprintArguments type: " + *typ);
-    }
-    fpArgs->fromJSON(*fpArgsNode);
-  }
-  auto envGenNode = pt.get_child_optional("atomEnvironmentGenerator");
-  if (envGenNode) {
-    auto typ = envGenNode->get_optional<std::string>("type");
-    if (!typ) {
-      throw ValueErrorException(
-          "AtomEnvironmentGenerator type not specified in JSON");
-    }
-    if (*typ == "MorganEnvGenerator") {
-      envGen.reset(new MorganFingerprint::MorganEnvGenerator<std::uint64_t>());
-    } else if (*typ == "RDKitFPEnvGenerator") {
-      envGen.reset(new RDKitFP::RDKitFPEnvGenerator<std::uint64_t>());
-    } else if (*typ == "AtomPairEnvGenerator") {
-      envGen.reset(new AtomPair::AtomPairEnvGenerator<std::uint64_t>());
-    } else if (*typ == "TopologicalTorsionEnvGenerator") {
-      envGen.reset(new TopologicalTorsion::TopologicalTorsionEnvGenerator<
-                   std::uint64_t>());
-    } else {
-      throw ValueErrorException("Unknown AtomEnvGenerator type: " + *typ);
-    }
-    envGen->fromJSON(*envGenNode);
-  }
-  auto atomInvGenNode = pt.get_child_optional("atomInvariantsGenerator");
-  if (atomInvGenNode) {
-    auto typ = atomInvGenNode->get_optional<std::string>("type");
-    if (!typ) {
-      throw ValueErrorException(
-          "AtomInvariantsGenerator type not specified in JSON");
-    }
-    if (*typ == "MorganAtomInvGenerator") {
-      atomInvGen.reset(new MorganFingerprint::MorganAtomInvGenerator());
-    } else if (*typ == "MorganFeatureAtomInvGenerator") {
-      atomInvGen.reset(new MorganFingerprint::MorganFeatureAtomInvGenerator());
-    } else if (*typ == "RDKitFPAtomInvGenerator") {
-      atomInvGen.reset(new RDKitFP::RDKitFPAtomInvGenerator());
-    } else if (*typ == "AtomPairAtomInvGenerator") {
-      atomInvGen.reset(new AtomPair::AtomPairAtomInvGenerator());
-    } else {
-      throw ValueErrorException("Unknown AtomInvariantsGenerator type: " +
-                                *typ);
-    }
-    atomInvGen->fromJSON(*atomInvGenNode);
-  }
-  auto bondInvGenNode = pt.get_child_optional("bondInvariantsGenerator");
-  if (bondInvGenNode) {
-    auto typ = bondInvGenNode->get_optional<std::string>("type");
-    if (!typ) {
-      throw ValueErrorException(
-          "BondInvariantsGenerator type not specified in JSON");
-    }
-    if (*typ == "MorganBondInvGenerator") {
-      bondInvGen.reset(new MorganFingerprint::MorganBondInvGenerator());
-    } else {
-      throw ValueErrorException("Unknown BondInvariantsGenerator type: " +
-                                *typ);
-    }
-    bondInvGen->fromJSON(*bondInvGenNode);
-  }
-
+  auto parts = Shared::FingerprintJSON::partsFromJSON<
+      AtomEnvironmentGenerator<std::uint64_t>, AtomInvariantsGenerator,
+      BondInvariantsGenerator>(json, envGeneratorNamed, atomInvGeneratorNamed,
+                               bondInvGeneratorNamed);
   return std::make_unique<FingerprintGenerator<std::uint64_t>>(
-      envGen.release(), fpArgs.release(),
-      atomInvGen ? atomInvGen.release() : nullptr,
-      bondInvGen ? bondInvGen.release() : nullptr, true, true);
+      parts.envGenerator.release(), parts.arguments.release(),
+      parts.atomInvGenerator.release(), parts.bondInvGenerator.release(), true,
+      true);
 }
 
 template <typename OutputType>
