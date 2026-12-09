@@ -1150,8 +1150,6 @@ void cleanMolStereo(Mol &mol, const boost::dynamic_bitset<> &fixedAtoms,
 //!   3) four ring neighbors with three different ranks
 //!   4) three ring neighbors with two different ranks
 //!     example for this last one: C[C@H]1CC2CCCC3CCCC(C1)[C@@H]23
-//! Three-coordinate N atoms are candidates only in a 3-ring or at a
-//! bridgehead.
 template <class Mol, class AtomRef>
 bool atomIsCandidateForRingStereochem(
     Mol &mol, const RingInfo &rings, AtomRef atom,
