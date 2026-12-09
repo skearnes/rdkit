@@ -17,6 +17,7 @@ This branch moves RDKit onto a new base molecule type, `RDMol`, taken from NVIDI
 - v2 code runs on the `RDMol` itself, not on a `toRWMol` copy; canonical ranking is the one exception until it is ported.
 - v1's behavior and speed stay as they are. Keep the v1 body's structure and the order of its calls, and compare `Code/Bench/molops.cpp`'s benchmarks of each shared function before and after, in a Release build.
 - Leave other v1 code alone, apart from the CMake lines that build the new files.
+- Port only the path that v1 runs with a legacy switch off (`Chirality::getUseLegacyStereoPerception`, `MolOps::getUseLegacyRingFinding`), and never read the switch in v2; compare against v1 with the switch off. `README-v2.md`'s overview states the rule.
 - Where v2 needs its own version of a v1 type, define it in `RDKit::v2` (as `RDKit::v2::SubstanceGroup` does) rather than editing v1's.
 - Reuse v1 definitions that need no change, such as `RingInfo`, `StereoGroupType`, and `ConformerException`, by including their headers, so `RDMol` and `ROMol` share them.
 - `RDMol` counts hydrogens as `README-v2.md`'s "Hydrogens" section describes, not as v1 does: one implicit-hydrogen count per atom, computed or fixed, and `NeighborType` on `getAtomNumHs`, `getAtomDegree`, and `getAtomValence`. Ported v1 code that raises an atom's explicit-hydrogen count fixes the atom's count instead.
