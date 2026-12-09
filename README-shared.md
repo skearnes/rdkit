@@ -354,7 +354,7 @@ The ways a port handles a difference, from lightest to heaviest:
 2. **A trait** tested with `if constexpr`, such as `hasLegacyModes`.
 3. **Work in the entry point** before or after the body, such as v1's `numPiElectrons` answer for an atom without an owner.
 4. **A per-type class template** that the body calls, such as `MorganChirality`.
-5. **Separate code under `V2/`** that calls shared pieces. v2's `FingerprintGenerator` has its own class hierarchy over `RDMol`, and calls the shared `FingerprintAssembly` functions and generator bodies.
+5. **Separate code under `V2/`** that calls shared pieces. v2's `FingerprintGenerator` has its own class hierarchy over `RDMol`, and calls the shared `FingerprintAssembly` functions, generator bodies, and JSON layout (`FingerprintJSON`).
 
 ## Rules, and what checks them
 
