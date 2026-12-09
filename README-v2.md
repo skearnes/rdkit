@@ -54,9 +54,9 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
 - `toRDMol` and `toRWMol` (`Code/GraphMol/V2/RDMolConversion.{h,cpp}`): conversions between `ROMol` and `RDMol` that keep atom, bond, and conformer order, so v1 functions can run on an `RDMol` until they accept one. They throw for query molecules.
 - `RDKit::v2::MolOps` (`Code/GraphMol/V2/MolOps.h`): v1's `MolOps` functions ported to `RDMol`, each filling an `RDMol` as its v1 counterpart fills an `ROMol` (skearnes/rdkit#14). So far:
   - Ring finding: `findSSSR`, `symmetrizeSSSR`, `fastFindRings`, and `findRingFamilies` (`Shared/FindRings.h`, built in `V2/FindRings.cpp`). `V2/Rings.h` declares `RingUtils::convertToBonds` for an `RDMol`, which the shared aromaticity body calls.
-  - The sanitization steps that need no aromaticity: `cleanUp`, `cleanUpOrganometallics`, `assignRadicals`, and `adjustHs` (`Shared/Sanitize.h`, built in `V2/MolOps.cpp`); `setConjugation`, `setHybridization`, and `atomHasConjugatedBond` (`Shared/ConjugHybrid.h`, built in `V2/ConjugHybrid.cpp`); and `countAtomElec` (`Aromaticity.cpp`, sharing v1's body).
-  - Kekulization: `Kekulize`, `KekulizeIfPossible`, and `details::KekulizeFragment` (`Kekulize.cpp`, sharing v1's body).
-  - Aromaticity: `setAromaticity`, with every v1 model, and `setMMFFAromaticity` (`Aromaticity.cpp`, sharing v1's body).
+  - The sanitization steps that need no aromaticity: `cleanUp`, `cleanUpOrganometallics`, `assignRadicals`, and `adjustHs` (`Shared/Sanitize.h`, built in `V2/MolOps.cpp`); `setConjugation`, `setHybridization`, and `atomHasConjugatedBond` (`Shared/ConjugHybrid.h`, built in `V2/ConjugHybrid.cpp`); and `countAtomElec` (`Shared/Aromaticity.h`, built in `V2/Aromaticity.cpp`).
+  - Kekulization: `Kekulize`, `KekulizeIfPossible`, and `details::KekulizeFragment` (`Shared/Kekulize.h`, built in `V2/Kekulize.cpp`).
+  - Aromaticity: `setAromaticity`, with every v1 model, and `setMMFFAromaticity` (`Shared/Aromaticity.h`, built in `V2/Aromaticity.cpp`).
   - Stereochemistry cleanup: `cleanupChirality` and `cleanupAtropisomers`, with `RDKit::v2::Chirality::cleanupStereoGroups` and `RDKit::v2::Atropisomers::cleanupAtropisomerStereoGroups` (`Chirality.cpp` and `Atropisomers.cpp`, sharing v1's bodies; `cleanupAtropisomers` from `Shared/Sanitize.h`, built in `V2/MolOps.cpp`). v1's `MolOps::Hybridizations` has no counterpart: `cleanupAtropisomers` computes the hybridizations itself, with the body of `Hybridizations`' constructor, as v1's overload without one does.
   - Sanitization: `sanitizeMol`, with v1's `SanitizeFlags` and `operationThatFailed` (`Shared/Sanitize.h`, built in `V2/MolOps.cpp`).
   - Hydrogen removal: `removeHs`, with v1's `RemoveHsParameters`, and `removeAllHs` (`Shared/AddHs.h`, built in `V2/AddHs.cpp`).
@@ -172,12 +172,12 @@ These files build the new ones:
 - `Code/GraphMol/ConjugHybrid.cpp` (`Shared/ConjugHybrid.h`): `setConjugation`, `setHybridization`, and `atomHasConjugatedBond`.
 - `Code/GraphMol/FindRings.cpp` (`Shared/FindRings.h`): `findSSSR`, `symmetrizeSSSR`, `fastFindRings`, `findRingFamilies`, and `RingUtils::convertToBonds`. `molFrags`, which each file specializes, lists the connected components: v1 calls `MolOps::getMolFrags`, v2 walks atom indices.
 - `Code/GraphMol/MolOps.cpp` (`Shared/Sanitize.h`): `cleanUp`, `cleanUpOrganometallics`, `assignRadicals`, `adjustHs`, `sanitizeMol`, `cleanupAtropisomers`, and `Hybridizations`' constructor. `LostHydrogens`, which each file specializes, holds what `adjustHs` does to an atom that lost implicit hydrogens: v1 adds them to its explicit count, v2 fixes the count. `rankAtoms`, also specialized, ranks the atoms canonically.
+- `Code/GraphMol/Kekulize.cpp` (`Shared/Kekulize.h`): `Kekulize`, `KekulizeIfPossible`, and `details::KekulizeFragment`. `KekuleHydrogens`, which each file specializes, holds the hydrogen count Kekulize reads and the one it makes computed for GitHub Issue 141's atom. `rankFragment`, also specialized, ranks the atoms canonically.
+- `Code/GraphMol/Aromaticity.cpp` (`Shared/Aromaticity.h`): `setAromaticity`, `setMMFFAromaticity`, and `countAtomElec`. `AromaticHydrogens`, which each file specializes, holds what MMFF94 aromaticity does to the hydrogens a heteroatom computed: v1 makes them explicit, v2 fixes the count.
 - `Code/GraphMol/AddHs.cpp` (`Shared/AddHs.h`): `removeHs` and `removeAllHs`. `HydrogenCounts`, which each file specializes, holds what each molecule type does to a heavy atom's hydrogen count: v1 raises the explicit count, v2 fixes the count.
 
 These hold algorithms that v1 and v2 share as templates in v1's own file, which v1's and v2's entry points both call through `V2/MolAccessFunctions.h`. skearnes/rdkit#47 moves each body to `Shared/`. v1's behavior is unchanged.
 
-- `Code/GraphMol/Kekulize.cpp`: `Kekulize`, `KekulizeIfPossible`, and `details::KekulizeFragment`.
-- `Code/GraphMol/Aromaticity.cpp`: `setAromaticity`, `setMMFFAromaticity`, and `countAtomElec`. `fixHydrogenCount` holds what MMFF94 aromaticity does to the hydrogens a heteroatom computed: v1 makes them explicit, v2 fixes the count.
 - `Code/GraphMol/Chirality.cpp`: `cleanupChirality` and `Chirality::cleanupStereoGroups`.
 - `Code/GraphMol/Atropisomers.cpp`: `Atropisomers::cleanupAtropisomerStereoGroups`.
 
@@ -201,7 +201,7 @@ Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 - `Code/GraphMol/MolAccess.h`, `MolAccessor`, and the templates in `Shared/`, which then need only `RDMol`.
 - `Code/GraphMol/V2/MolAccessFunctions.h`, once skearnes/rdkit#47 has moved every body to `Shared/`.
 - In `V2/MolOps.cpp`, `cleanUpOrganometallics` ranks an `RDMol`'s atoms with v1's `Canon::rankMolAtoms` on `toRWMol` of the molecule, when a bond needs changing, until canonical ranking is ported.
-- In `Kekulize.cpp`, `canonical` Kekulization of an `RDMol` ranks atoms with v1's `Canon::rankFragmentAtoms` on `toRWMol` of the molecule, so it throws for a molecule with queries and aromatic atoms or bonds, until canonical ranking is ported. `setAromaticity`'s MMFF94 model kekulizes this way, as does `sanitizeMol` when index-order Kekulization fails.
+- In `V2/Kekulize.cpp`, `canonical` Kekulization of an `RDMol` ranks atoms with v1's `Canon::rankFragmentAtoms` on `toRWMol` of the molecule, so it throws for a molecule with queries and aromatic atoms or bonds, until canonical ranking is ported. `setAromaticity`'s MMFF94 model kekulizes this way, as does `sanitizeMol` when index-order Kekulization fails.
 - `RDMolFromSmiles` parses with v1's `MolFromSmiles` and converts with `toRDMol`, so it throws for SMILES with queries, until the parser builds an `RDMol`. #14 has NVIDIA's parser as a later fast path.
 - `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks`, unless other code has come to use them.
 

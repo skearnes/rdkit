@@ -50,7 +50,6 @@ jobs:
               'Code/GraphMol/V2/*.cpp' 'Code/GraphMol/Shared/*.h' |
             grep -vE '/catch_|/RDMolConversion\.cpp$')
           if grep -nwE 'mutable|const_cast' $files \
-              Code/GraphMol/Aromaticity.cpp Code/GraphMol/Kekulize.cpp \
               Code/GraphMol/Chirality.cpp Code/GraphMol/Atropisomers.cpp \
               Code/GraphMol/SmilesParse/RDMolSmilesParse.cpp; then
             echo "::error::mutable or const_cast in a core v2 file"
@@ -61,9 +60,8 @@ jobs:
       # code; the step of #47 that moves it removes each from the list.
       - name: Check that v1 names nothing from v2
         run: |
-          allowed='^Code/GraphMol/(Kekulize\.cpp|Aromaticity\.cpp'
-          allowed+='|Chirality\.cpp'
-          allowed+='|Atropisomers\.cpp|Atom\.h|SmilesParse/SmilesParse\.h'
+          allowed='^Code/GraphMol/(Chirality\.cpp|Atropisomers\.cpp'
+          allowed+='|Atom\.h|SmilesParse/SmilesParse\.h'
           allowed+='|SmilesParse/RDMolSmilesParse\.cpp)$'
           v2only='/V2/|^Code/GraphMol/nbWrap/v2/|^Code/Demos/RDKit/Basement/'
           names='#include *[<"]([A-Za-z]+/)*V2/|v2::detail'
