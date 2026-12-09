@@ -7,6 +7,7 @@
 
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/MolOps.h>
+#include <GraphMol/new_canon.h>
 
 using namespace RDKit;
 
@@ -41,6 +42,19 @@ TEST_CASE("MolOps::fastFindRings", "[molops]") {
     for (auto &mol : samples) {
       MolOps::fastFindRings(mol);
       total += mol.getRingInfo()->numRings();
+    }
+    return total;
+  };
+}
+
+TEST_CASE("Canon::rankMolAtoms", "[molops]") {
+  auto samples = bench_common::load_samples();
+  BENCHMARK("Canon::rankMolAtoms") {
+    unsigned int total = 0;
+    std::vector<unsigned int> ranks;
+    for (const auto &mol : samples) {
+      Canon::rankMolAtoms(mol, ranks);
+      total += ranks.empty() ? 0 : ranks.back();
     }
     return total;
   };

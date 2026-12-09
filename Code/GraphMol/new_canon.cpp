@@ -10,6 +10,8 @@
 //
 
 #include "new_canon.h"
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/Shared/NewCanon.h>
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/Atropisomers.h>
@@ -157,394 +159,22 @@ void ActivatePartitions(unsigned int nAtoms, std::vector<int> &order,
   }
 }
 
-void compareRingAtomsConcerningNumNeighbors(Canon::canon_atom *atoms,
-                                            unsigned int nAtoms,
-                                            const ROMol &mol) {
-  PRECONDITION(atoms, "bad pointer");
-  RingInfo *ringInfo = mol.getRingInfo();
-
-  std::vector<char> visited(nAtoms);
-  std::vector<char> lastLevelNbrs(nAtoms);
-  std::vector<char> currentLevelNbrs(nAtoms);
-  std::vector<int> revisitedNeighbors(nAtoms);
-
-  // Sparse index tracking vectors to avoid O(n) scans
-  std::vector<int> visitedIndices;
-  std::vector<int> lastLevelIndices;
-  std::vector<int> modifiedRevisited;
-
-  for (unsigned idx = 0; idx < nAtoms; ++idx) {
-    const Canon::canon_atom &a = atoms[idx];
-    if (!ringInfo->isInitialized() ||
-        ringInfo->numAtomRings(a.atom->getIdx()) < 1) {
-      continue;
-    }
-    std::deque<int> neighbors;
-    neighbors.push_back(idx);
-    unsigned currentRNIdx = 0;
-    atoms[idx].neighborNum.reserve(1000);
-    atoms[idx].revistedNeighbors.assign(1000, 0);
-
-    // Sparse reset from previous atom's BFS
-    for (int i : visitedIndices) {
-      visited[i] = 0;
-    }
-    visitedIndices.clear();
-    for (int i : lastLevelIndices) {
-      lastLevelNbrs[i] = 0;
-    }
-    // currentLevelNbrs and revisitedNeighbors are reset within the BFS loop
-    lastLevelIndices.clear();
-
-    std::vector<int> nextLevelNbrs;
-    while (!neighbors.empty()) {
-      unsigned int numLevelNbrs = 0;
-      nextLevelNbrs.resize(0);
-      while (!neighbors.empty()) {
-        int nidx = neighbors.front();
-        neighbors.pop_front();
-        const Canon::canon_atom &atom = atoms[nidx];
-        if (!ringInfo->isInitialized() ||
-            ringInfo->numAtomRings(atom.atom->getIdx()) < 1) {
-          continue;
-        }
-        lastLevelNbrs[nidx] = 1;
-        lastLevelIndices.push_back(nidx);
-        visited[nidx] = 1;
-        visitedIndices.push_back(nidx);
-        for (unsigned int j = 0; j < atom.degree; j++) {
-          int iidx = atom.nbrIds[j];
-          if (!visited[iidx]) {
-            currentLevelNbrs[iidx] = 1;
-            numLevelNbrs++;
-            visited[iidx] = 1;
-            visitedIndices.push_back(iidx);
-            nextLevelNbrs.push_back(iidx);
-          }
-        }
-      }
-      // Use sparse iteration over nextLevelNbrs instead of O(n) scan
-      for (int i : nextLevelNbrs) {
-        const Canon::canon_atom &natom = atoms[i];
-        for (unsigned int k = 0; k < natom.degree; k++) {
-          int jidx = natom.nbrIds[k];
-          if (currentLevelNbrs[jidx] || lastLevelNbrs[jidx]) {
-            if (revisitedNeighbors[jidx] == 0) {
-              modifiedRevisited.push_back(jidx);
-            }
-            revisitedNeighbors[jidx] += 1;
-          }
-        }
-      }
-      // Sparse reset of lastLevelNbrs
-      for (int i : lastLevelIndices) {
-        lastLevelNbrs[i] = 0;
-      }
-      lastLevelIndices.clear();
-      // Copy current to last using sparse indices
-      for (int i : nextLevelNbrs) {
-        lastLevelNbrs[i] = 1;
-        lastLevelIndices.push_back(i);
-      }
-      // Sparse reset of currentLevelNbrs
-      for (int i : nextLevelNbrs) {
-        currentLevelNbrs[i] = 0;
-      }
-      std::vector<int> tmp;
-      tmp.reserve(30);
-      // Use sparse iteration over modifiedRevisited instead of O(n) scan
-      for (int i : modifiedRevisited) {
-        tmp.push_back(revisitedNeighbors[i]);
-      }
-      std::sort(tmp.begin(), tmp.end());
-      tmp.push_back(-1);
-      for (int i : tmp) {
-        if (currentRNIdx >= atoms[idx].revistedNeighbors.size()) {
-          atoms[idx].revistedNeighbors.resize(
-              atoms[idx].revistedNeighbors.size() + 1000);
-        }
-        atoms[idx].revistedNeighbors[currentRNIdx] = i;
-        currentRNIdx++;
-      }
-      // Sparse reset of revisitedNeighbors
-      for (int i : modifiedRevisited) {
-        revisitedNeighbors[i] = 0;
-      }
-      modifiedRevisited.clear();
-
-      atoms[idx].neighborNum.push_back(numLevelNbrs);
-      atoms[idx].neighborNum.push_back(-1);
-
-      neighbors.insert(neighbors.end(), nextLevelNbrs.begin(),
-                       nextLevelNbrs.end());
-    }
-    atoms[idx].revistedNeighbors.resize(currentRNIdx);
-  }
-}
-
 namespace detail {
 template <typename T>
 void rankWithFunctor(T &ftor, bool breakTies, std::vector<int> &order,
                      bool useSpecial, bool useChirality, bool includeRingStereo,
                      const boost::dynamic_bitset<> *atomsInPlay,
                      const boost::dynamic_bitset<> *bondsInPlay) {
-  PRECONDITION(!order.empty(), "order should not be empty");
-  const ROMol &mol = *ftor.dp_mol;
-  canon_atom *atoms = ftor.dp_atoms;
-  const unsigned int nAts = mol.getNumAtoms();
-
-  std::vector<int> count(nAts);
-  std::vector<int> next(nAts);
-  std::vector<int> changed(nAts, 1);
-  std::vector<char> touched(nAts, 0);
-  std::vector<int> hanoiTemp(nAts);
-  int activeset;
-  CreateSinglePartition(nAts, order, count, atoms);
-// ActivatePartitions(nAts,order,count,activeset,next,changed);
-// RefinePartitions(mol,atoms,ftor,false,order,count,activeset,next,changed,touched);
-#ifdef VERBOSE_CANON
-  std::cerr << "1--------" << std::endl;
-  for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
-    std::cerr << order[i] + 1 << " " << " index: " << atoms[order[i]].index
-              << " count: " << count[order[i]] << std::endl;
-  }
-#endif
-  ftor.df_useNbrs = true;
-  ActivatePartitions(nAts, order, count, activeset, next, changed);
-#ifdef VERBOSE_CANON
-  std::cerr << "1a--------" << std::endl;
-  for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
-    std::cerr << order[i] + 1 << " " << " index: " << atoms[order[i]].index
-              << " count: " << count[order[i]] << std::endl;
-  }
-#endif
-  RefinePartitions(mol, atoms, ftor, true, order, count, activeset, next,
-                   changed, touched, &hanoiTemp);
-#ifdef VERBOSE_CANON
-  std::cerr << "2--------" << std::endl;
-  for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
-    std::cerr << order[i] + 1 << " " << " index: " << atoms[order[i]].index
-              << " count: " << count[order[i]] << std::endl;
-  }
-#endif
-  bool ties = false;
-  for (unsigned i = 0; i < nAts; ++i) {
-    if (!count[i]) {
-      ties = true;
-    }
-  }
-  if (useChirality && ties && includeRingStereo) {
-    SpecialChiralityAtomCompareFunctor scftor(atoms, mol, atomsInPlay,
-                                              bondsInPlay);
-    ActivatePartitions(nAts, order, count, activeset, next, changed);
-    RefinePartitions(mol, atoms, scftor, true, order, count, activeset, next,
-                     changed, touched, &hanoiTemp);
-#ifdef VERBOSE_CANON
-    std::cerr << "2a--------" << std::endl;
-    for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
-      std::cerr << order[i] + 1 << " " << " index: " << atoms[order[i]].index
-                << " count: " << count[order[i]] << std::endl;
-    }
-#endif
-  }
-  ties = false;
-  unsigned symRingAtoms = 0;
-  unsigned ringAtoms = 0;
-  bool branchingRingAtom = false;
-  const auto *ringInfo = mol.getRingInfo();
-  const bool haveRings = ringInfo->isInitialized();
-  for (unsigned i = 0; i < nAts; ++i) {
-    const auto numRings = haveRings ? ringInfo->numAtomRings(i) : 0;
-    if (numRings) {
-      // A partition can contain atoms with different ring memberships.
-      const auto partitionSize = count[order[atoms[i].index]];
-      if (partitionSize > 2) {
-        ++symRingAtoms;
-      }
-      ++ringAtoms;
-      if (numRings > 1 && partitionSize > 1) {
-        branchingRingAtom = true;
-      }
-    }
-    if (!count[i]) {
-      ties = true;
-    }
-  }
-  //      std::cout << " " << ringAtoms << " "  << symRingAtoms << std::endl;
-  if (useSpecial && ties && ringAtoms > 0 &&
-      static_cast<float>(symRingAtoms) / ringAtoms > 0.5 && branchingRingAtom) {
-    SpecialSymmetryAtomCompareFunctor sftor(atoms, mol, atomsInPlay,
-                                            bondsInPlay);
-    compareRingAtomsConcerningNumNeighbors(atoms, nAts, mol);
-    ActivatePartitions(nAts, order, count, activeset, next, changed);
-    RefinePartitions(mol, atoms, sftor, true, order, count, activeset, next,
-                     changed, touched, &hanoiTemp);
-#ifdef VERBOSE_CANON
-    std::cerr << "2b--------" << std::endl;
-    for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
-      std::cerr << order[i] + 1 << " " << " index: " << atoms[order[i]].index
-                << " count: " << count[order[i]] << std::endl;
-    }
-#endif
-  }
-  if (breakTies) {
-    BreakTies(mol, atoms, ftor, true, order, count, activeset, next, changed,
-              touched, &hanoiTemp);
-#ifdef VERBOSE_CANON
-    std::cerr << "3--------" << std::endl;
-    for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
-      std::cerr << order[i] + 1 << " " << " index: " << atoms[order[i]].index
-                << " count: " << count[order[i]] << std::endl;
-    }
-#endif
-  }
+  Shared::NewCanon::rankWithFunctor(
+      ftor, *ftor.dp_mol->getRingInfo(), breakTies, order, useSpecial,
+      useChirality, includeRingStereo, atomsInPlay, bondsInPlay);
 }
+template void rankWithFunctor<AtomCompareFunctor>(
+    AtomCompareFunctor &, bool, std::vector<int> &, bool, bool, bool,
+    const boost::dynamic_bitset<> *, const boost::dynamic_bitset<> *);
 }  // namespace detail
+
 namespace {
-bool hasRingNbr(const ROMol &mol, const Atom *at) {
-  PRECONDITION(at, "bad pointer");
-  for (const auto nbr : mol.atomNeighbors(at)) {
-    if ((nbr->getChiralTag() == Atom::CHI_TETRAHEDRAL_CW ||
-         nbr->getChiralTag() == Atom::CHI_TETRAHEDRAL_CCW) &&
-        nbr->hasProp(common_properties::_ringStereoAtoms)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-void getNbrs(const ROMol &mol, const Atom *at, const std::span<int> ids) {
-  PRECONDITION(at, "bad pointer");
-  PRECONDITION(ids.size() >= at->getDegree(),
-               "neighbor ID storage is too small");
-  ROMol::ADJ_ITER beg, end;
-  boost::tie(beg, end) = mol.getAtomNeighbors(at);
-  unsigned int idx = 0;
-  while (beg != end) {
-    ids[idx++] = static_cast<int>(*beg++);
-  }
-}
-
-bondholder makeBondHolder(const Bond *bond, unsigned int otherIdx,
-                          bool includeChirality,
-                          const std::vector<Canon::canon_atom> &atoms,
-                          const boost::dynamic_bitset<> *atomsInPlay = nullptr,
-                          const boost::dynamic_bitset<> *bondsInPlay = nullptr) {
-  PRECONDITION(bond, "bad pointer");
-  Bond::BondStereo stereo = Bond::STEREONONE;
-  if (includeChirality) {
-    stereo = bond->getStereo();
-  }
-  Bond::BondType bt =
-      bond->getIsAromatic() ? Bond::AROMATIC : bond->getBondType();
-  bondholder res(bt, stereo, otherIdx, 0, bond->getIdx());
-  if (includeChirality) {
-    res.stype = bond->getStereo();
-    if (res.stype == Bond::BondStereo::STEREOCIS ||
-        res.stype == Bond::BondStereo::STEREOTRANS) {
-      // Use the same value for cis and trans so neither sorts first here.
-      // Either value works: both are above STEREONONE.
-      res.bondStereo = Bond::STEREOCIS;
-      res.controllingAtoms[0] = &atoms[bond->getStereoAtoms()[0]];
-      res.controllingAtoms[2] = &atoms[bond->getStereoAtoms()[1]];
-      if (bond->getBeginAtom()->getDegree() > 2) {
-        for (const auto nbr :
-             bond->getOwningMol().atomNeighbors(bond->getBeginAtom())) {
-          if (nbr->getIdx() != bond->getEndAtomIdx() &&
-              nbr->getIdx() !=
-                  static_cast<unsigned int>(bond->getStereoAtoms()[0])) {
-            res.controllingAtoms[1] = &atoms[nbr->getIdx()];
-          }
-        }
-      }
-      if (bond->getEndAtom()->getDegree() > 2) {
-        for (const auto nbr :
-             bond->getOwningMol().atomNeighbors(bond->getEndAtom())) {
-          if (nbr->getIdx() != bond->getBeginAtomIdx() &&
-              nbr->getIdx() !=
-                  static_cast<unsigned int>(bond->getStereoAtoms()[1])) {
-            res.controllingAtoms[3] = &atoms[nbr->getIdx()];
-          }
-        }
-      }
-      if (atomsInPlay && bondsInPlay) {
-        for (unsigned int i : {0, 2}) {
-          auto endIdx = i == 0 ? bond->getBeginAtomIdx() : bond->getEndAtomIdx();
-          for (auto &ref : std::span(res.controllingAtoms).subspan(i, 2)) {
-            if (ref) {
-              auto refIdx = ref->atom->getIdx();
-              const auto *refBond =
-                  bond->getOwningMol().getBondBetweenAtoms(endIdx, refIdx);
-              if (!(*atomsInPlay)[refIdx] || !refBond ||
-                  !(*bondsInPlay)[refBond->getIdx()]) {
-                ref = nullptr;
-              }
-            }
-          }
-          if (!res.controllingAtoms[i]) {
-            if (!res.controllingAtoms[i + 1]) {
-              res.bondStereo = res.stype = Bond::STEREONONE;
-              break;
-            }
-            // Switching to the surviving ligand reverses relative parity.
-            std::swap(res.controllingAtoms[i], res.controllingAtoms[i + 1]);
-            res.stype = res.stype == Bond::STEREOCIS ? Bond::STEREOTRANS
-                                                     : Bond::STEREOCIS;
-          }
-        }
-      }
-    }
-
-    if (res.stype == Bond::BondStereo::STEREOATROPCCW ||
-        res.stype == Bond::BondStereo::STEREOATROPCW) {
-      Atropisomers::AtropAtomAndBondVec atropAtomAndBondVecs[2];
-      CHECK_INVARIANT(Atropisomers::getAtropisomerAtomsAndBonds(
-                          bond, atropAtomAndBondVecs, bond->getOwningMol()),
-                      "Could not find atropisomer controlling atoms")
-
-      res.controllingAtoms[0] =
-          &atoms[atropAtomAndBondVecs[0]
-                     .second[0]
-                     ->getOtherAtom(atropAtomAndBondVecs[0].first)
-                     ->getIdx()];
-      res.controllingAtoms[2] =
-          &atoms[atropAtomAndBondVecs[1]
-                     .second[0]
-                     ->getOtherAtom(atropAtomAndBondVecs[1].first)
-                     ->getIdx()];
-      if (atropAtomAndBondVecs[0].second.size() > 1) {
-        res.controllingAtoms[1] =
-            &atoms[atropAtomAndBondVecs[0]
-                       .second[1]
-                       ->getOtherAtom(atropAtomAndBondVecs[0].first)
-                       ->getIdx()];
-      }
-      if (atropAtomAndBondVecs[1].second.size() > 1) {
-        res.controllingAtoms[3] =
-            &atoms[atropAtomAndBondVecs[1]
-                       .second[1]
-                       ->getOtherAtom(atropAtomAndBondVecs[1].first)
-                       ->getIdx()];
-      }
-    }
-  }
-  return res;
-}
-void getBonds(const ROMol &mol, const Atom *at, BondholderVector &nbrs,
-              bool includeChirality,
-              const std::vector<Canon::canon_atom> &atoms) {
-  PRECONDITION(at, "bad pointer");
-  ROMol::OEDGE_ITER beg, end;
-  boost::tie(beg, end) = mol.getAtomBonds(at);
-  while (beg != end) {
-    const Bond *bond = (mol)[*beg];
-    ++beg;
-    nbrs.push_back(makeBondHolder(bond, bond->getOtherAtomIdx(at->getIdx()),
-                                  includeChirality, atoms));
-  }
-  std::sort(nbrs.begin(), nbrs.end(), bondholder::greater);
-}
-
 void getChiralBonds(const ROMol &mol, const Atom *at,
                     BondholderVector &nbrs) {
   PRECONDITION(at, "bad pointer");
@@ -610,51 +240,13 @@ void getChiralBonds(const ROMol &mol, const Atom *at,
   }
 }
 
-void basicInitCanonAtom(const ROMol &mol, Canon::canon_atom &atom,
-                        const int &idx,
-                        const std::span<int> neighborIds) {
-  atom.atom = mol.getAtomWithIdx(idx);
-  atom.index = idx;
-  atom.p_symbol = nullptr;
-  atom.degree = atom.atom->getDegree();
-  TEST_ASSERT(neighborIds.size() >= atom.degree);
-  atom.nbrIds = neighborIds.first(atom.degree);
-  getNbrs(mol, atom.atom, atom.nbrIds);
-}
-
-void advancedInitCanonAtom(const ROMol &mol, Canon::canon_atom &atom,
-                           const int &) {
-  atom.totalNumHs = atom.atom->getTotalNumHs();
-  atom.isRingStereoAtom =
-      (atom.atom->getChiralTag() == Atom::CHI_TETRAHEDRAL_CW ||
-       atom.atom->getChiralTag() == Atom::CHI_TETRAHEDRAL_CCW) &&
-      atom.atom->hasProp(common_properties::_ringStereoAtoms);
-  atom.hasRingNbr = hasRingNbr(mol, atom.atom);
-}
 }  // end anonymous namespace
 
 void initCanonAtoms(const ROMol &mol, std::vector<Canon::canon_atom> &atoms,
                     std::span<int> neighborIds, bool includeChirality,
                     bool includeStereoGroups) {
-  PRECONDITION(neighborIds.size() >= 2 * mol.getNumBonds(),
-               "neighbor ID storage is too small");
-  for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
-    basicInitCanonAtom(mol, atoms[i], i, neighborIds);
-    neighborIds = neighborIds.subspan(atoms[i].degree);
-    advancedInitCanonAtom(mol, atoms[i], i);
-    atoms[i].bonds.reserve(atoms[i].degree);
-    getBonds(mol, atoms[i].atom, atoms[i].bonds, includeChirality, atoms);
-  }
-  if (includeChirality && includeStereoGroups) {
-    unsigned int sgidx = 1;
-    for (auto &sg : mol.getStereoGroups()) {
-      for (auto atom : sg.getAtoms()) {
-        atoms[atom->getIdx()].whichStereoGroup = sgidx;
-        atoms[atom->getIdx()].typeOfStereoGroup = sg.getGroupType();
-      }
-      ++sgidx;
-    }
-  }
+  Shared::NewCanon::initCanonAtoms(mol, atoms, neighborIds, includeChirality,
+                                   includeStereoGroups);
 }
 namespace detail {
 
@@ -665,88 +257,10 @@ void initFragmentCanonAtoms(const ROMol &mol,
                             const std::vector<std::string> *bondSymbols,
                             const boost::dynamic_bitset<> &atomsInPlay,
                             const boost::dynamic_bitset<> &bondsInPlay,
-                            std::span<int> neighborIds,
-                            bool needsInit) {
-  needsInit = true;
-  PRECONDITION(!atomSymbols || atomSymbols->size() == mol.getNumAtoms(),
-               "bad atom symbols");
-  PRECONDITION(!bondSymbols || bondSymbols->size() == mol.getNumBonds(),
-               "bad bond symbols");
-  PRECONDITION(neighborIds.size() >= 2 * mol.getNumBonds(),
-               "neighbor ID storage is too small");
-  // start by initializing the atoms
-  for (const auto atom : mol.atoms()) {
-    auto i = atom->getIdx();
-    auto &atomsi = atoms[i];
-    atomsi.atom = atom;
-    atomsi.index = i;
-    // we don't care about overall degree, so we start that at zero, and
-    // then count the degree in the fragment itself below.
-    atomsi.degree = 0;
-    if (atomsInPlay[i]) {
-      if (atomSymbols) {
-        atomsi.p_symbol = &(*atomSymbols)[i];
-      } else {
-        atomsi.p_symbol = nullptr;
-      }
-      if (needsInit) {
-        atomsi.nbrIds = neighborIds.first(atom->getDegree());
-        neighborIds = neighborIds.subspan(atom->getDegree());
-        advancedInitCanonAtom(mol, atomsi, i);
-        atomsi.bonds.reserve(4);
-      }
-    }
-  }
-
-  // now deal with the bonds in the fragment.
-  // these set the atomic degrees and update the neighbor lists
-  if (needsInit) {
-    for (const auto bond : mol.bonds()) {
-      if (!bondsInPlay[bond->getIdx()] ||
-          !atomsInPlay[bond->getBeginAtomIdx()] ||
-          !atomsInPlay[bond->getEndAtomIdx()]) {
-        continue;
-      }
-      Canon::canon_atom &begAt = atoms[bond->getBeginAtomIdx()];
-      Canon::canon_atom &endAt = atoms[bond->getEndAtomIdx()];
-      begAt.nbrIds[begAt.degree++] = bond->getEndAtomIdx();
-      endAt.nbrIds[endAt.degree++] = bond->getBeginAtomIdx();
-      begAt.bonds.push_back(makeBondHolder(bond, bond->getEndAtomIdx(),
-                                           includeChirality, atoms, &atomsInPlay,
-                                           &bondsInPlay));
-      endAt.bonds.push_back(makeBondHolder(bond, bond->getBeginAtomIdx(),
-                                           includeChirality, atoms, &atomsInPlay,
-                                           &bondsInPlay));
-      if (bondSymbols) {
-        begAt.bonds.back().p_symbol = &(*bondSymbols)[bond->getIdx()];
-        endAt.bonds.back().p_symbol = &(*bondSymbols)[bond->getIdx()];
-      }
-    }
-  } else {
-    if (bondSymbols) {
-      for (auto &atom : atoms) {
-        for (auto &bond : atom.bonds) {
-          bond.p_symbol = &(*bondSymbols)[bond.bondIdx];
-        }
-      }
-    }
-  }
-
-  // and now we can do the last bit for each atom
-  for (size_t i = 0; i < mol.getNumAtoms(); ++i) {
-    if (!atomsInPlay[i]) {
-      continue;
-    }
-    auto &atomsi = atoms[i];
-    if (needsInit) {
-      // this is the fix for github #1567: we let the atom's degree
-      // in the original molecule influence its degree in the fragment
-      atomsi.totalNumHs += (mol.getAtomWithIdx(i)->getDegree() - atomsi.degree);
-    }
-
-    // and sort our list of neighboring bonds
-    std::sort(atomsi.bonds.begin(), atomsi.bonds.end(), bondholder::greater);
-  }
+                            std::span<int> neighborIds, bool needsInit) {
+  Shared::NewCanon::initFragmentCanonAtoms(
+      mol, atoms, includeChirality, atomSymbols, bondSymbols, atomsInPlay,
+      bondsInPlay, neighborIds, needsInit);
 }
 
 void initChiralCanonAtoms(const ROMol &mol,
@@ -755,7 +269,7 @@ void initChiralCanonAtoms(const ROMol &mol,
   PRECONDITION(neighborIds.size() >= 2 * mol.getNumBonds(),
                "neighbor ID storage is too small");
   for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
-    basicInitCanonAtom(mol, atoms[i], i, neighborIds);
+    Shared::NewCanon::basicInitCanonAtom(mol, atoms[i], i, neighborIds);
     neighborIds = neighborIds.subspan(atoms[i].degree);
     getChiralBonds(mol, atoms[i].atom, atoms[i].bonds);
   }
@@ -796,96 +310,35 @@ void updateAtomNeighborIndex(canon_atom *atoms, BondholderVector &nbrs) {
   updateAtomNeighborIndexImpl(atoms, nbrs);
 }
 
-// This routine calculates the number of swaps that would be required to
-// determine what the smiles chirality value would be for a given chiral atom
-// given that the atom is visited first from the atom of interest.
-// This is used to determine which of two atoms has priority based on the
-// neighbor's chirality
-//
-// If the chiral neighbor has two equivlent (at least so far) neighbors that are
-// not the atom of interest, it cannot be used to determine the priority of the
-// atom of interest.  For this reason, we keep track of the number of neighbors
-// that have the same priority so far.  If any two are the same, we do NOT use
-// that neighbor to determine the priority of the atom of interest.
-
-template <typename Bondholders>
-void updateAtomNeighborNumSwapsImpl(
-    canon_atom *atoms, Bondholders &nbrs, unsigned int atomIdx,
-    std::vector<std::pair<unsigned int, unsigned int>> &result) {
-  bool isRingAtom = queryIsAtomInRing(atoms[atomIdx].atom);
-  for (auto &nbr : nbrs) {
-    unsigned nbrIdx = nbr.nbrIdx;
-
-    std::list<unsigned int> neighborsSeen;
-    bool tooManySimilarNbrs = false;
-    if (isRingAtom && atoms[nbrIdx].atom->getChiralTag() != 0) {
-      std::vector<int> ref, probe;
-      for (unsigned i = 0; i < atoms[nbrIdx].degree; ++i) {
-        auto nbrNbrId =
-            atoms[nbrIdx].nbrIds[i];  // id of the neighbor's neighbor
-        ref.push_back(nbrNbrId);
-        if ((int)atomIdx != nbrNbrId) {
-          if ((std::find(neighborsSeen.begin(), neighborsSeen.end(),
-                         atoms[nbrNbrId].index) != neighborsSeen.end())) {
-            tooManySimilarNbrs = true;
-          } else {
-            neighborsSeen.push_back(atoms[nbrNbrId].index);
-          }
-        }
-      }
-
-      std::span<const bondholder> orderedBonds = atoms[nbrIdx].bonds;
-      BondholderVector rankedBonds;
-      if (!tooManySimilarNbrs) {
-        // Use the same ranks for parity as for tie detection, without changing
-        // the chiral neighbor's cached order.
-        rankedBonds = atoms[nbrIdx].bonds;
-        updateAtomNeighborIndex(atoms, rankedBonds);
-        orderedBonds = rankedBonds;
-      }
-      probe.push_back(atomIdx);
-      for (const auto &bond : orderedBonds) {
-        if (bond.nbrIdx != atomIdx) {
-          probe.push_back(bond.nbrIdx);
-        }
-      }
-
-      if (tooManySimilarNbrs) {
-        result.emplace_back(nbr.nbrSymClass, 0);
-      } else {
-        int nSwaps = static_cast<int>(countSwapsToInterconvert(ref, probe));
-        if (atoms[nbrIdx].atom->getChiralTag() == Atom::CHI_TETRAHEDRAL_CW) {
-          if (nSwaps % 2) {
-            result.emplace_back(nbr.nbrSymClass, 2);
-          } else {
-            result.emplace_back(nbr.nbrSymClass, 1);
-          }
-        } else if (atoms[nbrIdx].atom->getChiralTag() ==
-                   Atom::CHI_TETRAHEDRAL_CCW) {
-          if (nSwaps % 2) {
-            result.emplace_back(nbr.nbrSymClass, 1);
-          } else {
-            result.emplace_back(nbr.nbrSymClass, 2);
-          }
-        }
-      }
-    } else {
-      result.emplace_back(nbr.nbrSymClass, 0);
-    }
-  }
-  sort(result.begin(), result.end());
-}
-
 void updateAtomNeighborNumSwaps(
     canon_atom *atoms, std::vector<bondholder> &nbrs, unsigned int atomIdx,
     std::vector<std::pair<unsigned int, unsigned int>> &result) {
-  updateAtomNeighborNumSwapsImpl(atoms, nbrs, atomIdx, result);
+  const auto &mol = atoms[atomIdx].atom->getOwningMol();
+  Shared::NewCanon::updateAtomNeighborNumSwaps(mol, *mol.getRingInfo(), atoms,
+                                               nbrs, atomIdx, result);
 }
 
 void updateAtomNeighborNumSwaps(
     canon_atom *atoms, BondholderVector &nbrs, unsigned int atomIdx,
     std::vector<std::pair<unsigned int, unsigned int>> &result) {
-  updateAtomNeighborNumSwapsImpl(atoms, nbrs, atomIdx, result);
+  const auto &mol = atoms[atomIdx].atom->getOwningMol();
+  Shared::NewCanon::updateAtomNeighborNumSwaps(mol, *mol.getRingInfo(), atoms,
+                                               nbrs, atomIdx, result);
+}
+
+int SpecialChiralityAtomCompareFunctor::operator()(int i, int j) const {
+  PRECONDITION(dp_atoms, "no atoms");
+  PRECONDITION(dp_mol, "no molecule");
+  return Shared::NewCanon::compareSpecialChirality(
+      *this, *dp_mol->getRingInfo(), i, j);
+}
+
+int SpecialSymmetryAtomCompareFunctor::operator()(int i, int j) const {
+  return Shared::NewCanon::compareSpecialSymmetry(*this, i, j);
+}
+
+int AtomCompareFunctor::operator()(int i, int j) const {
+  return Shared::NewCanon::compareAtoms(*this, i, j);
 }
 
 void rankMolAtoms(const ROMol &mol, std::vector<unsigned int> &res,
@@ -902,27 +355,10 @@ void rankMolAtoms(const ROMol &mol, std::vector<unsigned int> &res,
     MolOps::fastFindRings(mol);
     clearRings = true;
   }
-  res.resize(mol.getNumAtoms());
-
-  std::vector<Canon::canon_atom> atoms(mol.getNumAtoms());
-  std::vector<int> neighborIds(2 * mol.getNumBonds());
-  initCanonAtoms(mol, atoms, neighborIds, includeChirality,
-                 includeStereoGroups);
-  AtomCompareFunctor ftor(&atoms.front(), mol);
-  ftor.df_useIsotopes = includeIsotopes;
-  ftor.df_useChirality = includeChirality;
-  ftor.df_useChiralityRings = includeChirality && includeRingStereo;
-  ftor.df_useAtomMaps = includeAtomMaps;
-  ftor.df_useNonStereoRanks = useNonStereoRanks;
-  ftor.df_useChiralPresence = includeChiralPresence;
-
-  std::vector<int> order(mol.getNumAtoms());
-  detail::rankWithFunctor(ftor, breakTies, order, true, includeChirality,
-                          includeRingStereo);
-
-  for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
-    res[order[i]] = atoms[order[i]].index;
-  }
+  Shared::NewCanon::rankMolAtoms(
+      mol, *mol.getRingInfo(), res, breakTies, includeChirality,
+      includeIsotopes, includeAtomMaps, includeChiralPresence,
+      includeStereoGroups, useNonStereoRanks, includeRingStereo);
 
   if (clearRings) {
     mol.getRingInfo()->reset();
@@ -937,13 +373,8 @@ void rankFragmentAtoms(const ROMol &mol, std::vector<unsigned int> &res,
                        bool breakTies, bool includeChirality,
                        bool includeIsotopes, bool includeAtomMaps,
                        bool includeChiralPresence, bool includeRingStereo) {
-  PRECONDITION(atomsInPlay.size() == mol.getNumAtoms(), "bad atomsInPlay size");
-  PRECONDITION(bondsInPlay.size() == mol.getNumBonds(), "bad bondsInPlay size");
-  PRECONDITION(!atomSymbols || atomSymbols->size() == mol.getNumAtoms(),
-               "bad atomSymbols size");
-  PRECONDITION(!bondSymbols || bondSymbols->size() == mol.getNumBonds(),
-               "bad bondSymbols size");
-
+  Shared::NewCanon::checkFragmentArguments(mol, atomsInPlay, bondsInPlay,
+                                           atomSymbols, bondSymbols);
   if (!mol.getNumAtoms()) {
     return;
   }
@@ -953,28 +384,10 @@ void rankFragmentAtoms(const ROMol &mol, std::vector<unsigned int> &res,
     MolOps::fastFindRings(mol);
     clearRings = true;
   }
-  res.resize(mol.getNumAtoms());
-
-  std::vector<Canon::canon_atom> atoms(mol.getNumAtoms());
-  std::vector<int> neighborIds(2 * mol.getNumBonds());
-  detail::initFragmentCanonAtoms(mol, atoms, includeChirality, atomSymbols,
-                                 bondSymbols, atomsInPlay, bondsInPlay,
-                                 neighborIds, true);
-
-  AtomCompareFunctor ftor(&atoms.front(), mol, &atomsInPlay, &bondsInPlay);
-  ftor.df_useIsotopes = includeIsotopes;
-  ftor.df_useChirality = includeChirality;
-  ftor.df_useAtomMaps = includeAtomMaps;
-  ftor.df_useChiralityRings = includeChirality;
-  ftor.df_useChiralPresence = includeChiralPresence;
-
-  std::vector<int> order(mol.getNumAtoms());
-  detail::rankWithFunctor(ftor, breakTies, order, true, includeChirality,
-                          includeRingStereo, &atomsInPlay, &bondsInPlay);
-
-  for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
-    res[order[i]] = atoms[order[i]].index;
-  }
+  Shared::NewCanon::rankFragmentAtoms(
+      mol, *mol.getRingInfo(), res, atomsInPlay, bondsInPlay, atomSymbols,
+      bondSymbols, breakTies, includeChirality, includeIsotopes,
+      includeAtomMaps, includeChiralPresence, includeRingStereo);
 
   if (clearRings) {
     mol.getRingInfo()->reset();

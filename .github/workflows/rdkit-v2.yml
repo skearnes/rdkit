@@ -33,7 +33,8 @@ jobs:
       # a change to it.
       V1_TESTS: >-
         graphmolTest1 graphmolMolOpsTest graphmoltestChirality testSGroup
-        graphmolTestsCatch chiralityTestsCatch canonTestsCatch molopsTestsCatch
+        graphmolTestsCatch chiralityTestsCatch canonTestsCatch hanoiTest
+        molopsTestsCatch
         ringSystemsTest graphmolBridgeheadsCatch graphmolOrganometallicsCatch
         smiTest1 smiTestCatch testMMFFForceField testMMFFForceFieldHelpers
         testAtropisomers atropisomersCatch testSubgraphs1 testSubgraphs2
