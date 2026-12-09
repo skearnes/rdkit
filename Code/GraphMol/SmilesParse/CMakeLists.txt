@@ -59,7 +59,7 @@ endif(BISON_EXECUTABLE)
 
 
 rdkit_library(SmilesParse
-              SmilesParse.cpp SmilesParseOps.cpp
+              SmilesParse.cpp SmilesParseOps.cpp RDMolSmilesParse.cpp
               SmilesWrite.cpp SmartsWrite.cpp CXSmilesOps.cpp
               CanonicalizeStereoGroups.cpp SmilesJSONParsers.cpp
               ${BISON_OUTPUT_FILES}

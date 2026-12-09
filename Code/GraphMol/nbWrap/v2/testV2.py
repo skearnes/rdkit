@@ -421,6 +421,74 @@ class TestArrays(unittest.TestCase):
     self.assertEqual(mol.GetAtomWithIdx(0).GetAtomicNum(), 6)
 
 
+class TestParsing(unittest.TestCase):
+
+  CXSMILES = [
+    "C[C@H](F)Cl |&1:1|",
+    "CCO |(0,0,0;1.5,0,0;2,1.2,0.5)|",
+    "CCN |$C_a;;N_b$|",
+    "CCO |SgD:2:PieceName:Value::::|",
+    "CCO ethanol",
+  ]
+
+  def test_matches_v1(self):
+    without_hs = Chem.SmilesParserParams()
+    without_hs.removeHs = False
+    for smi in SMILES + self.CXSMILES + ["[H]C([H])C"]:
+      for args in ((), (False, ), (without_hs, )):
+        with self.subTest(smiles=smi, args=args):
+          mol = v2.MolFromSmiles(smi, *args)
+          self.assertIsInstance(mol, v2.Mol)
+          expected = Chem.MolFromSmiles(smi, *args)
+          self.assertEqual(Chem.MolToCXSmiles(mol.ToV1()), Chem.MolToCXSmiles(expected))
+          if args != (False, ):  # unsanitized atoms have no hydrogen counts
+            self.assertEqual(describe(mol), describe(expected))
+
+  def test_params_match_v1(self):
+    cases = [
+      ("sanitize", False, "c1cccc1"),
+      ("removeHs", False, "[H]C([H])C"),
+      ("parseName", False, "CCO ethanol"),
+      ("allowCXSMILES", False, "CO |(0,0,0;1.4,0,0)|"),
+      ("strictCXSMILES", False, "CC |foo|"),
+    ]
+    with rdBase.BlockLogs():
+      for field, value, smi in cases:
+        with self.subTest(field=field, smiles=smi):
+          params = Chem.SmilesParserParams()
+          setattr(params, field, value)
+          expected = Chem.MolFromSmiles(smi, params)
+          mol = v2.MolFromSmiles(smi, params)
+          if expected is None:
+            self.assertIsNone(mol)
+            continue
+          v1 = mol.ToV1()
+          self.assertEqual(Chem.MolToCXSmiles(v1), Chem.MolToCXSmiles(expected))
+          self.assertEqual(v1.GetPropsAsDict(includePrivate=True),
+                           expected.GetPropsAsDict(includePrivate=True))
+          self.assertEqual(v1.GetNumConformers(), expected.GetNumConformers())
+
+  def test_name_and_replacements(self):
+    self.assertEqual(v2.MolFromSmiles("CCO ethanol").ToV1().GetProp("_Name"), "ethanol")
+    mol = v2.MolFromSmiles("CC{Q}C", replacements={"{Q}": "OCCO"})
+    self.assertEqual(Chem.MolToSmiles(mol.ToV1()), "CCOCCOC")
+
+  def test_failures_return_none(self):
+    params = Chem.SmilesParserParams()
+    params.strictCXSMILES = False
+    with rdBase.BlockLogs():
+      for smi in ("C1CC", "c1cccc1", "CN(C)(C)C", "CC |foo|"):
+        with self.subTest(smiles=smi):
+          self.assertIsNone(v2.MolFromSmiles(smi))
+      self.assertEqual(v2.MolFromSmiles("CC |foo|", params).GetNumAtoms(), 2)
+
+  def test_queries_raise(self):
+    with self.assertRaisesRegex(ValueError, "does not support query bonds"):
+      v2.MolFromSmiles("C~C")
+    with self.assertRaisesRegex(ValueError, "does not support query atoms"):
+      v2.MolFromSmiles("CO* |$;;star_e$|")
+
+
 class TestThreads(unittest.TestCase):
 
   def run_threads(self, *workers):
@@ -428,6 +496,15 @@ class TestThreads(unittest.TestCase):
     with ThreadPoolExecutor(len(workers)) as pool:
       futures = [pool.submit(worker) for worker in workers]
       return [future.result(timeout=60) for future in futures]
+
+  def test_concurrent_parsing(self):
+
+    def parse():
+      return [Chem.MolToSmiles(v2.MolFromSmiles(smi).ToV1()) for smi in SMILES * 10]
+
+    expected = [Chem.MolToSmiles(Chem.MolFromSmiles(smi)) for smi in SMILES * 10]
+    for result in self.run_threads(*[parse] * 8):
+      self.assertEqual(result, expected)
 
   def test_concurrent_reads(self):
     mol = v2.Mol(Chem.MolFromSmiles("c1ccc2ccccc2c1"))
