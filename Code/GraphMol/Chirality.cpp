@@ -15,7 +15,7 @@
 #include <RDGeneral/Ranking.h>
 #include <GraphMol/new_canon.h>
 #include <GraphMol/Atropisomers.h>
-#include <GraphMol/MolAccess.h>
+#include <GraphMol/V2/MolAccessFunctions.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
 #include <RDGeneral/types.h>

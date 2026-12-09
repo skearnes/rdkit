@@ -14,10 +14,10 @@
 #include <GraphMol/MonomerInfo.h>
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
-#include <GraphMol/RDMolConversion.h>
-#include <GraphMol/RDMolOps.h>
+#include <GraphMol/V2/RDMolConversion.h>
+#include <GraphMol/V2/MolOps.h>
 #include <GraphMol/RingInfo.h>
-#include <GraphMol/rdmol_test_molecules.h>
+#include <GraphMol/V2/rdmol_test_molecules.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/StereoGroup.h>

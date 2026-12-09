@@ -129,12 +129,12 @@ namespace common_properties {
 // Property names stay reachable as v2::common_properties::<name>.
 using namespace RDKit::common_properties;
 
-RDKIT_RDGENERAL_EXPORT extern const PropToken _chiralPermutationToken;  // uint
-RDKIT_RDGENERAL_EXPORT extern const PropToken
+RDKIT_GRAPHMOL_EXPORT extern const PropToken _chiralPermutationToken;  // uint
+RDKIT_GRAPHMOL_EXPORT extern const PropToken
     _MolFileBondEndPtsToken;  // string
-RDKIT_RDGENERAL_EXPORT extern const PropToken
+RDKIT_GRAPHMOL_EXPORT extern const PropToken
     _MolFileBondAttachToken;  // string
-RDKIT_RDGENERAL_EXPORT extern const PropToken molAtomMapNumberToken;  // int
+RDKIT_GRAPHMOL_EXPORT extern const PropToken molAtomMapNumberToken;  // int
 }  // namespace common_properties
 
 }  // namespace RDKit::v2

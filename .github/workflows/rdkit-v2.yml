@@ -45,19 +45,19 @@ jobs:
       - name: Check for writes behind const
         run: |
           if grep -nwE 'mutable|const_cast' \
-              Code/GraphMol/RDMol.h Code/GraphMol/RDMol.cpp \
-              Code/GraphMol/RDMolOps.h Code/GraphMol/FindRings.cpp \
+              Code/GraphMol/V2/RDMol.h Code/GraphMol/V2/RDMol.cpp \
+              Code/GraphMol/V2/MolOps.h Code/GraphMol/FindRings.cpp \
               Code/GraphMol/MolOps.cpp Code/GraphMol/ConjugHybrid.cpp \
-              Code/GraphMol/MolAccess.h \
+              Code/GraphMol/V2/MolAccessFunctions.h \
               Code/GraphMol/Aromaticity.cpp Code/GraphMol/Kekulize.cpp \
               Code/GraphMol/Chirality.cpp Code/GraphMol/AddHs.cpp \
               Code/GraphMol/Atropisomers.cpp \
-              Code/GraphMol/RDMolSubstanceGroup.h \
-              Code/GraphMol/RDMolSubstanceGroup.cpp \
-              Code/GraphMol/GraphMolEnums.h \
+              Code/GraphMol/V2/SubstanceGroup.h \
+              Code/GraphMol/V2/SubstanceGroup.cpp \
+              Code/GraphMol/V2/GraphMolEnums.h \
               Code/GraphMol/SmilesParse/RDMolSmilesParse.cpp \
-              Code/RDGeneral/PropToken.h Code/RDGeneral/PropToken.cpp \
-              Code/RDGeneral/vector_utils.h; then
+              Code/GraphMol/V2/PropToken.h Code/GraphMol/V2/PropToken.cpp \
+              Code/GraphMol/V2/vector_utils.h; then
             echo "::error::mutable or const_cast in a core v2 file"
             exit 1
           fi

@@ -7,7 +7,7 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-#include "RDMolConversion.h"
+#include <GraphMol/V2/RDMolConversion.h>
 
 #include <GraphMol/Conformer.h>
 #include <GraphMol/MonomerInfo.h>

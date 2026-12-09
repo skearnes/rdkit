@@ -23,7 +23,7 @@
 #include <unordered_set>
 #include <vector>
 
-#include "MolAccess.h"
+#include <GraphMol/V2/MolAccessFunctions.h>
 
 // introduced for the sake of efficiency
 // this is the maximum ring size that will be considered

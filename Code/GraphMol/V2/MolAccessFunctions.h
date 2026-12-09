@@ -7,9 +7,10 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-//! \file MolAccess.h
-//! Free functions that read and edit ROMol and v2::RDMol alike, so one
-//! algorithm body can be built for both molecule types.
+//! \file MolAccessFunctions.h
+//! Free functions that read and edit ROMol and v2::RDMol alike, for the
+//! algorithm bodies that are still templates in v1's own files. Bodies in
+//! Shared/ use MolAccessor instead (skearnes/rdkit#47).
 //!
 //! Every function takes the molecule first. Atoms and bonds are passed as
 //! descriptors: Atom* and Bond* for ROMol, indices for RDMol. The ranges
@@ -22,17 +23,17 @@
 //! cast to and from Atom's and Bond's. RDMolConversion.cpp checks that their
 //! values match.
 #include <RDGeneral/export.h>
-#ifndef RD_MOLACCESS_H
-#define RD_MOLACCESS_H
+#ifndef RD_MOLACCESSFUNCTIONS_H
+#define RD_MOLACCESSFUNCTIONS_H
 
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
 #include <GraphMol/Chirality.h>
-#include <GraphMol/GraphMolEnums.h>
+#include <GraphMol/V2/GraphMolEnums.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/QueryOps.h>
-#include <GraphMol/RDMol.h>
-#include <GraphMol/RDMolOps.h>
+#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/V2/MolOps.h>
 #include <GraphMol/ROMol.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SubstanceGroup.h>

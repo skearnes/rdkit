@@ -10,8 +10,8 @@
 
 #include <nanobind/nanobind.h>
 
-#include <GraphMol/RDMol.h>
-#include <GraphMol/RDMolConversion.h>
+#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/ROMol.h>
 #include <GraphMol/RWMol.h>
 

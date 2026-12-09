@@ -11,11 +11,11 @@
 #include "RWMol.h"
 #include "Atom.h"
 #include "Bond.h"
-#include "MolAccess.h"
+#include <GraphMol/V2/MolAccessFunctions.h>
 #include "MolOps.h"
 #include "PeriodicTable.h"
-#include "RDMol.h"
-#include "RDMolOps.h"
+#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/V2/MolOps.h>
 
 #include <span>
 #include <vector>

@@ -16,7 +16,7 @@
 
 #include <nanobind/nanobind.h>
 
-#include <GraphMol/RDMol.h>
+#include <GraphMol/V2/RDMol.h>
 
 #include <mutex>
 #include <shared_mutex>

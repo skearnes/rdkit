@@ -13,7 +13,7 @@
 #include <GraphMol/Chirality.h>
 #include <GraphMol/FileParsers/MolFileStereochem.h>
 #include <GraphMol/Atropisomers.h>
-#include <GraphMol/MolAccess.h>
+#include <GraphMol/V2/MolAccessFunctions.h>
 #include <Geometry/point.h>
 #include <boost/dynamic_bitset.hpp>
 #include <algorithm>

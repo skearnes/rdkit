@@ -12,7 +12,7 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/tuple.h>
 
-#include <GraphMol/RDMol.h>
+#include <GraphMol/V2/RDMol.h>
 
 #include <array>
 #include <cstddef>

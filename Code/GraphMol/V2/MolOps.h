@@ -7,7 +7,7 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-/*! \file RDMolOps.h
+/*! \file V2/MolOps.h
 
   \brief Molecule operations on RDMol.
 

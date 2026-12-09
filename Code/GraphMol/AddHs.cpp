@@ -8,9 +8,9 @@
 //  of the RDKit source tree.
 //
 #include "RDKitBase.h"
-#include "MolAccess.h"
-#include "RDMol.h"
-#include "RDMolOps.h"
+#include <GraphMol/V2/MolAccessFunctions.h>
+#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/V2/MolOps.h>
 #include <list>
 #include "QueryAtom.h"
 #include "QueryOps.h"

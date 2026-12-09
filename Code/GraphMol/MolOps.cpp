@@ -42,8 +42,8 @@
 #include <GraphMol/new_canon.h>
 #include <GraphMol/FileParsers/MolSGroupParsing.h>
 #include "Subset.h"
-#include "MolAccess.h"
-#include <GraphMol/RDMolConversion.h>
+#include <GraphMol/V2/MolAccessFunctions.h>
+#include <GraphMol/V2/RDMolConversion.h>
 
 const int ci_LOCAL_INF = static_cast<int>(1e8);
 

@@ -8,7 +8,7 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-#include "PropToken.h"
+#include <GraphMol/V2/PropToken.h>
 
 namespace RDKit::v2::common_properties {
 const PropToken _chiralPermutationToken = PropToken(_chiralPermutation);
