@@ -483,8 +483,8 @@ output fills atomToBits, atomCounts, bitInfoMap, and atomsPerBit.)DOC");
       "Returns the Morgan bond invariants generator, as "
       "rdFingerprintGenerator.GetMorganBondInvGen does. With useBondTypes, a "
       "bond's invariant is its type. With useChirality, a double bond's "
-      "includes its stereo, from its CIP label as the module docstring "
-      "describes.");
+      "invariant includes its stereo, from its CIP label as the module "
+      "docstring describes.");
 
   m.def(
       "GetMorganFeatureAtomInvGen",

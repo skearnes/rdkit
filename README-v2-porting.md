@@ -171,7 +171,7 @@ True
 True
 ```
 
-The chirality options read the CIP labels that `rdCIPLabeler.AssignCIPLabels` stores, as v1's do without legacy stereo perception, and v2 ignores that setting. v1 assigns the labels, and the stereochemistry of a molecule without it, where they are missing; v2 cannot yet, and raises `ValueError` there. Assign them before converting:
+The chirality options read the CIP labels that `rdCIPLabeler.AssignCIPLabels` stores, as v1's do without legacy stereo perception, and v2 ignores that setting. v1 assigns the labels where they are missing, and the stereochemistry of a molecule that lacks it; v2 cannot yet, and raises `ValueError` there. Assign them in v1 before converting:
 
 ```pycon
 >>> from rdkit.Chem import rdCIPLabeler
