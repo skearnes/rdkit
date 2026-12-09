@@ -9,7 +9,9 @@
 //
 
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
+#include <GraphMol/Fingerprints/Shared/FingerprintUtil.h>
 #include <GraphMol/Subgraphs/Subgraphs.h>
 #include <RDGeneral/hash/hash.hpp>
 #include <boost/dynamic_bitset.hpp>
@@ -251,28 +253,9 @@ void getFeatureInvariants(const ROMol &mol, std::vector<uint32_t> &invars,
 
 void getConnectivityInvariants(const ROMol &mol, std::vector<uint32_t> &invars,
                                bool includeRingMembership) {
-  unsigned int nAtoms = mol.getNumAtoms();
-  PRECONDITION(invars.size() >= nAtoms, "vector too small");
-  gboost::hash<std::vector<uint32_t>> vectHasher;
-  for (unsigned int i = 0; i < nAtoms; ++i) {
-    Atom const *atom = mol.getAtomWithIdx(i);
-    std::vector<uint32_t> components;
-    components.push_back(atom->getAtomicNum());
-    components.push_back(atom->getTotalDegree());
-    components.push_back(atom->getTotalNumHs(true));
-    components.push_back(atom->getFormalCharge());
-    int deltaMass = static_cast<int>(
-        atom->getMass() -
-        PeriodicTable::getTable()->getAtomicWeight(atom->getAtomicNum()));
-    components.push_back(deltaMass);
-
-    if (includeRingMembership &&
-        atom->getOwningMol().getRingInfo()->numAtomRings(atom->getIdx())) {
-      components.push_back(1);
-    }
-    invars[i] = vectHasher(components);
-  }
-}  // end of getConnectivityInvariants()
+  Shared::FingerprintUtil::getConnectivityInvariants(mol, invars,
+                                                     includeRingMembership);
+}
 
 }  // namespace MorganFingerprints
 

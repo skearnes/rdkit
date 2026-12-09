@@ -25,6 +25,22 @@ TEST_CASE("MorganFingerprints::getFingerprint", "[fingerprint]") {
   };
 }
 
+TEST_CASE("MorganGenerator::getSparseCountFingerprint", "[fingerprint]") {
+  auto samples = bench_common::load_samples();
+  std::unique_ptr<FingerprintGenerator<uint64_t>> gen(
+      MorganFingerprint::getMorganGenerator<uint64_t>(2));
+
+  BENCHMARK("MorganGenerator::getSparseCountFingerprint") {
+    size_t total = 0;
+    for (const auto &mol : samples) {
+      std::unique_ptr<SparseIntVect<uint64_t>> fp(
+          gen->getSparseCountFingerprint(mol));
+      total += fp->getNonzeroElements().size();
+    }
+    return total;
+  };
+}
+
 TEST_CASE("findAllSubgraphsOfLengthsMtoN", "[fingerprint]") {
   auto samples = bench_common::load_samples();
   // The RDKit fingerprint's default lengths.

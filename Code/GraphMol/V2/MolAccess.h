@@ -286,6 +286,17 @@ struct MolAccessor<v2::RDMol> {
     return mol.getAtomNumHs(atomIdx, v2::AtomEnums::NeighborType::IMPLICIT);
   }
 
+  //! totalNumHs plus the hydrogen atoms bonded to the atom in the graph.
+  static unsigned int totalNumHsWithNeighbors(const v2::RDMol &mol,
+                                              atomindex_t atomIdx) {
+    return mol.getAtomNumHs(atomIdx, v2::AtomEnums::NeighborType::ALL);
+  }
+
+  //! The isotope's mass, or the element's atomic weight without an isotope.
+  static double mass(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return mol.getAtom(atomIdx).getMass();
+  }
+
   //! Whether the atom carries common_properties::isImplicit.
   static bool isImplicitHydrogen(const v2::RDMol &mol, atomindex_t atomIdx) {
     return mol.hasAtomProp(v2::PropToken(common_properties::isImplicit),

@@ -36,7 +36,7 @@ flowchart TB
 
 ## What v2 adds
 
-New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds the `GraphMolV2` library on top of `GraphMol`; `Code/GraphMol/SmilesParse/V2/` builds `SmilesParseV2` on top of `SmilesParse`, and `Code/GraphMol/Subgraphs/V2/` builds `SubgraphsV2`. A v1 directory below `Code/GraphMol` keeps its shared bodies in a `Shared/` directory of its own, such as `Code/GraphMol/Subgraphs/Shared/`. Algorithms that both molecule types run share one body; [v1 files the branch changes](#v1-files-the-branch-changes) lists them.
+New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds the `GraphMolV2` library on top of `GraphMol`; `Code/GraphMol/SmilesParse/V2/` builds `SmilesParseV2` on top of `SmilesParse`, `Code/GraphMol/Subgraphs/V2/` builds `SubgraphsV2`, and `Code/GraphMol/Fingerprints/V2/` builds `FingerprintsV2`. A v1 directory below `Code/GraphMol` keeps its shared bodies in a `Shared/` directory of its own, such as `Code/GraphMol/Subgraphs/Shared/`. Algorithms that both molecule types run share one body; [v1 files the branch changes](#v1-files-the-branch-changes) lists them.
 
 - `RDMol` (`Code/GraphMol/V2/RDMol.{h,cpp}`): a molecule stored in flat arrays rather than as a graph of `Atom` and `Bond` objects.
   - Atoms and bonds are `AtomData` and `BondData` records addressed by index, with each atom's bonds and neighbors in compressed adjacency arrays.
@@ -61,6 +61,10 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
   - Hydrogen removal: `removeHs`, with v1's `RemoveHsParameters`, and `removeAllHs` (`Shared/AddHs.h`, built in `V2/AddHs.cpp`).
   - The topological distance matrix: `getDistanceMat` (`Shared/Matrices.h`, built in `V2/Matrices.cpp`). It returns the matrix and stores nothing on the molecule, where v1 caches it as a property.
 - `RDKit::v2::findAllSubgraphsOfLengthN`, `findAllSubgraphsOfLengthsMtoN`, `findAllPathsOfLengthN`, and `findAllPathsOfLengthsMtoN` (`Code/GraphMol/Subgraphs/V2/Subgraphs.h`, bodies in `Subgraphs/Shared/Subgraphs.h`): subgraph and path enumeration, as v1's functions of the same names. `onlyShortestPaths` computes the distance matrix for the call, and `ignoreAtoms` is a pointer to const.
+- `RDKit::v2::FingerprintGenerator` and `v2::MorganFingerprint::getMorganGenerator` (`Code/GraphMol/Fingerprints/V2/`, bodies in `Fingerprints/Shared/`): v1's fingerprint generator classes and Morgan generator, taking an `RDMol`.
+  - They take v1's `MorganArguments`, return v1's bit and count vectors, and fill v1's `AdditionalOutput`.
+  - The factories and environments return `std::unique_ptr`, and a generator keeps a copy of each invariant generator it is given, where v1 takes ownership flags.
+  - `includeChirality` and the bond invariants' `useChirality` raise `ValueErrorException`, as v2 computes no CIP labels yet. There is no generator for feature invariants, which need substructure matching, and generators do not serialize to JSON.
 - `RDKit::v2::SmilesParse::RDMolFromSmiles` (`Code/GraphMol/SmilesParse/V2/SmilesParse.h`): parses a SMILES into an `RDMol` with v1's `MolFromSmiles` and `toRDMol`, taking the same `SmilesParserParams` (skearnes/rdkit#45). It returns null and throws where `MolFromSmiles` does, and throws `ValueErrorException` for a molecule with queries.
 - `RDKit::v2::QueryOps` (`Code/GraphMol/V2/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, and `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, as v1 has them for v1 atoms and bond queries.
 - `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol`, `v2::MolOps`, and `RDMolFromSmiles`, which [Python](#python) describes.
@@ -178,6 +182,8 @@ These files build the new ones:
 - `Code/GraphMol/Atropisomers.cpp` (`Shared/Atropisomers.h`): `Atropisomers::cleanupAtropisomerStereoGroups`.
 - `Code/GraphMol/Matrices.cpp` (`Shared/Matrices.h`): `getDistanceMat` for the whole molecule, and the Floyd-Warshall search that its overload for a subset of the atoms also runs.
 - `Code/GraphMol/Subgraphs/Subgraphs.cpp` (`Subgraphs/Shared/Subgraphs.h`): `findAllSubgraphsOfLengthN`, `findAllSubgraphsOfLengthsMtoN`, and `findAllPathsOfLengthsMtoN`, with the searches they run. v1 passes `findAllPathsOfLengthsMtoN`'s body the distance matrix it caches, v2 one it computes.
+- `Code/GraphMol/Fingerprints/FingerprintGenerator.cpp` (`Fingerprints/Shared/FingerprintGenerator.h`): assembling each kind of fingerprint from a generator's environments, with count simulation and additional output, and fingerprinting many molecules on threads.
+- `Code/GraphMol/Fingerprints/MorganGenerator.cpp` (`Fingerprints/Shared/MorganGenerator.h`) and `FingerprintUtil.cpp` (`Fingerprints/Shared/FingerprintUtil.h`): Morgan's environments, bond invariants, additional output, and connectivity invariants. `MorganChirality`, which each file specializes, supplies the CIP labels for the chirality options: v1 labels the input molecule, v2 raises.
 
 `Code/Bench/molops.cpp` and `Code/Bench/fingerprint.cpp` benchmark the shared v1 functions, to check that their speed holds.
 
@@ -189,6 +195,7 @@ These files build the new ones:
 - `hasNonTetrahedralStereo` for an `RDMol`, in `V2/MolAccess.h`, repeats the chiral tags that v1's `Chirality::hasNonTetrahedralStereo` checks.
 - `molFrags` for an `RDMol`, in `V2/FindRings.cpp`, repeats v1's `MolOps::getMolFrags` for atom indices.
 - `RDKit::v2::QueryOps::isMetal` repeats the element list of v1's `M` query, and `RDKit::v2::QueryOps::isAtomDummy`, `hasBondTypeQuery`, and `hasComplexBondTypeQuery` repeat v1's functions of those names for `RDMol` atoms and queries.
+- v2's fingerprint generator classes (`Fingerprints/V2/FingerprintGenerator.h`, `Fingerprints/V2/MorganGenerator.h`) repeat v1's declarations for an `RDMol`, since a virtual method cannot be a template over the molecule type. Their bodies are shared; only the classes and their small methods (`infoString`, `clone`, the factories) are repeated.
 
 ## Temporary code
 
