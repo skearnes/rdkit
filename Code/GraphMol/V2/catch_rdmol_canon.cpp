@@ -94,7 +94,7 @@ std::pair<boost::dynamic_bitset<>, boost::dynamic_bitset<>> evenFragment(
 
 TEST_CASE("rankMolAtoms matches v1") {
   for (const auto &mol : molecules()) {
-    // As MolToCXSmiles does when it canonicalizes stereo groups.
+    // Ranks without chirality or isotopes, for useNonStereoRanks to read.
     std::vector<unsigned int> nonStereoRanks;
     Canon::rankMolAtoms(*mol, nonStereoRanks, true, false, false);
     RWMol v1(*mol);
