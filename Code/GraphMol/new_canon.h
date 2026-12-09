@@ -27,6 +27,7 @@
 #include <compare>
 #include <cstring>
 #include <span>
+#include <utility>
 #include <vector>
 
 // #define VERBOSE_CANON 1
@@ -174,48 +175,7 @@ class RDKIT_GRAPHMOL_EXPORT SpecialChiralityAtomCompareFunctor {
         dp_mol(&m),
         dp_atomsInPlay(atomsInPlay),
         dp_bondsInPlay(bondsInPlay) {}
-  int operator()(int i, int j) const {
-    PRECONDITION(dp_atoms, "no atoms");
-    PRECONDITION(dp_mol, "no molecule");
-    PRECONDITION(i != j, "bad call");
-    if (dp_atomsInPlay && !((*dp_atomsInPlay)[i] || (*dp_atomsInPlay)[j])) {
-      return 0;
-    }
-
-    if (!dp_atomsInPlay || (*dp_atomsInPlay)[i]) {
-      updateAtomNeighborIndex(dp_atoms, dp_atoms[i].bonds);
-    }
-    if (!dp_atomsInPlay || (*dp_atomsInPlay)[j]) {
-      updateAtomNeighborIndex(dp_atoms, dp_atoms[j].bonds);
-    }
-    for (unsigned int ii = 0;
-         ii < dp_atoms[i].bonds.size() && ii < dp_atoms[j].bonds.size(); ++ii) {
-      int cmp =
-          bondholder::compare(dp_atoms[i].bonds[ii], dp_atoms[j].bonds[ii]);
-      if (cmp) {
-        return cmp;
-      }
-    }
-
-    std::vector<std::pair<unsigned int, unsigned int>> swapsi;
-    std::vector<std::pair<unsigned int, unsigned int>> swapsj;
-    if (!dp_atomsInPlay || (*dp_atomsInPlay)[i]) {
-      updateAtomNeighborNumSwaps(dp_atoms, dp_atoms[i].bonds, i, swapsi);
-    }
-    if (!dp_atomsInPlay || (*dp_atomsInPlay)[j]) {
-      updateAtomNeighborNumSwaps(dp_atoms, dp_atoms[j].bonds, j, swapsj);
-    }
-
-    for (unsigned int ii = 0; ii < swapsi.size() && ii < swapsj.size(); ++ii) {
-      int cmp = swapsi[ii].second - swapsj[ii].second;
-
-      if (cmp) {
-        return cmp;
-      }
-    }
-
-    return 0;
-  }
+  int operator()(int i, int j) const;
 };
 
 class RDKIT_GRAPHMOL_EXPORT SpecialSymmetryAtomCompareFunctor {
@@ -234,294 +194,10 @@ class RDKIT_GRAPHMOL_EXPORT SpecialSymmetryAtomCompareFunctor {
         dp_mol(&m),
         dp_atomsInPlay(atomsInPlay),
         dp_bondsInPlay(bondsInPlay) {}
-  int operator()(int i, int j) const {
-    PRECONDITION(dp_atoms, "no atoms");
-    PRECONDITION(dp_mol, "no molecule");
-    PRECONDITION(i != j, "bad call");
-    if (dp_atomsInPlay && !((*dp_atomsInPlay)[i] || (*dp_atomsInPlay)[j])) {
-      return 0;
-    }
-
-    if (dp_atoms[i].neighborNum < dp_atoms[j].neighborNum) {
-      return -1;
-    } else if (dp_atoms[i].neighborNum > dp_atoms[j].neighborNum) {
-      return 1;
-    }
-
-    if (dp_atoms[i].revistedNeighbors < dp_atoms[j].revistedNeighbors) {
-      return -1;
-    } else if (dp_atoms[i].revistedNeighbors > dp_atoms[j].revistedNeighbors) {
-      return 1;
-    }
-
-    if (!dp_atomsInPlay || (*dp_atomsInPlay)[i]) {
-      updateAtomNeighborIndex(dp_atoms, dp_atoms[i].bonds);
-    }
-    if (!dp_atomsInPlay || (*dp_atomsInPlay)[j]) {
-      updateAtomNeighborIndex(dp_atoms, dp_atoms[j].bonds);
-    }
-    for (unsigned int ii = 0;
-         ii < dp_atoms[i].bonds.size() && ii < dp_atoms[j].bonds.size(); ++ii) {
-      int cmp =
-          bondholder::compare(dp_atoms[i].bonds[ii], dp_atoms[j].bonds[ii]);
-      if (cmp) {
-        return cmp;
-      }
-    }
-
-    if (dp_atoms[i].bonds.size() < dp_atoms[j].bonds.size()) {
-      return -1;
-    } else if (dp_atoms[i].bonds.size() > dp_atoms[j].bonds.size()) {
-      return 1;
-    }
-    return 0;
-  }
+  int operator()(int i, int j) const;
 };
 
-namespace {
-unsigned int getChiralRank(const ROMol *dp_mol, canon_atom *dp_atoms,
-                           unsigned int i) {
-  unsigned int res = 0;
-  std::vector<unsigned int> perm;
-  perm.reserve(dp_atoms[i].atom->getDegree());
-  for (const auto nbr : dp_mol->atomNeighbors(dp_atoms[i].atom)) {
-    auto rnk = dp_atoms[nbr->getIdx()].index;
-    // make sure we don't have duplicate ranks
-    if (std::find(perm.begin(), perm.end(), rnk) != perm.end()) {
-      break;
-    } else {
-      perm.push_back(rnk);
-    }
-  }
-  if (perm.size() == dp_atoms[i].atom->getDegree()) {
-    auto ctag = dp_atoms[i].atom->getChiralTag();
-    if (ctag == Atom::ChiralType::CHI_TETRAHEDRAL_CW ||
-        ctag == Atom::ChiralType::CHI_TETRAHEDRAL_CCW) {
-      auto sortedPerm = perm;
-      std::sort(sortedPerm.begin(), sortedPerm.end());
-      auto nswaps = countSwapsToInterconvert(perm, sortedPerm);
-      res = ctag == Atom::ChiralType::CHI_TETRAHEDRAL_CW ? 2 : 1;
-      if (nswaps % 2) {
-        res = res == 2 ? 1 : 2;
-      }
-    }
-  }
-  return res;
-}
-}  // namespace
 class RDKIT_GRAPHMOL_EXPORT AtomCompareFunctor {
-  unsigned int getAtomRingNbrCode(unsigned int i) const {
-    if (!dp_atoms[i].hasRingNbr) {
-      return 0;
-    }
-
-    const std::span<const int> nbrs = dp_atoms[i].nbrIds;
-    unsigned int code = 0;
-    for (unsigned j = 0; j < dp_atoms[i].degree; ++j) {
-      if (dp_atoms[nbrs[j]].isRingStereoAtom) {
-        code += dp_atoms[nbrs[j]].index * 10000 + 1;  // j;
-      }
-    }
-    return code;
-  }
-
-  int basecomp(int i, int j) const {
-    unsigned int ivi, ivj;
-
-    // always start with the current class:
-    ivi = dp_atoms[i].index;
-    ivj = dp_atoms[j].index;
-    if (ivi < ivj) {
-      return -1;
-    } else if (ivi > ivj) {
-      return 1;
-    }
-
-    if (df_useNonStereoRanks) {
-      // use the non-stereo ranks if they were assigned
-      int rankingNumber_i = 0;
-      int rankingNumber_j = 0;
-      dp_atoms[i].atom->getPropIfPresent(
-          common_properties::_CanonicalRankingNumber, rankingNumber_i);
-      dp_atoms[j].atom->getPropIfPresent(
-          common_properties::_CanonicalRankingNumber, rankingNumber_j);
-      if (rankingNumber_i < rankingNumber_j) {
-        return -1;
-      } else if (rankingNumber_i > rankingNumber_j) {
-        return 1;
-      }
-    }
-
-    if (df_useAtomMaps || df_useAtomMapsOnDummies) {
-      // use the atom-mapping numbers if they were assigned
-      int molAtomMapNumber_i = 0;
-      int molAtomMapNumber_j = 0;
-      if (df_useAtomMaps ||
-          (df_useAtomMapsOnDummies && dp_atoms[i].atom->getAtomicNum() == 0)) {
-        dp_atoms[i].atom->getPropIfPresent(common_properties::molAtomMapNumber,
-                                           molAtomMapNumber_i);
-      }
-      if (df_useAtomMaps ||
-          (df_useAtomMapsOnDummies && dp_atoms[j].atom->getAtomicNum() == 0)) {
-        dp_atoms[j].atom->getPropIfPresent(common_properties::molAtomMapNumber,
-                                           molAtomMapNumber_j);
-      }
-      if (molAtomMapNumber_i < molAtomMapNumber_j) {
-        return -1;
-      } else if (molAtomMapNumber_i > molAtomMapNumber_j) {
-        return 1;
-      }
-    }
-    // start by comparing degree
-    ivi = dp_atoms[i].degree;
-    ivj = dp_atoms[j].degree;
-    if (ivi < ivj) {
-      return -1;
-    } else if (ivi > ivj) {
-      return 1;
-    }
-    if (dp_atoms[i].p_symbol && dp_atoms[j].p_symbol) {
-      return dp_atoms[i].p_symbol->compare(*dp_atoms[j].p_symbol);
-    }
-
-    // move onto atomic number
-    ivi = dp_atoms[i].atom->getAtomicNum();
-    ivj = dp_atoms[j].atom->getAtomicNum();
-    if (ivi < ivj) {
-      return -1;
-    } else if (ivi > ivj) {
-      return 1;
-    }
-    // isotopes if we're using them
-    if (df_useIsotopes) {
-      ivi = dp_atoms[i].atom->getIsotope();
-      ivj = dp_atoms[j].atom->getIsotope();
-      if (ivi < ivj) {
-        return -1;
-      } else if (ivi > ivj) {
-        return 1;
-      }
-    }
-
-    // nHs
-    ivi = dp_atoms[i].totalNumHs;
-    ivj = dp_atoms[j].totalNumHs;
-    if (ivi < ivj) {
-      return -1;
-    } else if (ivi > ivj) {
-      return 1;
-    }
-    // charge
-    ivi = dp_atoms[i].atom->getFormalCharge();
-    ivj = dp_atoms[j].atom->getFormalCharge();
-    if (ivi < ivj) {
-      return -1;
-    } else if (ivi > ivj) {
-      return 1;
-    }
-    // presence of specified chirality if it's being used
-    if (df_useChiralPresence) {
-      ivi =
-          dp_atoms[i].atom->getChiralTag() != Atom::ChiralType::CHI_UNSPECIFIED;
-      ivj =
-          dp_atoms[j].atom->getChiralTag() != Atom::ChiralType::CHI_UNSPECIFIED;
-      if (ivi < ivj) {
-        return -1;
-      } else if (ivi > ivj) {
-        return 1;
-      }
-    }
-    // chirality if we're using it
-    if (df_useChirality) {
-      // look at enhanced stereo -  whichStereoGroup == 0 means no stereo
-      ivi = dp_atoms[i].whichStereoGroup;  // can't use the index itself, but if
-                                           // it's set then we're in an SG
-      ivj = dp_atoms[j].whichStereoGroup;
-      if (ivi || ivj) {
-        if (ivi && !ivj) {
-          return 1;
-        } else if (ivj && !ivi) {
-          return -1;
-        } else if (ivi && ivj) {
-          auto iType = dp_atoms[i].typeOfStereoGroup;
-          auto jType = dp_atoms[j].typeOfStereoGroup;
-          if (iType < jType) {
-            return -1;
-          } else if (iType > jType) {
-            return 1;
-          }
-          if (ivi != ivj) {
-            // now check the current classes of the other members of the SG
-            std::set<unsigned int> sgi;
-            for (const auto sgat :
-                 dp_mol->getStereoGroups()[ivi - 1].getAtoms()) {
-              sgi.insert(dp_atoms[sgat->getIdx()].index);
-            }
-            std::set<unsigned int> sgj;
-            for (const auto sgat :
-                 dp_mol->getStereoGroups()[ivj - 1].getAtoms()) {
-              sgj.insert(dp_atoms[sgat->getIdx()].index);
-            }
-            if (sgi < sgj) {
-              return -1;
-            } else if (sgi > sgj) {
-              return 1;
-            }
-          } else {  // same stereo group
-            if (iType == StereoGroupType::STEREO_ABSOLUTE) {
-              ivi = getChiralRank(dp_mol, dp_atoms, i);
-              ivj = getChiralRank(dp_mol, dp_atoms, j);
-              if (ivi < ivj) {
-                return -1;
-              } else if (ivi > ivj) {
-                return 1;
-              }
-            }
-          }
-        }
-      } else {
-        // if there's no stereogroup, then use whatever atom stereochem is
-        // specfied:
-        ivi = 0;
-        ivj = 0;
-        // can't actually use values here, because they are arbitrary
-        ivi = dp_atoms[i].atom->getChiralTag() != 0;
-        ivj = dp_atoms[j].atom->getChiralTag() != 0;
-        if (ivi < ivj) {
-          return -1;
-        } else if (ivi > ivj) {
-          return 1;
-        }
-        // stereo set
-        if (ivi && ivj) {
-          if (ivi) {
-            ivi = getChiralRank(dp_mol, dp_atoms, i);
-          }
-          if (ivj) {
-            ivj = getChiralRank(dp_mol, dp_atoms, j);
-          }
-          if (ivi < ivj) {
-            return -1;
-          } else if (ivi > ivj) {
-            return 1;
-          }
-        }
-      }
-    }
-
-    if (df_useChiralityRings) {
-      // ring stereochemistry
-      ivi = getAtomRingNbrCode(i);
-      ivj = getAtomRingNbrCode(j);
-      if (ivi < ivj) {
-        return -1;
-      } else if (ivi > ivj) {
-        return 1;
-      }  // bond stereo is taken care of in the neighborhood comparison
-    }
-    return 0;
-  }
-
  public:
   Canon::canon_atom *dp_atoms{nullptr};
   const ROMol *dp_mol{nullptr};
@@ -549,53 +225,7 @@ class RDKIT_GRAPHMOL_EXPORT AtomCompareFunctor {
         dp_atomsInPlay(atomsInPlay),
         dp_bondsInPlay(bondsInPlay) {}
 
-  int operator()(int i, int j) const {
-    if (dp_atomsInPlay && !((*dp_atomsInPlay)[i] || (*dp_atomsInPlay)[j])) {
-      return 0;
-    }
-    int v = 0;
-    if (dp_compareCodes) {
-      if (dp_atoms[i].index != dp_atoms[j].index) {
-        v = dp_atoms[i].index < dp_atoms[j].index ? -1 : 1;
-      } else {
-        const auto ordering = dp_compareCodes[i] <=> dp_compareCodes[j];
-        if (ordering != 0) {
-          v = ordering < 0 ? -1 : 1;
-        }
-      }
-    } else {
-      v = basecomp(i, j);
-    }
-    if (v) {
-      return v;
-    }
-
-    if (df_useNbrs) {
-      if (!dp_atomsInPlay || (*dp_atomsInPlay)[i]) {
-        updateAtomNeighborIndex(dp_atoms, dp_atoms[i].bonds);
-      }
-      if (!dp_atomsInPlay || (*dp_atomsInPlay)[j]) {
-        updateAtomNeighborIndex(dp_atoms, dp_atoms[j].bonds);
-      }
-
-      for (unsigned int ii = 0;
-           ii < dp_atoms[i].bonds.size() && ii < dp_atoms[j].bonds.size();
-           ++ii) {
-        int cmp =
-            bondholder::compare(dp_atoms[i].bonds[ii], dp_atoms[j].bonds[ii]);
-        if (cmp) {
-          return cmp;
-        }
-      }
-
-      if (dp_atoms[i].bonds.size() < dp_atoms[j].bonds.size()) {
-        return -1;
-      } else if (dp_atoms[i].bonds.size() > dp_atoms[j].bonds.size()) {
-        return 1;
-      }
-    }
-    return 0;
-  }
+  int operator()(int i, int j) const;
 };
 
 /*
@@ -730,13 +360,12 @@ class RDKIT_GRAPHMOL_EXPORT ChiralAtomCompareFunctor {
  * */
 
 template <typename CompareFunc>
-void RefinePartitions(const ROMol &mol, canon_atom *atoms, CompareFunc compar,
-                      int mode, std::vector<int> &order,
+void RefinePartitions(unsigned int nAtoms, canon_atom *atoms,
+                      CompareFunc compar, int mode, std::vector<int> &order,
                       std::vector<int> &count, int &activeset,
                       std::vector<int> &next, std::vector<int> &changed,
                       std::vector<char> &touchedPartitions,
                       std::vector<int> *hanoiTemp = nullptr) {
-  unsigned int nAtoms = mol.getNumAtoms();
   std::vector<int> localHanoiTemp;
   if (!hanoiTemp) {
     localHanoiTemp.resize(nAtoms);
@@ -837,13 +466,25 @@ void RefinePartitions(const ROMol &mol, canon_atom *atoms, CompareFunc compar,
   }
 }  // end of RefinePartitions()
 
+//! RefinePartitions for all of \c mol's atoms.
 template <typename CompareFunc>
-void BreakTies(const ROMol &mol, canon_atom *atoms, CompareFunc compar,
+void RefinePartitions(const ROMol &mol, canon_atom *atoms, CompareFunc compar,
+                      int mode, std::vector<int> &order,
+                      std::vector<int> &count, int &activeset,
+                      std::vector<int> &next, std::vector<int> &changed,
+                      std::vector<char> &touchedPartitions,
+                      std::vector<int> *hanoiTemp = nullptr) {
+  RefinePartitions(mol.getNumAtoms(), atoms, std::move(compar), mode, order,
+                   count, activeset, next, changed, touchedPartitions,
+                   hanoiTemp);
+}
+
+template <typename CompareFunc>
+void BreakTies(unsigned int nAtoms, canon_atom *atoms, CompareFunc compar,
                int mode, std::vector<int> &order, std::vector<int> &count,
                int &activeset, std::vector<int> &next,
                std::vector<int> &changed, std::vector<char> &touchedPartitions,
                std::vector<int> *hanoiTemp = nullptr) {
-  unsigned int nAtoms = mol.getNumAtoms();
   int partition;
   int offset;
   int index;
@@ -881,8 +522,8 @@ void BreakTies(const ROMol &mol, canon_atom *atoms, CompareFunc compar,
           touchedPartitions[ii] = 0;
         }
       }
-      RefinePartitions(mol, atoms, compar, mode, order, count, activeset, next,
-                       changed, touchedPartitions, hanoiTemp);
+      RefinePartitions(nAtoms, atoms, compar, mode, order, count, activeset,
+                       next, changed, touchedPartitions, hanoiTemp);
     }
     // not sure if this works each time
     if (atoms[partition].index != oldPart) {
@@ -890,6 +531,17 @@ void BreakTies(const ROMol &mol, canon_atom *atoms, CompareFunc compar,
     }
   }
 }  // end of BreakTies()
+
+//! BreakTies for all of \c mol's atoms.
+template <typename CompareFunc>
+void BreakTies(const ROMol &mol, canon_atom *atoms, CompareFunc compar,
+               int mode, std::vector<int> &order, std::vector<int> &count,
+               int &activeset, std::vector<int> &next,
+               std::vector<int> &changed, std::vector<char> &touchedPartitions,
+               std::vector<int> *hanoiTemp = nullptr) {
+  BreakTies(mol.getNumAtoms(), atoms, std::move(compar), mode, order, count,
+            activeset, next, changed, touchedPartitions, hanoiTemp);
+}
 
 RDKIT_GRAPHMOL_EXPORT void CreateSinglePartition(unsigned int nAtoms,
                                                  std::vector<int> &order,
