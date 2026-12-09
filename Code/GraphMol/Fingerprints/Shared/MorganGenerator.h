@@ -45,7 +45,7 @@ namespace {
 //! ensureLabels(mol) makes sure the molecule has CIPLabeler's labels, and
 //! atomCode(mol, atom) and bondCode(mol, bond) return the stored label, or
 //! an empty string. v1 labels the input molecule unless it has
-//! _CIPComputed; v2, which has no CIPLabeler, raises there.
+//! _CIPComputed; v2, whose generators take a const molecule, raises there.
 template <class Mol>
 class MorganChirality;
 

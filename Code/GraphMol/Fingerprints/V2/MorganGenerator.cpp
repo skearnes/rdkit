@@ -27,7 +27,8 @@ namespace {
 template <>
 class MorganChirality<v2::RDMol> {
  public:
-  //! Raises for a molecule without its labels, as v2 cannot assign them.
+  //! Raises for a molecule without its labels, which the caller assigns
+  //! with v2's CIPLabeler.
   static void ensureLabels(const v2::RDMol &mol) {
     v2::detail::requireCIPLabels(mol);
   }

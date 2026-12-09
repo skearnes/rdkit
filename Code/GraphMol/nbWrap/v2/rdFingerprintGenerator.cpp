@@ -663,10 +663,10 @@ NB_MODULE(rdFingerprintGenerator, m) {
       "The chirality options read the CIP labels that "
       "rdCIPLabeler.AssignCIPLabels stores, as v1's do without legacy stereo "
       "perception; v2 ignores that setting. v1 assigns what a molecule "
-      "lacks: its stereochemistry, on a copy, and its labels. v2 cannot "
-      "assign either yet and raises ValueError there: run "
-      "Chem.AssignStereochemistry and rdCIPLabeler.AssignCIPLabels on the "
-      "v1 molecule before converting it.";
+      "lacks: its stereochemistry, on a copy, and its labels. v2 raises "
+      "ValueError there: run Chem.AssignStereochemistry on the v1 molecule "
+      "before converting it, and rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels "
+      "on the v2 molecule.";
   // v2.Mol; v1's fingerprint types; and v1's AdditionalOutput and options,
   // which v2 shares.
   nb::module_::import_("rdkit.Chem.v2.rdchem");
