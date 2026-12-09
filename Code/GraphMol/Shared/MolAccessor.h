@@ -13,17 +13,18 @@
 //!
 //! Each specialization holds static members that take the molecule first.
 //! Atoms and bonds are descriptors: Atom* and Bond* for ROMol, indices for
-//! v2::RDMol. The ranges that atoms(), bonds(), and atomBonds() return yield
-//! descriptors, and atomIndex() and bondIndex() turn one into an index. ROMol
-//! finds a bond by index in linear time, so a body walks descriptors rather
-//! than indices.
+//! v2's molecule. The ranges that atoms(), bonds(), and atomBonds() return
+//! yield descriptors, and atomIndex() and bondIndex() turn one into an
+//! index. ROMol finds a bond by index in linear time, so a body walks
+//! descriptors rather than indices.
 //!
 //! Enumerations are v1's: Atom::ChiralType, Atom::HybridizationType,
 //! Bond::BondType, Bond::BondDir, and Bond::BondStereo.
 //!
 //! GraphMol/MolAccess.h specializes it for ROMol and RWMol, and
-//! GraphMol/V2/MolAccess.h for v2::RDMol. A file that builds a body includes
-//! the specialization for the type it builds it for.
+//! GraphMol/V2/MolAccess.h for v2's molecule. A file that builds a body
+//! includes the specialization for the type it builds it for. Nothing in
+//! Shared/ names v2's types, since v1's files include it.
 #ifndef RD_SHARED_MOLACCESSOR_H
 #define RD_SHARED_MOLACCESSOR_H
 

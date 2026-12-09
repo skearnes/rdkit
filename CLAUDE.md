@@ -11,15 +11,17 @@ This branch moves RDKit onto a new base molecule type, `RDMol`, taken from NVIDI
 
 ## Code
 
-- New types go in new files in the existing tree, in the `RDKit::v2` namespace: `Code/GraphMol/RDMol.h`, `Code/GraphMol/RDMolSubstanceGroup.h`, `Code/RDGeneral/PropToken.h`.
-- v1 and v2 share one body for each algorithm rather than v2 keeping a copy. The body is a template over the molecule type in v1's own file, it reads and writes the molecule through the free functions in `Code/GraphMol/MolAccess.h`, and v1's and v2's entry points both call it (`ConjugHybrid.cpp`, `AddHs.cpp`). Where the molecule types mean different things, a class specialized for each type carries the difference, as `HydrogenCounts` does for `removeHs`'s hydrogen counts.
+- New types go in new files in the `RDKit::v2` namespace, in a `V2/` directory beside the v1 directory they pair with: `Code/GraphMol/V2/RDMol.h`, `Code/GraphMol/V2/SubstanceGroup.h`, `Code/GraphMol/V2/PropToken.h`.
+- v1 names nothing from v2: no v1 file includes a `V2/` header or names `RDMol`, `AtomEnums`, `BondEnums`, `PropToken`, or `v2::detail`. The `rdmol` job checks this, allowing the files that skearnes/rdkit#47 has yet to separate.
+- v1 and v2 share one body for each algorithm rather than v2 keeping a copy. The body is a template over the molecule type in a header in `Code/GraphMol/Shared/`, and reads and writes the molecule through `MolAccessor<Mol>` (`Shared/MolAccessor.h`), using v1's enums. v1's file includes `MolAccess.h`, builds the body for `ROMol`, and defines v1's entry point; the file of the same name in `V2/` includes `V2/MolAccess.h`, builds it for `RDMol`, and defines v2's (`ConjugHybrid.cpp`, `AddHs.cpp`). Where the molecule types mean different things, the shared header declares a class template that each file specializes, as `HydrogenCounts` does for `removeHs`'s hydrogen counts. Bodies not yet moved to `Shared/` are templates in v1's own file that use `V2/MolAccessFunctions.h`.
+- v2 code runs on the `RDMol` itself, not on a `toRWMol` copy; canonical ranking is the one exception until it is ported.
 - v1's behavior and speed stay as they are. Keep the v1 body's structure and the order of its calls, and compare `Code/Bench/molops.cpp`'s benchmarks of each shared function before and after, in a Release build.
 - Leave other v1 code alone, apart from the CMake lines that build the new files.
 - Where v2 needs its own version of a v1 type, define it in `RDKit::v2` (as `RDKit::v2::SubstanceGroup` does) rather than editing v1's.
 - Reuse v1 definitions that need no change, such as `RingInfo`, `StereoGroupType`, and `ConformerException`, by including their headers, so `RDMol` and `ROMol` share them.
 - `RDMol` counts hydrogens as `README-v2.md`'s "Hydrogens" section describes, not as v1 does: one implicit-hydrogen count per atom, computed or fixed, and `NeighborType` on `getAtomNumHs`, `getAtomDegree`, and `getAtomValence`. Ported v1 code that raises an atom's explicit-hydrogen count fixes the atom's count instead.
 - `const` means safe to share across threads, as `README-v2.md`'s "Threads" section describes: no `mutable`, no `const_cast`, and nothing computed lazily behind a `const` method. Ported v1 code that stores results on a `const` molecule takes a non-`const` `RDMol` or returns the result.
-- `RDMol` carries no `ROMol` compatibility layer. `toRDMol` and `toRWMol` (`Code/GraphMol/RDMolConversion.h`) convert between the two until v1 functions accept both; then `ROMol` is retired. Keep them carrying everything `RDMol` holds, and extend `catch_rdmol_conversion.cpp` when `RDMol` gains something new.
+- `RDMol` carries no `ROMol` compatibility layer. `toRDMol` and `toRWMol` (`Code/GraphMol/V2/RDMolConversion.h`) convert between the two until v1 functions accept both; then `ROMol` is retired. Keep them carrying everything `RDMol` holds, and extend `catch_rdmol_conversion.cpp` when `RDMol` gains something new.
 
 ## Why not the alternatives
 

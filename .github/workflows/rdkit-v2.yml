@@ -42,23 +42,37 @@ jobs:
       # Const RDMol methods stay safe to call from several threads at once
       # only while nothing behind them writes, so the core v2 files hold no
       # mutable members and cast no const away.
+      # RDMolConversion.cpp reads ROMol's bookmarks, which have no const
+      # accessor, through a const_cast.
       - name: Check for writes behind const
         run: |
-          if grep -nwE 'mutable|const_cast' \
-              Code/GraphMol/V2/RDMol.h Code/GraphMol/V2/RDMol.cpp \
-              Code/GraphMol/V2/MolOps.h Code/GraphMol/FindRings.cpp \
-              Code/GraphMol/MolOps.cpp Code/GraphMol/ConjugHybrid.cpp \
-              Code/GraphMol/V2/MolAccessFunctions.h \
+          files=$(git ls-files 'Code/GraphMol/V2/*.h' \
+              'Code/GraphMol/V2/*.cpp' 'Code/GraphMol/Shared/*.h' |
+            grep -vE '/catch_|/RDMolConversion\.cpp$')
+          if grep -nwE 'mutable|const_cast' $files \
+              Code/GraphMol/FindRings.cpp Code/GraphMol/MolOps.cpp \
               Code/GraphMol/Aromaticity.cpp Code/GraphMol/Kekulize.cpp \
-              Code/GraphMol/Chirality.cpp Code/GraphMol/AddHs.cpp \
-              Code/GraphMol/Atropisomers.cpp \
-              Code/GraphMol/V2/SubstanceGroup.h \
-              Code/GraphMol/V2/SubstanceGroup.cpp \
-              Code/GraphMol/V2/GraphMolEnums.h \
-              Code/GraphMol/SmilesParse/RDMolSmilesParse.cpp \
-              Code/GraphMol/V2/PropToken.h Code/GraphMol/V2/PropToken.cpp \
-              Code/GraphMol/V2/vector_utils.h; then
+              Code/GraphMol/Chirality.cpp Code/GraphMol/Atropisomers.cpp \
+              Code/GraphMol/SmilesParse/RDMolSmilesParse.cpp; then
             echo "::error::mutable or const_cast in a core v2 file"
+            exit 1
+          fi
+      # v2's files are in V2/ directories and the bodies v1 and v2 share in
+      # Shared/ (skearnes/rdkit#47). The files allowed here still hold v2
+      # code; the step of #47 that moves it removes each from the list.
+      - name: Check that v1 names nothing from v2
+        run: |
+          allowed='^Code/GraphMol/(FindRings\.cpp|Rings\.h|MolOps\.cpp'
+          allowed+='|Kekulize\.cpp|Aromaticity\.cpp|Chirality\.cpp'
+          allowed+='|Atropisomers\.cpp|Atom\.h|SmilesParse/SmilesParse\.h'
+          allowed+='|SmilesParse/RDMolSmilesParse\.cpp)$'
+          v2only='/V2/|^Code/GraphMol/nbWrap/v2/|^Code/Demos/RDKit/Basement/'
+          names='#include *[<"]([A-Za-z]+/)*V2/|v2::detail'
+          names+='|\b(RDMol|AtomEnums|BondEnums|PropToken)\b'
+          found=$(git ls-files 'Code/*.h' 'Code/*.cpp' | grep -vE "$v2only" |
+            xargs grep -lE "$names" | grep -vE "$allowed" || true)
+          if [ -n "$found" ]; then
+            echo "::error::v1 files that name v2: $found"
             exit 1
           fi
       # Runners hosted on AWS list an EC2 package mirror first, and it can
