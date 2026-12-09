@@ -15,6 +15,8 @@
 #include "SanitException.h"
 #include "QueryOps.h"
 #include "MonomerInfo.h"
+#include "MolAccess.h"
+#include "Shared/Atom.h"
 
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
@@ -953,24 +955,17 @@ std::string getSupplementalSmilesLabel(const Atom *atom) {
 }
 
 unsigned int numPiElectrons(const Atom &atom) {
-  unsigned int res = 0;
-  if (atom.getIsAromatic()) {
-    res = 1;
-  } else if (atom.getHybridization() != Atom::SP3) {
-    auto val =
-        static_cast<unsigned int>(atom.getValence(Atom::ValenceType::EXPLICIT));
-    unsigned int physical_bonds = atom.getNumExplicitHs();
-    const auto &mol = atom.getOwningMol();
-    for (const auto bond : mol.atomBonds(&atom)) {
-      if (bond->getValenceContrib(&atom) != 0.0) {
-        ++physical_bonds;
-      }
+  // An aromatic or sp3 atom's count needs no molecule, so an atom without an
+  // owner gets one too.
+  if (!atom.hasOwningMol()) {
+    if (atom.getIsAromatic()) {
+      return 1;
     }
-    CHECK_INVARIANT(val >= physical_bonds,
-                    "explicit valence exceeds atom degree");
-    res = val - physical_bonds;
+    if (atom.getHybridization() == Atom::SP3) {
+      return 0;
+    }
   }
-  return res;
+  return Shared::Atoms::numPiElectrons(atom.getOwningMol(), &atom);
 }
 }  // namespace RDKit
 

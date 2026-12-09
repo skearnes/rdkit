@@ -15,9 +15,11 @@
 #include <DataStructs/ExplicitBitVect.h>
 #include <DataStructs/SparseBitVect.h>
 #include <DataStructs/SparseIntVect.h>
+#include <GraphMol/Fingerprints/V2/AtomPairGenerator.h>
 #include <GraphMol/Fingerprints/V2/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/V2/MorganGenerator.h>
 #include <GraphMol/Fingerprints/V2/RDKitFPGenerator.h>
+#include <GraphMol/Fingerprints/V2/TopologicalTorsionGenerator.h>
 #include <GraphMol/V2/RDMol.h>
 #include <RDGeneral/Exceptions.h>
 
@@ -180,6 +182,31 @@ auto fingerprintMethod(Method method) {
   };
 }
 
+//! The holders of the v2 molecules in \c molList, null for each None.
+std::vector<MolHolder *> toHolders(const nb::list &molList, const char *name) {
+  std::vector<MolHolder *> holders;
+  holders.reserve(molList.size());
+  for (nb::handle item : molList) {
+    MolHolder *holder = nullptr;
+    if (!item.is_none() && !nb::try_cast(item, holder)) {
+      throw nb::type_error(
+          (std::string(name) + " must hold v2.Mol or None").c_str());
+    }
+    holders.push_back(holder);
+  }
+  return holders;
+}
+
+//! A Python list of the fingerprints, None for each null one.
+template <class Fingerprints>
+nb::list toList(Fingerprints &fingerprints) {
+  nb::list result;
+  for (auto &fp : fingerprints) {
+    result.append(nb::cast(fp.release(), nb::rv_policy::take_ownership));
+  }
+  return result;
+}
+
 //! Returns a method that fingerprints many molecules: \c method(generator,
 //! mols, numThreads) runs the generator's method.
 template <typename OutputType, class Method>
@@ -188,24 +215,29 @@ auto fingerprintsMethod(Method method) {
                   nb::handle mols, int numThreads) {
     // The list keeps molecules that a generator yields alive.
     const nb::list molList(mols);
-    std::vector<MolHolder *> holders;
-    holders.reserve(molList.size());
-    for (nb::handle item : molList) {
-      MolHolder *holder = nullptr;
-      if (!item.is_none() && !nb::try_cast(item, holder)) {
-        throw nb::type_error("mols must hold v2.Mol or None");
-      }
-      holders.push_back(holder);
-    }
-    auto fingerprints =
-        readMols(holders, [&](const std::vector<const RDMol *> &rdmols) {
+    auto fingerprints = readMols(
+        toHolders(molList, "mols"),
+        [&](const std::vector<const RDMol *> &rdmols) {
           return method(self, rdmols, numThreads);
         });
-    nb::list result;
-    for (auto &fp : fingerprints) {
-      result.append(nb::cast(fp.release(), nb::rv_policy::take_ownership));
-    }
-    return nb::tuple(result);
+    return nb::tuple(toList(fingerprints));
+  };
+}
+
+//! Returns a function that fingerprints many molecules with a default
+//! generator: \c function(mols, fpType) runs v2's function.
+template <class Function>
+auto defaultFingerprints(Function function) {
+  return [function](nb::handle molecules, FPType fpType) {
+    // The list keeps molecules that a generator yields alive.
+    const nb::list molList =
+        molecules.is_none() ? nb::list() : nb::list(molecules);
+    auto fingerprints = readMols(
+        toHolders(molList, "molecules"),
+        [&](const std::vector<const RDMol *> &rdmols) {
+          return function(rdmols, fpType);
+        });
+    return toList(fingerprints);
   };
 }
 
@@ -513,6 +545,113 @@ output fills atomToBits, atomCounts, bitPaths, and atomsPerBit.)DOC");
       "number and aromaticity.");
 }
 
+void defineAtomPair(nb::module_ &m) {
+  m.def(
+      "GetAtomPairGenerator",
+      [](unsigned int minDistance, unsigned int maxDistance,
+         bool includeChirality, bool use2D, bool countSimulation,
+         nb::handle countBounds, std::uint32_t fpSize,
+         const AtomInvariantsGenerator *atomInvariantsGenerator) {
+        return AtomPair::getAtomPairGenerator<std::uint64_t>(
+            minDistance, maxDistance, includeChirality, use2D,
+            atomInvariantsGenerator, countSimulation, fpSize,
+            toCountBounds(countBounds));
+      },
+      "minDistance"_a = 1,
+      "maxDistance"_a = RDKit::AtomPairs::maxPathLen - 1,
+      "includeChirality"_a = false, "use2D"_a = true,
+      "countSimulation"_a = true, "countBounds"_a = nb::none(),
+      "fpSize"_a = 2048, "atomInvariantsGenerator"_a = nb::none(),
+      R"DOC(Returns a FingerprintGenerator64 for atom-pair fingerprints.
+
+It works as rdFingerprintGenerator.GetAtomPairGenerator does.
+
+ARGUMENTS:
+    - minDistance: the shortest distance between the atoms of a pair
+    - maxDistance: the longest distance between the atoms of a pair
+    - includeChirality: raises ValueError if set, as v2 does not compute CIP
+      labels yet
+    - use2D: whether distances are topological, rather than from the
+      conformer that confId names
+    - countSimulation: whether the bit fingerprints simulate counts
+    - countBounds: the counts at which simulated counts set each bit
+    - fpSize: the size of the bit and count fingerprints
+    - atomInvariantsGenerator: if given, computes the atom invariants
+
+The generator keeps a copy of the atom invariants generator. Its additional
+output fills atomToBits, atomCounts, bitInfoMap, and atomsPerBit.)DOC");
+
+  m.def(
+      "GetAtomPairAtomInvGen",
+      [](bool includeChirality) -> std::unique_ptr<AtomInvariantsGenerator> {
+        return std::make_unique<AtomPair::AtomPairAtomInvGenerator>(
+            includeChirality);
+      },
+      "includeChirality"_a = false,
+      "Returns the atom-pair atom invariants generator, as "
+      "rdFingerprintGenerator.GetAtomPairAtomInvGen does: each atom's "
+      "branches, pi electrons, and element. includeChirality raises "
+      "ValueError when the invariants are computed, as v2 does not compute "
+      "CIP labels yet.");
+}
+
+void defineTopologicalTorsion(nb::module_ &m) {
+  m.def(
+      "GetTopologicalTorsionGenerator",
+      [](bool includeChirality, std::uint32_t torsionAtomCount,
+         bool countSimulation, nb::handle countBounds, std::uint32_t fpSize,
+         const AtomInvariantsGenerator *atomInvariantsGenerator) {
+        return TopologicalTorsion::getTopologicalTorsionGenerator<
+            std::uint64_t>(includeChirality, torsionAtomCount,
+                           atomInvariantsGenerator, countSimulation, fpSize,
+                           toCountBounds(countBounds));
+      },
+      "includeChirality"_a = false, "torsionAtomCount"_a = 4,
+      "countSimulation"_a = true, "countBounds"_a = nb::none(),
+      "fpSize"_a = 2048, "atomInvariantsGenerator"_a = nb::none(),
+      R"DOC(Returns a FingerprintGenerator64 for topological torsions.
+
+It works as rdFingerprintGenerator.GetTopologicalTorsionGenerator does.
+
+ARGUMENTS:
+    - includeChirality: raises ValueError if set, as v2 does not compute CIP
+      labels yet
+    - torsionAtomCount: the number of atoms in a torsion
+    - countSimulation: whether the bit fingerprints simulate counts
+    - countBounds: the counts at which simulated counts set each bit
+    - fpSize: the size of the bit and count fingerprints
+    - atomInvariantsGenerator: if given, computes the atom invariants
+
+The generator keeps a copy of the atom invariants generator. Its additional
+output fills atomToBits, atomCounts, bitPaths, and atomsPerBit.)DOC");
+}
+
+//! The docstring of a function that fingerprints with a default generator.
+std::string defaultFingerprintsDoc(const char *kind, const char *v1Name) {
+  return std::string("Returns the ") + kind +
+         " fingerprints of v2 molecules, as rdFingerprintGenerator." +
+         v1Name +
+         " does, from a generator of fpType, an rdFingerprintGenerator.FPType, "
+         "with its default arguments and Morgan's with radius 2. A None in "
+         "molecules gives None.";
+}
+
+void defineDefaultFingerprints(nb::module_ &m) {
+  m.def("GetSparseCountFPs",
+        defaultFingerprints(&RDKit::v2::getSparseCountFPBulk),
+        "molecules"_a = nb::none(), "fpType"_a = FPType::MorganFP,
+        defaultFingerprintsDoc("sparse count", "GetSparseCountFPs").c_str());
+  m.def("GetSparseFPs", defaultFingerprints(&RDKit::v2::getSparseFPBulk),
+        "molecules"_a = nb::none(), "fpType"_a = FPType::MorganFP,
+        defaultFingerprintsDoc("sparse bit", "GetSparseFPs").c_str());
+  m.def("GetCountFPs", defaultFingerprints(&RDKit::v2::getCountFPBulk),
+        "molecules"_a = nb::none(), "fpType"_a = FPType::MorganFP,
+        defaultFingerprintsDoc("count", "GetCountFPs").c_str());
+  m.def("GetFPs", defaultFingerprints(&RDKit::v2::getFPBulk),
+        "molecules"_a = nb::none(), "fpType"_a = FPType::MorganFP,
+        defaultFingerprintsDoc("bit", "GetFPs").c_str());
+}
+
 }  // namespace
 }  // namespace RDKit::v2::python
 
@@ -537,4 +676,7 @@ NB_MODULE(rdFingerprintGenerator, m) {
                                                     "FingerprintGenerator64");
   RDKit::v2::python::defineMorgan(m);
   RDKit::v2::python::defineRDKitFP(m);
+  RDKit::v2::python::defineAtomPair(m);
+  RDKit::v2::python::defineTopologicalTorsion(m);
+  RDKit::v2::python::defineDefaultFingerprints(m);
 }

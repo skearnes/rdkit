@@ -11,6 +11,8 @@
 #include <GraphMol/Fingerprints/TopologicalTorsionGenerator.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
 #include <GraphMol/Fingerprints/AtomPairGenerator.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/Fingerprints/Shared/TopologicalTorsionGenerator.h>
 
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/property_tree/ptree.hpp>
@@ -68,22 +70,8 @@ template <typename OutputType>
 void TopologicalTorsionAtomEnv<OutputType>::updateAdditionalOutput(
     AdditionalOutput *additionalOutput, std::uint64_t bitId) const {
   PRECONDITION(additionalOutput, "bad output pointer");
-  if (additionalOutput->atomToBits || additionalOutput->atomCounts) {
-    for (auto aid : d_atomPath) {
-      if (additionalOutput->atomToBits) {
-        additionalOutput->atomToBits->at(aid).push_back(bitId);
-      }
-      if (additionalOutput->atomCounts) {
-        additionalOutput->atomCounts->at(aid)++;
-      }
-    }
-  }
-  if (additionalOutput->bitPaths) {
-    (*additionalOutput->bitPaths)[bitId].push_back(d_atomPath);
-  }
-  if (additionalOutput->atomsPerBit) {
-    (*additionalOutput->atomsPerBit)[bitId].push_back(d_atomPath);
-  }
+  Shared::TopologicalTorsionFingerprint::updateAdditionalOutput(
+      additionalOutput, bitId, d_atomPath);
 }
 
 template <typename OutputType>
@@ -109,88 +97,12 @@ TopologicalTorsionEnvGenerator<OutputType>::getEnvironments(
     const std::vector<std::uint32_t> *atomInvariants,
     const std::vector<std::uint32_t> *,  // bondInvariants
     const bool hashResults) const {
-  auto *topologicalTorsionArguments =
-      dynamic_cast<TopologicalTorsionArguments *>(arguments);
-
-  std::vector<AtomEnvironment<OutputType> *> result;
-
-  boost::dynamic_bitset<> *fromAtomsBV = nullptr;
-  if (fromAtoms) {
-    fromAtomsBV = new boost::dynamic_bitset<>(mol.getNumAtoms());
-    for (auto fAt : *fromAtoms) {
-      fromAtomsBV->set(fAt);
-    }
-  }
-  boost::dynamic_bitset<> *ignoreAtomsBV = nullptr;
-  if (ignoreAtoms) {
-    ignoreAtomsBV = new boost::dynamic_bitset<>(mol.getNumAtoms());
-    for (auto fAt : *ignoreAtoms) {
-      ignoreAtomsBV->set(fAt);
-    }
-  }
-  boost::dynamic_bitset<> pAtoms(mol.getNumAtoms());
-  bool useBonds = false;
-  bool useHs = false;
-  int rootedAtAtom = -1;
-  PATH_LIST paths = findAllPathsOfLengthN(
-      mol, topologicalTorsionArguments->d_torsionAtomCount, useBonds, useHs,
-      rootedAtAtom, topologicalTorsionArguments->df_onlyShortestPaths);
-  for (PATH_LIST::const_iterator pathIt = paths.begin(); pathIt != paths.end();
-       ++pathIt) {
-    bool keepIt = true;
-    if (fromAtomsBV) {
-      keepIt = false;
-    }
-    std::vector<std::uint32_t> pathCodes;
-    const PATH_TYPE &path = *pathIt;
-    if (fromAtomsBV) {
-      if (fromAtomsBV->test(static_cast<std::uint32_t>(path.front())) ||
-          fromAtomsBV->test(static_cast<std::uint32_t>(path.back()))) {
-        keepIt = true;
-      }
-    }
-    if (keepIt && ignoreAtomsBV) {
-      for (int pElem : path) {
-        if (ignoreAtomsBV->test(pElem)) {
-          keepIt = false;
-          break;
-        }
-      }
-    }
-    if (keepIt) {
-      pAtoms.reset();
-      for (auto pIt = path.begin(); pIt < path.end(); ++pIt) {
-        // look for a cycle that doesn't start at the first atom
-        // we can't effectively canonicalize these at the moment
-        // (was github #811)
-        if (pIt != path.begin() && *pIt != *(path.begin()) && pAtoms[*pIt]) {
-          pathCodes.clear();
-          break;
-        }
-        pAtoms.set(*pIt);
-        unsigned int code = (*atomInvariants)[*pIt] % ((1 << codeSize) - 1) + 1;
-        // subtract off the branching number:
-        if (pIt != path.begin() && pIt + 1 != path.end()) {
-          --code;
-        }
-        pathCodes.push_back(code);
-      }
-      if (pathCodes.size()) {
-        OutputType code;
-        if (hashResults) {
-          code = getTopologicalTorsionHash(pathCodes);
-        } else {
-          code = getTopologicalTorsionCode(
-              pathCodes, topologicalTorsionArguments->df_includeChirality);
-        }
-        result.push_back(new TopologicalTorsionAtomEnv<OutputType>(code, path));
-      }
-    }
-  }
-  delete fromAtomsBV;
-  delete ignoreAtomsBV;
-
-  return result;
+  return Shared::TopologicalTorsionFingerprint::getEnvironments<
+      OutputType, AtomEnvironment<OutputType> *>(
+      mol, arguments, fromAtoms, ignoreAtoms, atomInvariants, hashResults,
+      [](OutputType bitId, const INT_VECT &path) {
+        return new TopologicalTorsionAtomEnv<OutputType>(bitId, path);
+      });
 };
 
 template <typename OutputType>

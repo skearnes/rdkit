@@ -12,6 +12,8 @@
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/AtomPairGenerator.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/Fingerprints/Shared/AtomPairGenerator.h>
 #include <RDGeneral/hash/hash.hpp>
 
 #include <RDGeneral/BoostStartInclude.h>
@@ -108,22 +110,8 @@ template <typename OutputType>
 void AtomPairAtomEnv<OutputType>::updateAdditionalOutput(
     AdditionalOutput *additionalOutput, std::uint64_t bitId) const {
   PRECONDITION(additionalOutput, "bad output pointer");
-  if (additionalOutput->bitInfoMap) {
-    (*additionalOutput->bitInfoMap)[bitId].emplace_back(d_atomIdFirst,
-                                                        d_atomIdSecond);
-  }
-  if (additionalOutput->atomToBits) {
-    additionalOutput->atomToBits->at(d_atomIdFirst).push_back(bitId);
-    additionalOutput->atomToBits->at(d_atomIdSecond).push_back(bitId);
-  }
-  if (additionalOutput->atomCounts) {
-    additionalOutput->atomCounts->at(d_atomIdFirst)++;
-    additionalOutput->atomCounts->at(d_atomIdSecond)++;
-  }
-  if (additionalOutput->atomsPerBit) {
-    (*additionalOutput->atomsPerBit)[bitId].push_back(std::vector<int>{
-        static_cast<int>(d_atomIdFirst), static_cast<int>(d_atomIdSecond)});
-  }
+  Shared::AtomPairFingerprint::updateAdditionalOutput(
+      additionalOutput, bitId, d_atomIdFirst, d_atomIdSecond);
 }
 
 template <typename OutputType>
@@ -135,34 +123,9 @@ OutputType AtomPairAtomEnv<OutputType>::getBitId(
     const bool hashResults,
     const std::uint64_t  // fpSize
 ) const {
-  PRECONDITION((atomInvariants->size() >= d_atomIdFirst) &&
-                   (atomInvariants->size() >= d_atomIdSecond),
-               "bad atom invariants size");
-
-  auto *atomPairArguments = dynamic_cast<AtomPairArguments *>(arguments);
-
-  std::uint32_t codeSizeLimit =
-      (1 << (codeSize +
-             (atomPairArguments->df_includeChirality ? numChiralBits : 0))) -
-      1;
-
-  std::uint32_t atomCodeFirst =
-      (*atomInvariants)[d_atomIdFirst] % codeSizeLimit;
-
-  std::uint32_t atomCodeSecond =
-      (*atomInvariants)[d_atomIdSecond] % codeSizeLimit;
-
-  std::uint32_t bitId = 0;
-  if (hashResults) {
-    gboost::hash_combine(bitId, std::min(atomCodeFirst, atomCodeSecond));
-    gboost::hash_combine(bitId, d_distance);
-    gboost::hash_combine(bitId, std::max(atomCodeFirst, atomCodeSecond));
-  } else {
-    bitId = getAtomPairCode(atomCodeFirst, atomCodeSecond, d_distance,
-                            atomPairArguments->df_includeChirality);
-  }
-
-  return bitId;
+  return Shared::AtomPairFingerprint::getBitId<OutputType>(
+      arguments, atomInvariants, d_atomIdFirst, d_atomIdSecond, d_distance,
+      hashResults);
 }
 
 template <typename OutputType>
@@ -184,51 +147,16 @@ AtomPairEnvGenerator<OutputType>::getEnvironments(
     const std::vector<std::uint32_t> *,  // bondInvariants,
     const bool                           // hashResults
 ) const {
-  const unsigned int atomCount = mol.getNumAtoms();
-  PRECONDITION(!additionalOutput || !additionalOutput->atomToBits ||
-                   additionalOutput->atomToBits->size() == atomCount,
-               "bad atomToBits size in AdditionalOutput");
-
-  auto *atomPairArguments = dynamic_cast<AtomPairArguments *>(arguments);
-  std::vector<AtomEnvironment<OutputType> *> result =
-      std::vector<AtomEnvironment<OutputType> *>();
-  const double *distanceMatrix;
-  if (atomPairArguments->df_use2D) {
-    distanceMatrix = MolOps::getDistanceMat(mol);
-  } else {
-    distanceMatrix = MolOps::get3DDistanceMat(mol, confId);
-  }
-
-  for (unsigned int i = 0; i < atomCount; ++i) {
-    if (ignoreAtoms && std::find(ignoreAtoms->begin(), ignoreAtoms->end(), i) !=
-                           ignoreAtoms->end()) {
-      continue;
-    }
-
-    for (unsigned int j = i + 1; j < atomCount; ++j) {
-      if (ignoreAtoms && std::find(ignoreAtoms->begin(), ignoreAtoms->end(),
-                                   j) != ignoreAtoms->end()) {
-        continue;
-      }
-
-      if (fromAtoms &&
-          (std::find(fromAtoms->begin(), fromAtoms->end(), i) ==
-           fromAtoms->end()) &&
-          (std::find(fromAtoms->begin(), fromAtoms->end(), j) ==
-           fromAtoms->end())) {
-        continue;
-      }
-      auto distance =
-          static_cast<unsigned int>(floor(distanceMatrix[i * atomCount + j]));
-
-      if (distance >= atomPairArguments->d_minDistance &&
-          distance <= atomPairArguments->d_maxDistance) {
-        result.push_back(new AtomPairAtomEnv<OutputType>(i, j, distance));
-      }
-    }
-  }
-
-  return result;
+  return Shared::AtomPairFingerprint::getEnvironments<
+      OutputType, AtomEnvironment<OutputType> *>(
+      mol, arguments, fromAtoms, ignoreAtoms, additionalOutput,
+      [&mol, confId](bool use2D) {
+        return use2D ? MolOps::getDistanceMat(mol)
+                     : MolOps::get3DDistanceMat(mol, confId);
+      },
+      [](unsigned int first, unsigned int second, unsigned int distance) {
+        return new AtomPairAtomEnv<OutputType>(first, second, distance);
+      });
 }
 
 template <typename OutputType>

@@ -10,6 +10,10 @@
 #include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/Fingerprints/V2/FingerprintGenerator.h>
+#include <GraphMol/Fingerprints/V2/AtomPairGenerator.h>
+#include <GraphMol/Fingerprints/V2/MorganGenerator.h>
+#include <GraphMol/Fingerprints/V2/RDKitFPGenerator.h>
+#include <GraphMol/Fingerprints/V2/TopologicalTorsionGenerator.h>
 #include <GraphMol/Fingerprints/Shared/FingerprintGenerator.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
@@ -163,5 +167,66 @@ FingerprintGenerator<OutputType>::getSparseCountFingerprints(
 
 template class FingerprintGenerator<std::uint32_t>;
 template class FingerprintGenerator<std::uint64_t>;
+
+namespace {
+//! A generator of the given type with its default arguments. \c function
+//! names the caller in the exception for an unknown type.
+std::unique_ptr<FingerprintGenerator<std::uint64_t>> defaultGenerator(
+    FPType fpType, const char *function) {
+  switch (fpType) {
+    case FPType::AtomPairFP:
+      return AtomPair::getAtomPairGenerator<std::uint64_t>();
+    case FPType::MorganFP:
+      return MorganFingerprint::getMorganGenerator<std::uint64_t>(2);
+    case FPType::RDKitFP:
+      return RDKitFP::getRDKitFPGenerator<std::uint64_t>();
+    case FPType::TopologicalTorsionFP:
+      return TopologicalTorsion::getTopologicalTorsionGenerator<
+          std::uint64_t>();
+  }
+  throw UnimplementedFPException(
+      std::string("Fingerprint type not implemented for ") + function);
+}
+}  // namespace
+
+std::unique_ptr<SparseIntVect<std::uint64_t>> getSparseCountFP(
+    const RDMol &mol, FPType fpType) {
+  return defaultGenerator(fpType, "getSparseCountFP")
+      ->getSparseCountFingerprint(mol);
+}
+
+std::unique_ptr<SparseBitVect> getSparseFP(const RDMol &mol, FPType fpType) {
+  return defaultGenerator(fpType, "getSparseFP")->getSparseFingerprint(mol);
+}
+
+std::unique_ptr<SparseIntVect<std::uint32_t>> getCountFP(const RDMol &mol,
+                                                         FPType fpType) {
+  return defaultGenerator(fpType, "getCountFP")->getCountFingerprint(mol);
+}
+
+std::unique_ptr<ExplicitBitVect> getFP(const RDMol &mol, FPType fpType) {
+  return defaultGenerator(fpType, "getFP")->getFingerprint(mol);
+}
+
+std::vector<std::unique_ptr<SparseIntVect<std::uint64_t>>>
+getSparseCountFPBulk(const std::vector<const RDMol *> &mols, FPType fpType) {
+  return defaultGenerator(fpType, "getSparseCountFP")
+      ->getSparseCountFingerprints(mols);
+}
+
+std::vector<std::unique_ptr<SparseBitVect>> getSparseFPBulk(
+    const std::vector<const RDMol *> &mols, FPType fpType) {
+  return defaultGenerator(fpType, "getSparseFP")->getSparseFingerprints(mols);
+}
+
+std::vector<std::unique_ptr<SparseIntVect<std::uint32_t>>> getCountFPBulk(
+    const std::vector<const RDMol *> &mols, FPType fpType) {
+  return defaultGenerator(fpType, "getCountFP")->getCountFingerprints(mols);
+}
+
+std::vector<std::unique_ptr<ExplicitBitVect>> getFPBulk(
+    const std::vector<const RDMol *> &mols, FPType fpType) {
+  return defaultGenerator(fpType, "getFP")->getFingerprints(mols);
+}
 
 }  // namespace RDKit::v2

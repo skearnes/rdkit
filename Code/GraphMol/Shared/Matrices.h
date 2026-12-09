@@ -8,10 +8,10 @@
 //  of the RDKit source tree.
 //
 //! \file Shared/Matrices.h
-//! The body of getDistanceMat, a template over the molecule type, and the
-//! Floyd-Warshall search it runs. Matrices.cpp builds it for ROMol and
-//! V2/Matrices.cpp for v2's molecule, each after including its MolAccessor
-//! specialization.
+//! The bodies of getDistanceMat and get3DDistanceMat, templates over the
+//! molecule type, and the Floyd-Warshall search getDistanceMat runs.
+//! Matrices.cpp builds them for ROMol and V2/Matrices.cpp for v2's molecule,
+//! each after including its MolAccessor specialization.
 #ifndef RD_SHARED_MATRICES_H
 #define RD_SHARED_MATRICES_H
 
@@ -144,6 +144,28 @@ void getDistanceMat(const Mol &mol, bool useBO, bool useAtomWts, double *dMat,
     for (i = 0; i < nAts; i++) {
       int anum = A::atomicNum(mol, A::atomWithIndex(mol, i));
       dMat[i * nAts + i] = 6.0 / anum;
+    }
+  }
+}
+
+//! Fills \c dMat with the distances between the atoms' positions, one entry
+//! for each pair of atoms, by row. \c positionOf(i) returns atom \c i's
+//! position as an RDGeom::Point3D.
+template <class Mol, class PositionOf>
+void get3DDistanceMat(const Mol &mol, PositionOf positionOf, bool useAtomWts,
+                      double *dMat) {
+  using A = MolAccessor<Mol>;
+  unsigned int nAts = A::numAtoms(mol);
+  for (unsigned int i = 0; i < nAts; ++i) {
+    if (useAtomWts) {
+      dMat[i * nAts + i] = 6.0 / A::atomicNum(mol, A::atomWithIndex(mol, i));
+    } else {
+      dMat[i * nAts + i] = 0.0;
+    }
+    for (unsigned int j = i + 1; j < nAts; ++j) {
+      double dist = (positionOf(i) - positionOf(j)).length();
+      dMat[i * nAts + j] = dist;
+      dMat[j * nAts + i] = dist;
     }
   }
 }

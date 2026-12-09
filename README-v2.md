@@ -59,16 +59,18 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
   - Stereochemistry cleanup: `cleanupChirality` and `cleanupAtropisomers`, with `RDKit::v2::Chirality::cleanupStereoGroups` and `RDKit::v2::Atropisomers::cleanupAtropisomerStereoGroups` (`Shared/Chirality.h` and `Shared/Atropisomers.h`, built in `V2/Chirality.cpp` and `V2/Atropisomers.cpp`; `cleanupAtropisomers` from `Shared/Sanitize.h`, built in `V2/MolOps.cpp`). v1's `MolOps::Hybridizations` has no counterpart: `cleanupAtropisomers` computes the hybridizations itself, with the body of `Hybridizations`' constructor, as v1's overload without one does.
   - Sanitization: `sanitizeMol`, with v1's `SanitizeFlags` and `operationThatFailed` (`Shared/Sanitize.h`, built in `V2/MolOps.cpp`).
   - Hydrogen removal: `removeHs`, with v1's `RemoveHsParameters`, and `removeAllHs` (`Shared/AddHs.h`, built in `V2/AddHs.cpp`).
-  - The topological distance matrix: `getDistanceMat` (`Shared/Matrices.h`, built in `V2/Matrices.cpp`). It returns the matrix and stores nothing on the molecule, where v1 caches it as a property.
+  - The distance matrices: `getDistanceMat` and `get3DDistanceMat` (`Shared/Matrices.h`, built in `V2/Matrices.cpp`). They return the matrix and store nothing on the molecule, where v1 caches it as a property.
+- `RDKit::v2::numPiElectrons` (`Code/GraphMol/V2/RDMol.h`, body in `Shared/Atom.h`, built in `V2/Atom.cpp`): an atom's pi electrons, as v1's `numPiElectrons` counts them.
 - `RDKit::v2::findAllSubgraphsOfLengthN`, `findAllSubgraphsOfLengthsMtoN`, `findAllPathsOfLengthN`, and `findAllPathsOfLengthsMtoN` (`Code/GraphMol/Subgraphs/V2/Subgraphs.h`, bodies in `Subgraphs/Shared/Subgraphs.h`): subgraph and path enumeration, as v1's functions of the same names. `onlyShortestPaths` computes the distance matrix for the call, and `ignoreAtoms` is a pointer to const.
-- `RDKit::v2::FingerprintGenerator`, `v2::MorganFingerprint::getMorganGenerator`, and `v2::RDKitFP::getRDKitFPGenerator` (`Code/GraphMol/Fingerprints/V2/`, bodies in `Fingerprints/Shared/`): v1's fingerprint generator classes and its Morgan and RDKit fingerprint generators, taking an `RDMol`.
-  - They take v1's `MorganArguments` and `RDKitFPArguments`, return v1's bit and count vectors, and fill v1's `AdditionalOutput`.
+- `RDKit::v2::FingerprintGenerator`, `v2::MorganFingerprint::getMorganGenerator`, `v2::RDKitFP::getRDKitFPGenerator`, `v2::AtomPair::getAtomPairGenerator`, and `v2::TopologicalTorsion::getTopologicalTorsionGenerator` (`Code/GraphMol/Fingerprints/V2/`, bodies in `Fingerprints/Shared/`): v1's fingerprint generator classes and its Morgan, RDKit, atom-pair, and topological torsion fingerprint generators, taking an `RDMol`.
+  - They take v1's `MorganArguments`, `RDKitFPArguments`, `AtomPairArguments`, and `TopologicalTorsionArguments`, return v1's bit and count vectors, and fill v1's `AdditionalOutput`.
+  - `v2::getSparseCountFP`, `getSparseFP`, `getCountFP`, and `getFP`, and their `Bulk` forms, fingerprint with a default generator of a v1 `FPType`, as v1's functions of those names do.
   - The factories and environments return `std::unique_ptr`, and a generator keeps a copy of each invariant generator it is given, where v1 takes ownership flags.
   - `includeChirality` and the bond invariants' `useChirality` raise `ValueErrorException`, as v2 computes no CIP labels yet. There is no generator for feature invariants, which need substructure matching, and generators do not serialize to JSON.
   - The RDKit fingerprint sets no bits for a path through a bond or atom with a complex query, as v1's does, by `v2::QueryOps::isComplexQuery`.
 - `RDKit::v2::SmilesParse::RDMolFromSmiles` (`Code/GraphMol/SmilesParse/V2/SmilesParse.h`): parses a SMILES into an `RDMol` with v1's `MolFromSmiles` and `toRDMol`, taking the same `SmilesParserParams` (skearnes/rdkit#45). It returns null and throws where `MolFromSmiles` does, and throws `ValueErrorException` for a molecule with queries.
 - `RDKit::v2::QueryOps` (`Code/GraphMol/V2/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, and `isComplexQuery` for an `RDMol` atom or bond query, as v1 has them for v1 atoms, bonds, and bond queries.
-- `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol`, `v2::MolOps`, `RDMolFromSmiles`, and the Morgan and RDKit fingerprint generators, which [Python](#python) describes.
+- `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol`, `v2::MolOps`, `RDMolFromSmiles`, and the fingerprint generators, which [Python](#python) describes.
 - `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` compares each port with v1.
 
 ## Hydrogens
@@ -99,7 +101,7 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
 
 ## Python
 
-`rdkit.Chem.v2` binds `RDMol`, the ported `v2::MolOps` functions, and `RDMolFromSmiles` with nanobind, under v1's Python names (skearnes/rdkit#39), and `rdkit.Chem.v2.rdFingerprintGenerator` binds the Morgan and RDKit fingerprint generators. It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
+`rdkit.Chem.v2` binds `RDMol`, the ported `v2::MolOps` functions, and `RDMolFromSmiles` with nanobind, under v1's Python names (skearnes/rdkit#39), and `rdkit.Chem.v2.rdFingerprintGenerator` binds the Morgan, RDKit, atom-pair, and topological torsion fingerprint generators. It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
 
 ```pycon
 >>> from rdkit import Chem
@@ -121,9 +123,9 @@ Compared with v1's `rdkit.Chem`:
 - **Atoms and bonds are handles.** A `v2.Atom` or `v2.Bond` holds its molecule and an index, so it keeps the molecule alive and never dangles. `GetAtoms()` and `GetBonds()` return lists.
 - **v1's types where v2 shares them.** Arguments and results that v2 shares with v1 are v1's Python types: the enums (`Chem.BondType`, `Chem.HybridizationType`, and the rest), `Chem.SanitizeFlags`, `Chem.AromaticityModel`, `Chem.SymmetrizeSSSRAlgorithm`, `Chem.RemoveHsParameters`, and the sanitization exceptions. `GetRingInfo()` returns a copy, as a `Chem.RingInfo`.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them; [Threads](#threads) gives the rule in C++. v1's MolOps functions hold the GIL.
-- **Fingerprint generators.** `rdkit.Chem.v2.rdFingerprintGenerator` has v1's Morgan and RDKit fingerprint generator functions and generator methods, and returns v1's fingerprint types; `AdditionalOutput` and the options are `rdFingerprintGenerator`'s. The methods release the GIL. `GetMorganGenerator` applies `includeRingMembership`, which v1 accepts and ignores, and a molecule or index of the wrong type raises `TypeError` where v1 raises `RuntimeError`. `includeChirality`, `useChirality`, and `GetMorganFeatureAtomInvGen` raise `ValueError`, and there is no `ToJSON`. The atom-pair and topological-torsion generators and the module's `GetFPs` functions are not bound yet.
+- **Fingerprint generators.** `rdkit.Chem.v2.rdFingerprintGenerator` has v1's generator functions for Morgan, RDKit, atom-pair, and topological torsion fingerprints, its generator methods, and `GetFPs` and the module's other functions for default generators, and returns v1's fingerprint types; `AdditionalOutput` and the options are `rdFingerprintGenerator`'s. The methods release the GIL. `GetMorganGenerator` applies `includeRingMembership`, which v1 accepts and ignores, and a molecule or index of the wrong type raises `TypeError` where v1 raises `RuntimeError`. `includeChirality`, `useChirality`, and `GetMorganFeatureAtomInvGen` raise `ValueError`, and there is no `ToJSON`.
 - **Arrays.** A `v2.Mol` returns its adjacency and conformer positions as read-only numpy views, and per-atom and per-bond fields as new arrays ([Arrays](#arrays)).
-- **Not bound yet.** Properties, conformer objects and writing positions, stereo and substance groups, editing, pickling, and everything outside `MolOps`, `MolFromSmiles`, and the Morgan and RDKit fingerprint generators. Use `ToV1()` for these.
+- **Not bound yet.** Properties, conformer objects and writing positions, stereo and substance groups, editing, pickling, and everything outside `MolOps`, `MolFromSmiles`, and the fingerprint generators. Use `ToV1()` for these.
 
 ### Arrays
 
@@ -182,11 +184,14 @@ These files build the new ones:
 - `Code/GraphMol/AddHs.cpp` (`Shared/AddHs.h`): `removeHs` and `removeAllHs`. `HydrogenCounts`, which each file specializes, holds what each molecule type does to a heavy atom's hydrogen count: v1 raises the explicit count, v2 fixes the count.
 - `Code/GraphMol/Chirality.cpp` (`Shared/Chirality.h`): `cleanupChirality` and `Chirality::cleanupStereoGroups`.
 - `Code/GraphMol/Atropisomers.cpp` (`Shared/Atropisomers.h`): `Atropisomers::cleanupAtropisomerStereoGroups`.
-- `Code/GraphMol/Matrices.cpp` (`Shared/Matrices.h`): `getDistanceMat` for the whole molecule, and the Floyd-Warshall search that its overload for a subset of the atoms also runs.
+- `Code/GraphMol/Atom.cpp` (`Shared/Atom.h`): `numPiElectrons`. v1 answers for an aromatic or sp3 atom without an owning molecule before calling the body.
+- `Code/GraphMol/Matrices.cpp` (`Shared/Matrices.h`): `getDistanceMat` for the whole molecule, the Floyd-Warshall search that its overload for a subset of the atoms also runs, and `get3DDistanceMat`'s distances. v1 passes `get3DDistanceMat`'s body the positions of a `Conformer`, v2 those of `getConformerPositions`.
 - `Code/GraphMol/Subgraphs/Subgraphs.cpp` (`Subgraphs/Shared/Subgraphs.h`): `findAllSubgraphsOfLengthN`, `findAllSubgraphsOfLengthsMtoN`, and `findAllPathsOfLengthsMtoN`, with the searches they run. v1 passes `findAllPathsOfLengthsMtoN`'s body the distance matrix it caches, v2 one it computes.
 - `Code/GraphMol/Fingerprints/FingerprintGenerator.cpp` (`Fingerprints/Shared/FingerprintGenerator.h`): assembling each kind of fingerprint from a generator's environments, with count simulation and additional output, and fingerprinting many molecules on threads.
 - `Code/GraphMol/Fingerprints/MorganGenerator.cpp` (`Fingerprints/Shared/MorganGenerator.h`) and `FingerprintUtil.cpp` (`Fingerprints/Shared/FingerprintUtil.h`): Morgan's environments, bond invariants, additional output, and connectivity invariants. `MorganChirality`, which each file specializes, supplies the CIP labels for the chirality options: v1 labels the input molecule, v2 raises.
 - `Code/GraphMol/Fingerprints/RDKitFPGenerator.cpp` and `FingerprintUtil.cpp` (`Fingerprints/Shared/RDKitFPGenerator.h`): the RDKit fingerprint's atom invariants, path enumeration, query bonds, bond hashes, environments, and additional output.
+- `Code/GraphMol/Fingerprints/AtomPairGenerator.cpp` and `FingerprintUtil.cpp` (`Fingerprints/Shared/AtomPairGenerator.h`): the atom code, environments, bit IDs, and additional output of atom pairs. The atom code takes an atom's fields, not the atom, so v1's `getAtomCode` also serves an atom without an owning molecule.
+- `Code/GraphMol/Fingerprints/TopologicalTorsionGenerator.cpp` (`Fingerprints/Shared/TopologicalTorsionGenerator.h`): the environments and additional output of topological torsions.
 
 `Code/Bench/molops.cpp` and `Code/Bench/fingerprint.cpp` benchmark the shared v1 functions, to check that their speed holds.
 
@@ -198,7 +203,7 @@ These files build the new ones:
 - `hasNonTetrahedralStereo` for an `RDMol`, in `V2/MolAccess.h`, repeats the chiral tags that v1's `Chirality::hasNonTetrahedralStereo` checks.
 - `molFrags` for an `RDMol`, in `V2/FindRings.cpp`, repeats v1's `MolOps::getMolFrags` for atom indices.
 - `RDKit::v2::QueryOps::isMetal` repeats the element list of v1's `M` query, and `RDKit::v2::QueryOps::isAtomDummy`, `hasBondTypeQuery`, `hasComplexBondTypeQuery`, and `isComplexQuery` repeat v1's functions of those names for `RDMol` atoms and queries.
-- v2's fingerprint generator classes (`Fingerprints/V2/FingerprintGenerator.h`, `Fingerprints/V2/MorganGenerator.h`, `Fingerprints/V2/RDKitFPGenerator.h`) repeat v1's declarations for an `RDMol`, since a virtual method cannot be a template over the molecule type. Their bodies are shared; only the classes and their small methods (`infoString`, `clone`, the factories) are repeated.
+- v2's fingerprint generator classes (`Fingerprints/V2/FingerprintGenerator.h`, `MorganGenerator.h`, `RDKitFPGenerator.h`, `AtomPairGenerator.h`, and `TopologicalTorsionGenerator.h`) repeat v1's declarations for an `RDMol`, since a virtual method cannot be a template over the molecule type. Their bodies are shared; only the classes and their small methods (`infoString`, `clone`, `getResultSize`, the factories) are repeated, with `defaultGenerator`'s switch in `Fingerprints/V2/FingerprintGenerator.cpp` repeating the one in v1's default-generator functions.
 
 ## Temporary code
 

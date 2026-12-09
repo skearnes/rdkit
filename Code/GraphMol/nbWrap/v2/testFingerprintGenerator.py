@@ -66,6 +66,37 @@ RDKIT_FP_OPTIONS = [
   {"countSimulation": True, "countBounds": [2, 5], "fpSize": 128, "numBitsPerFeature": 3},
 ]
 
+# Keyword arguments that each set an atom-pair option other than its default.
+ATOM_PAIR_OPTIONS = [
+  {},
+  {"minDistance": 2},
+  {"maxDistance": 3},
+  {"minDistance": 2, "maxDistance": 4},
+  {"countSimulation": False},
+  {"fpSize": 64},
+  {"countBounds": [1, 3]},
+  {"minDistance": 3, "maxDistance": 8, "countSimulation": False, "fpSize": 128},
+]
+
+# Keyword arguments that each set a topological torsion option other than its
+# default.
+TORSION_OPTIONS = [
+  {},
+  {"torsionAtomCount": 3},
+  {"torsionAtomCount": 5},
+  {"countSimulation": False},
+  {"fpSize": 64},
+  {"countBounds": [1, 3]},
+  {"torsionAtomCount": 5, "countSimulation": False, "fpSize": 128},
+]
+
+FP_TYPES = [
+  rdFingerprintGenerator.FPType.AtomPairFP,
+  rdFingerprintGenerator.FPType.MorganFP,
+  rdFingerprintGenerator.FPType.RDKitFP,
+  rdFingerprintGenerator.FPType.TopologicalTorsionFP,
+]
+
 
 def molecules():
   """Returns pairs of each test molecule in v1 and v2, some with hydrogens."""
@@ -76,6 +107,18 @@ def molecules():
       mol = Chem.AddHs(mol)
     pairs.append((mol, v2.Mol(mol)))
   return pairs
+
+
+def with_conformers(mol):
+  """Returns a copy of a v1 molecule with two conformers, the second with ID 7."""
+  mol = Chem.Mol(mol)
+  for conf_id in (0, 7):
+    conf = Chem.Conformer(mol.GetNumAtoms())
+    conf.SetId(conf_id)
+    for i in range(mol.GetNumAtoms()):
+      conf.SetAtomPosition(i, (1.1 * i, 0.4 * ((i * 7) % 5), 0.3 * (conf_id + 1) * (i % 4)))
+    mol.AddConformer(conf, assignId=False)
+  return mol
 
 
 def full_output():
@@ -263,6 +306,171 @@ class TestRDKitFP(GeneratorTestCase):
         atomInvariantsGenerator=rdFingerprintGenerator.GetRDKitAtomInvGen())
     with self.assertRaisesRegex(RuntimeError, "minPath==0"):
       v2FingerprintGenerator.GetRDKitFPGenerator(minPath=0)
+
+
+class TestAtomPair(GeneratorTestCase):
+
+  def test_options(self):
+    for options in ATOM_PAIR_OPTIONS:
+      with self.subTest(**options):
+        self.assertMatches(rdFingerprintGenerator.GetAtomPairGenerator(**options),
+                           v2FingerprintGenerator.GetAtomPairGenerator(**options))
+
+  def test_atom_invariants_generator(self):
+    self.assertMatches(
+      rdFingerprintGenerator.GetAtomPairGenerator(
+        atomInvariantsGenerator=rdFingerprintGenerator.GetMorganAtomInvGen(True)),
+      v2FingerprintGenerator.GetAtomPairGenerator(
+        atomInvariantsGenerator=v2FingerprintGenerator.GetMorganAtomInvGen(True)))
+    self.assertMatches(
+      rdFingerprintGenerator.GetAtomPairGenerator(
+        atomInvariantsGenerator=rdFingerprintGenerator.GetAtomPairAtomInvGen()),
+      v2FingerprintGenerator.GetAtomPairGenerator(
+        atomInvariantsGenerator=v2FingerprintGenerator.GetAtomPairAtomInvGen()))
+
+  def test_call_arguments(self):
+    calls = [{"fromAtoms": [0, 1]}, {"ignoreAtoms": [1]}, {"fromAtoms": [0, 2], "ignoreAtoms": [1]}]
+    for kwargs in calls:
+      with self.subTest(**kwargs):
+        self.assertMatches(rdFingerprintGenerator.GetAtomPairGenerator(),
+                           v2FingerprintGenerator.GetAtomPairGenerator(), **kwargs)
+    for v1_mol, v2_mol in molecules():
+      with self.subTest(smiles=Chem.MolToSmiles(v1_mol)):
+        kwargs = {
+          "customAtomInvariants": [atom.GetAtomicNum() % 5 for atom in v1_mol.GetAtoms()],
+        }
+        self.assertEqual(
+          fingerprints(v2FingerprintGenerator.GetAtomPairGenerator(), v2_mol, **kwargs),
+          fingerprints(rdFingerprintGenerator.GetAtomPairGenerator(), v1_mol, **kwargs))
+
+  def test_3d_distances(self):
+    v1_generator = rdFingerprintGenerator.GetAtomPairGenerator(use2D=False)
+    v2_generator = v2FingerprintGenerator.GetAtomPairGenerator(use2D=False)
+    for v1_mol, _ in molecules():
+      v1_mol = with_conformers(v1_mol)
+      v2_mol = v2.Mol(v1_mol)
+      for conf_id in (-1, 7):
+        with self.subTest(smiles=Chem.MolToSmiles(v1_mol), confId=conf_id):
+          self.assertEqual(fingerprints(v2_generator, v2_mol, confId=conf_id),
+                           fingerprints(v1_generator, v1_mol, confId=conf_id))
+    with self.assertRaisesRegex(ValueError, "No conformations available on the molecule"):
+      v2_generator.GetFingerprint(v2.MolFromSmiles("CCO"))
+
+  def test_options_object(self):
+    generator = v2FingerprintGenerator.GetAtomPairGenerator()
+    options = generator.GetOptions()
+    self.assertIsInstance(options, rdFingerprintGenerator.AtomPairFingerprintOptions)
+    options.minDistance = 2
+    options.maxDistance = 4
+    self.assertMatches(rdFingerprintGenerator.GetAtomPairGenerator(minDistance=2, maxDistance=4),
+                       generator)
+
+  def test_types(self):
+    generator = v2FingerprintGenerator.GetAtomPairGenerator()
+    self.assertIsInstance(generator, v2FingerprintGenerator.FingerprintGenerator64)
+    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+      v2FingerprintGenerator.GetAtomPairGenerator(
+        atomInvariantsGenerator=rdFingerprintGenerator.GetAtomPairAtomInvGen())
+    with self.assertRaisesRegex(RuntimeError, "bad distances provided"):
+      v2FingerprintGenerator.GetAtomPairGenerator(minDistance=3, maxDistance=2)
+
+  def test_unsupported_options(self):
+    mol = v2.MolFromSmiles("C[C@H](N)O")
+    with self.assertRaisesRegex(ValueError, "CIP labels"):
+      v2FingerprintGenerator.GetAtomPairGenerator(includeChirality=True)
+    generator = v2FingerprintGenerator.GetAtomPairGenerator(
+      atomInvariantsGenerator=v2FingerprintGenerator.GetAtomPairAtomInvGen(includeChirality=True))
+    with self.assertRaisesRegex(ValueError, "CIP labels"):
+      generator.GetFingerprint(mol)
+
+
+class TestTopologicalTorsion(GeneratorTestCase):
+
+  def test_options(self):
+    for options in TORSION_OPTIONS:
+      with self.subTest(**options):
+        self.assertMatches(rdFingerprintGenerator.GetTopologicalTorsionGenerator(**options),
+                           v2FingerprintGenerator.GetTopologicalTorsionGenerator(**options))
+
+  def test_atom_invariants_generator(self):
+    self.assertMatches(
+      rdFingerprintGenerator.GetTopologicalTorsionGenerator(
+        atomInvariantsGenerator=rdFingerprintGenerator.GetMorganAtomInvGen(True)),
+      v2FingerprintGenerator.GetTopologicalTorsionGenerator(
+        atomInvariantsGenerator=v2FingerprintGenerator.GetMorganAtomInvGen(True)))
+
+  def test_call_arguments(self):
+    calls = [{"fromAtoms": [0, 1]}, {"ignoreAtoms": [1]}, {"fromAtoms": [0, 2], "ignoreAtoms": [1]}]
+    for kwargs in calls:
+      with self.subTest(**kwargs):
+        self.assertMatches(rdFingerprintGenerator.GetTopologicalTorsionGenerator(),
+                           v2FingerprintGenerator.GetTopologicalTorsionGenerator(), **kwargs)
+    for v1_mol, v2_mol in molecules():
+      with self.subTest(smiles=Chem.MolToSmiles(v1_mol)):
+        kwargs = {
+          "customAtomInvariants": [atom.GetAtomicNum() % 5 for atom in v1_mol.GetAtoms()],
+        }
+        self.assertEqual(
+          fingerprints(v2FingerprintGenerator.GetTopologicalTorsionGenerator(), v2_mol, **kwargs),
+          fingerprints(rdFingerprintGenerator.GetTopologicalTorsionGenerator(), v1_mol, **kwargs))
+
+  def test_options_object(self):
+    generator = v2FingerprintGenerator.GetTopologicalTorsionGenerator()
+    options = generator.GetOptions()
+    self.assertIsInstance(options, rdFingerprintGenerator.TopologicalTorsionFingerprintOptions)
+    options.onlyShortestPaths = True
+    v1_generator = rdFingerprintGenerator.GetTopologicalTorsionGenerator()
+    v1_generator.GetOptions().onlyShortestPaths = True
+    self.assertMatches(v1_generator, generator)
+
+  def test_types(self):
+    generator = v2FingerprintGenerator.GetTopologicalTorsionGenerator()
+    self.assertIsInstance(generator, v2FingerprintGenerator.FingerprintGenerator64)
+    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+      v2FingerprintGenerator.GetTopologicalTorsionGenerator(
+        atomInvariantsGenerator=rdFingerprintGenerator.GetAtomPairAtomInvGen())
+
+  def test_unsupported_options(self):
+    with self.assertRaisesRegex(ValueError, "CIP labels"):
+      v2FingerprintGenerator.GetTopologicalTorsionGenerator(includeChirality=True)
+
+
+class TestDefaultFingerprints(unittest.TestCase):
+
+  def test_matches_v1(self):
+    pairs = molecules()
+    v1_mols = [v1_mol for v1_mol, _ in pairs]
+    v2_mols = [v2_mol for _, v2_mol in pairs]
+    for fp_type in FP_TYPES:
+      with self.subTest(fpType=fp_type):
+        self.assertEqual(
+          [fp.ToBitString() for fp in v2FingerprintGenerator.GetFPs(v2_mols, fp_type)],
+          [fp.ToBitString() for fp in rdFingerprintGenerator.GetFPs(v1_mols, fp_type)])
+        self.assertEqual(
+          [list(fp.GetOnBits()) for fp in v2FingerprintGenerator.GetSparseFPs(v2_mols, fp_type)],
+          [list(fp.GetOnBits()) for fp in rdFingerprintGenerator.GetSparseFPs(v1_mols, fp_type)])
+        self.assertEqual(
+          [fp.GetNonzeroElements() for fp in v2FingerprintGenerator.GetCountFPs(v2_mols, fp_type)],
+          [fp.GetNonzeroElements() for fp in rdFingerprintGenerator.GetCountFPs(v1_mols, fp_type)])
+        self.assertEqual(
+          [fp.GetNonzeroElements()
+           for fp in v2FingerprintGenerator.GetSparseCountFPs(v2_mols, fp_type)],
+          [fp.GetNonzeroElements()
+           for fp in rdFingerprintGenerator.GetSparseCountFPs(v1_mols, fp_type)])
+    self.assertEqual(v2FingerprintGenerator.GetFPs(v2_mols), rdFingerprintGenerator.GetFPs(v1_mols))
+
+  def test_inputs(self):
+    mol = v2.MolFromSmiles("CCO")
+    self.assertEqual(v2FingerprintGenerator.GetFPs(), [])
+    fingerprints = v2FingerprintGenerator.GetFPs(v2.MolFromSmiles(smi) for smi in ("CCO", "CCN"))
+    self.assertIsInstance(fingerprints, list)
+    self.assertEqual(fingerprints, [
+      v2FingerprintGenerator.GetMorganGenerator(radius=2).GetFingerprint(v2.MolFromSmiles(smi))
+      for smi in ("CCO", "CCN")
+    ])
+    self.assertEqual(v2FingerprintGenerator.GetSparseCountFPs([mol, None])[1:], [None])
+    with self.assertRaisesRegex(TypeError, "molecules must hold v2.Mol or None"):
+      v2FingerprintGenerator.GetFPs([Chem.MolFromSmiles("CCO")])
 
 
 class TestMany(unittest.TestCase):

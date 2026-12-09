@@ -11,6 +11,7 @@
 #include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/Shared/Matrices.h>
+#include <Geometry/point.h>
 
 #include <cstddef>
 #include <vector>
@@ -24,6 +25,21 @@ std::vector<double> getDistanceMat(const RDMol &mol, bool useBO,
   std::vector<int> paths(numAtoms * numAtoms);
   RDKit::Shared::Matrices::getDistanceMat(mol, useBO, useAtomWts,
                                           distances.data(), paths.data());
+  return distances;
+}
+
+std::vector<double> get3DDistanceMat(const RDMol &mol, int confId,
+                                     bool useAtomWts) {
+  const double *positions = mol.getConformerPositions(confId);
+  const std::size_t numAtoms = mol.getNumAtoms();
+  std::vector<double> distances(numAtoms * numAtoms);
+  RDKit::Shared::Matrices::get3DDistanceMat(
+      mol,
+      [positions](unsigned int i) {
+        return RDGeom::Point3D(positions[3 * i], positions[3 * i + 1],
+                               positions[3 * i + 2]);
+      },
+      useAtomWts, distances.data());
   return distances;
 }
 }  // namespace RDKit::v2::MolOps
