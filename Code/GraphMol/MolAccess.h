@@ -257,6 +257,11 @@ struct MolAccessor<ROMol> {
     return RDKit::isAtomDummy(atom);
   }
 
+  //! Whether the atom has a complex query, as isComplexQuery defines it.
+  static bool isComplexAtomQuery(const ROMol &, const Atom *atom) {
+    return RDKit::isComplexQuery(atom);
+  }
+
   //! The number of hydrogens on the atom that are not in the graph: the
   //! explicit and implicit hydrogens.
   static unsigned int totalNumHs(const ROMol &, const Atom *atom) {
@@ -349,6 +354,11 @@ struct MolAccessor<ROMol> {
     const auto q = dynamic_cast<const QueryBond *>(bond)->getQuery();
     return q->getTypeLabel() == "BondOrder" ||
            QueryOps::hasComplexBondTypeQuery(*q);
+  }
+
+  //! Whether the bond has a complex query, as isComplexQuery defines it.
+  static bool isComplexBondQuery(const ROMol &, const Bond *bond) {
+    return RDKit::isComplexQuery(bond);
   }
 
   static bool bondIsConjugated(const ROMol &, const Bond *bond) {

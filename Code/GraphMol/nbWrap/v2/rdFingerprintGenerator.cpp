@@ -17,6 +17,7 @@
 #include <DataStructs/SparseIntVect.h>
 #include <GraphMol/Fingerprints/V2/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/V2/MorganGenerator.h>
+#include <GraphMol/Fingerprints/V2/RDKitFPGenerator.h>
 #include <GraphMol/V2/RDMol.h>
 #include <RDGeneral/Exceptions.h>
 
@@ -365,6 +366,18 @@ ARGUMENTS:
       "them apply to later calls.");
 }
 
+//! The count bounds a Python iterable holds, or v1's default for None.
+std::vector<std::uint32_t> toCountBounds(nb::handle countBounds) {
+  if (countBounds.is_none()) {
+    return {1, 2, 4, 8};
+  }
+  std::vector<std::uint32_t> bounds;
+  for (nb::handle item : countBounds) {
+    bounds.push_back(nb::cast<std::uint32_t>(item));
+  }
+  return bounds;
+}
+
 void defineMorgan(nb::module_ &m) {
   m.def(
       "GetMorganGenerator",
@@ -375,20 +388,13 @@ void defineMorgan(nb::module_ &m) {
          const AtomInvariantsGenerator *atomInvariantsGenerator,
          const BondInvariantsGenerator *bondInvariantsGenerator,
          bool includeRedundantEnvironments) {
-        std::vector<std::uint32_t> bounds = {1, 2, 4, 8};
-        if (!countBounds.is_none()) {
-          bounds.clear();
-          for (nb::handle item : countBounds) {
-            bounds.push_back(nb::cast<std::uint32_t>(item));
-          }
-        }
         const MorganFingerprint::MorganAtomInvGenerator ringAtoms(
             includeRingMembership);
         return MorganFingerprint::getMorganGenerator<std::uint64_t>(
             radius, countSimulation, includeChirality, useBondTypes,
             onlyNonzeroInvariants, includeRedundantEnvironments,
             atomInvariantsGenerator ? atomInvariantsGenerator : &ringAtoms,
-            bondInvariantsGenerator, fpSize, std::move(bounds));
+            bondInvariantsGenerator, fpSize, toCountBounds(countBounds));
       },
       "radius"_a = 3, "countSimulation"_a = false,
       "includeChirality"_a = false, "useBondTypes"_a = true,
@@ -459,6 +465,54 @@ output fills atomToBits, atomCounts, bitInfoMap, and atomsPerBit.)DOC");
       "matching, which v2 does not have yet.");
 }
 
+void defineRDKitFP(nb::module_ &m) {
+  m.def(
+      "GetRDKitFPGenerator",
+      [](unsigned int minPath, unsigned int maxPath, bool useHs,
+         bool branchedPaths, bool useBondOrder, bool countSimulation,
+         nb::handle countBounds, std::uint32_t fpSize,
+         std::uint32_t numBitsPerFeature,
+         const AtomInvariantsGenerator *atomInvariantsGenerator) {
+        return RDKitFP::getRDKitFPGenerator<std::uint64_t>(
+            minPath, maxPath, useHs, branchedPaths, useBondOrder,
+            atomInvariantsGenerator, countSimulation,
+            toCountBounds(countBounds), fpSize, numBitsPerFeature);
+      },
+      "minPath"_a = 1, "maxPath"_a = 7, "useHs"_a = true,
+      "branchedPaths"_a = true, "useBondOrder"_a = true,
+      "countSimulation"_a = false, "countBounds"_a = nb::none(),
+      "fpSize"_a = 2048, "numBitsPerFeature"_a = 2,
+      "atomInvariantsGenerator"_a = nb::none(),
+      R"DOC(Returns an RDKit fingerprint generator, a FingerprintGenerator64.
+
+It works as rdFingerprintGenerator.GetRDKitFPGenerator does.
+
+ARGUMENTS:
+    - minPath: the fewest bonds in a path
+    - maxPath: the most bonds in a path
+    - useHs: whether paths include the molecule's explicit hydrogens
+    - branchedPaths: whether to use branched subgraphs, not only linear paths
+    - useBondOrder: whether bond orders enter the path hashes
+    - countSimulation: whether the bit fingerprints simulate counts
+    - countBounds: the counts at which simulated counts set each bit
+    - fpSize: the size of the bit and count fingerprints
+    - numBitsPerFeature: the number of bits each path sets in the bit
+      fingerprints
+    - atomInvariantsGenerator: if given, computes the atom invariants
+
+The generator keeps a copy of the atom invariants generator. Its additional
+output fills atomToBits, atomCounts, bitPaths, and atomsPerBit.)DOC");
+
+  m.def(
+      "GetRDKitAtomInvGen",
+      []() -> std::unique_ptr<AtomInvariantsGenerator> {
+        return std::make_unique<RDKitFP::RDKitFPAtomInvGenerator>();
+      },
+      "Returns the RDKit fingerprint's atom invariants generator, as "
+      "rdFingerprintGenerator.GetRDKitAtomInvGen does: each atom's atomic "
+      "number and aromaticity.");
+}
+
 }  // namespace
 }  // namespace RDKit::v2::python
 
@@ -482,4 +536,5 @@ NB_MODULE(rdFingerprintGenerator, m) {
   RDKit::v2::python::defineGenerator<std::uint64_t>(m,
                                                     "FingerprintGenerator64");
   RDKit::v2::python::defineMorgan(m);
+  RDKit::v2::python::defineRDKitFP(m);
 }

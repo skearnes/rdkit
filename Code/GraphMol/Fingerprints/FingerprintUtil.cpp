@@ -12,6 +12,7 @@
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
 #include <GraphMol/Fingerprints/Shared/FingerprintUtil.h>
+#include <GraphMol/Fingerprints/Shared/RDKitFPGenerator.h>
 #include <GraphMol/Subgraphs/Subgraphs.h>
 #include <RDGeneral/hash/hash.hpp>
 #include <boost/dynamic_bitset.hpp>
@@ -263,13 +264,7 @@ namespace RDKitFPUtils {
 
 void buildDefaultRDKitFingerprintAtomInvariants(
     const ROMol &mol, std::vector<std::uint32_t> &lAtomInvariants) {
-  lAtomInvariants.clear();
-  lAtomInvariants.reserve(mol.getNumAtoms());
-  for (const auto atom : mol.atoms()) {
-    unsigned int aHash = (atom->getAtomicNum() % 128) << 1 |
-                         static_cast<unsigned int>(atom->getIsAromatic());
-    lAtomInvariants.push_back(aHash);
-  }
+  Shared::RDKitFingerprint::defaultAtomInvariants(mol, lAtomInvariants);
 }
 
 void enumerateAllPaths(const ROMol &mol, INT_PATH_LIST_MAP &allPaths,
@@ -277,74 +272,14 @@ void enumerateAllPaths(const ROMol &mol, INT_PATH_LIST_MAP &allPaths,
                        bool branchedPaths, bool useHs, unsigned int minPath,
                        unsigned int maxPath,
                        boost::dynamic_bitset<> *ignoreAtoms) {
-  PRECONDITION(!ignoreAtoms || ignoreAtoms->size() == mol.getNumAtoms(),
-               "bad ignoreAtoms size");
-  if (!fromAtoms) {
-    if (branchedPaths) {
-      int rootedAtAtom = -1;
-      allPaths = findAllSubgraphsOfLengthsMtoN(mol, minPath, maxPath, useHs,
-                                               rootedAtAtom, ignoreAtoms);
-    } else {
-      bool useBonds = true;
-      int rootedAtAtom = -1;
-      bool onlyShortestPaths = false;
-      allPaths = findAllPathsOfLengthsMtoN(mol, minPath, maxPath, useBonds,
-                                           useHs, rootedAtAtom,
-                                           onlyShortestPaths, ignoreAtoms);
-    }
-  } else {
-    for (auto aidx : *fromAtoms) {
-      INT_PATH_LIST_MAP tPaths;
-      if (branchedPaths) {
-        tPaths = findAllSubgraphsOfLengthsMtoN(mol, minPath, maxPath, useHs,
-                                               aidx, ignoreAtoms);
-      } else {
-        bool useBonds = true;
-        bool onlyShortestPaths = false;
-        tPaths =
-            findAllPathsOfLengthsMtoN(mol, minPath, maxPath, useBonds, useHs,
-                                      aidx, onlyShortestPaths, ignoreAtoms);
-      }
-      for (INT_PATH_LIST_MAP::const_iterator tpit = tPaths.begin();
-           tpit != tPaths.end(); ++tpit) {
-#ifdef VERBOSE_FINGERPRINTING
-        std::cerr << "paths from " << aidx << " size: " << tpit->first
-                  << std::endl;
-        for (auto path : tpit->second) {
-          std::cerr << " path: ";
-          std::copy(path.begin(), path.end(),
-                    std::ostream_iterator<int>(std::cerr, ", "));
-          std::cerr << std::endl;
-        }
-#endif
-
-        allPaths[tpit->first].insert(allPaths[tpit->first].begin(),
-                                     tpit->second.begin(), tpit->second.end());
-      }
-    }
-  }
+  Shared::RDKitFingerprint::enumerateAllPaths(mol, allPaths, fromAtoms,
+                                              branchedPaths, useHs, minPath,
+                                              maxPath, ignoreAtoms);
 }
 
 void identifyQueryBonds(const ROMol &mol, std::vector<const Bond *> &bondCache,
                         std::vector<short> &isQueryBond) {
-  bondCache.resize(mol.getNumBonds());
-  ROMol::EDGE_ITER firstB, lastB;
-  boost::tie(firstB, lastB) = mol.getEdges();
-  while (firstB != lastB) {
-    const Bond *bond = mol[*firstB];
-    isQueryBond[bond->getIdx()] = 0x0;
-    bondCache[bond->getIdx()] = bond;
-    if (isComplexQuery(bond)) {
-      isQueryBond[bond->getIdx()] = 0x1;
-    }
-    if (isComplexQuery(bond->getBeginAtom())) {
-      isQueryBond[bond->getIdx()] |= 0x2;
-    }
-    if (isComplexQuery(bond->getEndAtom())) {
-      isQueryBond[bond->getIdx()] |= 0x4;
-    }
-    ++firstB;
-  }
+  Shared::RDKitFingerprint::identifyQueryBonds(mol, bondCache, isQueryBond);
 }
 
 std::vector<unsigned int> generateBondHashes(
@@ -352,90 +287,9 @@ std::vector<unsigned int> generateBondHashes(
     const std::vector<const Bond *> &bondCache,
     const std::vector<short> &isQueryBond, const PATH_TYPE &path,
     bool useBondOrder, const std::vector<std::uint32_t> *atomInvariants) {
-  PRECONDITION(!atomInvariants || atomInvariants->size() >= mol.getNumAtoms(),
-               "bad atomInvariants size");
-
-  std::vector<unsigned int> bondHashes;
-  atomsInPath.reset();
-  bool queryInPath = false;
-  std::vector<unsigned int> atomDegrees(mol.getNumAtoms(), 0);
-  for (unsigned int i = 0; i < path.size() && !queryInPath; ++i) {
-    const Bond *bi = bondCache[path[i]];
-    CHECK_INVARIANT(bi, "bond not in cache");
-    atomDegrees[bi->getBeginAtomIdx()]++;
-    atomDegrees[bi->getEndAtomIdx()]++;
-    atomsInPath.set(bi->getBeginAtomIdx());
-    atomsInPath.set(bi->getEndAtomIdx());
-    if (isQueryBond[path[i]]) {
-      queryInPath = true;
-    }
-  }
-  if (queryInPath) {
-    return bondHashes;
-  }
-
-  // -----------------
-  // calculate the bond hashes:
-  std::vector<unsigned int> bondNbrs(path.size(), 0);
-  bondHashes.reserve(path.size() + 1);
-
-  for (unsigned int i = 0; i < path.size(); ++i) {
-    const Bond *bi = bondCache[path[i]];
-#ifdef REPORT_FP_STATS
-    if (std::find(atomsToUse.begin(), atomsToUse.end(),
-                  bi->getBeginAtomIdx()) == atomsToUse.end()) {
-      atomsToUse.push_back(bi->getBeginAtomIdx());
-    }
-    if (std::find(atomsToUse.begin(), atomsToUse.end(), bi->getEndAtomIdx()) ==
-        atomsToUse.end()) {
-      atomsToUse.push_back(bi->getEndAtomIdx());
-    }
-#endif
-    for (unsigned int j = i + 1; j < path.size(); ++j) {
-      const Bond *bj = bondCache[path[j]];
-      if (bi->getBeginAtomIdx() == bj->getBeginAtomIdx() ||
-          bi->getBeginAtomIdx() == bj->getEndAtomIdx() ||
-          bi->getEndAtomIdx() == bj->getBeginAtomIdx() ||
-          bi->getEndAtomIdx() == bj->getEndAtomIdx()) {
-        ++bondNbrs[i];
-        ++bondNbrs[j];
-      }
-    }
-#ifdef VERBOSE_FINGERPRINTING
-    std::cerr << "   bond(" << i << "):" << bondNbrs[i] << std::endl;
-#endif
-    // we have the count of neighbors for bond bi, compute its hash:
-    unsigned int a1Hash = (*atomInvariants)[bi->getBeginAtomIdx()];
-    unsigned int a2Hash = (*atomInvariants)[bi->getEndAtomIdx()];
-    unsigned int deg1 = atomDegrees[bi->getBeginAtomIdx()];
-    unsigned int deg2 = atomDegrees[bi->getEndAtomIdx()];
-    if (a1Hash < a2Hash) {
-      std::swap(a1Hash, a2Hash);
-      std::swap(deg1, deg2);
-    } else if (a1Hash == a2Hash && deg1 < deg2) {
-      std::swap(deg1, deg2);
-    }
-    unsigned int bondHash = 1;
-    if (useBondOrder) {
-      if (bi->getIsAromatic() || bi->getBondType() == Bond::AROMATIC) {
-        // makes sure aromatic bonds always hash as aromatic
-        bondHash = Bond::AROMATIC;
-      } else {
-        bondHash = bi->getBondType();
-      }
-    }
-    std::uint32_t ourHash = bondNbrs[i];
-    gboost::hash_combine(ourHash, bondHash);
-    gboost::hash_combine(ourHash, a1Hash);
-    gboost::hash_combine(ourHash, deg1);
-    gboost::hash_combine(ourHash, a2Hash);
-    gboost::hash_combine(ourHash, deg2);
-    bondHashes.push_back(ourHash);
-    // std::cerr<<"    "<<bi->getIdx()<<"
-    // "<<a1Hash<<"("<<deg1<<")"<<"-"<<a2Hash<<"("<<deg2<<")"<<" "<<bondHash<<"
-    // -> "<<ourHash<<std::endl;
-  }
-  return bondHashes;
+  return Shared::RDKitFingerprint::generateBondHashes(
+      mol, atomsInPath, bondCache, isQueryBond, path, useBondOrder,
+      atomInvariants);
 }
 
 }  // namespace RDKitFPUtils

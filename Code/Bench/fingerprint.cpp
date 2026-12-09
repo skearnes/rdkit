@@ -5,6 +5,7 @@
 
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/Fingerprints/MorganGenerator.h>
+#include <GraphMol/Fingerprints/RDKitFPGenerator.h>
 #include <GraphMol/Subgraphs/Subgraphs.h>
 
 using namespace RDKit;
@@ -31,6 +32,22 @@ TEST_CASE("MorganGenerator::getSparseCountFingerprint", "[fingerprint]") {
       MorganFingerprint::getMorganGenerator<uint64_t>(2));
 
   BENCHMARK("MorganGenerator::getSparseCountFingerprint") {
+    size_t total = 0;
+    for (const auto &mol : samples) {
+      std::unique_ptr<SparseIntVect<uint64_t>> fp(
+          gen->getSparseCountFingerprint(mol));
+      total += fp->getNonzeroElements().size();
+    }
+    return total;
+  };
+}
+
+TEST_CASE("RDKitFPGenerator::getSparseCountFingerprint", "[fingerprint]") {
+  auto samples = bench_common::load_samples();
+  std::unique_ptr<FingerprintGenerator<uint64_t>> gen(
+      RDKitFP::getRDKitFPGenerator<uint64_t>());
+
+  BENCHMARK("RDKitFPGenerator::getSparseCountFingerprint") {
     size_t total = 0;
     for (const auto &mol : samples) {
       std::unique_ptr<SparseIntVect<uint64_t>> fp(

@@ -35,8 +35,8 @@ SMILES = [
   "[Na+].[O-]c1ccccc1",
 ]
 
-# Keyword arguments that each set an option other than its default.
-OPTIONS = [
+# Keyword arguments that each set a Morgan option other than its default.
+MORGAN_OPTIONS = [
   {},
   {"radius": 0},
   {"radius": 1},
@@ -48,6 +48,22 @@ OPTIONS = [
   {"fpSize": 64},
   {"countBounds": [1, 3]},
   {"countSimulation": True, "countBounds": [2, 5], "fpSize": 128},
+]
+
+# Keyword arguments that each set an RDKit fingerprint option other than its
+# default.
+RDKIT_FP_OPTIONS = [
+  {},
+  {"minPath": 2},
+  {"maxPath": 3},
+  {"minPath": 3, "maxPath": 5},
+  {"useHs": False},
+  {"branchedPaths": False},
+  {"useBondOrder": False},
+  {"countSimulation": True},
+  {"fpSize": 64},
+  {"numBitsPerFeature": 1},
+  {"countSimulation": True, "countBounds": [2, 5], "fpSize": 128, "numBitsPerFeature": 3},
 ]
 
 
@@ -89,7 +105,7 @@ def fingerprints(generator, mol, **kwargs):
   )
 
 
-class TestMorgan(unittest.TestCase):
+class GeneratorTestCase(unittest.TestCase):
 
   def assertMatches(self, v1_generator, v2_generator, **kwargs):
     self.assertEqual(v2_generator.GetInfoString(), v1_generator.GetInfoString())
@@ -103,8 +119,11 @@ class TestMorgan(unittest.TestCase):
         v2_generator.GetFingerprint(v2_mol, additionalOutput=v2_output, **kwargs)
         self.assertEqual(describe_output(v2_output), describe_output(v1_output))
 
+
+class TestMorgan(GeneratorTestCase):
+
   def test_options(self):
-    for options in OPTIONS:
+    for options in MORGAN_OPTIONS:
       with self.subTest(**options):
         self.assertMatches(rdFingerprintGenerator.GetMorganGenerator(**options),
                            v2FingerprintGenerator.GetMorganGenerator(**options))
@@ -188,6 +207,62 @@ class TestMorgan(unittest.TestCase):
     generator.GetOptions().includeChirality = True
     with self.assertRaisesRegex(ValueError, "CIP labels"):
       generator.GetFingerprint(v2.MolFromSmiles("C[C@H](N)O"))
+
+
+class TestRDKitFP(GeneratorTestCase):
+
+  def test_options(self):
+    for options in RDKIT_FP_OPTIONS:
+      with self.subTest(**options):
+        self.assertMatches(rdFingerprintGenerator.GetRDKitFPGenerator(**options),
+                           v2FingerprintGenerator.GetRDKitFPGenerator(**options))
+
+  def test_atom_invariants_generator(self):
+    self.assertMatches(
+      rdFingerprintGenerator.GetRDKitFPGenerator(
+        atomInvariantsGenerator=rdFingerprintGenerator.GetMorganAtomInvGen(True)),
+      v2FingerprintGenerator.GetRDKitFPGenerator(
+        atomInvariantsGenerator=v2FingerprintGenerator.GetMorganAtomInvGen(True)))
+    self.assertMatches(
+      rdFingerprintGenerator.GetRDKitFPGenerator(
+        atomInvariantsGenerator=rdFingerprintGenerator.GetRDKitAtomInvGen()),
+      v2FingerprintGenerator.GetRDKitFPGenerator(
+        atomInvariantsGenerator=v2FingerprintGenerator.GetRDKitAtomInvGen()))
+
+  def test_call_arguments(self):
+    calls = [{"fromAtoms": [0, 1]}, {"ignoreAtoms": [1]}, {"fromAtoms": [0, 2], "ignoreAtoms": [1]}]
+    for kwargs in calls:
+      with self.subTest(**kwargs):
+        self.assertMatches(rdFingerprintGenerator.GetRDKitFPGenerator(maxPath=5),
+                           v2FingerprintGenerator.GetRDKitFPGenerator(maxPath=5), **kwargs)
+    for v1_mol, v2_mol in molecules():
+      with self.subTest(smiles=Chem.MolToSmiles(v1_mol)):
+        kwargs = {
+          "customAtomInvariants": [atom.GetAtomicNum() % 5 for atom in v1_mol.GetAtoms()],
+        }
+        self.assertEqual(
+          fingerprints(v2FingerprintGenerator.GetRDKitFPGenerator(), v2_mol, **kwargs),
+          fingerprints(rdFingerprintGenerator.GetRDKitFPGenerator(), v1_mol, **kwargs))
+
+  def test_options_object(self):
+    generator = v2FingerprintGenerator.GetRDKitFPGenerator()
+    options = generator.GetOptions()
+    self.assertIsInstance(options, rdFingerprintGenerator.RDKitFingerprintOptions)
+    options.maxPath = 4
+    options.branchedPaths = False
+    self.assertMatches(
+      rdFingerprintGenerator.GetRDKitFPGenerator(maxPath=4, branchedPaths=False), generator)
+
+  def test_types(self):
+    generator = v2FingerprintGenerator.GetRDKitFPGenerator()
+    self.assertIsInstance(generator, v2FingerprintGenerator.FingerprintGenerator64)
+    self.assertIsInstance(generator.GetSparseCountFingerprint(v2.MolFromSmiles("CCO")),
+                          DataStructs.ULongSparseIntVect)
+    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+      v2FingerprintGenerator.GetRDKitFPGenerator(
+        atomInvariantsGenerator=rdFingerprintGenerator.GetRDKitAtomInvGen())
+    with self.assertRaisesRegex(RuntimeError, "minPath==0"):
+      v2FingerprintGenerator.GetRDKitFPGenerator(minPath=0)
 
 
 class TestMany(unittest.TestCase):
