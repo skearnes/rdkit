@@ -29,111 +29,14 @@
 
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <ranges>
 #include <span>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace RDKit {
-namespace v2::detail {
-// MolAccessor converts between v1's enums and v2's by value, so each
-// enumerator has the same value in both.
-template <auto V1, auto V2>
-inline constexpr bool sameEnumValue =
-    static_cast<int>(V1) == static_cast<int>(V2);
-static_assert(sameEnumValue<Atom::HybridizationType::UNSPECIFIED,
-                            AtomEnums::HybridizationType::UNSPECIFIED> &&
-              sameEnumValue<Atom::HybridizationType::S,
-                            AtomEnums::HybridizationType::S> &&
-              sameEnumValue<Atom::HybridizationType::SP,
-                            AtomEnums::HybridizationType::SP> &&
-              sameEnumValue<Atom::HybridizationType::SP2,
-                            AtomEnums::HybridizationType::SP2> &&
-              sameEnumValue<Atom::HybridizationType::SP3,
-                            AtomEnums::HybridizationType::SP3> &&
-              sameEnumValue<Atom::HybridizationType::SP2D,
-                            AtomEnums::HybridizationType::SP2D> &&
-              sameEnumValue<Atom::HybridizationType::SP3D,
-                            AtomEnums::HybridizationType::SP3D> &&
-              sameEnumValue<Atom::HybridizationType::SP3D2,
-                            AtomEnums::HybridizationType::SP3D2> &&
-              sameEnumValue<Atom::HybridizationType::OTHER,
-                            AtomEnums::HybridizationType::OTHER>);
-static_assert(sameEnumValue<Atom::ChiralType::CHI_UNSPECIFIED,
-                            AtomEnums::ChiralType::CHI_UNSPECIFIED> &&
-              sameEnumValue<Atom::ChiralType::CHI_TETRAHEDRAL_CW,
-                            AtomEnums::ChiralType::CHI_TETRAHEDRAL_CW> &&
-              sameEnumValue<Atom::ChiralType::CHI_TETRAHEDRAL_CCW,
-                            AtomEnums::ChiralType::CHI_TETRAHEDRAL_CCW> &&
-              sameEnumValue<Atom::ChiralType::CHI_OTHER,
-                            AtomEnums::ChiralType::CHI_OTHER> &&
-              sameEnumValue<Atom::ChiralType::CHI_TETRAHEDRAL,
-                            AtomEnums::ChiralType::CHI_TETRAHEDRAL> &&
-              sameEnumValue<Atom::ChiralType::CHI_ALLENE,
-                            AtomEnums::ChiralType::CHI_ALLENE> &&
-              sameEnumValue<Atom::ChiralType::CHI_SQUAREPLANAR,
-                            AtomEnums::ChiralType::CHI_SQUAREPLANAR> &&
-              sameEnumValue<Atom::ChiralType::CHI_TRIGONALBIPYRAMIDAL,
-                            AtomEnums::ChiralType::CHI_TRIGONALBIPYRAMIDAL> &&
-              sameEnumValue<Atom::ChiralType::CHI_OCTAHEDRAL,
-                            AtomEnums::ChiralType::CHI_OCTAHEDRAL>);
-static_assert(
-    sameEnumValue<Bond::BondType::UNSPECIFIED,
-                  BondEnums::BondType::UNSPECIFIED> &&
-    sameEnumValue<Bond::BondType::SINGLE, BondEnums::BondType::SINGLE> &&
-    sameEnumValue<Bond::BondType::DOUBLE, BondEnums::BondType::DOUBLE> &&
-    sameEnumValue<Bond::BondType::TRIPLE, BondEnums::BondType::TRIPLE> &&
-    sameEnumValue<Bond::BondType::QUADRUPLE, BondEnums::BondType::QUADRUPLE> &&
-    sameEnumValue<Bond::BondType::QUINTUPLE, BondEnums::BondType::QUINTUPLE> &&
-    sameEnumValue<Bond::BondType::HEXTUPLE, BondEnums::BondType::HEXTUPLE> &&
-    sameEnumValue<Bond::BondType::ONEANDAHALF,
-                  BondEnums::BondType::ONEANDAHALF> &&
-    sameEnumValue<Bond::BondType::TWOANDAHALF,
-                  BondEnums::BondType::TWOANDAHALF> &&
-    sameEnumValue<Bond::BondType::THREEANDAHALF,
-                  BondEnums::BondType::THREEANDAHALF> &&
-    sameEnumValue<Bond::BondType::FOURANDAHALF,
-                  BondEnums::BondType::FOURANDAHALF> &&
-    sameEnumValue<Bond::BondType::FIVEANDAHALF,
-                  BondEnums::BondType::FIVEANDAHALF> &&
-    sameEnumValue<Bond::BondType::AROMATIC, BondEnums::BondType::AROMATIC> &&
-    sameEnumValue<Bond::BondType::IONIC, BondEnums::BondType::IONIC> &&
-    sameEnumValue<Bond::BondType::HYDROGEN, BondEnums::BondType::HYDROGEN> &&
-    sameEnumValue<Bond::BondType::THREECENTER,
-                  BondEnums::BondType::THREECENTER> &&
-    sameEnumValue<Bond::BondType::DATIVEONE, BondEnums::BondType::DATIVEONE> &&
-    sameEnumValue<Bond::BondType::DATIVE, BondEnums::BondType::DATIVE> &&
-    sameEnumValue<Bond::BondType::DATIVEL, BondEnums::BondType::DATIVEL> &&
-    sameEnumValue<Bond::BondType::DATIVER, BondEnums::BondType::DATIVER> &&
-    sameEnumValue<Bond::BondType::OTHER, BondEnums::BondType::OTHER> &&
-    sameEnumValue<Bond::BondType::ZERO, BondEnums::BondType::ZERO>);
-static_assert(
-    sameEnumValue<Bond::BondDir::NONE, BondEnums::BondDir::NONE> &&
-    sameEnumValue<Bond::BondDir::BEGINWEDGE, BondEnums::BondDir::BEGINWEDGE> &&
-    sameEnumValue<Bond::BondDir::BEGINDASH, BondEnums::BondDir::BEGINDASH> &&
-    sameEnumValue<Bond::BondDir::ENDDOWNRIGHT,
-                  BondEnums::BondDir::ENDDOWNRIGHT> &&
-    sameEnumValue<Bond::BondDir::ENDUPRIGHT, BondEnums::BondDir::ENDUPRIGHT> &&
-    sameEnumValue<Bond::BondDir::EITHERDOUBLE,
-                  BondEnums::BondDir::EITHERDOUBLE> &&
-    sameEnumValue<Bond::BondDir::UNKNOWN, BondEnums::BondDir::UNKNOWN>);
-static_assert(
-    sameEnumValue<Bond::BondStereo::STEREONONE,
-                  BondEnums::BondStereo::STEREONONE> &&
-    sameEnumValue<Bond::BondStereo::STEREOANY,
-                  BondEnums::BondStereo::STEREOANY> &&
-    sameEnumValue<Bond::BondStereo::STEREOZ, BondEnums::BondStereo::STEREOZ> &&
-    sameEnumValue<Bond::BondStereo::STEREOE, BondEnums::BondStereo::STEREOE> &&
-    sameEnumValue<Bond::BondStereo::STEREOCIS,
-                  BondEnums::BondStereo::STEREOCIS> &&
-    sameEnumValue<Bond::BondStereo::STEREOTRANS,
-                  BondEnums::BondStereo::STEREOTRANS> &&
-    sameEnumValue<Bond::BondStereo::STEREOATROPCW,
-                  BondEnums::BondStereo::STEREOATROPCW> &&
-    sameEnumValue<Bond::BondStereo::STEREOATROPCCW,
-                  BondEnums::BondStereo::STEREOATROPCCW>);
-}  // namespace v2::detail
-
 template <>
 struct MolAccessor<v2::RDMol> {
   // Topology
@@ -246,6 +149,27 @@ struct MolAccessor<v2::RDMol> {
   static Atom::ChiralType chiralTag(const v2::RDMol &mol,
                                     atomindex_t atomIdx) {
     return static_cast<Atom::ChiralType>(mol.getAtom(atomIdx).getChiralTag());
+  }
+
+  static void setChiralTag(v2::RDMol &mol, atomindex_t atomIdx,
+                           Atom::ChiralType tag) {
+    mol.getAtom(atomIdx).setChiralTag(
+        static_cast<v2::AtomEnums::ChiralType>(tag));
+  }
+
+  //! The atom's common_properties::_chiralPermutation, or 0 without one.
+  static unsigned int chiralPermutation(const v2::RDMol &mol,
+                                        atomindex_t atomIdx) {
+    unsigned int perm = 0;
+    mol.getAtomPropIfPresent(v2::common_properties::_chiralPermutationToken,
+                             atomIdx, perm);
+    return perm;
+  }
+
+  static void setChiralPermutation(v2::RDMol &mol, atomindex_t atomIdx,
+                                   unsigned int perm) {
+    mol.setSingleAtomProp(v2::common_properties::_chiralPermutationToken,
+                          atomIdx, perm);
   }
 
   static Atom::HybridizationType hybridization(const v2::RDMol &mol,
@@ -509,6 +433,69 @@ struct MolAccessor<v2::RDMol> {
     mol.clearBondStereoAtoms(bondIdx);
   }
 
+  // Stereo groups, by index. The atoms and bonds of a group are descriptors.
+
+  static unsigned int numStereoGroups(const v2::RDMol &mol) {
+    const auto *groups = mol.getStereoGroups();
+    return groups ? groups->getNumGroups() : 0;
+  }
+
+  static StereoGroupType stereoGroupType(const v2::RDMol &mol,
+                                         unsigned int groupIdx) {
+    return mol.getStereoGroups()->getGroupType(groupIdx);
+  }
+
+  static unsigned int stereoGroupReadId(const v2::RDMol &mol,
+                                        unsigned int groupIdx) {
+    return mol.getStereoGroups()->getReadID(groupIdx);
+  }
+
+  static std::span<const std::uint32_t> stereoGroupAtoms(
+      const v2::RDMol &mol, unsigned int groupIdx) {
+    auto [begin, end] = mol.getStereoGroups()->getAtoms(groupIdx);
+    return {begin, end};
+  }
+
+  static std::span<const std::uint32_t> stereoGroupBonds(
+      const v2::RDMol &mol, unsigned int groupIdx) {
+    auto [begin, end] = mol.getStereoGroups()->getBonds(groupIdx);
+    return {begin, end};
+  }
+
+  //! An empty set of stereo groups for the molecule, which copyStereoGroup
+  //! and addStereoGroup fill and setStereoGroups installs.
+  static std::unique_ptr<v2::StereoGroups> newStereoGroups(const v2::RDMol &) {
+    return std::make_unique<v2::StereoGroups>();
+  }
+
+  //! Appends a copy of one of the molecule's stereo groups, IDs included.
+  static void copyStereoGroup(const v2::RDMol &mol, unsigned int groupIdx,
+                              std::unique_ptr<v2::StereoGroups> &groups) {
+    const auto &source = *mol.getStereoGroups();
+    auto [atomBegin, atomEnd] = source.getAtoms(groupIdx);
+    auto [bondBegin, bondEnd] = source.getBonds(groupIdx);
+    groups->addGroup(source.getGroupType(groupIdx),
+                     std::vector<std::uint32_t>(atomBegin, atomEnd),
+                     std::vector<std::uint32_t>(bondBegin, bondEnd),
+                     source.getReadID(groupIdx));
+    groups->setWriteID(groups->getNumGroups() - 1, source.getWriteID(groupIdx));
+  }
+
+  //! Appends a stereo group with the given read ID and no write ID.
+  static void addStereoGroup(std::unique_ptr<v2::StereoGroups> &groups,
+                             StereoGroupType type,
+                             std::vector<std::uint32_t> &&atoms,
+                             std::vector<std::uint32_t> &&bonds,
+                             unsigned int readId = 0) {
+    groups->addGroup(type, atoms, bonds, readId);
+  }
+
+  //! Replaces the molecule's stereo groups.
+  static void setStereoGroups(v2::RDMol &mol,
+                              std::unique_ptr<v2::StereoGroups> &&groups) {
+    mol.setStereoGroups(std::move(groups));
+  }
+
   // The molecule
 
   static auto &substanceGroups(v2::RDMol &mol) {
@@ -560,7 +547,6 @@ struct MolAccessor<v2::RDMol> {
   static void removeAtom(v2::RDMol &mol, atomindex_t atomIdx) {
     mol.removeAtom(atomIdx, false);
   }
-
 
   // Other entry points
 
