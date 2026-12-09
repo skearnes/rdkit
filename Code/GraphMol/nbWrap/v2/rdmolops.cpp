@@ -15,10 +15,12 @@
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/MolOps.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
 
+#include "Arrays.h"
 #include "MolHolder.h"
 
 namespace nb = nanobind;
@@ -227,6 +229,27 @@ void defineHydrogens(nb::module_ &m) {
       "Chem.RemoveAllHs does.");
 }
 
+void defineMatrices(nb::module_ &m) {
+  m.def(
+      "GetDistanceMatrix",
+      [](MolHolder &holder, bool useBO, bool useAtomWts) {
+        auto [distances, numAtoms] =
+            readMol(holder, [useBO, useAtomWts](const RDMol &mol) {
+              return std::pair(MolOps::getDistanceMat(mol, useBO, useAtomWts),
+                               std::size_t(mol.getNumAtoms()));
+            });
+        return newArray<double, 2>(std::move(distances), {numAtoms, numAtoms});
+      },
+      "mol"_a, "useBO"_a = false, "useAtomWts"_a = false,
+      "Returns the topological distance matrix as a (numAtoms, numAtoms) "
+      "array, as Chem.GetDistanceMatrix does.\n\n"
+      "With useBO a bond's length is the inverse of its order, or 2/3 for an "
+      "aromatic bond, rather than 1. With useAtomWts each diagonal entry is 6 "
+      "over the atom's atomic number rather than 0. Atoms that no path joins "
+      "are 1e8 apart. The matrix is computed on each call and not stored on "
+      "the molecule.");
+}
+
 }  // namespace
 }  // namespace RDKit::v2::python
 
@@ -238,4 +261,5 @@ NB_MODULE(rdmolops, m) {
   RDKit::v2::python::defineSanitization(m);
   RDKit::v2::python::defineRings(m);
   RDKit::v2::python::defineHydrogens(m);
+  RDKit::v2::python::defineMatrices(m);
 }

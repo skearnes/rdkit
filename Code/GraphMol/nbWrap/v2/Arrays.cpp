@@ -14,10 +14,8 @@
 
 #include <GraphMol/V2/RDMol.h>
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -40,22 +38,7 @@ namespace {
 template <class T, size_t N>
 using View = nb::ndarray<nb::numpy, const T, nb::ndim<N>>;
 
-template <class T, size_t N>
-using Array = nb::ndarray<nb::numpy, T, nb::ndim<N>>;
-
 using IndexView = View<uint32_t, 1>;
-
-//! Returns a numpy array that owns \c values, in the given shape.
-template <class T, size_t N>
-Array<T, N> newArray(std::vector<T> values, const std::array<size_t, N> &shape) {
-  auto owned = std::make_unique<std::vector<T>>(std::move(values));
-  T *data = owned->data();
-  nb::capsule owner(owned.get(), [](void *p) noexcept {
-    delete static_cast<std::vector<T> *>(p);
-  });
-  owned.release();
-  return Array<T, N>(data, N, shape.data(), owner);
-}
 
 std::tuple<IndexView, IndexView, IndexView> getAdjacency(MolHolder &holder) {
   struct Adjacency {

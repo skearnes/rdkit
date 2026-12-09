@@ -36,6 +36,8 @@
 #include <boost/dynamic_bitset.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <exception>
 #include <functional>
 #include <map>
@@ -2741,4 +2743,66 @@ TEST_CASE("removeHs treats a hydrogen query as v1 does") {
   rdmol.updatePropertyCache(false);
   CHECK(rdmol.getAtomNumHs(carbon, v2::AtomEnums::NeighborType::IMPLICIT) ==
         mol.getAtomWithIdx(carbon)->getTotalNumHs());
+}
+
+namespace {
+
+//! Checks that v2's distance matrices equal v1's for each option.
+void checkDistanceMat(const ROMol &mol) {
+  const RDMol rdmol = toRDMol(mol);
+  const std::size_t numAtoms = mol.getNumAtoms();
+  for (const bool useBO : {false, true}) {
+    for (const bool useAtomWts : {false, true}) {
+      INFO("useBO " << useBO << ", useAtomWts " << useAtomWts);
+      const double *expected =
+          RDKit::MolOps::getDistanceMat(mol, useBO, useAtomWts, true);
+      const auto actual = v2::MolOps::getDistanceMat(rdmol, useBO, useAtomWts);
+      REQUIRE(actual.size() == numAtoms * numAtoms);
+      CHECK(std::equal(actual.begin(), actual.end(), expected));
+    }
+  }
+}
+
+}  // namespace
+
+TEST_CASE("getDistanceMat matches v1 on the corpus and ring examples") {
+  std::vector<std::string> smiles = corpus();
+  smiles.insert(smiles.end(), ringSmiles().begin(), ringSmiles().end());
+  for (const auto &s : smiles) {
+    INFO(s);
+    const auto mol = parse(s);
+    REQUIRE(mol);
+    checkDistanceMat(*mol);
+  }
+}
+
+TEST_CASE("getDistanceMat matches v1 on the benchmark sets") {
+  for (const auto &[smiles, label] : benchSmiles()) {
+    INFO(label << ": " << smiles);
+    const auto mol = parse(smiles);
+    REQUIRE(mol);
+    checkDistanceMat(*mol);
+  }
+}
+
+TEST_CASE("getDistanceMat matches v1 on an empty molecule") {
+  checkDistanceMat(RWMol());
+}
+
+TEST_CASE("getDistanceMat matches v1 for bonds without order and dummy atoms") {
+  // With useBO a bond without order is longer than the 1e8 between atoms that
+  // no path joins, and a dummy atom's weight divides by its atomic number of 0.
+  RWMol mol;
+  for (const int atomicNum : {6, 0, 8, 7, 6}) {
+    mol.addAtom(new Atom(atomicNum), false, true);
+  }
+  mol.addBond(0u, 1u, Bond::ZERO);
+  mol.addBond(1u, 2u, Bond::HYDROGEN);
+  mol.addBond(2u, 3u, Bond::DATIVE);
+  mol.addBond(3u, 4u, Bond::TRIPLE);
+  checkDistanceMat(mol);
+  const auto distances = v2::MolOps::getDistanceMat(toRDMol(mol), true, true);
+  CHECK(distances[0 * 5 + 1] > 1e8);
+  CHECK(std::isinf(distances[1 * 5 + 1]));
+  CHECK(distances[3 * 5 + 4] == 1.0 / 3.0);
 }

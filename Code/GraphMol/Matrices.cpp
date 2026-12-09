@@ -11,7 +11,9 @@
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
 #include <GraphMol/BondIterators.h>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/MolOps.h>
+#include <GraphMol/Shared/Matrices.h>
 #include <memory>
 #include <boost/shared_array.hpp>
 #include <algorithm>
@@ -19,85 +21,10 @@
 
 namespace RDKit {
 
-const int LOCAL_INF = (int)1e8;
+using Shared::Matrices::LOCAL_INF;
 
 // local utility namespace
 namespace {
-/* ----------------------------------------------
-
-This implements the Floyd-Warshall all-pairs-shortest-paths
-algorithm as described on pg 564 of the White Book (Cormen, Leiserson, Rivest)
-
-Arguments:
-adjMat: the adjacency matrix.  This is overwritten with the shortest
-paths, should be dim x dim
-dim: the size of adjMat
-pathMat: the path matrix, should be dim x dim
-
------------------------------------------------*/
-template <class T>
-void FloydWarshall(int dim, T *adjMat, int *pathMat) {
-  int k, i, j;
-  T *currD, *lastD, *tTemp;
-  int *currP, *lastP, *iTemp;
-
-  currD = new T[dim * dim];
-  currP = new int[dim * dim];
-  lastD = new T[dim * dim];
-  lastP = new int[dim * dim];
-
-  memcpy(static_cast<void *>(lastD), static_cast<void *>(adjMat),
-         dim * dim * sizeof(T));
-
-  // initialize the paths
-  for (i = 0; i < dim; i++) {
-    int itab = i * dim;
-    for (j = 0; j < dim; j++) {
-      if (i == j || adjMat[itab + j] == LOCAL_INF) {
-        pathMat[itab + j] = -1;
-      } else {
-        pathMat[itab + j] = i;
-      }
-    }
-  }
-  memcpy(static_cast<void *>(lastP), static_cast<void *>(pathMat),
-         dim * dim * sizeof(int));
-
-  for (k = 0; k < dim; k++) {
-    int ktab = k * dim;
-    for (i = 0; i < dim; i++) {
-      int itab = i * dim;
-      for (j = 0; j < dim; j++) {
-        T v1 = lastD[itab + j];
-        T v2 = lastD[itab + k] + lastD[ktab + j];
-        if (v1 <= v2) {
-          currD[itab + j] = v1;
-          currP[itab + j] = lastP[itab + j];
-        } else {
-          currD[itab + j] = v2;
-          currP[itab + j] = lastP[ktab + j];
-        }
-      }
-    }
-    tTemp = currD;
-    currD = lastD;
-    lastD = tTemp;
-
-    iTemp = currP;
-    currP = lastP;
-    lastP = iTemp;
-  }
-  memcpy(static_cast<void *>(adjMat), static_cast<void *>(lastD),
-         dim * dim * sizeof(T));
-  memcpy(static_cast<void *>(pathMat), static_cast<void *>(lastP),
-         dim * dim * sizeof(int));
-
-  delete[] currD;
-  delete[] currP;
-  delete[] lastD;
-  delete[] lastP;
-}
-
 template <class T>
 void FloydWarshall(int dim, T *adjMat, int *pathMat,
                    const std::vector<int> &activeAtoms) {
@@ -186,46 +113,8 @@ double *getDistanceMat(const ROMol &mol, bool useBO, bool useAtomWts,
   }
   int nAts = mol.getNumAtoms();
   auto *dMat = new double[nAts * nAts];
-  int i, j;
-  // initialize off diagonals to LOCAL_INF and diagonals to 0
-  for (i = 0; i < nAts * nAts; i++) {
-    dMat[i] = LOCAL_INF;
-  }
-  for (i = 0; i < nAts; i++) {
-    dMat[i * nAts + i] = 0.0;
-  }
-
-  ROMol::EDGE_ITER firstB, lastB;
-  boost::tie(firstB, lastB) = mol.getEdges();
-  while (firstB != lastB) {
-    const Bond *bond = mol[*firstB];
-    i = bond->getBeginAtomIdx();
-    j = bond->getEndAtomIdx();
-    double contrib;
-    if (useBO) {
-      if (!bond->getIsAromatic()) {
-        contrib = 1. / bond->getBondTypeAsDouble();
-      } else {
-        contrib = 2. / 3.;
-      }
-    } else {
-      contrib = 1.0;
-    }
-    dMat[i * nAts + j] = contrib;
-    dMat[j * nAts + i] = contrib;
-    ++firstB;
-  }
-
   auto *pathMat = new int[nAts * nAts];
-  memset(static_cast<void *>(pathMat), 0, nAts * nAts * sizeof(int));
-  FloydWarshall(nAts, dMat, pathMat);
-
-  if (useAtomWts) {
-    for (i = 0; i < nAts; i++) {
-      int anum = mol.getAtomWithIdx(i)->getAtomicNum();
-      dMat[i * nAts + i] = 6.0 / anum;
-    }
-  }
+  Shared::Matrices::getDistanceMat(mol, useBO, useAtomWts, dMat, pathMat);
   sptr.reset(dMat);
   mol.setProp(propName, sptr, true);
   boost::shared_array<int> iSptr(pathMat);
@@ -272,7 +161,7 @@ double *getDistanceMat(const ROMol &mol, const std::vector<int> &activeAtoms,
 
   auto *pathMat = new int[nAts * nAts];
   memset(static_cast<void *>(pathMat), 0, nAts * nAts * sizeof(int));
-  FloydWarshall(nAts, dMat, pathMat);
+  Shared::Matrices::FloydWarshall(nAts, dMat, pathMat);
   delete[] pathMat;
 
   if (useAtomWts) {

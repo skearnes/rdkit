@@ -371,6 +371,26 @@ RDKIT_GRAPHMOLV2_EXPORT void removeAllHs(RDMol &mol, bool sanitize = true);
 
 //! @}
 
+//! \name Matrices
+//! @{
+
+//! Returns the topological distance matrix, as v1's getDistanceMat does.
+/*!
+  \param mol the molecule
+  \param useBO whether a bond's length is the inverse of its order, or 2/3
+      for an aromatic bond, rather than 1
+  \param useAtomWts whether each diagonal entry is 6 over the atom's atomic
+      number rather than 0
+
+  The result holds an entry for each pair of atoms, row by row. Atoms that no
+  path joins are 1e8 apart. The matrix is computed on each call and never
+  stored on the molecule, where v1 caches it as a property.
+*/
+RDKIT_GRAPHMOLV2_EXPORT std::vector<double> getDistanceMat(
+    const RDMol &mol, bool useBO = false, bool useAtomWts = false);
+
+//! @}
+
 namespace details {
 //! Kekulizes the rings whose atoms and bonds are all in play, as Kekulize
 //! does for the whole molecule.

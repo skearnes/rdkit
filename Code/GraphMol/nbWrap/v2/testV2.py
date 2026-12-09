@@ -295,6 +295,27 @@ class TestMolOps(unittest.TestCase):
     v2.FastFindRings(mol)
     self.assertEqual(rings.NumRings(), 2)
 
+  def test_distance_matrix_matches_v1(self):
+    for smi in SMILES:
+      v1 = Chem.MolFromSmiles(smi)
+      mol = v2.Mol(v1)
+      for useBO in (False, True):
+        for useAtomWts in (False, True):
+          with self.subTest(smiles=smi, useBO=useBO, useAtomWts=useAtomWts):
+            actual = v2.GetDistanceMatrix(mol, useBO=useBO, useAtomWts=useAtomWts)
+            expected = Chem.GetDistanceMatrix(v1, useBO=useBO, useAtomWts=useAtomWts,
+                                              force=True)
+            self.assertEqual(actual.dtype, np.float64)
+            np.testing.assert_array_equal(actual, expected)
+
+  def test_distance_matrix_is_a_new_array(self):
+    mol = v2.Mol(Chem.MolFromSmiles("CCO"))
+    distances = v2.GetDistanceMatrix(mol)
+    self.assertTrue(distances.flags.writeable)
+    distances[0, 2] = 0
+    self.assertEqual(v2.GetDistanceMatrix(mol)[0, 2], 2)
+    self.assertEqual(v2.GetDistanceMatrix(v2.Mol(Chem.Mol())).shape, (0, 0))
+
 
 def with_conformers(smi, ids, add_hs=False, sanitize=True):
   """Returns a v1 molecule with one conformer per ID, each with distinct positions."""

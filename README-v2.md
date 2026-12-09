@@ -59,6 +59,7 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
   - Stereochemistry cleanup: `cleanupChirality` and `cleanupAtropisomers`, with `RDKit::v2::Chirality::cleanupStereoGroups` and `RDKit::v2::Atropisomers::cleanupAtropisomerStereoGroups` (`Shared/Chirality.h` and `Shared/Atropisomers.h`, built in `V2/Chirality.cpp` and `V2/Atropisomers.cpp`; `cleanupAtropisomers` from `Shared/Sanitize.h`, built in `V2/MolOps.cpp`). v1's `MolOps::Hybridizations` has no counterpart: `cleanupAtropisomers` computes the hybridizations itself, with the body of `Hybridizations`' constructor, as v1's overload without one does.
   - Sanitization: `sanitizeMol`, with v1's `SanitizeFlags` and `operationThatFailed` (`Shared/Sanitize.h`, built in `V2/MolOps.cpp`).
   - Hydrogen removal: `removeHs`, with v1's `RemoveHsParameters`, and `removeAllHs` (`Shared/AddHs.h`, built in `V2/AddHs.cpp`).
+  - The topological distance matrix: `getDistanceMat` (`Shared/Matrices.h`, built in `V2/Matrices.cpp`). It returns the matrix and stores nothing on the molecule, where v1 caches it as a property.
 - `RDKit::v2::SmilesParse::RDMolFromSmiles` (`Code/GraphMol/SmilesParse/V2/SmilesParse.h`): parses a SMILES into an `RDMol` with v1's `MolFromSmiles` and `toRDMol`, taking the same `SmilesParserParams` (skearnes/rdkit#45). It returns null and throws where `MolFromSmiles` does, and throws `ValueErrorException` for a molecule with queries.
 - `RDKit::v2::QueryOps` (`Code/GraphMol/V2/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, and `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, as v1 has them for v1 atoms and bond queries.
 - `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol`, `v2::MolOps`, and `RDMolFromSmiles`, which [Python](#python) describes.
@@ -174,6 +175,7 @@ These files build the new ones:
 - `Code/GraphMol/AddHs.cpp` (`Shared/AddHs.h`): `removeHs` and `removeAllHs`. `HydrogenCounts`, which each file specializes, holds what each molecule type does to a heavy atom's hydrogen count: v1 raises the explicit count, v2 fixes the count.
 - `Code/GraphMol/Chirality.cpp` (`Shared/Chirality.h`): `cleanupChirality` and `Chirality::cleanupStereoGroups`.
 - `Code/GraphMol/Atropisomers.cpp` (`Shared/Atropisomers.h`): `Atropisomers::cleanupAtropisomerStereoGroups`.
+- `Code/GraphMol/Matrices.cpp` (`Shared/Matrices.h`): `getDistanceMat` for the whole molecule, and the Floyd-Warshall search that its overload for a subset of the atoms also runs.
 
 `Code/Bench/molops.cpp` benchmarks the shared v1 functions, to check that their speed holds.
 
