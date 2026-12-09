@@ -16,6 +16,7 @@
 #include <GraphMol/Fingerprints/V2/RDKitFPGenerator.h>
 #include <GraphMol/Fingerprints/V2/TopologicalTorsionGenerator.h>
 #include <GraphMol/Fingerprints/Shared/FingerprintGenerator.h>
+#include <GraphMol/Fingerprints/Shared/FingerprintJSON.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
 
@@ -52,6 +53,14 @@ std::string FingerprintGenerator<OutputType>::infoString() const {
          (dp_bondInvariantsGenerator
               ? (dp_bondInvariantsGenerator->infoString())
               : "No bond invariants generator");
+}
+
+template <typename OutputType>
+void FingerprintGenerator<OutputType>::toJSON(
+    boost::property_tree::ptree &pt) const {
+  RDKit::Shared::FingerprintJSON::generatorToJSON(
+      pt, *dp_fingerprintArguments, *dp_atomEnvironmentGenerator,
+      dp_atomInvariantsGenerator.get(), dp_bondInvariantsGenerator.get());
 }
 
 template <typename OutputType>
@@ -158,6 +167,79 @@ FingerprintGenerator<OutputType>::getSparseCountFingerprints(
 
 template class FingerprintGenerator<std::uint32_t>;
 template class FingerprintGenerator<std::uint64_t>;
+
+template <typename OutputType>
+std::string generatorToJSON(const FingerprintGenerator<OutputType> &generator) {
+  boost::property_tree::ptree pt;
+  generator.toJSON(pt);
+  return RDKit::Shared::FingerprintJSON::toString(pt);
+}
+
+template RDKIT_FINGERPRINTSV2_EXPORT std::string generatorToJSON(
+    const FingerprintGenerator<std::uint32_t> &generator);
+template RDKIT_FINGERPRINTSV2_EXPORT std::string generatorToJSON(
+    const FingerprintGenerator<std::uint64_t> &generator);
+
+namespace {
+std::unique_ptr<AtomEnvironmentGenerator<std::uint64_t>> envGeneratorNamed(
+    const std::string &type) {
+  if (type == "MorganEnvGenerator") {
+    return std::make_unique<
+        MorganFingerprint::MorganEnvGenerator<std::uint64_t>>();
+  } else if (type == "RDKitFPEnvGenerator") {
+    return std::make_unique<RDKitFP::RDKitFPEnvGenerator<std::uint64_t>>();
+  } else if (type == "AtomPairEnvGenerator") {
+    return std::make_unique<AtomPair::AtomPairEnvGenerator<std::uint64_t>>();
+  } else if (type == "TopologicalTorsionEnvGenerator") {
+    return std::make_unique<
+        TopologicalTorsion::TopologicalTorsionEnvGenerator<std::uint64_t>>();
+  }
+  return nullptr;
+}
+
+std::unique_ptr<AtomInvariantsGenerator> atomInvGeneratorNamed(
+    const std::string &type) {
+  if (type == "MorganAtomInvGenerator") {
+    return std::make_unique<MorganFingerprint::MorganAtomInvGenerator>();
+  } else if (type == "MorganFeatureAtomInvGenerator") {
+    throw ValueErrorException(
+        "Morgan's feature invariants need substructure matching, which v2 "
+        "does not have yet");
+  } else if (type == "RDKitFPAtomInvGenerator") {
+    return std::make_unique<RDKitFP::RDKitFPAtomInvGenerator>();
+  } else if (type == "AtomPairAtomInvGenerator") {
+    return std::make_unique<AtomPair::AtomPairAtomInvGenerator>();
+  }
+  return nullptr;
+}
+
+std::unique_ptr<BondInvariantsGenerator> bondInvGeneratorNamed(
+    const std::string &type) {
+  if (type == "MorganBondInvGenerator") {
+    return std::make_unique<MorganFingerprint::MorganBondInvGenerator>();
+  }
+  return nullptr;
+}
+}  // namespace
+
+std::unique_ptr<FingerprintGenerator<std::uint64_t>> generatorFromJSON(
+    const std::string &json) {
+  auto parts = RDKit::Shared::FingerprintJSON::partsFromJSON<
+      AtomEnvironmentGenerator<std::uint64_t>, AtomInvariantsGenerator,
+      BondInvariantsGenerator>(json, envGeneratorNamed, atomInvGeneratorNamed,
+                               bondInvGeneratorNamed);
+  if (!parts.arguments) {
+    throw ValueErrorException(
+        "FingerprintGenerator JSON has no fingerprintArguments");
+  }
+  if (!parts.envGenerator) {
+    throw ValueErrorException(
+        "FingerprintGenerator JSON has no atomEnvironmentGenerator");
+  }
+  return std::make_unique<FingerprintGenerator<std::uint64_t>>(
+      std::move(parts.envGenerator), std::move(parts.arguments),
+      std::move(parts.atomInvGenerator), std::move(parts.bondInvGenerator));
+}
 
 namespace {
 //! A generator of the given type with its default arguments. \c function

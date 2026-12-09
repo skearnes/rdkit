@@ -47,6 +47,8 @@ class RDKIT_FINGERPRINTSV2_EXPORT AtomPairAtomInvGenerator
       const RDMol &mol) const override;
   std::string infoString() const override;
   std::unique_ptr<AtomInvariantsGenerator> clone() const override;
+  void toJSON(boost::property_tree::ptree &pt) const override;
+  void fromJSON(const boost::property_tree::ptree &pt) override;
 
  private:
   bool df_includeChirality;
@@ -88,8 +90,9 @@ class RDKIT_FINGERPRINTSV2_EXPORT AtomPairEnvGenerator
     : public AtomEnvironmentGenerator<OutputType> {
  public:
   //! Reads \c fromAtoms, \c ignoreAtoms, the size of \c additionalOutput's
-  //! \c atomToBits, and, for 3D distances, \c confId. Like v1's, it ignores \c bondInvariants and leaves \c atomInvariants
-  //! and \c hashResults to the environments' bit IDs.
+  //! \c atomToBits, and, for 3D distances, \c confId. Like v1's, it ignores
+  //! \c bondInvariants and leaves \c atomInvariants and \c hashResults to the
+  //! environments' bit IDs.
   std::vector<std::unique_ptr<AtomEnvironment<OutputType>>> getEnvironments(
       const RDMol &mol, FingerprintArguments *arguments,
       const std::vector<std::uint32_t> *fromAtoms,
@@ -100,6 +103,7 @@ class RDKIT_FINGERPRINTSV2_EXPORT AtomPairEnvGenerator
       bool hashResults = false) const override;
   std::string infoString() const override;
   OutputType getResultSize() const override;
+  void toJSON(boost::property_tree::ptree &pt) const override;
 };
 
 //! Returns an atom-pair fingerprint generator, as v1's getAtomPairGenerator

@@ -17,6 +17,9 @@
 
 #include <string>
 #include <utility>
+#include <RDGeneral/BoostStartInclude.h>
+#include <boost/property_tree/ptree.hpp>
+#include <RDGeneral/BoostEndInclude.h>
 
 namespace RDKit::v2::TopologicalTorsion {
 
@@ -60,6 +63,12 @@ TopologicalTorsionEnvGenerator<OutputType>::getEnvironments(
 template <typename OutputType>
 std::string TopologicalTorsionEnvGenerator<OutputType>::infoString() const {
   return "TopologicalTorsionEnvGenerator";
+}
+
+template <typename OutputType>
+void TopologicalTorsionEnvGenerator<OutputType>::toJSON(
+    boost::property_tree::ptree &pt) const {
+  pt.put("type", "TopologicalTorsionEnvGenerator");
 }
 
 template <typename OutputType>

@@ -16,6 +16,9 @@
 
 #include <limits>
 #include <string>
+#include <RDGeneral/BoostStartInclude.h>
+#include <boost/property_tree/ptree.hpp>
+#include <RDGeneral/BoostEndInclude.h>
 
 namespace RDKit::v2::RDKitFP {
 
@@ -28,6 +31,10 @@ std::vector<std::uint32_t> RDKitFPAtomInvGenerator::getAtomInvariants(
 
 std::string RDKitFPAtomInvGenerator::infoString() const {
   return "RDKitFPAtomInvGenerator";
+}
+
+void RDKitFPAtomInvGenerator::toJSON(boost::property_tree::ptree &pt) const {
+  pt.put("type", "RDKitFPAtomInvGenerator");
 }
 
 std::unique_ptr<AtomInvariantsGenerator> RDKitFPAtomInvGenerator::clone()
@@ -77,6 +84,12 @@ RDKitFPEnvGenerator<OutputType>::getEnvironments(
 template <typename OutputType>
 std::string RDKitFPEnvGenerator<OutputType>::infoString() const {
   return "RDKitFPEnvGenerator";
+}
+
+template <typename OutputType>
+void RDKitFPEnvGenerator<OutputType>::toJSON(
+    boost::property_tree::ptree &pt) const {
+  pt.put("type", "RDKitFPEnvGenerator");
 }
 
 template <typename OutputType>
