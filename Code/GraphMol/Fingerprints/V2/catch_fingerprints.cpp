@@ -15,9 +15,14 @@
 #include <DataStructs/SparseIntVect.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/MorganGenerator.h>
+#include <GraphMol/Fingerprints/RDKitFPGenerator.h>
 #include <GraphMol/Fingerprints/V2/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/V2/MorganGenerator.h>
+#include <GraphMol/Fingerprints/V2/RDKitFPGenerator.h>
 #include <GraphMol/MolOps.h>
+#include <GraphMol/QueryAtom.h>
+#include <GraphMol/QueryBond.h>
+#include <GraphMol/QueryOps.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SanitException.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
@@ -28,9 +33,11 @@
 #include <RDGeneral/Exceptions.h>
 
 #include <cstdint>
+#include <functional>
 #include <future>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace RDKit;
@@ -39,6 +46,8 @@ using RDKit::v2::RDMol;
 using RDKit::v2::toRDMol;
 namespace v1Morgan = RDKit::MorganFingerprint;
 namespace v2Morgan = RDKit::v2::MorganFingerprint;
+namespace v1RDKitFP = RDKit::RDKitFP;
+namespace v2RDKitFP = RDKit::v2::RDKitFP;
 
 namespace {
 
@@ -201,6 +210,83 @@ void checkMorgan(const MorganOptions &options) {
   checkFingerprints(*v1, *v2);
 }
 
+//! The RDKit fingerprint's options, each set to something other than its
+//! default in at least one of the sets below.
+struct RDKitFPOptions {
+  unsigned int minPath = 1;
+  unsigned int maxPath = 7;
+  bool useHs = true;
+  bool branchedPaths = true;
+  bool useBondOrder = true;
+  bool countSimulation = false;
+  std::uint32_t fpSize = 2048;
+  std::uint32_t numBitsPerFeature = 2;
+};
+
+std::vector<RDKitFPOptions> rdkitFPOptionSets() {
+  std::vector<RDKitFPOptions> sets(1);
+  sets.emplace_back().maxPath = 1;
+  auto &range = sets.emplace_back();
+  range.minPath = 3;
+  range.maxPath = 4;
+  sets.emplace_back().useHs = false;
+  sets.emplace_back().branchedPaths = false;
+  sets.emplace_back().useBondOrder = false;
+  sets.emplace_back().countSimulation = true;
+  sets.emplace_back().fpSize = 64;
+  sets.emplace_back().numBitsPerFeature = 1;
+  auto &combined = sets.emplace_back();
+  combined.minPath = 2;
+  combined.maxPath = 5;
+  combined.useHs = false;
+  combined.branchedPaths = false;
+  combined.countSimulation = true;
+  combined.fpSize = 128;
+  combined.numBitsPerFeature = 3;
+  return sets;
+}
+
+template <typename OutputType>
+void checkRDKitFP(const RDKitFPOptions &options) {
+  INFO("minPath " << options.minPath << ", maxPath " << options.maxPath
+                  << ", useHs " << options.useHs << ", branchedPaths "
+                  << options.branchedPaths << ", useBondOrder "
+                  << options.useBondOrder << ", countSimulation "
+                  << options.countSimulation << ", fpSize " << options.fpSize
+                  << ", numBitsPerFeature " << options.numBitsPerFeature);
+  std::unique_ptr<V1Generator<OutputType>> v1(
+      v1RDKitFP::getRDKitFPGenerator<OutputType>(
+          options.minPath, options.maxPath, options.useHs,
+          options.branchedPaths, options.useBondOrder, nullptr,
+          options.countSimulation, {1, 2, 4, 8}, options.fpSize,
+          options.numBitsPerFeature));
+  auto v2 = v2RDKitFP::getRDKitFPGenerator<OutputType>(
+      options.minPath, options.maxPath, options.useHs, options.branchedPaths,
+      options.useBondOrder, nullptr, options.countSimulation, {1, 2, 4, 8},
+      options.fpSize, options.numBitsPerFeature);
+  CHECK(v2->infoString() == v1->infoString());
+  checkFingerprints(*v1, *v2);
+}
+
+//! The sparse count fingerprints of v1's and v2's default RDKit fingerprint
+//! generators, for a molecule given to v2 before \c addQueries gives each
+//! its queries.
+std::pair<std::unique_ptr<SparseIntVect<std::uint64_t>>,
+          std::unique_ptr<SparseIntVect<std::uint64_t>>>
+rdkitFPsWithQueries(const std::string &smiles,
+                    const std::function<void(RWMol &, RDMol &)> &addQueries) {
+  std::unique_ptr<RWMol> mol(SmilesToMol(smiles));
+  REQUIRE(mol);
+  RDMol rdmol = toRDMol(*mol);
+  addQueries(*mol, rdmol);
+  std::unique_ptr<V1Generator<std::uint64_t>> v1(
+      v1RDKitFP::getRDKitFPGenerator<std::uint64_t>());
+  auto v2 = v2RDKitFP::getRDKitFPGenerator<std::uint64_t>();
+  return {std::unique_ptr<SparseIntVect<std::uint64_t>>(
+              v1->getSparseCountFingerprint(*mol)),
+          v2->getSparseCountFingerprint(rdmol)};
+}
+
 }  // namespace
 
 TEST_CASE("Morgan fingerprints match v1 for each option") {
@@ -277,6 +363,120 @@ TEST_CASE("Morgan's chirality options raise") {
                     ContainsSubstring("CIP labels"));
 }
 
+TEST_CASE("RDKit fingerprints match v1 for each option") {
+  for (const auto &options : rdkitFPOptionSets()) {
+    checkRDKitFP<std::uint32_t>(options);
+    checkRDKitFP<std::uint64_t>(options);
+  }
+}
+
+TEST_CASE("RDKit fingerprints match v1 with custom inputs") {
+  std::unique_ptr<V1Generator<std::uint64_t>> v1(
+      v1RDKitFP::getRDKitFPGenerator<std::uint64_t>(1, 5));
+  auto v2 = v2RDKitFP::getRDKitFPGenerator<std::uint64_t>(1, 5);
+  for (const auto &mol : testMolecules()) {
+    INFO(MolToSmiles(*mol));
+    const RDMol rdmol = toRDMol(*mol);
+    std::vector<std::uint32_t> fromAtoms;
+    std::vector<std::uint32_t> ignoreAtoms;
+    std::vector<std::uint32_t> atomInvariants;
+    for (unsigned int i = 0; i < mol->getNumAtoms(); ++i) {
+      if (i % 3 == 0) {
+        fromAtoms.push_back(i);
+      } else if (i % 3 == 1) {
+        ignoreAtoms.push_back(i);
+      }
+      atomInvariants.push_back(mol->getAtomWithIdx(i)->getAtomicNum() % 5);
+    }
+    std::unique_ptr<SparseIntVect<std::uint64_t>> v1Counts(
+        v1->getSparseCountFingerprint(*mol, &fromAtoms));
+    CHECK(*v2->getSparseCountFingerprint(rdmol, &fromAtoms) == *v1Counts);
+    v1Counts.reset(v1->getSparseCountFingerprint(*mol, nullptr, &ignoreAtoms));
+    CHECK(*v2->getSparseCountFingerprint(rdmol, nullptr, &ignoreAtoms) ==
+          *v1Counts);
+    v1Counts.reset(v1->getSparseCountFingerprint(*mol, &fromAtoms,
+                                                 &ignoreAtoms));
+    CHECK(*v2->getSparseCountFingerprint(rdmol, &fromAtoms, &ignoreAtoms) ==
+          *v1Counts);
+    v1Counts.reset(v1->getSparseCountFingerprint(*mol, nullptr, nullptr, -1,
+                                                 nullptr, &atomInvariants));
+    CHECK(*v2->getSparseCountFingerprint(rdmol, nullptr, nullptr, -1, nullptr,
+                                         &atomInvariants) == *v1Counts);
+  }
+}
+
+TEST_CASE("RDKit fingerprints match v1 with an atom invariants generator") {
+  v1Morgan::MorganAtomInvGenerator v1Atoms;
+  v2Morgan::MorganAtomInvGenerator v2Atoms;
+  std::unique_ptr<V1Generator<std::uint32_t>> v1(
+      v1RDKitFP::getRDKitFPGenerator<std::uint32_t>(1, 5, true, true, true,
+                                                    &v1Atoms));
+  auto v2 = v2RDKitFP::getRDKitFPGenerator<std::uint32_t>(1, 5, true, true,
+                                                          true, &v2Atoms);
+  CHECK(v2->infoString() == v1->infoString());
+  checkFingerprints(*v1, *v2);
+}
+
+TEST_CASE("RDKit fingerprints skip paths through complex queries as v1 does") {
+  const std::string smiles = "c1ccccc1CCO";
+  const auto [v1Plain, v2Plain] =
+      rdkitFPsWithQueries(smiles, [](RWMol &, RDMol &) {});
+  REQUIRE(*v2Plain == *v1Plain);
+  SECTION("a complex bond query") {
+    const auto [v1, v2] = rdkitFPsWithQueries(smiles, [](RWMol &mol,
+                                                         RDMol &rdmol) {
+      QueryBond queryBond(*mol.getBondWithIdx(6));
+      queryBond.setQuery(makeBondIsInRingQuery());
+      mol.replaceBond(6, &queryBond);
+      auto query = std::make_unique<RDMol::QUERYBOND_QUERY>();
+      query->setDescription("BondInRing");
+      rdmol.setBondQuery(6, std::move(query));
+    });
+    CHECK(*v2 == *v1);
+    CHECK(v1->getTotalVal() < v1Plain->getTotalVal());
+  }
+  SECTION("a complex atom query") {
+    const auto [v1, v2] = rdkitFPsWithQueries(smiles, [](RWMol &mol,
+                                                         RDMol &rdmol) {
+      QueryAtom queryAtom(*mol.getAtomWithIdx(8));
+      queryAtom.setQuery(makeAtomInRingQuery());
+      mol.replaceAtom(8, &queryAtom);
+      auto query = std::make_unique<RDMol::QUERYATOM_QUERY>();
+      query->setDescription("AtomInRing");
+      rdmol.setAtomQuery(8, std::move(query));
+    });
+    CHECK(*v2 == *v1);
+    CHECK(v1->getTotalVal() < v1Plain->getTotalVal());
+  }
+  SECTION("simple queries") {
+    const auto [v1, v2] = rdkitFPsWithQueries(smiles, [](RWMol &mol,
+                                                         RDMol &rdmol) {
+      QueryBond queryBond(*mol.getBondWithIdx(6));
+      queryBond.setQuery(makeBondOrderEqualsQuery(Bond::SINGLE));
+      mol.replaceBond(6, &queryBond);
+      auto bondQuery = std::make_unique<RDMol::QUERYBOND_QUERY>();
+      bondQuery->setDescription("BondOrder");
+      rdmol.setBondQuery(6, std::move(bondQuery));
+      QueryAtom queryAtom(*mol.getAtomWithIdx(8));
+      queryAtom.setQuery(makeAtomNumQuery(8));
+      mol.replaceAtom(8, &queryAtom);
+      auto atomQuery = std::make_unique<RDMol::QUERYATOM_QUERY>();
+      atomQuery->setDescription("AtomAtomicNum");
+      rdmol.setAtomQuery(8, std::move(atomQuery));
+    });
+    CHECK(*v2 == *v1);
+    CHECK(*v1 == *v1Plain);
+  }
+}
+
+TEST_CASE("RDKit fingerprints of an empty molecule") {
+  const RDMol empty;
+  auto generator = v2RDKitFP::getRDKitFPGenerator<std::uint32_t>();
+  CHECK(generator->getFingerprint(empty)->getNumOnBits() == 0);
+  CHECK(generator->getSparseCountFingerprint(empty)->getNonzeroElements()
+            .empty());
+}
+
 TEST_CASE("Morgan fingerprints of many molecules") {
   auto generator = v2Morgan::getMorganGenerator<std::uint64_t>(2);
   std::vector<RDMol> rdmols;
@@ -315,9 +515,16 @@ TEST_CASE("Morgan fingerprints of many molecules") {
 }
 
 #ifdef RDK_BUILD_THREADSAFE_SSS
-TEST_CASE("Threads fingerprint one molecule with one generator") {
-  const auto generator =
-      v2Morgan::getMorganGenerator<std::uint32_t>(3, true, false);
+namespace {
+bool sameOutput(const AdditionalOutput &a, const AdditionalOutput &b) {
+  return *a.atomToBits == *b.atomToBits && *a.bitInfoMap == *b.bitInfoMap &&
+         *a.bitPaths == *b.bitPaths && *a.atomCounts == *b.atomCounts &&
+         *a.atomsPerBit == *b.atomsPerBit;
+}
+
+//! Checks that threads sharing the generator and the largest test molecule
+//! each get the fingerprint and additional output one thread gets alone.
+void checkThreads(const V2Generator<std::uint32_t> &generator) {
   // The largest test molecule gives the threads the most to overlap on.
   const ROMol *largest = nullptr;
   for (const auto &mol : testMolecules()) {
@@ -328,8 +535,8 @@ TEST_CASE("Threads fingerprint one molecule with one generator") {
   const RDMol rdmol = toRDMol(*largest);
   AdditionalOutput expectedOutput;
   allocateAll(expectedOutput);
-  const auto expected = generator->getFingerprint(rdmol, nullptr, nullptr, -1,
-                                                  &expectedOutput);
+  const auto expected = generator.getFingerprint(rdmol, nullptr, nullptr, -1,
+                                                 &expectedOutput);
   std::vector<std::future<bool>> futures;
   for (int i = 0; i < 4; ++i) {
     futures.push_back(std::async(std::launch::async, [&]() {
@@ -338,16 +545,24 @@ TEST_CASE("Threads fingerprint one molecule with one generator") {
         AdditionalOutput output;
         allocateAll(output);
         const auto fp =
-            generator->getFingerprint(rdmol, nullptr, nullptr, -1, &output);
-        same = same && *fp == *expected &&
-               *output.atomsPerBit == *expectedOutput.atomsPerBit &&
-               *output.bitInfoMap == *expectedOutput.bitInfoMap;
+            generator.getFingerprint(rdmol, nullptr, nullptr, -1, &output);
+        same = same && *fp == *expected && sameOutput(output, expectedOutput);
       }
       return same;
     }));
   }
   for (auto &future : futures) {
     CHECK(future.get());
+  }
+}
+}  // namespace
+
+TEST_CASE("Threads fingerprint one molecule with one generator") {
+  SECTION("Morgan") {
+    checkThreads(*v2Morgan::getMorganGenerator<std::uint32_t>(3, true, false));
+  }
+  SECTION("RDKit") {
+    checkThreads(*v2RDKitFP::getRDKitFPGenerator<std::uint32_t>());
   }
 }
 #endif

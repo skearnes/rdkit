@@ -280,6 +280,12 @@ struct MolAccessor<v2::RDMol> {
     return v2::QueryOps::isAtomDummy(mol, atomIdx);
   }
 
+  //! Whether the atom has a complex query, as v2::QueryOps::isComplexQuery
+  //! defines it.
+  static bool isComplexAtomQuery(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return v2::QueryOps::isComplexQuery(mol.getAtomQuery(atomIdx));
+  }
+
   //! The number of hydrogens on the atom that are not in the graph: its
   //! implicit count.
   static unsigned int totalNumHs(const v2::RDMol &mol, atomindex_t atomIdx) {
@@ -384,6 +390,13 @@ struct MolAccessor<v2::RDMol> {
     const auto q = mol.getBondQuery(bondIdx);
     return q && (q->getTypeLabel() == "BondOrder" ||
                  v2::QueryOps::hasComplexBondTypeQuery(q));
+  }
+
+  //! Whether the bond has a complex query, as v2::QueryOps::isComplexQuery
+  //! defines it.
+  static bool isComplexBondQuery(const v2::RDMol &mol,
+                                 std::uint32_t bondIdx) {
+    return v2::QueryOps::isComplexQuery(mol.getBondQuery(bondIdx));
   }
 
   static bool bondIsConjugated(const v2::RDMol &mol, std::uint32_t bondIdx) {

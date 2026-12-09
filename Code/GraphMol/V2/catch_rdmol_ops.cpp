@@ -31,6 +31,7 @@
 #include <GraphMol/SubstanceGroup.h>
 #include <GraphMol/V2/rdmol_test_molecules.h>
 #include <GraphMol/test_fixtures.h>
+#include <Query/EqualityQuery.h>
 #include <Query/OrQuery.h>
 
 #include <boost/dynamic_bitset.hpp>
@@ -1677,6 +1678,191 @@ TEST_CASE("setAromaticity matches v1 for the models the steps leave out") {
         errorFrom([&] { v2::MolOps::setAromaticity(rdmol, model); });
     CHECK(!v1Error.empty());
     CHECK(v2Error == v1Error);
+  }
+}
+
+namespace {
+//! A v2 query with the description, negation, and children of a v1 query,
+//! and the value of each equality query.
+template <class V2Data, class V1Data>
+std::unique_ptr<Queries::Query<int, V2Data, true>> mirrorQuery(
+    const Queries::Query<int, V1Data, true> &query) {
+  std::unique_ptr<Queries::Query<int, V2Data, true>> result;
+  if (const auto *equals =
+          dynamic_cast<const Queries::EqualityQuery<int, V1Data, true> *>(
+              &query)) {
+    auto v2Equals =
+        std::make_unique<Queries::EqualityQuery<int, V2Data, true>>();
+    v2Equals->setVal(equals->getVal());
+    result = std::move(v2Equals);
+  } else {
+    result = std::make_unique<Queries::Query<int, V2Data, true>>();
+  }
+  result->setDescription(query.getDescription());
+  result->setNegation(query.getNegation());
+  for (auto child = query.beginChildren(); child != query.endChildren();
+       ++child) {
+    result->addChild(mirrorQuery<V2Data>(**child));
+  }
+  return result;
+}
+}  // namespace
+
+TEST_CASE("isComplexQuery matches v1") {
+  CHECK(!v2::QueryOps::isComplexQuery(
+      static_cast<const RDMol::QUERYBOND_QUERY *>(nullptr)));
+  CHECK(!v2::QueryOps::isComplexQuery(
+      static_cast<const RDMol::QUERYATOM_QUERY *>(nullptr)));
+
+  SECTION("bonds") {
+    const auto bondOrder = [](Bond::BondType type, bool negated = false) {
+      auto *query = makeBondOrderEqualsQuery(type);
+      query->setNegation(negated);
+      return query;
+    };
+    const auto queryBond = [](Bond::QUERYBOND_QUERY *query) {
+      auto bond = std::make_unique<QueryBond>();
+      bond->setQuery(query);
+      return bond;
+    };
+    const auto combine = [&](Bond::QUERYBOND_QUERY *first,
+                             Bond::QUERYBOND_QUERY *second,
+                             Queries::CompositeQueryType how) {
+      auto bond = queryBond(first);
+      bond->expandQuery(second, how);
+      return bond;
+    };
+    auto *threeOrders = new BOND_OR_QUERY;
+    threeOrders->setDescription("BondOr");
+    for (const auto type : {Bond::SINGLE, Bond::AROMATIC, Bond::SINGLE}) {
+      threeOrders->addChild(BOND_OR_QUERY::CHILD_TYPE(bondOrder(type)));
+    }
+    std::vector<std::tuple<std::string, std::unique_ptr<QueryBond>, bool>>
+        cases;
+    cases.emplace_back("single", queryBond(bondOrder(Bond::SINGLE)), false);
+    cases.emplace_back("not single", queryBond(bondOrder(Bond::SINGLE, true)),
+                       true);
+    cases.emplace_back("single or aromatic",
+                       queryBond(makeSingleOrAromaticBondQuery()), false);
+    cases.emplace_back("in ring", queryBond(makeBondIsInRingQuery()), true);
+    cases.emplace_back("single, or aromatic",
+                       combine(bondOrder(Bond::SINGLE),
+                               bondOrder(Bond::AROMATIC),
+                               Queries::COMPOSITE_OR),
+                       false);
+    cases.emplace_back("single, or double",
+                       combine(bondOrder(Bond::SINGLE), bondOrder(Bond::DOUBLE),
+                               Queries::COMPOSITE_OR),
+                       true);
+    cases.emplace_back("single, or not aromatic",
+                       combine(bondOrder(Bond::SINGLE),
+                               bondOrder(Bond::AROMATIC, true),
+                               Queries::COMPOSITE_OR),
+                       true);
+    cases.emplace_back("single, or in ring",
+                       combine(bondOrder(Bond::SINGLE), makeBondIsInRingQuery(),
+                               Queries::COMPOSITE_OR),
+                       true);
+    cases.emplace_back("single and aromatic",
+                       combine(bondOrder(Bond::SINGLE),
+                               bondOrder(Bond::AROMATIC),
+                               Queries::COMPOSITE_AND),
+                       true);
+    cases.emplace_back("single xor aromatic",
+                       combine(bondOrder(Bond::SINGLE),
+                               bondOrder(Bond::AROMATIC),
+                               Queries::COMPOSITE_XOR),
+                       true);
+    cases.emplace_back("three orders", queryBond(threeOrders), true);
+    for (const auto &[name, bond, expected] : cases) {
+      INFO(name);
+      CHECK(isComplexQuery(bond.get()) == expected);
+      const auto mirrored =
+          mirrorQuery<v2::ConstRDMolBond>(*bond->getQuery());
+      CHECK(v2::QueryOps::isComplexQuery(mirrored.get()) == expected);
+    }
+  }
+
+  SECTION("a bond order v2 cannot read") {
+    auto orQuery =
+        std::make_unique<Queries::OrQuery<int, v2::ConstRDMolBond, true>>();
+    orQuery->setDescription("BondOr");
+    for (int i = 0; i < 2; ++i) {
+      auto child = std::make_shared<RDMol::QUERYBOND_QUERY>();
+      child->setDescription("BondOrder");
+      orQuery->addChild(child);
+    }
+    CHECK(v2::QueryOps::isComplexQuery(orQuery.get()));
+  }
+
+  SECTION("atoms") {
+    const auto queryAtom = [](Atom::QUERYATOM_QUERY *query,
+                              bool negated = false) {
+      query->setNegation(negated);
+      auto atom = std::make_unique<QueryAtom>();
+      atom->setQuery(query);
+      return atom;
+    };
+    const auto expand = [](std::unique_ptr<QueryAtom> atom,
+                           Atom::QUERYATOM_QUERY *query,
+                           Queries::CompositeQueryType how) {
+      atom->expandQuery(query, how);
+      return atom;
+    };
+    const auto notInRing = [] {
+      auto *query = makeAtomInRingQuery();
+      query->setNegation(true);
+      return query;
+    };
+    std::vector<std::tuple<std::string, std::unique_ptr<QueryAtom>, bool>>
+        cases;
+    cases.emplace_back("carbon", queryAtom(makeAtomNumQuery(6)), false);
+    cases.emplace_back("aromatic carbon",
+                       queryAtom(makeAtomTypeQuery(6, true)), false);
+    cases.emplace_back("any atom", queryAtom(makeAtomNullQuery()), false);
+    cases.emplace_back("not carbon", queryAtom(makeAtomNumQuery(6), true),
+                       true);
+    cases.emplace_back("in ring", queryAtom(makeAtomInRingQuery()), true);
+    cases.emplace_back("carbon or nitrogen",
+                       expand(queryAtom(makeAtomNumQuery(6)),
+                              makeAtomNumQuery(7), Queries::COMPOSITE_OR),
+                       true);
+    cases.emplace_back("carbon xor nitrogen",
+                       expand(queryAtom(makeAtomNumQuery(6)),
+                              makeAtomNumQuery(7), Queries::COMPOSITE_XOR),
+                       true);
+    cases.emplace_back("carbon in ring",
+                       expand(queryAtom(makeAtomNumQuery(6)),
+                              makeAtomInRingQuery(), Queries::COMPOSITE_AND),
+                       false);
+    cases.emplace_back("neutral, in ring",
+                       expand(queryAtom(makeAtomInRingQuery()),
+                              makeAtomFormalChargeQuery(0),
+                              Queries::COMPOSITE_AND),
+                       true);
+    cases.emplace_back("carbon, not in ring",
+                       expand(queryAtom(makeAtomNumQuery(6)), notInRing(),
+                              Queries::COMPOSITE_AND),
+                       true);
+    cases.emplace_back(
+        "neutral carbon in ring",
+        expand(expand(queryAtom(makeAtomNumQuery(6)), makeAtomInRingQuery(),
+                      Queries::COMPOSITE_AND),
+               makeAtomFormalChargeQuery(0), Queries::COMPOSITE_AND),
+        false);
+    cases.emplace_back(
+        "carbon or nitrogen, in ring",
+        expand(expand(queryAtom(makeAtomNumQuery(6)), makeAtomNumQuery(7),
+                      Queries::COMPOSITE_OR),
+               makeAtomInRingQuery(), Queries::COMPOSITE_AND),
+        true);
+    for (const auto &[name, atom, expected] : cases) {
+      INFO(name);
+      CHECK(isComplexQuery(atom.get()) == expected);
+      const auto mirrored =
+          mirrorQuery<v2::ConstRDMolAtom>(*atom->getQuery());
+      CHECK(v2::QueryOps::isComplexQuery(mirrored.get()) == expected);
+    }
   }
 }
 

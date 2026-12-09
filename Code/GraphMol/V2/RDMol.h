@@ -2304,6 +2304,19 @@ RDKIT_GRAPHMOLV2_EXPORT bool hasBondTypeQuery(
 //! a null query.
 RDKIT_GRAPHMOLV2_EXPORT bool hasComplexBondTypeQuery(
     const RDMol::QUERYBOND_QUERY *query);
+//! Returns whether a bond query is complex, as v1's \c RDKit::isComplexQuery
+//! does for a bond: anything but a single bond order, a single-or-aromatic
+//! query, or an \c Or of single and aromatic bond orders. A \c BondOrder
+//! child of that \c Or that is not an equality query has no order to read,
+//! so it counts as complex. False for a null query.
+RDKIT_GRAPHMOLV2_EXPORT bool isComplexQuery(
+    const RDMol::QUERYBOND_QUERY *query);
+//! Returns whether an atom query is complex, as v1's \c RDKit::isComplexQuery
+//! does for an atom: anything but a null query, an atomic number or atom
+//! type, or an \c And of those with other queries that holds an atomic
+//! number or atom type. False for a null query.
+RDKIT_GRAPHMOLV2_EXPORT bool isComplexQuery(
+    const RDMol::QUERYATOM_QUERY *query);
 //! Returns whether an atom is a metal by the definition of v1's \c M query,
 //! as v1's \c RDKit::QueryOps::isMetal does. Dummy atoms are not metals.
 RDKIT_GRAPHMOLV2_EXPORT bool isMetal(const AtomData &atom);

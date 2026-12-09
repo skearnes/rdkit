@@ -14,6 +14,7 @@
 #include <GraphMol/SanitException.h>
 #include <RDGeneral/Exceptions.h>
 #include <GraphMol/V2/vector_utils.h>
+#include <Query/EqualityQuery.h>
 
 #include <boost/tokenizer.hpp>
 
@@ -927,6 +928,99 @@ bool hasComplexBondTypeQuery(const RDMol::QUERYBOND_QUERY *query) {
     return false;
   }
   return hasComplexBondTypeQueryHelper(*query, false);
+}
+
+bool isComplexQuery(const RDMol::QUERYBOND_QUERY *query) {
+  if (query == nullptr) {
+    return false;
+  }
+  // negated things are always complex:
+  if (query->getNegation()) {
+    return true;
+  }
+  const auto descr = query->getDescription();
+  if (descr == "BondOrder" || descr == "SingleOrAromaticBond") {
+    return false;
+  }
+  if (descr == "BondAnd" || descr == "BondXor") {
+    return true;
+  }
+  if (descr == "BondOr") {
+    // detect the types of queries that appear for unspecified bonds in
+    // SMARTS:
+    if (query->endChildren() - query->beginChildren() == 2) {
+      using BondEqualsQuery = Queries::EqualityQuery<int, ConstRDMolBond, true>;
+      for (auto child = query->beginChildren(); child != query->endChildren();
+           ++child) {
+        if ((*child)->getDescription() != "BondOrder" ||
+            (*child)->getNegation()) {
+          return true;
+        }
+        const auto *equals =
+            dynamic_cast<const BondEqualsQuery *>(child->get());
+        if (equals == nullptr || (equals->getVal() != BondEnums::SINGLE &&
+                                  equals->getVal() != BondEnums::AROMATIC)) {
+          return true;
+        }
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
+namespace {
+bool complexAtomQueryHelper(const RDMol::QUERYATOM_QUERY *query,
+                            bool &hasAtNum) {
+  if (query == nullptr) {
+    return false;
+  }
+  if (query->getNegation()) {
+    return true;
+  }
+  const auto descr = query->getDescription();
+  if (descr == "AtomAtomicNum" || descr == "AtomType") {
+    hasAtNum = true;
+    return false;
+  }
+  if (descr == "AtomOr" || descr == "AtomXor") {
+    return true;
+  }
+  if (descr == "AtomAnd") {
+    for (auto child = query->beginChildren(); child != query->endChildren();
+         ++child) {
+      if (complexAtomQueryHelper(child->get(), hasAtNum)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+}  // namespace
+
+bool isComplexQuery(const RDMol::QUERYATOM_QUERY *query) {
+  if (query == nullptr) {
+    return false;
+  }
+  // negated things are always complex:
+  if (query->getNegation()) {
+    return true;
+  }
+  const auto descr = query->getDescription();
+  if (descr == "AtomNull" || descr == "AtomAtomicNum" || descr == "AtomType") {
+    return false;
+  }
+  if (descr == "AtomOr" || descr == "AtomXor") {
+    return true;
+  }
+  if (descr == "AtomAnd") {
+    bool hasAtNum = false;
+    if (complexAtomQueryHelper(query, hasAtNum)) {
+      return true;
+    }
+    return !hasAtNum;
+  }
+  return true;
 }
 
 bool isMetal(const AtomData &atom) {
