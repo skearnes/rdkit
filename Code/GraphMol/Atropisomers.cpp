@@ -33,40 +33,8 @@ bool getAtropisomerAtomsAndBonds(const Bond *bond,
                                  AtropAtomAndBondVec atomsAndBondVects[2],
                                  const ROMol &mol) {
   PRECONDITION(bond, "no bond");
-  atomsAndBondVects[0].first = bond->getBeginAtom();
-  atomsAndBondVects[1].first = bond->getEndAtom();
-
-  // get the one or two bonds on each end
-
-  for (int bondAtomIndex = 0; bondAtomIndex < 2; ++bondAtomIndex) {
-    for (const auto nbrBond :
-         mol.atomBonds(atomsAndBondVects[bondAtomIndex].first)) {
-      if (nbrBond == bond) {
-        continue;  // a bond is NOT its own neighbor
-      }
-      atomsAndBondVects[bondAtomIndex].second.push_back(nbrBond);
-    }
-    if (atomsAndBondVects[bondAtomIndex].second.size() == 0) {
-      return false;  // no neighbor bonds found
-    }
-
-    // make sure the bond with this lowest atom is is first
-
-    if (atomsAndBondVects[bondAtomIndex].second.size() == 2 &&
-        atomsAndBondVects[bondAtomIndex]
-                .second[1]
-                ->getOtherAtom(atomsAndBondVects[bondAtomIndex].first)
-                ->getIdx() <
-            atomsAndBondVects[bondAtomIndex]
-                .second[0]
-                ->getOtherAtom(atomsAndBondVects[bondAtomIndex].first)
-                ->getIdx()) {
-      std::swap(atomsAndBondVects[bondAtomIndex].second[0],
-                atomsAndBondVects[bondAtomIndex].second[1]);
-    }
-  }
-
-  return true;
+  return Shared::AtropisomerBonds::getAtropisomerAtomsAndBonds(
+      mol, bond, atomsAndBondVects);
 }
 
 bool getBondFrameOfReference(const Bond *bond, const Conformer *conf,

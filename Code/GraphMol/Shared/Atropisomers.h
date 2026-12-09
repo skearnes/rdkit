@@ -8,8 +8,8 @@
 //  of the RDKit source tree.
 //
 //! \file Shared/Atropisomers.h
-//! The body of cleanupAtropisomerStereoGroups, as a template over the
-//! molecule type. Atropisomers.cpp builds it for v1's molecules and
+//! The bodies of cleanupAtropisomerStereoGroups and
+//! getAtropisomerAtomsAndBonds, as templates over the molecule type. Atropisomers.cpp builds it for v1's molecules and
 //! V2/Atropisomers.cpp for v2's; each includes its MolAccessor specialization
 //! first. The namespace is not Shared::Atropisomers, which would hide
 //! RDKit::Atropisomers from the other Shared namespaces.
@@ -75,5 +75,42 @@ void cleanupAtropisomerStereoGroups(Mol &mol) {
 }
 }  // namespace
 }  // namespace RDKit::Shared::AtropisomerCleanup
+
+namespace RDKit::Shared::AtropisomerBonds {
+namespace {
+//! The body of Atropisomers::getAtropisomerAtomsAndBonds: each end atom of
+//! \c bond with its other bonds, the bond to the lower-indexed neighbor first
+//! when there are two. Returns false if an end has no other bond.
+template <class Mol, class BondRef, class AtomAndBonds>
+bool getAtropisomerAtomsAndBonds(const Mol &mol, BondRef bond,
+                                 AtomAndBonds atomsAndBondVects[2]) {
+  using A = MolAccessor<Mol>;
+  atomsAndBondVects[0].first = A::beginAtom(mol, bond);
+  atomsAndBondVects[1].first = A::endAtom(mol, bond);
+
+  for (int bondAtomIndex = 0; bondAtomIndex < 2; ++bondAtomIndex) {
+    auto &[atom, bonds] = atomsAndBondVects[bondAtomIndex];
+    for (const auto nbrBond : A::atomBonds(mol, atom)) {
+      if (nbrBond == bond) {
+        continue;  // a bond is NOT its own neighbor
+      }
+      bonds.push_back(nbrBond);
+    }
+    if (bonds.empty()) {
+      return false;  // no neighbor bonds found
+    }
+
+    // make sure the bond with the lowest atom is first
+    const auto atomIdx = A::atomIndex(mol, atom);
+    if (bonds.size() == 2 && A::otherAtomIndex(mol, bonds[1], atomIdx) <
+                                 A::otherAtomIndex(mol, bonds[0], atomIdx)) {
+      std::swap(bonds[0], bonds[1]);
+    }
+  }
+
+  return true;
+}
+}  // namespace
+}  // namespace RDKit::Shared::AtropisomerBonds
 
 #endif

@@ -379,38 +379,6 @@ bool isBondCandidateForStereo(const Bond *bond) {
          shouldDetectDoubleBondStereo(bond);
 }
 
-const Atom *findHighestCIPNeighbor(const Atom *atom, const Atom *skipAtom) {
-  PRECONDITION(atom, "bad atom");
-
-  unsigned bestCipRank = 0;
-  const Atom *bestCipRankedAtom = nullptr;
-  const auto &mol = atom->getOwningMol();
-
-  for (const auto neighbor : mol.atomNeighbors(atom)) {
-    if (neighbor == skipAtom) {
-      continue;
-    }
-    unsigned cip = 0;
-    if (!neighbor->getPropIfPresent(common_properties::_CIPRank, cip)) {
-      // If at least one of the atoms doesn't have a CIP rank, the highest rank
-      // does not make sense, so return a nullptr.
-      return nullptr;
-    } else if (cip > bestCipRank || bestCipRankedAtom == nullptr) {
-      bestCipRank = cip;
-      bestCipRankedAtom = neighbor;
-    } else if (cip == bestCipRank) {
-      // This also doesn't make sense if there is a tie (if that's possible).
-      // We still keep the best CIP rank in case something better comes around
-      // (also not sure if that's possible).
-      BOOST_LOG(rdWarningLog)
-          << "Warning: duplicate CIP ranks found in findHighestCIPNeighbor()"
-          << std::endl;
-      bestCipRankedAtom = nullptr;
-    }
-  }
-  return bestCipRankedAtom;
-}
-
 }  // namespace
 
 namespace Chirality {
@@ -2168,29 +2136,7 @@ INT_VECT findStereoAtoms(const Bond *bond) {
   PRECONDITION(bond->getStereo() > Bond::BondStereo::STEREOANY,
                "no defined stereo");
 
-  if (!bond->getStereoAtoms().empty()) {
-    return bond->getStereoAtoms();
-  }
-  if (bond->getStereo() == Bond::BondStereo::STEREOE ||
-      bond->getStereo() == Bond::BondStereo::STEREOZ) {
-    const Atom *startStereoAtom =
-        findHighestCIPNeighbor(bond->getBeginAtom(), bond->getEndAtom());
-    const Atom *endStereoAtom =
-        findHighestCIPNeighbor(bond->getEndAtom(), bond->getBeginAtom());
-
-    if (startStereoAtom == nullptr || endStereoAtom == nullptr) {
-      return {};
-    }
-
-    int startStereoAtomIdx = static_cast<int>(startStereoAtom->getIdx());
-    int endStereoAtomIdx = static_cast<int>(endStereoAtom->getIdx());
-
-    return {startStereoAtomIdx, endStereoAtomIdx};
-  } else {
-    BOOST_LOG(rdWarningLog) << "Unable to assign stereo atoms for bond "
-                            << bond->getIdx() << std::endl;
-    return {};
-  }
+  return Shared::StereoAtoms::findStereoAtoms(bond->getOwningMol(), bond);
 }
 void cleanupStereoGroups(ROMol &mol) {
   Shared::ChiralityCleanup::cleanupStereoGroups(mol);

@@ -38,22 +38,32 @@
 #include <GraphMol/Substruct/SubstructMatch.h>
 #include <GraphMol/test_fixtures.h>
 
-#include "CIPLabeler.h"
-#include "Digraph.h"
-#include "rules/Pairlist.h"
-#include "rules/Rule1a.h"
-#include "rules/Rule2.h"
-#include "rules/Rule6.h"
-#include "rules/Rules.h"
+#include <GraphMol/MolAccess.h>
 
-#include "CIPMol.h"
+#include "CIPLabeler.h"
+#include "TooManyNodesException.h"
+#include "rules/Pairlist.h"
+#include "Shared/CIPLabeler.h"
 
 using namespace RDKit;
 using namespace RDKit::CIPLabeler;
 
-static_assert(std::is_constructible_v<Digraph, const CIPMol &, Atom *>);
+// The labeler's internals, built for ROMol as CIPLabeler.cpp builds them.
+using CIPMol = Shared::CIPLabeling::CIPMol<ROMol>;
+using Digraph = Shared::CIPLabeling::Digraph<ROMol>;
+using Edge = Shared::CIPLabeling::Edge<ROMol>;
+using Node = Shared::CIPLabeling::Node<ROMol>;
+using Rule1a = Shared::CIPLabeling::Rule1a<ROMol>;
+using Rule2 = Shared::CIPLabeling::Rule2<ROMol>;
+using Rule6 = Shared::CIPLabeling::Rule6<ROMol>;
+using Rules = Shared::CIPLabeling::Rules<ROMol>;
+using SequenceRule = Shared::CIPLabeling::SequenceRule<ROMol>;
+using Sort = Shared::CIPLabeling::Sort<ROMol>;
+
+// The digraph keeps a reference to the molecule it expands, which it edits.
+static_assert(std::is_constructible_v<Digraph, CIPMol &, Atom *>);
+static_assert(!std::is_constructible_v<Digraph, const CIPMol &, Atom *>);
 static_assert(!std::is_constructible_v<Digraph, CIPMol &&, Atom *>);
-static_assert(!std::is_constructible_v<Digraph, const CIPMol &&, Atom *>);
 
 TEST_CASE("Rules eagerly initializes its composite sorter", "[accurateCIP]") {
   const Rule1a standaloneRule;
@@ -111,7 +121,7 @@ TEST_CASE("Iteration limit includes the preliminary pass",
   // standalone rule comparisons on the same thread.
   auto comparisonMol = "COC"_smiles;
   REQUIRE(comparisonMol);
-  CIPLabeler::CIPMol cipmol(*comparisonMol);
+  CIPMol cipmol(*comparisonMol);
   Digraph digraph(cipmol, cipmol.getAtom(1));
   auto origin = digraph.getOriginalRoot();
   auto edges = origin->getEdges();
@@ -161,7 +171,7 @@ void expandAll(Digraph &g) {
 TEST_CASE("Digraph", "[accurateCIP]") {
   auto mol =
       R"(CC1(OC2=C(C=3NC[C@@]4(C3C=C2)C([C@@H]5C[C@@]67C(N([C@]5(C4)CN6CC[C@@]7(C)O)C)=O)(C)C)OC=C1)C)"_smiles;  // VS040
-  CIPLabeler::CIPMol cipmol(*mol);
+  CIPMol cipmol(*mol);
 
   auto initial_root_idx = 1u;
   auto initial_root_atom = cipmol.getAtom(initial_root_idx);
@@ -211,7 +221,7 @@ TEST_CASE("Digraph safety limits", "[accurateCIP]") {
       }
     }
 
-    CIPLabeler::CIPMol cipmol(mol);
+    CIPMol cipmol(mol);
     Digraph graph(cipmol, cipmol.getAtom(0));
     expandAll(graph);
 
@@ -224,7 +234,7 @@ TEST_CASE("Digraph safety limits", "[accurateCIP]") {
 
   SECTION("node cap applies to each insertion") {
     auto mol = "C"_smiles;
-    CIPLabeler::CIPMol cipmol(*mol);
+    CIPMol cipmol(*mol);
     Digraph graph(cipmol, cipmol.getAtom(0));
 
     constexpr auto max_node_count = 100000;
@@ -243,7 +253,7 @@ TEST_CASE("Digraph safety limits", "[accurateCIP]") {
 TEST_CASE("Mancude fractional atomic numbers", "[accurateCIP]") {
   SECTION("negative resonance component gets one final fraction") {
     auto mol = "[CH-]1C=CC=C1"_smiles;
-    CIPLabeler::CIPMol cipmol(*mol);
+    CIPMol cipmol(*mol);
 
     for (const auto atom : mol->atoms()) {
       const auto &frac = cipmol.getFractionalAtomicNum(atom);
@@ -256,7 +266,7 @@ TEST_CASE("Mancude fractional atomic numbers", "[accurateCIP]") {
 
   SECTION("unreduced denominator remains available to graph expansion") {
     auto mol = "[CH-]1C=C1"_smiles;
-    CIPLabeler::CIPMol cipmol(*mol);
+    CIPMol cipmol(*mol);
 
     for (const auto atom : mol->atoms()) {
       const auto &frac = cipmol.getFractionalAtomicNum(atom);
@@ -291,7 +301,7 @@ TEST_CASE("Mancude fractional atomic numbers", "[accurateCIP]") {
 
   SECTION("typed atom outside the ring two-core is relaxed") {
     auto mol = "[N-]1CCC1"_smiles;
-    CIPLabeler::CIPMol cipmol(*mol);
+    CIPMol cipmol(*mol);
 
     const auto &frac = cipmol.getFractionalAtomicNum(cipmol.getAtom(0));
     CHECK(frac.numerator() == 7);
@@ -304,7 +314,7 @@ TEST_CASE("Mancude fractional atomic numbers", "[accurateCIP]") {
 TEST_CASE("Rule1a", "[accurateCIP]") {
   SECTION("Compare equal") {
     auto mol = "COC"_smiles;
-    CIPLabeler::CIPMol cipmol(*mol);
+    CIPMol cipmol(*mol);
     Digraph g(cipmol, cipmol.getAtom(1));
     auto origin = g.getOriginalRoot();
 
@@ -325,7 +335,7 @@ TEST_CASE("Rule1a", "[accurateCIP]") {
 
   SECTION("Compare different") {
     auto mol = "CON"_smiles;
-    CIPLabeler::CIPMol cipmol(*mol);
+    CIPMol cipmol(*mol);
     Digraph g(cipmol, cipmol.getAtom(1));
     auto origin = g.getOriginalRoot();
 
@@ -357,7 +367,7 @@ TEST_CASE("Rule1a", "[accurateCIP]") {
 TEST_CASE("Rule2", "[accurateCIP]") {
   SECTION("Compare equal") {
     auto mol = "COC"_smiles;
-    CIPLabeler::CIPMol cipmol(*mol);
+    CIPMol cipmol(*mol);
     Digraph g(cipmol, cipmol.getAtom(1));
     auto origin = g.getOriginalRoot();
 
@@ -378,7 +388,7 @@ TEST_CASE("Rule2", "[accurateCIP]") {
 
   SECTION("Compare different: Zero Mass Num") {
     auto mol = "CO[13C]"_smiles;
-    CIPLabeler::CIPMol cipmol(*mol);
+    CIPMol cipmol(*mol);
     Digraph g(cipmol, cipmol.getAtom(1));
     auto origin = g.getOriginalRoot();
 
@@ -403,7 +413,7 @@ TEST_CASE("Rule2", "[accurateCIP]") {
 
   SECTION("Compare different: Non-Zero Mass Num") {
     auto mol = "[13C]O[14C]"_smiles;
-    CIPLabeler::CIPMol cipmol(*mol);
+    CIPMol cipmol(*mol);
     Digraph g(cipmol, cipmol.getAtom(1));
     auto origin = g.getOriginalRoot();
 
@@ -428,7 +438,7 @@ TEST_CASE("Rule2", "[accurateCIP]") {
 
   SECTION("Unknown isotope falls back to its mass number") {
     auto mol = "[999C]O[14C]"_smiles;
-    CIPLabeler::CIPMol cipmol(*mol);
+    CIPMol cipmol(*mol);
     Digraph g(cipmol, cipmol.getAtom(1));
     auto origin = g.getOriginalRoot();
     auto edges = origin->getEdges();
