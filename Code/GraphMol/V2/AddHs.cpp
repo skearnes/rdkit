@@ -16,6 +16,7 @@
 
 namespace RDKit {
 namespace Shared::AddHs {
+namespace {
 template <>
 class HydrogenCounts<v2::RDMol> {
  public:
@@ -86,6 +87,7 @@ class HydrogenCounts<v2::RDMol> {
   //! One per atom, kept in step with the atoms' indices.
   std::vector<Record> records;
 };
+}  // namespace
 }  // namespace Shared::AddHs
 
 namespace v2::MolOps {

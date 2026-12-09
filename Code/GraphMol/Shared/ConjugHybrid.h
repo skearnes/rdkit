@@ -28,6 +28,10 @@ using ChiralType = Atom::ChiralType;
 using HybridizationType = Atom::HybridizationType;
 using BondType = Bond::BondType;
 
+// Internal linkage, as for a function local to the file that includes this
+// header, lets the compiler inline each body into its caller.
+namespace {
+
 struct ConjAtomInfo {
   unsigned int numSubstituents;
   bool isCandidate;
@@ -263,6 +267,7 @@ void setHybridization(Mol &mol) {
     }
   }
 }
+}  // namespace
 }  // namespace RDKit::Shared::ConjugHybrid
 
 #endif

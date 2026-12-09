@@ -603,6 +603,7 @@ void addHs(RWMol &mol, const AddHsParameters &params,
 }  // namespace MolOps
 
 namespace Shared::AddHs {
+namespace {
 template <>
 class HydrogenCounts<RWMol> {
  public:
@@ -637,6 +638,7 @@ class HydrogenCounts<RWMol> {
     }
   }
 };
+}  // namespace
 }  // namespace Shared::AddHs
 
 namespace MolOps {

@@ -37,6 +37,10 @@ using BondStereo = Bond::BondStereo;
 using BondType = Bond::BondType;
 using MolOps::RemoveHsParameters;
 
+// Internal linkage, as for a function local to the file that includes this
+// header, lets the compiler inline each body into its caller.
+namespace {
+
 //! What removeHs reads and writes on a heavy atom's hydrogen count, for each
 //! molecule type. v1 raises the atom's explicit-hydrogen count; v2 fixes
 //! the atom's count and keeps, in a record per atom, what v1 reads from the
@@ -551,6 +555,7 @@ void removeHydrogens(Mol &mol, const RemoveHsParameters &ps, bool sanitize,
   }
 }
 
+}  // namespace
 }  // namespace RDKit::Shared::AddHs
 
 #endif
