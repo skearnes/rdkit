@@ -17,6 +17,7 @@
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/Bond.h>
 #include <GraphMol/Chirality.h>
+#include <GraphMol/Conformer.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
@@ -339,6 +340,11 @@ struct MolAccessor<ROMol> {
     atom->updatePropertyCache(false);
   }
 
+  //! Whether the atom's cached valences are missing or stale.
+  static bool atomNeedsUpdatePropertyCache(const ROMol &, const Atom *atom) {
+    return atom->needsUpdatePropertyCache();
+  }
+
   // Bond fields
 
   static Bond::BondType bondType(const ROMol &, const Bond *bond) {
@@ -500,6 +506,22 @@ struct MolAccessor<ROMol> {
     mol.setStereoGroups(std::move(groups));
   }
 
+  // Conformers. v1 names one by pointer, null for none.
+
+  static bool hasConformer(const ROMol &, const Conformer *conf) {
+    return conf != nullptr;
+  }
+
+  static bool conformerIs3D(const ROMol &, const Conformer *conf) {
+    return conf->is3D();
+  }
+
+  static const RDGeom::Point3D &conformerAtomPos(const ROMol &,
+                                                 const Conformer *conf,
+                                                 unsigned int atomIdx) {
+    return conf->getAtomPos(atomIdx);
+  }
+
   // The molecule
 
   static auto &substanceGroups(ROMol &mol) { return getSubstanceGroups(mol); }
@@ -591,6 +613,11 @@ struct MolAccessor<ROMol> {
   //! Updates every atom's cached valences, checking them when \c strict.
   static void updatePropertyCaches(ROMol &mol, bool strict) {
     mol.updatePropertyCache(strict);
+  }
+
+  //! Whether any atom's cached valences are missing or stale.
+  static bool needsUpdatePropertyCaches(const ROMol &mol) {
+    return mol.needsUpdatePropertyCache();
   }
 
   //! A copy of the molecule that can be edited.
