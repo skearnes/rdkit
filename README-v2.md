@@ -36,7 +36,7 @@ flowchart TB
 
 ## What v2 adds
 
-New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds the `GraphMolV2` library on top of `GraphMol`; `Code/GraphMol/SmilesParse/V2/` builds `SmilesParseV2` on top of `SmilesParse`. Algorithms that both molecule types run share one body; [v1 files the branch changes](#v1-files-the-branch-changes) lists them.
+New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds the `GraphMolV2` library on top of `GraphMol`; `Code/GraphMol/SmilesParse/V2/` builds `SmilesParseV2` on top of `SmilesParse`, and `Code/GraphMol/Subgraphs/V2/` builds `SubgraphsV2`. A v1 directory below `Code/GraphMol` keeps its shared bodies in a `Shared/` directory of its own, such as `Code/GraphMol/Subgraphs/Shared/`. Algorithms that both molecule types run share one body; [v1 files the branch changes](#v1-files-the-branch-changes) lists them.
 
 - `RDMol` (`Code/GraphMol/V2/RDMol.{h,cpp}`): a molecule stored in flat arrays rather than as a graph of `Atom` and `Bond` objects.
   - Atoms and bonds are `AtomData` and `BondData` records addressed by index, with each atom's bonds and neighbors in compressed adjacency arrays.
@@ -60,6 +60,7 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
   - Sanitization: `sanitizeMol`, with v1's `SanitizeFlags` and `operationThatFailed` (`Shared/Sanitize.h`, built in `V2/MolOps.cpp`).
   - Hydrogen removal: `removeHs`, with v1's `RemoveHsParameters`, and `removeAllHs` (`Shared/AddHs.h`, built in `V2/AddHs.cpp`).
   - The topological distance matrix: `getDistanceMat` (`Shared/Matrices.h`, built in `V2/Matrices.cpp`). It returns the matrix and stores nothing on the molecule, where v1 caches it as a property.
+- `RDKit::v2::findAllSubgraphsOfLengthN`, `findAllSubgraphsOfLengthsMtoN`, `findAllPathsOfLengthN`, and `findAllPathsOfLengthsMtoN` (`Code/GraphMol/Subgraphs/V2/Subgraphs.h`, bodies in `Subgraphs/Shared/Subgraphs.h`): subgraph and path enumeration, as v1's functions of the same names. `onlyShortestPaths` computes the distance matrix for the call, and `ignoreAtoms` is a pointer to const.
 - `RDKit::v2::SmilesParse::RDMolFromSmiles` (`Code/GraphMol/SmilesParse/V2/SmilesParse.h`): parses a SMILES into an `RDMol` with v1's `MolFromSmiles` and `toRDMol`, taking the same `SmilesParserParams` (skearnes/rdkit#45). It returns null and throws where `MolFromSmiles` does, and throws `ValueErrorException` for a molecule with queries.
 - `RDKit::v2::QueryOps` (`Code/GraphMol/V2/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, and `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, as v1 has them for v1 atoms and bond queries.
 - `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol`, `v2::MolOps`, and `RDMolFromSmiles`, which [Python](#python) describes.
@@ -176,8 +177,9 @@ These files build the new ones:
 - `Code/GraphMol/Chirality.cpp` (`Shared/Chirality.h`): `cleanupChirality` and `Chirality::cleanupStereoGroups`.
 - `Code/GraphMol/Atropisomers.cpp` (`Shared/Atropisomers.h`): `Atropisomers::cleanupAtropisomerStereoGroups`.
 - `Code/GraphMol/Matrices.cpp` (`Shared/Matrices.h`): `getDistanceMat` for the whole molecule, and the Floyd-Warshall search that its overload for a subset of the atoms also runs.
+- `Code/GraphMol/Subgraphs/Subgraphs.cpp` (`Subgraphs/Shared/Subgraphs.h`): `findAllSubgraphsOfLengthN`, `findAllSubgraphsOfLengthsMtoN`, and `findAllPathsOfLengthsMtoN`, with the searches they run. v1 passes `findAllPathsOfLengthsMtoN`'s body the distance matrix it caches, v2 one it computes.
 
-`Code/Bench/molops.cpp` benchmarks the shared v1 functions, to check that their speed holds.
+`Code/Bench/molops.cpp` and `Code/Bench/fingerprint.cpp` benchmark the shared v1 functions, to check that their speed holds.
 
 ## Duplicates to reconcile when v1 adopts RDMol
 

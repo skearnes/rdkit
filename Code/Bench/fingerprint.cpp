@@ -5,6 +5,7 @@
 
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/Fingerprints/MorganGenerator.h>
+#include <GraphMol/Subgraphs/Subgraphs.h>
 
 using namespace RDKit;
 
@@ -21,5 +22,43 @@ TEST_CASE("MorganFingerprints::getFingerprint", "[fingerprint]") {
       sum += fp->getNumOnBits();
     }
     return sum;
+  };
+}
+
+TEST_CASE("findAllSubgraphsOfLengthsMtoN", "[fingerprint]") {
+  auto samples = bench_common::load_samples();
+  // The RDKit fingerprint's default lengths.
+  BENCHMARK("findAllSubgraphsOfLengthsMtoN") {
+    size_t total = 0;
+    for (const auto &mol : samples) {
+      for (const auto &[length, subgraphs] :
+           findAllSubgraphsOfLengthsMtoN(mol, 1, 7)) {
+        total += subgraphs.size();
+      }
+    }
+    return total;
+  };
+}
+
+TEST_CASE("findAllPathsOfLengthsMtoN", "[fingerprint]") {
+  auto samples = bench_common::load_samples();
+  BENCHMARK("findAllPathsOfLengthsMtoN") {
+    size_t total = 0;
+    for (const auto &mol : samples) {
+      for (const auto &[length, paths] : findAllPathsOfLengthsMtoN(mol, 1, 7)) {
+        total += paths.size();
+      }
+    }
+    return total;
+  };
+  BENCHMARK("findAllPathsOfLengthsMtoN shortest paths") {
+    size_t total = 0;
+    for (const auto &mol : samples) {
+      for (const auto &[length, paths] :
+           findAllPathsOfLengthsMtoN(mol, 1, 7, true, false, -1, true)) {
+        total += paths.size();
+      }
+    }
+    return total;
   };
 }

@@ -101,6 +101,10 @@ struct MolAccessor<ROMol> {
   static Atom *otherAtom(ROMol &, Bond *bond, const Atom *atom) {
     return bond->getOtherAtom(atom);
   }
+  static const Atom *otherAtom(const ROMol &, const Bond *bond,
+                               const Atom *atom) {
+    return bond->getOtherAtom(atom);
+  }
 
   //! The bond between two atoms, or a descriptor that hasBond rejects.
   static Bond *bondBetween(ROMol &mol, unsigned int atom1,
