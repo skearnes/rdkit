@@ -7,7 +7,7 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-//! \file MolAccessFunctions.h
+//! \file V2/MolAccessFunctions.h
 //! Free functions that read and edit ROMol and v2::RDMol alike, for the
 //! algorithm bodies that are still templates in v1's own files. Bodies in
 //! Shared/ use MolAccessor instead (skearnes/rdkit#47).
