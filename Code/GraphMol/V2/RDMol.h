@@ -10,14 +10,14 @@
 //
 #pragma once
 
-#include "GraphMolEnums.h"
+#include <GraphMol/V2/GraphMolEnums.h>
 
-#include "details.h"
-#include "RDMolSubstanceGroup.h"
+#include <GraphMol/details.h>
+#include <GraphMol/V2/SubstanceGroup.h>
 
 #include <RDGeneral/export.h>
 #include <RDGeneral/types.h>
-#include <RDGeneral/PropToken.h>
+#include <GraphMol/V2/PropToken.h>
 #include <RDGeneral/Invariant.h>
 #include <GraphMol/Conformer.h>  // ConformerException
 #include <GraphMol/MonomerInfo.h>

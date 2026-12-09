@@ -8,8 +8,8 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-#include "RDMolSubstanceGroup.h"
-#include "RDMol.h"
+#include <GraphMol/V2/SubstanceGroup.h>
+#include <GraphMol/V2/RDMol.h>
 #include <boost/dynamic_bitset.hpp>
 
 #include <algorithm>

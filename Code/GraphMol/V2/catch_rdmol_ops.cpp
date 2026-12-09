@@ -20,16 +20,16 @@
 #include <GraphMol/QueryAtom.h>
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
-#include <GraphMol/RDMol.h>
-#include <GraphMol/RDMolConversion.h>
-#include <GraphMol/RDMolOps.h>
+#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/V2/RDMolConversion.h>
+#include <GraphMol/V2/MolOps.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SanitException.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>
-#include <GraphMol/rdmol_test_molecules.h>
+#include <GraphMol/V2/rdmol_test_molecules.h>
 #include <GraphMol/test_fixtures.h>
 #include <Query/OrQuery.h>
 

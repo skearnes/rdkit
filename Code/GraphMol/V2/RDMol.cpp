@@ -8,12 +8,12 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-#include "RDMol.h"
+#include <GraphMol/V2/RDMol.h>
 
-#include "PeriodicTable.h"
-#include "SanitException.h"
-#include "RDGeneral/Exceptions.h"
-#include "RDGeneral/vector_utils.h"
+#include <GraphMol/PeriodicTable.h>
+#include <GraphMol/SanitException.h>
+#include <RDGeneral/Exceptions.h>
+#include <GraphMol/V2/vector_utils.h>
 
 #include <boost/tokenizer.hpp>
 

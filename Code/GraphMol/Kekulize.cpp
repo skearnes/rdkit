@@ -11,14 +11,14 @@
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/new_canon.h>
 #include <GraphMol/Rings.h>
-#include <GraphMol/RDMolConversion.h>
+#include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/SanitException.h>
 #include <RDGeneral/RDLog.h>
 #include <boost/dynamic_bitset.hpp>
 #include <numeric>
 #include <utility>
 
-#include "MolAccess.h"
+#include <GraphMol/V2/MolAccessFunctions.h>
 
 namespace RDKit {
 // Local utility namespace

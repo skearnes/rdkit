@@ -11,7 +11,7 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_session.hpp>
 
-#include <GraphMol/RDMol.h>
+#include <GraphMol/V2/RDMol.h>
 
 #include <string>
 #include <type_traits>

@@ -13,8 +13,8 @@
 
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
-#include <GraphMol/GraphMolEnums.h>
-#include <GraphMol/RDMol.h>
+#include <GraphMol/V2/GraphMolEnums.h>
+#include <GraphMol/V2/RDMol.h>
 #include <GraphMol/RingInfo.h>
 
 #include <cstdint>

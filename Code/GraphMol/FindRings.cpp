@@ -9,10 +9,10 @@
 //
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/Rings.h>
-#include <GraphMol/MolAccess.h>
+#include <GraphMol/V2/MolAccessFunctions.h>
 #include <GraphMol/MolOps.h>
-#include <GraphMol/RDMol.h>
-#include <GraphMol/RDMolOps.h>
+#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/V2/MolOps.h>
 #include <RDGeneral/RDLog.h>
 #include <RDGeneral/Exceptions.h>
 

@@ -8,7 +8,7 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-/*! \file RDMolSubstanceGroup.h
+/*! \file V2/SubstanceGroup.h
 
   \brief Defines the SubstanceGroup class owned by an RDMol
 

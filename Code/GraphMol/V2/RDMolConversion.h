@@ -36,7 +36,7 @@
 #pragma once
 
 #include <RDGeneral/export.h>
-#include <GraphMol/RDMol.h>
+#include <GraphMol/V2/RDMol.h>
 #include <GraphMol/RWMol.h>
 
 namespace RDKit::v2 {

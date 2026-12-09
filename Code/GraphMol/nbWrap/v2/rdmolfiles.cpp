@@ -12,8 +12,8 @@
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/string.h>
 
-#include <GraphMol/RDMol.h>
-#include <GraphMol/RDMolConversion.h>
+#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 

@@ -14,7 +14,8 @@ rdkit_library(GraphMol
         NontetrahedralStereo.cpp Atropisomers.cpp
         WedgeBonds.cpp MolProps.cpp Subset.cpp Bridgeheads.cpp
         JointRing.cpp
-        RDMol.cpp RDMolSubstanceGroup.cpp RDMolConversion.cpp
+        V2/RDMol.cpp V2/SubstanceGroup.cpp V2/RDMolConversion.cpp
+        V2/PropToken.cpp V2/ConjugHybrid.cpp V2/AddHs.cpp
         SHARED
         LINK_LIBRARIES RDGeometryLib RDGeneral)
 target_compile_definitions(GraphMol PRIVATE RDKIT_GRAPHMOL_BUILD)
@@ -63,11 +64,6 @@ rdkit_headers(Atom.h
 	      Subset.h
         Bridgeheads.h
         JointRing.h
-        GraphMolEnums.h
-        RDMol.h
-        RDMolConversion.h
-        RDMolOps.h
-        RDMolSubstanceGroup.h
         DEST GraphMol)
 
 add_subdirectory(SmilesParse)
@@ -222,13 +218,7 @@ rdkit_catch_test(graphmolOrganometallicsCatch catch_organometallics.cpp
 rdkit_catch_test(graphmolSGroupCatch catch_sgroups.cpp
         LINK_LIBRARIES SmilesParse FileParsers GraphMol)
 
-rdkit_catch_test(rdmolCatch catch_rdmol.cpp LINK_LIBRARIES GraphMol)
-
-rdkit_catch_test(rdmolConversionCatch catch_rdmol_conversion.cpp
-        LINK_LIBRARIES SmilesParse GraphMol)
-
-rdkit_catch_test(rdmolOpsCatch catch_rdmol_ops.cpp
-        LINK_LIBRARIES FileParsers SmilesParse GraphMol SHARD_COUNT 8)
+add_subdirectory(V2)
 
 rdkit_catch_test(graphmolAdjustQueryCatch catch_adjustquery.cpp
         LINK_LIBRARIES SubstructMatch FileParsers SmilesParse GraphMol)

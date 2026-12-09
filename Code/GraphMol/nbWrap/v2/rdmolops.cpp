@@ -12,8 +12,8 @@
 #include <nanobind/stl/vector.h>
 
 #include <GraphMol/MolOps.h>
-#include <GraphMol/RDMol.h>
-#include <GraphMol/RDMolOps.h>
+#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/V2/MolOps.h>
 
 #include <cstdint>
 #include <utility>
