@@ -143,7 +143,7 @@ array([6, 6, 8], dtype=uint8)
 
 ## Fingerprints
 
-`rdkit.Chem.v2.rdFingerprintGenerator` has v1's Morgan generator under v1's names. Its generators take v2 molecules and return v1's fingerprint types, so code that compares or stores fingerprints is unchanged, and `AdditionalOutput` and the options are v1's classes:
+`rdkit.Chem.v2.rdFingerprintGenerator` has v1's Morgan and RDKit fingerprint generators under v1's names. Its generators take v2 molecules and return v1's fingerprint types, so code that compares or stores fingerprints is unchanged, and `AdditionalOutput` and the options are v1's classes:
 
 ```pycon
 >>> from rdkit.Chem import rdFingerprintGenerator
@@ -158,6 +158,10 @@ True
 >>> fp = v2_generator.GetFingerprint(v2.Mol(aspirin), additionalOutput=output)
 >>> output.GetAtomCounts()
 (2, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2)
+>>> rdkit_generator = rdFingerprintGenerator.GetRDKitFPGenerator(maxPath=5)
+>>> v2_rdkit_generator = v2FingerprintGenerator.GetRDKitFPGenerator(maxPath=5)
+>>> v2_rdkit_generator.GetFingerprint(v2.Mol(aspirin)) == rdkit_generator.GetFingerprint(aspirin)
+True
 ```
 
 The chirality options raise `ValueError` until v2 computes CIP labels.
@@ -186,4 +190,4 @@ Convert with `ToV1()` to use these with a v2 molecule:
 - properties (`GetProp`, `SetProp`, and their kinds);
 - conformer objects (`GetConformer`, `GetConformers`) and writing positions, stereo groups, and substance groups;
 - editing (`RWMol`), pickling, and copying with `copy.deepcopy`;
-- everything outside `MolOps` and the Morgan generator: substructure search, the other fingerprints, descriptors, and drawing.
+- everything outside `MolOps` and the Morgan and RDKit fingerprint generators: substructure search, the other fingerprints, descriptors, and drawing.
