@@ -1,0 +1,473 @@
+//
+//  Copyright (C) 2026 RDKit contributors
+//
+//   @@ All Rights Reserved @@
+//  This file is part of the RDKit.
+//  The contents are covered by the terms of the BSD license
+//  which is included in the file license.txt, found at the root
+//  of the RDKit source tree.
+//
+
+#include <nanobind/nanobind.h>
+#include <nanobind/stl/string.h>
+#include <nanobind/stl/unique_ptr.h>
+
+#include <DataStructs/ExplicitBitVect.h>
+#include <DataStructs/SparseBitVect.h>
+#include <DataStructs/SparseIntVect.h>
+#include <GraphMol/Fingerprints/V2/FingerprintGenerator.h>
+#include <GraphMol/Fingerprints/V2/MorganGenerator.h>
+#include <GraphMol/V2/RDMol.h>
+#include <RDGeneral/Exceptions.h>
+
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <utility>
+#include <vector>
+
+#include "Arrays.h"
+#include "MolHolder.h"
+
+namespace nb = nanobind;
+using namespace nb::literals;
+
+namespace RDKit::v2::python {
+namespace {
+
+using Indices = std::unique_ptr<std::vector<std::uint32_t>>;
+
+//! Returns the integers in \c values, or null for None or an empty sequence,
+//! which v1's bindings also treat as not given.
+Indices toIndices(nb::handle values) {
+  if (values.is_none() || !nb::len(values)) {
+    return nullptr;
+  }
+  auto result = std::make_unique<std::vector<std::uint32_t>>();
+  result->reserve(nb::len(values));
+  for (nb::handle item : values) {
+    result->push_back(nb::cast<std::uint32_t>(item));
+  }
+  return result;
+}
+
+//! Allocates in \c local each field that \c output has allocated.
+void allocateLike(const AdditionalOutput &output, AdditionalOutput &local) {
+  if (output.atomToBits) {
+    local.allocateAtomToBits();
+  }
+  if (output.bitInfoMap) {
+    local.allocateBitInfoMap();
+  }
+  if (output.bitPaths) {
+    local.allocateBitPaths();
+  }
+  if (output.atomCounts) {
+    local.allocateAtomCounts();
+  }
+  if (output.atomsPerBit) {
+    local.allocateAtomsPerBit();
+  }
+}
+
+//! Moves each field of \c local into the same field of \c output.
+void moveInto(AdditionalOutput &local, AdditionalOutput &output) {
+  if (output.atomToBits) {
+    *output.atomToBits = std::move(*local.atomToBits);
+  }
+  if (output.bitInfoMap) {
+    *output.bitInfoMap = std::move(*local.bitInfoMap);
+  }
+  if (output.bitPaths) {
+    *output.bitPaths = std::move(*local.bitPaths);
+  }
+  if (output.atomCounts) {
+    *output.atomCounts = std::move(*local.atomCounts);
+  }
+  if (output.atomsPerBit) {
+    *output.atomsPerBit = std::move(*local.atomsPerBit);
+  }
+}
+
+//! Fingerprints one molecule with the GIL released: \c f(mol, args) runs the
+//! generator's method.
+/*!
+  The additional output is a Python object, which only a thread holding the
+  GIL may touch, so \c f fills a local one that is moved into it afterward.
+*/
+template <class F>
+auto fingerprint(MolHolder &holder, nb::handle fromAtoms,
+                 nb::handle ignoreAtoms, int confId,
+                 nb::handle customAtomInvariants,
+                 nb::handle customBondInvariants,
+                 nb::handle additionalOutput, F &&f) {
+  const Indices from = toIndices(fromAtoms);
+  const Indices ignore = toIndices(ignoreAtoms);
+  const Indices atomInvariants = toIndices(customAtomInvariants);
+  const Indices bondInvariants = toIndices(customBondInvariants);
+  AdditionalOutput *output = nullptr;
+  if (!additionalOutput.is_none()) {
+    output = nb::cast<AdditionalOutput *>(additionalOutput);
+  }
+  AdditionalOutput local;
+  if (output) {
+    allocateLike(*output, local);
+  }
+  auto result = readMol(holder, [&](const RDMol &mol) {
+    FingerprintFuncArguments args(from.get(), ignore.get(), confId,
+                                  output ? &local : nullptr,
+                                  atomInvariants.get(), bondInvariants.get());
+    return f(mol, args);
+  });
+  if (output) {
+    moveInto(local, *output);
+  }
+  return result;
+}
+
+constexpr const char *fingerprintArguments = R"DOC(
+
+ARGUMENTS:
+    - mol: the v2.Mol to fingerprint
+    - fromAtoms: if given, the atoms environments may start from
+    - ignoreAtoms: if given, atoms that environments skip; Morgan
+      fingerprints ignore it
+    - confId: the conformer, for fingerprints that read coordinates
+    - customAtomInvariants: if given, an invariant for each atom, in place of
+      the atom invariants generator's
+    - customBondInvariants: if given, an invariant for each bond, in place of
+      the bond invariants generator's
+    - additionalOutput: if given, an AdditionalOutput to fill with which atoms
+      set each bit)DOC";
+
+//! Adds a method that fingerprints one molecule, with v1's arguments.
+template <class Class, class F>
+void defineFingerprintMethod(Class &cls, const char *name, F &&f,
+                             const std::string &doc) {
+  cls.def(name, std::forward<F>(f), "mol"_a, "fromAtoms"_a = nb::none(),
+          "ignoreAtoms"_a = nb::none(), "confId"_a = -1,
+          "customAtomInvariants"_a = nb::none(),
+          "customBondInvariants"_a = nb::none(),
+          "additionalOutput"_a = nb::none(), doc.c_str());
+}
+
+//! Returns a method that fingerprints one molecule: \c method(generator, mol,
+//! args) runs the generator's method.
+template <typename OutputType, class Method>
+auto fingerprintMethod(Method method) {
+  return [method](const FingerprintGenerator<OutputType> &self,
+                  MolHolder &holder, nb::handle fromAtoms,
+                  nb::handle ignoreAtoms, int confId,
+                  nb::handle customAtomInvariants,
+                  nb::handle customBondInvariants,
+                  nb::handle additionalOutput) {
+    return fingerprint(holder, fromAtoms, ignoreAtoms, confId,
+                       customAtomInvariants, customBondInvariants,
+                       additionalOutput,
+                       [&](const RDMol &mol, FingerprintFuncArguments &args) {
+                         return method(self, mol, args);
+                       });
+  };
+}
+
+//! Returns a method that fingerprints many molecules: \c method(generator,
+//! mols, numThreads) runs the generator's method.
+template <typename OutputType, class Method>
+auto fingerprintsMethod(Method method) {
+  return [method](const FingerprintGenerator<OutputType> &self,
+                  nb::handle mols, int numThreads) {
+    // The list keeps molecules that a generator yields alive.
+    const nb::list molList(mols);
+    std::vector<MolHolder *> holders;
+    holders.reserve(molList.size());
+    for (nb::handle item : molList) {
+      holders.push_back(item.is_none() ? nullptr
+                                       : nb::cast<MolHolder *>(item));
+    }
+    auto fingerprints =
+        readMols(holders, [&](const std::vector<const RDMol *> &rdmols) {
+          return method(self, rdmols, numThreads);
+        });
+    nb::list result;
+    for (auto &fp : fingerprints) {
+      result.append(nb::cast(fp.release(), nb::rv_policy::take_ownership));
+    }
+    return nb::tuple(result);
+  };
+}
+
+template <typename OutputType>
+void defineGenerator(nb::module_ &m, const char *name) {
+  using Generator = FingerprintGenerator<OutputType>;
+  nb::class_<Generator> cls(
+      m, name,
+      "Generates one style of fingerprint for v2 molecules, as "
+      "rdFingerprintGenerator's generators do. Its options are v1's, and "
+      "changing them while another thread fingerprints with the generator "
+      "races with that thread.");
+  defineFingerprintMethod(
+      cls, "GetFingerprint",
+      fingerprintMethod<OutputType>([](const Generator &generator,
+                                       const RDMol &mol,
+                                       FingerprintFuncArguments &args) {
+        return generator.getFingerprint(mol, args);
+      }),
+      std::string("Returns the molecule's fingerprint as an "
+                  "ExplicitBitVect.") +
+          fingerprintArguments);
+  defineFingerprintMethod(
+      cls, "GetSparseFingerprint",
+      fingerprintMethod<OutputType>([](const Generator &generator,
+                                       const RDMol &mol,
+                                       FingerprintFuncArguments &args) {
+        return generator.getSparseFingerprint(mol, args);
+      }),
+      std::string("Returns the molecule's fingerprint, unfolded, as a "
+                  "SparseBitVect.") +
+          fingerprintArguments);
+  defineFingerprintMethod(
+      cls, "GetCountFingerprint",
+      fingerprintMethod<OutputType>([](const Generator &generator,
+                                       const RDMol &mol,
+                                       FingerprintFuncArguments &args) {
+        return generator.getCountFingerprint(mol, args);
+      }),
+      std::string("Returns the molecule's count fingerprint as a "
+                  "UIntSparseIntVect.") +
+          fingerprintArguments);
+  defineFingerprintMethod(
+      cls, "GetSparseCountFingerprint",
+      fingerprintMethod<OutputType>([](const Generator &generator,
+                                       const RDMol &mol,
+                                       FingerprintFuncArguments &args) {
+        return generator.getSparseCountFingerprint(mol, args);
+      }),
+      std::string("Returns the molecule's count fingerprint, unfolded, as a "
+                  "sparse int vector.") +
+          fingerprintArguments);
+
+  defineFingerprintMethod(
+      cls, "GetFingerprintAsNumPy",
+      [](const Generator &self, MolHolder &holder, nb::handle fromAtoms,
+         nb::handle ignoreAtoms, int confId, nb::handle customAtomInvariants,
+         nb::handle customBondInvariants, nb::handle additionalOutput) {
+        auto bits = fingerprint(
+            holder, fromAtoms, ignoreAtoms, confId, customAtomInvariants,
+            customBondInvariants, additionalOutput,
+            [&self](const RDMol &mol, FingerprintFuncArguments &args) {
+              const auto fp = self.getFingerprint(mol, args);
+              std::vector<std::uint8_t> values(fp->getNumBits());
+              for (unsigned int i = 0; i < fp->getNumBits(); ++i) {
+                values[i] = fp->getBit(i) ? 1 : 0;
+              }
+              return values;
+            });
+        const std::size_t size = bits.size();
+        return newArray<std::uint8_t, 1>(std::move(bits), {size});
+      },
+      std::string("Returns the molecule's fingerprint as a numpy array of "
+                  "uint8.") +
+          fingerprintArguments);
+  defineFingerprintMethod(
+      cls, "GetCountFingerprintAsNumPy",
+      [](const Generator &self, MolHolder &holder, nb::handle fromAtoms,
+         nb::handle ignoreAtoms, int confId, nb::handle customAtomInvariants,
+         nb::handle customBondInvariants, nb::handle additionalOutput) {
+        auto counts = fingerprint(
+            holder, fromAtoms, ignoreAtoms, confId, customAtomInvariants,
+            customBondInvariants, additionalOutput,
+            [&self](const RDMol &mol, FingerprintFuncArguments &args) {
+              const auto fp = self.getCountFingerprint(mol, args);
+              std::vector<std::uint32_t> values(fp->getLength());
+              for (const auto &[index, count] : fp->getNonzeroElements()) {
+                values[index] = count;
+              }
+              return values;
+            });
+        const std::size_t size = counts.size();
+        return newArray<std::uint32_t, 1>(std::move(counts), {size});
+      },
+      std::string("Returns the molecule's count fingerprint as a numpy array "
+                  "of uint32.") +
+          fingerprintArguments);
+
+  constexpr const char *manyArguments = R"DOC(
+
+ARGUMENTS:
+    - mols: a sequence of v2.Mol, in which None gets None
+    - numThreads: the number of threads; 0 or a negative number means the
+      number of CPUs plus numThreads)DOC";
+  cls.def("GetFingerprints",
+          fingerprintsMethod<OutputType>(
+              [](const Generator &generator,
+                 const std::vector<const RDMol *> &mols, int numThreads) {
+                return generator.getFingerprints(mols, numThreads);
+              }),
+          "mols"_a, "numThreads"_a = 1,
+          (std::string("Returns a tuple of each molecule's fingerprint, as "
+                       "GetFingerprint does.") +
+           manyArguments)
+              .c_str());
+  cls.def("GetSparseFingerprints",
+          fingerprintsMethod<OutputType>(
+              [](const Generator &generator,
+                 const std::vector<const RDMol *> &mols, int numThreads) {
+                return generator.getSparseFingerprints(mols, numThreads);
+              }),
+          "mols"_a, "numThreads"_a = 1,
+          (std::string("Returns a tuple of each molecule's fingerprint, as "
+                       "GetSparseFingerprint does.") +
+           manyArguments)
+              .c_str());
+  cls.def("GetCountFingerprints",
+          fingerprintsMethod<OutputType>(
+              [](const Generator &generator,
+                 const std::vector<const RDMol *> &mols, int numThreads) {
+                return generator.getCountFingerprints(mols, numThreads);
+              }),
+          "mols"_a, "numThreads"_a = 1,
+          (std::string("Returns a tuple of each molecule's fingerprint, as "
+                       "GetCountFingerprint does.") +
+           manyArguments)
+              .c_str());
+  cls.def("GetSparseCountFingerprints",
+          fingerprintsMethod<OutputType>(
+              [](const Generator &generator,
+                 const std::vector<const RDMol *> &mols, int numThreads) {
+                return generator.getSparseCountFingerprints(mols, numThreads);
+              }),
+          "mols"_a, "numThreads"_a = 1,
+          (std::string("Returns a tuple of each molecule's fingerprint, as "
+                       "GetSparseCountFingerprint does.") +
+           manyArguments)
+              .c_str());
+
+  cls.def("GetInfoString", &Generator::infoString,
+          "Returns a description of the generator and its settings.");
+  cls.def(
+      "GetOptions",
+      [](Generator &self) { return self.getOptions(); },
+      nb::rv_policy::reference_internal,
+      "Returns the generator's options, as rdFingerprintGenerator's "
+      "FingerprintOptions or the subclass for its fingerprint. Changes to "
+      "them apply to later calls.");
+}
+
+void defineMorgan(nb::module_ &m) {
+  m.def(
+      "GetMorganGenerator",
+      [](unsigned int radius, bool countSimulation, bool includeChirality,
+         bool useBondTypes, bool onlyNonzeroInvariants,
+         bool includeRingMembership, nb::handle countBounds,
+         std::uint32_t fpSize,
+         const AtomInvariantsGenerator *atomInvariantsGenerator,
+         const BondInvariantsGenerator *bondInvariantsGenerator,
+         bool includeRedundantEnvironments) {
+        std::vector<std::uint32_t> bounds = {1, 2, 4, 8};
+        if (!countBounds.is_none()) {
+          bounds.clear();
+          for (nb::handle item : countBounds) {
+            bounds.push_back(nb::cast<std::uint32_t>(item));
+          }
+        }
+        const MorganFingerprint::MorganAtomInvGenerator ringAtoms(
+            includeRingMembership);
+        return MorganFingerprint::getMorganGenerator<std::uint64_t>(
+            radius, countSimulation, includeChirality, useBondTypes,
+            onlyNonzeroInvariants, includeRedundantEnvironments,
+            atomInvariantsGenerator ? atomInvariantsGenerator : &ringAtoms,
+            bondInvariantsGenerator, fpSize, std::move(bounds));
+      },
+      "radius"_a = 3, "countSimulation"_a = false,
+      "includeChirality"_a = false, "useBondTypes"_a = true,
+      "onlyNonzeroInvariants"_a = false, "includeRingMembership"_a = true,
+      "countBounds"_a = nb::none(), "fpSize"_a = 2048,
+      "atomInvariantsGenerator"_a = nb::none(),
+      "bondInvariantsGenerator"_a = nb::none(),
+      "includeRedundantEnvironments"_a = false,
+      R"DOC(Returns a Morgan fingerprint generator, a FingerprintGenerator64.
+
+It works as rdFingerprintGenerator.GetMorganGenerator does.
+
+ARGUMENTS:
+    - radius: the number of times environments grow
+    - countSimulation: whether the bit fingerprints simulate counts
+    - includeChirality: raises ValueError if set, as v2 does not compute CIP
+      labels yet
+    - useBondTypes: whether the default bond invariants are bond types
+    - onlyNonzeroInvariants: whether only atoms with nonzero invariants set
+      bits
+    - includeRingMembership: whether the default atom invariants include
+      ring membership; v1 ignores it
+    - countBounds: the counts at which simulated counts set each bit
+    - fpSize: the size of the bit and count fingerprints
+    - atomInvariantsGenerator: if given, computes the atom invariants
+    - bondInvariantsGenerator: if given, computes the bond invariants
+    - includeRedundantEnvironments: whether environments that cover the same
+      bonds as an earlier one set bits
+
+The generator keeps a copy of each invariants generator. Its additional
+output fills atomToBits, atomCounts, bitInfoMap, and atomsPerBit.)DOC");
+
+  m.def(
+      "GetMorganAtomInvGen",
+      [](bool includeRingMembership)
+          -> std::unique_ptr<AtomInvariantsGenerator> {
+        return std::make_unique<MorganFingerprint::MorganAtomInvGenerator>(
+            includeRingMembership);
+      },
+      "includeRingMembership"_a = true,
+      "Returns the Morgan atom invariants generator, as "
+      "rdFingerprintGenerator.GetMorganAtomInvGen does. With "
+      "includeRingMembership, an atom's invariant includes whether it is in a "
+      "ring.");
+
+  m.def(
+      "GetMorganBondInvGen",
+      [](bool useBondTypes,
+         bool useChirality) -> std::unique_ptr<BondInvariantsGenerator> {
+        return std::make_unique<MorganFingerprint::MorganBondInvGenerator>(
+            useBondTypes, useChirality);
+      },
+      "useBondTypes"_a = true, "useChirality"_a = false,
+      "Returns the Morgan bond invariants generator, as "
+      "rdFingerprintGenerator.GetMorganBondInvGen does. With useBondTypes, a "
+      "bond's invariant is its type. useChirality raises ValueError, as v2 "
+      "does not compute CIP labels yet.");
+
+  m.def(
+      "GetMorganFeatureAtomInvGen",
+      [](nb::handle) -> std::unique_ptr<AtomInvariantsGenerator> {
+        throw ValueErrorException(
+            "Morgan's feature invariants need substructure matching, which "
+            "v2 does not have yet");
+      },
+      "patterns"_a = nb::none(),
+      "Raises ValueError: Morgan's feature invariants need substructure "
+      "matching, which v2 does not have yet.");
+}
+
+}  // namespace
+}  // namespace RDKit::v2::python
+
+NB_MODULE(rdFingerprintGenerator, m) {
+  m.doc() =
+      "RDKit v2's fingerprint generators, with v1's Python names. They take "
+      "v2 molecules and return v1's fingerprint types.";
+  // v2.Mol; v1's fingerprint types; and v1's AdditionalOutput and options,
+  // which v2 shares.
+  nb::module_::import_("rdkit.Chem.v2.rdchem");
+  nb::module_::import_("rdkit.DataStructs.cDataStructs");
+  nb::module_::import_("rdkit.Chem.rdFingerprintGenerator");
+  nb::class_<RDKit::v2::AtomInvariantsGenerator>(
+      m, "AtomInvariantsGenerator",
+      "Computes an invariant for each atom of a v2 molecule.");
+  nb::class_<RDKit::v2::BondInvariantsGenerator>(
+      m, "BondInvariantsGenerator",
+      "Computes an invariant for each bond of a v2 molecule.");
+  RDKit::v2::python::defineGenerator<std::uint32_t>(m,
+                                                    "FingerprintGenerator32");
+  RDKit::v2::python::defineGenerator<std::uint64_t>(m,
+                                                    "FingerprintGenerator64");
+  RDKit::v2::python::defineMorgan(m);
+}

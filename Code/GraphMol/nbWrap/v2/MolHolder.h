@@ -18,20 +18,23 @@
 
 #include <GraphMol/V2/RDMol.h>
 
+#include <algorithm>
+#include <functional>
 #include <mutex>
 #include <shared_mutex>
 #include <utility>
+#include <vector>
 
 namespace RDKit::v2::python {
 
 //! An RDMol shared with Python, with a lock that keeps writers from racing
 //! readers once bindings release the GIL.
 /*!
-  Bindings reach the molecule only through readMol and writeMol. Neither waits
-  on the lock while holding the GIL, and both drop the lock before taking the
-  GIL back: RDKit's log can be redirected to Python, so a C++ call that holds
-  the lock may need the GIL, and a thread waiting on the lock with the GIL
-  held would deadlock against it.
+  Bindings reach the molecule only through readMol, readMols, and writeMol.
+  None waits on a lock while holding the GIL, and each drops its locks before
+  taking the GIL back: RDKit's log can be redirected to Python, so a C++ call
+  that holds the lock may need the GIL, and a thread waiting on the lock with
+  the GIL held would deadlock against it.
 */
 struct MolHolder {
   explicit MolHolder(RDMol &&rdmol) : mol(std::move(rdmol)) {}
@@ -63,6 +66,36 @@ auto readMol(MolHolder &holder, F &&f, bool releaseGil = true) {
   nanobind::gil_scoped_release release;
   std::shared_lock guard(holder.lock);
   return f(std::as_const(holder.mol));
+}
+
+//! Calls \c f with the molecules under their shared locks, with the GIL
+//! released, and returns its result.
+/*!
+  \c f receives a pointer to each holder's molecule, or null for a null
+  holder. The locks are taken once each, in address order, so that two calls
+  over the same molecules cannot each hold a lock the other waits on while a
+  writer waits too. \c f must not touch Python objects.
+*/
+template <class F>
+auto readMols(const std::vector<MolHolder *> &holders, F &&f) {
+  std::vector<MolHolder *> ordered;
+  std::vector<const RDMol *> mols;
+  mols.reserve(holders.size());
+  for (MolHolder *holder : holders) {
+    if (holder) {
+      ordered.push_back(holder);
+    }
+    mols.push_back(holder ? &holder->mol : nullptr);
+  }
+  std::sort(ordered.begin(), ordered.end(), std::less<MolHolder *>());
+  ordered.erase(std::unique(ordered.begin(), ordered.end()), ordered.end());
+  nanobind::gil_scoped_release release;
+  std::vector<std::shared_lock<std::shared_mutex>> guards;
+  guards.reserve(ordered.size());
+  for (MolHolder *holder : ordered) {
+    guards.emplace_back(holder->lock);
+  }
+  return f(std::as_const(mols));
 }
 
 //! Calls \c f with the molecule under the exclusive lock and returns its
