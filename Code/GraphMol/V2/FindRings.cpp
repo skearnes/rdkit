@@ -86,6 +86,10 @@ void fastFindRings(RDMol &mol) {
   RDKit::Shared::FindRings::fastFindRings(mol);
 }
 
+void fastFindRings(const RDMol &mol, RingInfo &ringInfo) {
+  RDKit::Shared::FindRings::fastFindRings(mol, ringInfo);
+}
+
 void findRingFamilies(RDMol &mol, bool includeDativeBonds,
                       bool includeHydrogenBonds) {
   RDKit::Shared::FindRings::findRingFamilies(mol, includeDativeBonds,

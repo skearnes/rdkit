@@ -291,12 +291,19 @@ int smallestRingsBfs(const Mol &mol, int root, VECT_INT_VECT &rings,
   return rdcast<unsigned int>(rings.size());
 }
 
+//! Adds \c mol's \c rings, given as atom indices, to \c ringInfo.
+template <class Mol>
+void storeRingsInfo(const Mol &mol, const VECT_INT_VECT &rings,
+                    RingInfo &ringInfo) {
+  VECT_INT_VECT bondRings;
+  ringsToBonds(rings, bondRings, mol);
+  ringInfo.addRings(rings, bondRings);
+}
+
 template <class Mol>
 void storeRingsInfo(Mol &mol, const VECT_INT_VECT &rings) {
   using A = MolAccessor<std::remove_const_t<Mol>>;
-  VECT_INT_VECT bondRings;
-  ringsToBonds(rings, bondRings, mol);
-  A::ringInfo(mol)->addRings(rings, bondRings);
+  storeRingsInfo(mol, rings, *A::ringInfo(mol));
 }
 
 template <class Mol>
@@ -1142,18 +1149,24 @@ int symmetrizeSSSR(Mol &mol, VECT_INT_VECT &res,
   return rdcast<int>(res.size());
 }
 
+//! Finds \c mol's rings as fastFindRings does, into \c ringInfo.
 template <class Mol>
-void fastFindRings(Mol &mol) {
-  using A = MolAccessor<std::remove_const_t<Mol>>;
-  if (A::ringInfo(mol)->isInitialized()) {
-    A::ringInfo(mol)->reset();
+void fastFindRings(const Mol &mol, RingInfo &ringInfo) {
+  if (ringInfo.isInitialized()) {
+    ringInfo.reset();
   }
 
-  A::ringInfo(mol)->initialize(FIND_RING_TYPE_FAST);
+  ringInfo.initialize(FIND_RING_TYPE_FAST);
 
   VECT_INT_VECT res;
   fastFindRingsHeuristic(mol, res);
-  storeRingsInfo(mol, res);
+  storeRingsInfo(mol, res, ringInfo);
+}
+
+template <class Mol>
+void fastFindRings(Mol &mol) {
+  using A = MolAccessor<std::remove_const_t<Mol>>;
+  fastFindRings(mol, *A::ringInfo(mol));
 }
 
 template <class Mol>

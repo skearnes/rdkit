@@ -116,7 +116,7 @@ jobs:
         id: build
         run: |
           read -ra v1_tests <<< "$V1_TESTS"
-          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch subgraphsV2Catch fingerprintsV2Catch cipLabelerV2Catch "${v1_tests[@]}"
+          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch rdmolCanonCatch subgraphsV2Catch fingerprintsV2Catch cipLabelerV2Catch "${v1_tests[@]}"
       # Keep only the entries this build used, so the cache does not grow
       # with every change. A failed build still stores what it compiled.
       - name: Trim ccache
@@ -135,7 +135,7 @@ jobs:
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|subgraphsV2Catch|fingerprintsV2Catch|cipLabelerV2Catch|${V1_TESTS// /|})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|subgraphsV2Catch|fingerprintsV2Catch|cipLabelerV2Catch|${V1_TESTS// /|})$"
 
   # Runs the v2 tests that start threads under ThreadSanitizer, which reports
   # any write that races with their reads. A test that stays on one thread
@@ -152,7 +152,7 @@ jobs:
       # Every v2 test that starts threads.
       THREADED_TESTS: >-
         rdmolConversionCatch subgraphsV2Catch fingerprintsV2Catch
-        cipLabelerV2Catch
+        cipLabelerV2Catch rdmolCanonCatch
     steps:
       - uses: actions/checkout@v7
       # Runners hosted on AWS list an EC2 package mirror first, and it can

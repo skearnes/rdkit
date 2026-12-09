@@ -15,8 +15,19 @@
 #include <GraphMol/Rings.h>
 #include <RDGeneral/export.h>
 
+namespace RDKit {
+class RingInfo;
+}  // namespace RDKit
+
 namespace RDKit::v2 {
 class RDMol;
+
+namespace MolOps {
+//! Finds \c mol's rings as fastFindRings does, into \c ringInfo, leaving
+//! the molecule's own ring info as it is.
+RDKIT_GRAPHMOLV2_EXPORT void fastFindRings(const RDMol &mol,
+                                           RingInfo &ringInfo);
+}  // namespace MolOps
 }  // namespace RDKit::v2
 
 namespace RingUtils {
