@@ -19,6 +19,7 @@
 #include <GraphMol/MolOps.h>
 #include <GraphMol/ROMol.h>
 #include <GraphMol/RWMol.h>
+#include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/SubstanceGroup.h>
 #include <RDGeneral/types.h>
@@ -38,6 +39,7 @@ struct MolAccessor<ROMol> {
   static auto bonds(const ROMol &mol) { return mol.bonds(); }
 
   static unsigned int numAtoms(const ROMol &mol) { return mol.getNumAtoms(); }
+  static unsigned int numBonds(const ROMol &mol) { return mol.getNumBonds(); }
 
   static auto atomBonds(ROMol &mol, const Atom *atom) {
     return mol.atomBonds(atom);
@@ -103,6 +105,9 @@ struct MolAccessor<ROMol> {
     return mol.getBondBetweenAtoms(atom1, atom2);
   }
   static bool hasBond(const Bond *bond) { return bond != nullptr; }
+
+  //! The ring information, writable even through a const ROMol.
+  static RingInfo *ringInfo(const ROMol &mol) { return mol.getRingInfo(); }
 
   //! The number of bonds in the graph, without implicit hydrogens.
   static unsigned int degree(const ROMol &, const Atom *atom) {

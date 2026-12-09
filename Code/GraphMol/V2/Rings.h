@@ -1,0 +1,30 @@
+//
+//  Copyright (C) 2026 RDKit contributors
+//
+//   @@ All Rights Reserved @@
+//  This file is part of the RDKit.
+//  The contents are covered by the terms of the BSD license
+//  which is included in the file license.txt, found at the root
+//  of the RDKit source tree.
+//
+//! \file V2/Rings.h
+//! Rings.h's ring utilities for v2::RDMol.
+#ifndef RD_V2_RINGS_H
+#define RD_V2_RINGS_H
+
+#include <GraphMol/Rings.h>
+#include <RDGeneral/export.h>
+
+namespace RDKit::v2 {
+class RDMol;
+}  // namespace RDKit::v2
+
+namespace RingUtils {
+//! Converts each ring from atom indices to bond indices, as Rings.h's
+//! overload for ROMol does.
+RDKIT_GRAPHMOL_EXPORT void convertToBonds(const VECT_INT_VECT &res,
+                                          VECT_INT_VECT &brings,
+                                          const RDKit::v2::RDMol &mol);
+}  // namespace RingUtils
+
+#endif

@@ -53,7 +53,7 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
 - `RDKit::MolAccess` (`Code/GraphMol/V2/MolAccessFunctions.h`): the same accessors as free functions overloaded for both types, for the bodies still in v1's files.
 - `toRDMol` and `toRWMol` (`Code/GraphMol/V2/RDMolConversion.{h,cpp}`): conversions between `ROMol` and `RDMol` that keep atom, bond, and conformer order, so v1 functions can run on an `RDMol` until they accept one. They throw for query molecules.
 - `RDKit::v2::MolOps` (`Code/GraphMol/V2/MolOps.h`): v1's `MolOps` functions ported to `RDMol`, each filling an `RDMol` as its v1 counterpart fills an `ROMol` (skearnes/rdkit#14). So far:
-  - Ring finding: `findSSSR`, `symmetrizeSSSR`, `fastFindRings`, and `findRingFamilies` (`FindRings.cpp`, sharing v1's body).
+  - Ring finding: `findSSSR`, `symmetrizeSSSR`, `fastFindRings`, and `findRingFamilies` (`Shared/FindRings.h`, built in `V2/FindRings.cpp`). `V2/Rings.h` declares `RingUtils::convertToBonds` for an `RDMol`, which the shared aromaticity body calls.
   - The sanitization steps that need no aromaticity: `cleanUp`, `cleanUpOrganometallics`, `assignRadicals`, and `adjustHs` (`MolOps.cpp`, sharing v1's body); `setConjugation`, `setHybridization`, and `atomHasConjugatedBond` (`Shared/ConjugHybrid.h`, built in `V2/ConjugHybrid.cpp`); and `countAtomElec` (`Aromaticity.cpp`, sharing v1's body).
   - Kekulization: `Kekulize`, `KekulizeIfPossible`, and `details::KekulizeFragment` (`Kekulize.cpp`, sharing v1's body).
   - Aromaticity: `setAromaticity`, with every v1 model, and `setMMFFAromaticity` (`Aromaticity.cpp`, sharing v1's body).
@@ -167,16 +167,14 @@ These files build the new ones:
 
 `Code/GraphMol/SmilesParse/SmilesParse.h` declares `RDKit::v2::SmilesParse::RDMolFromSmiles` next to `MolFromSmiles`.
 
-`Code/GraphMol/Rings.h` declares an `RDMol` overload of `RingUtils::convertToBonds`, which the shared aromaticity body calls.
-
 `Code/GraphMol/MolAccess.h` specializes `MolAccessor` for `ROMol` and `RWMol`. These build a body from `Code/GraphMol/Shared/` for v1's molecules through it and define v1's entry points; the file of the same name in `V2/` builds the body for `RDMol`. v1's behavior is unchanged.
 
 - `Code/GraphMol/ConjugHybrid.cpp` (`Shared/ConjugHybrid.h`): `setConjugation`, `setHybridization`, and `atomHasConjugatedBond`.
+- `Code/GraphMol/FindRings.cpp` (`Shared/FindRings.h`): `findSSSR`, `symmetrizeSSSR`, `fastFindRings`, `findRingFamilies`, and `RingUtils::convertToBonds`. `molFrags`, which each file specializes, lists the connected components: v1 calls `MolOps::getMolFrags`, v2 walks atom indices.
 - `Code/GraphMol/AddHs.cpp` (`Shared/AddHs.h`): `removeHs` and `removeAllHs`. `HydrogenCounts`, which each file specializes, holds what each molecule type does to a heavy atom's hydrogen count: v1 raises the explicit count, v2 fixes the count.
 
 These hold algorithms that v1 and v2 share as templates in v1's own file, which v1's and v2's entry points both call through `V2/MolAccessFunctions.h`. skearnes/rdkit#47 moves each body to `Shared/`. v1's behavior is unchanged.
 
-- `Code/GraphMol/FindRings.cpp`: `findSSSR`, `symmetrizeSSSR`, `fastFindRings`, and `findRingFamilies`.
 - `Code/GraphMol/MolOps.cpp`: `cleanUp`, `cleanUpOrganometallics`, `assignRadicals`, `adjustHs`, `sanitizeMol`, `cleanupAtropisomers`, and `Hybridizations`' constructor.
 - `Code/GraphMol/Kekulize.cpp`: `Kekulize`, `KekulizeIfPossible`, and `details::KekulizeFragment`.
 - `Code/GraphMol/Aromaticity.cpp`: `setAromaticity`, `setMMFFAromaticity`, and `countAtomElec`. `fixHydrogenCount` holds what MMFF94 aromaticity does to the hydrogens a heteroatom computed: v1 makes them explicit, v2 fixes the count.
@@ -191,7 +189,7 @@ These hold algorithms that v1 and v2 share as templates in v1's own file, which 
 - `RDKit::v2::AtomEnums` and `RDKit::v2::BondEnums` (`V2/GraphMolEnums.h`) repeat the enums nested in v1's `Atom` and `Bond`. NVIDIA's branch defines `Atom`'s and `Bond`'s enumerators from them.
 - `RDKit::v2::PropToken` and its tokens (`V2/PropToken.{h,cpp}`) live in `types.h` and `types.cpp` on NVIDIA's branch.
 - `hasNonTetrahedralStereo` for an `RDMol`, in `V2/MolAccess.h` and `V2/MolAccessFunctions.h`, repeats the chiral tags that v1's `Chirality::hasNonTetrahedralStereo` checks.
-- `molFrags` for an `RDMol`, in `FindRings.cpp`, repeats v1's `MolOps::getMolFrags` for atom indices.
+- `molFrags` for an `RDMol`, in `V2/FindRings.cpp`, repeats v1's `MolOps::getMolFrags` for atom indices.
 - `RDKit::v2::QueryOps::isMetal` repeats the element list of v1's `M` query, and `RDKit::v2::QueryOps::isAtomDummy`, `hasBondTypeQuery`, and `hasComplexBondTypeQuery` repeat v1's functions of those names for `RDMol` atoms and queries.
 
 ## Temporary code

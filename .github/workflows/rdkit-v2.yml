@@ -49,8 +49,7 @@ jobs:
           files=$(git ls-files 'Code/GraphMol/V2/*.h' \
               'Code/GraphMol/V2/*.cpp' 'Code/GraphMol/Shared/*.h' |
             grep -vE '/catch_|/RDMolConversion\.cpp$')
-          if grep -nwE 'mutable|const_cast' $files \
-              Code/GraphMol/FindRings.cpp Code/GraphMol/MolOps.cpp \
+          if grep -nwE 'mutable|const_cast' $files Code/GraphMol/MolOps.cpp \
               Code/GraphMol/Aromaticity.cpp Code/GraphMol/Kekulize.cpp \
               Code/GraphMol/Chirality.cpp Code/GraphMol/Atropisomers.cpp \
               Code/GraphMol/SmilesParse/RDMolSmilesParse.cpp; then
@@ -62,8 +61,8 @@ jobs:
       # code; the step of #47 that moves it removes each from the list.
       - name: Check that v1 names nothing from v2
         run: |
-          allowed='^Code/GraphMol/(FindRings\.cpp|Rings\.h|MolOps\.cpp'
-          allowed+='|Kekulize\.cpp|Aromaticity\.cpp|Chirality\.cpp'
+          allowed='^Code/GraphMol/(MolOps\.cpp|Kekulize\.cpp'
+          allowed+='|Aromaticity\.cpp|Chirality\.cpp'
           allowed+='|Atropisomers\.cpp|Atom\.h|SmilesParse/SmilesParse\.h'
           allowed+='|SmilesParse/RDMolSmilesParse\.cpp)$'
           v2only='/V2/|^Code/GraphMol/nbWrap/v2/|^Code/Demos/RDKit/Basement/'

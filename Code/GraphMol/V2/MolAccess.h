@@ -50,6 +50,10 @@ struct MolAccessor<v2::RDMol> {
     return mol.getNumAtoms();
   }
 
+  static unsigned int numBonds(const v2::RDMol &mol) {
+    return mol.getNumBonds();
+  }
+
   static std::span<const std::uint32_t> atomBonds(const v2::RDMol &mol,
                                                   atomindex_t atomIdx) {
     auto [begin, end] = mol.getAtomBonds(atomIdx);
@@ -107,6 +111,11 @@ struct MolAccessor<v2::RDMol> {
   }
   static bool hasBond(std::uint32_t bondIdx) {
     return bondIdx != std::numeric_limits<std::uint32_t>::max();
+  }
+
+  static RingInfo *ringInfo(v2::RDMol &mol) { return &mol.getRingInfo(); }
+  static const RingInfo *ringInfo(const v2::RDMol &mol) {
+    return &mol.getRingInfo();
   }
 
   //! The number of bonds in the graph, without implicit hydrogens.

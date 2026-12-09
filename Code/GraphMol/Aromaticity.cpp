@@ -24,6 +24,7 @@
 #include <vector>
 
 #include <GraphMol/V2/MolAccessFunctions.h>
+#include <GraphMol/V2/Rings.h>
 
 // introduced for the sake of efficiency
 // this is the maximum ring size that will be considered
