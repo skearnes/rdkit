@@ -759,3 +759,122 @@ TEST_CASE("Bond valence contributions match v1") {
                   mol.getAtomWithIdx(atomIdx)));
   }
 }
+
+namespace {
+
+//! SMILES for RDMolFromSmiles: the corpus, NVIDIA's sets, and CXSMILES with
+//! wedged and wavy bonds, radicals, coordinate bonds, enhanced stereo,
+//! substance groups, and names.
+const std::vector<std::string> &parseSmiles() {
+  static const std::vector<std::string> smiles = [] {
+    std::vector<std::string> res = corpus();
+    for (const auto &[s, label] : RDKit::v2::test::benchSmiles()) {
+      res.push_back(s);
+    }
+    res.insert(res.end(),
+               {"CC(F)Cl |(-1.3,0,;0,0,;0.75,1.3,;0.75,-1.3,),wU:1.2|",
+                "CC=CC |(0,0,;1,0,;2,0,;3,0,),w:1.0|", "C[CH2]C |^1:1|",
+                "[Pt]1(Cl)(Cl)NN1 |C:3.2,4.3|",
+                "C[C@H](O)[C@@H](C)F |o1:1,&2:3|",
+                "CCO |SgD:2:PieceName:Value::::|", "OCC(C)O |Sg:n:1,2::ht:::|",
+                "CCO ethanol", "CCO |$;;O_x$| named", "[H]C([H])C",
+                "C[C@H]([H])F"});
+    return res;
+  }();
+  return smiles;
+}
+
+}  // namespace
+
+TEST_CASE("RDMolFromSmiles matches MolFromSmiles") {
+  const auto [sanitize, removeHs, skipCleanup] =
+      GENERATE(table<bool, bool, bool>({{true, true, false},
+                                        {false, true, false},
+                                        {true, false, false},
+                                        {false, false, false},
+                                        {true, true, true}}));
+  CAPTURE(sanitize, removeHs, skipCleanup);
+  v2::SmilesParse::SmilesParserParams params;
+  params.sanitize = sanitize;
+  params.removeHs = removeHs;
+  params.skipCleanup = skipCleanup;
+  for (const auto &smiles : parseSmiles()) {
+    INFO(smiles);
+    std::unique_ptr<RWMol> expected;
+    try {
+      expected = v2::SmilesParse::MolFromSmiles(smiles, params);
+    } catch (const MolSanitizeException &) {
+      CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles(smiles, params),
+                      MolSanitizeException);
+      continue;
+    }
+    REQUIRE(expected);
+    const auto actual = v2::SmilesParse::RDMolFromSmiles(smiles, params);
+    REQUIRE(actual);
+    checkSame(*expected, *actual);
+  }
+}
+
+TEST_CASE("RDMolFromSmiles takes MolFromSmiles's parameters") {
+  v2::SmilesParse::SmilesParserParams params;
+  SECTION("replacements") {
+    // CC{Q}C becomes CCOCCOC.
+    params.replacements = {{"{Q}", "OCCO"}};
+    const auto mol = v2::SmilesParse::RDMolFromSmiles("CC{Q}C", params);
+    REQUIRE(mol);
+    CHECK(mol->getNumAtoms() == 7);
+  }
+  SECTION("parseName") {
+    const PropToken nameToken(common_properties::_Name);
+    std::string name;
+    const auto named = v2::SmilesParse::RDMolFromSmiles("CCO ethanol", params);
+    REQUIRE(named);
+    CHECK(named->getMolPropIfPresent(nameToken, name));
+    CHECK(name == "ethanol");
+    // With parseName off, text after the SMILES is a CXSMILES error.
+    params.parseName = false;
+    CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles("CCO ethanol", params),
+                    SmilesParseException);
+    params.strictCXSMILES = false;
+    const auto unnamed =
+        v2::SmilesParse::RDMolFromSmiles("CCO ethanol", params);
+    REQUIRE(unnamed);
+    CHECK_FALSE(unnamed->getMolPropIfPresent(nameToken, name));
+  }
+  SECTION("allowCXSMILES") {
+    // Without CXSMILES, the extension is read as the name.
+    params.allowCXSMILES = false;
+    const auto mol =
+        v2::SmilesParse::RDMolFromSmiles("CO |(0,0,0;1.4,0,0)|", params);
+    REQUIRE(mol);
+    CHECK(mol->getNumConformers() == 0);
+  }
+  SECTION("strictCXSMILES") {
+    CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles("CC |foo|", params),
+                    SmilesParseException);
+    params.strictCXSMILES = false;
+    const auto mol = v2::SmilesParse::RDMolFromSmiles("CC |foo|", params);
+    REQUIRE(mol);
+    CHECK(mol->getNumAtoms() == 2);
+  }
+}
+
+TEST_CASE("RDMolFromSmiles fails as MolFromSmiles does") {
+  SECTION("a syntax error gives null") {
+    CHECK_FALSE(v2::SmilesParse::RDMolFromSmiles("C1CC"));
+    CHECK_FALSE(v2::SmilesParse::RDMolFromSmiles("CC(C"));
+  }
+  SECTION("failed sanitization throws") {
+    CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles("c1cccc1"),
+                    KekulizeException);
+    CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles("CN(C)(C)C"),
+                    AtomValenceException);
+  }
+  SECTION("queries throw") {
+    const std::string smiles =
+        GENERATE("C~C", "CO* |$;;star_e$|", "*c1ccccc1 |m:0:1.2.3|");
+    INFO(smiles);
+    CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles(smiles),
+                    ValueErrorException);
+  }
+}

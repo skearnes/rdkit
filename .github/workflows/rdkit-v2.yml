@@ -55,6 +55,7 @@ jobs:
               Code/GraphMol/RDMolSubstanceGroup.h \
               Code/GraphMol/RDMolSubstanceGroup.cpp \
               Code/GraphMol/GraphMolEnums.h \
+              Code/GraphMol/SmilesParse/RDMolSmilesParse.cpp \
               Code/RDGeneral/PropToken.h Code/RDGeneral/PropToken.cpp \
               Code/RDGeneral/vector_utils.h; then
             echo "::error::mutable or const_cast in a core v2 file"
