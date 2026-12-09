@@ -469,6 +469,15 @@ TEST_CASE("RDKit fingerprints skip paths through complex queries as v1 does") {
   }
 }
 
+TEST_CASE("RDKit environments raise for another generator's arguments") {
+  const v2::FingerprintGenerator<std::uint32_t> generator(
+      std::make_unique<v2RDKitFP::RDKitFPEnvGenerator<std::uint32_t>>(),
+      std::make_unique<v1Morgan::MorganArguments>(2));
+  const RDMol rdmol = toRDMol(*testMolecules().front());
+  CHECK_THROWS_WITH(generator.getFingerprint(rdmol),
+                    ContainsSubstring("bad arguments type"));
+}
+
 TEST_CASE("RDKit fingerprints of an empty molecule") {
   const RDMol empty;
   auto generator = v2RDKitFP::getRDKitFPGenerator<std::uint32_t>();

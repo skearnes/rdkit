@@ -265,6 +265,7 @@ std::vector<Environment> getEnvironments(
                "bad atomInvariants size");
 
   auto *fpArguments = dynamic_cast<RDKitFP::RDKitFPArguments *>(arguments);
+  PRECONDITION(fpArguments, "bad arguments type");
 
   std::vector<Environment> result;
 
