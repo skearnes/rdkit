@@ -11,3 +11,5 @@ target_include_directories(Subgraphs PUBLIC $<BUILD_INTERFACE:${CMAKE_SOURCE_DIR
 rdkit_catch_test(testSubgraphs1 testSubgraphs1.cpp LINK_LIBRARIES Subgraphs SmilesParse)
 rdkit_catch_test(testSubgraphs2 testSubgraphs2.cpp LINK_LIBRARIES SmilesParse Subgraphs)
 rdkit_catch_test(subgraphsCatch catch_tests.cpp LINK_LIBRARIES SmilesParse Subgraphs)
+
+add_subdirectory(V2)

@@ -36,7 +36,8 @@ jobs:
         graphmolTestsCatch chiralityTestsCatch canonTestsCatch molopsTestsCatch
         ringSystemsTest graphmolBridgeheadsCatch graphmolOrganometallicsCatch
         smiTest1 smiTestCatch testMMFFForceField testMMFFForceFieldHelpers
-        testAtropisomers atropisomersCatch
+        testAtropisomers atropisomersCatch testSubgraphs1 testSubgraphs2
+        subgraphsCatch
     steps:
       - uses: actions/checkout@v7
       # Const RDMol methods stay safe to call from several threads at once
@@ -46,9 +47,10 @@ jobs:
       # accessor, through a const_cast.
       - name: Check for writes behind const
         run: |
-          files=$(git ls-files 'Code/GraphMol/V2/*.h' \
-              'Code/GraphMol/V2/*.cpp' 'Code/GraphMol/SmilesParse/V2/*.h' \
-              'Code/GraphMol/SmilesParse/V2/*.cpp' 'Code/GraphMol/Shared/*.h' |
+          # A wildcard in a pathspec also matches /, so these cover the V2/
+          # and Shared/ directories beside every v1 directory.
+          files=$(git ls-files 'Code/GraphMol/*V2/*.h' \
+              'Code/GraphMol/*V2/*.cpp' 'Code/GraphMol/*Shared/*.h' |
             grep -vE '/catch_|/RDMolConversion\.cpp$')
           if grep -nwE 'mutable|const_cast' $files; then
             echo "::error::mutable or const_cast in a core v2 file"
@@ -112,7 +114,7 @@ jobs:
         id: build
         run: |
           read -ra v1_tests <<< "$V1_TESTS"
-          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch "${v1_tests[@]}"
+          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch subgraphsV2Catch "${v1_tests[@]}"
       # Keep only the entries this build used, so the cache does not grow
       # with every change. A failed build still stores what it compiled.
       - name: Trim ccache
@@ -131,7 +133,7 @@ jobs:
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|${V1_TESTS// /|})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|subgraphsV2Catch|${V1_TESTS// /|})$"
 
   # Runs the v2 tests that start threads under ThreadSanitizer, which reports
   # any write that races with their reads. A test that stays on one thread
@@ -146,7 +148,7 @@ jobs:
       CCACHE_MAXSIZE: 500M
       CCACHE_SLOPPINESS: time_macros
       # Every v2 test that starts threads.
-      THREADED_TESTS: rdmolConversionCatch
+      THREADED_TESTS: rdmolConversionCatch subgraphsV2Catch
     steps:
       - uses: actions/checkout@v7
       # Runners hosted on AWS list an EC2 package mirror first, and it can
