@@ -141,6 +141,27 @@ array([6, 6, 8], dtype=uint8)
 
 `GetFormalCharges()` and `GetBondTypes()` work the same way; a bond type is the value of its `Chem.BondType`. `GetAdjacency()` views the neighbor lists that `GetNeighbors()` walks ([Arrays](README-v2.md#arrays)).
 
+## Fingerprints
+
+`rdkit.Chem.v2.rdFingerprintGenerator` has v1's Morgan generator under v1's names. Its generators take v2 molecules and return v1's fingerprint types, so code that compares or stores fingerprints is unchanged, and `AdditionalOutput` and the options are v1's classes:
+
+```pycon
+>>> from rdkit.Chem import rdFingerprintGenerator
+>>> from rdkit.Chem.v2 import rdFingerprintGenerator as v2FingerprintGenerator
+>>> aspirin = Chem.MolFromSmiles("CC(=O)Oc1ccccc1C(=O)O")
+>>> generator = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=1024)
+>>> v2_generator = v2FingerprintGenerator.GetMorganGenerator(radius=2, fpSize=1024)
+>>> v2_generator.GetFingerprint(v2.Mol(aspirin)) == generator.GetFingerprint(aspirin)
+True
+>>> output = rdFingerprintGenerator.AdditionalOutput()
+>>> output.AllocateAtomCounts()
+>>> fp = v2_generator.GetFingerprint(v2.Mol(aspirin), additionalOutput=output)
+>>> output.GetAtomCounts()
+(2, 3, 2, 3, 3, 3, 3, 3, 3, 3, 3, 2, 2)
+```
+
+The chirality options raise `ValueError` until v2 computes CIP labels.
+
 ## Threads
 
 v1's MolOps functions hold the GIL, so Python threads take turns running them. v2's release it: calls that only read a molecule run at the same time, and a call that changes a molecule waits until no other call is using it. Here, eight threads copy one shared molecule at once and kekulize their own copies:
@@ -165,4 +186,4 @@ Convert with `ToV1()` to use these with a v2 molecule:
 - properties (`GetProp`, `SetProp`, and their kinds);
 - conformer objects (`GetConformer`, `GetConformers`) and writing positions, stereo groups, and substance groups;
 - editing (`RWMol`), pickling, and copying with `copy.deepcopy`;
-- everything outside `MolOps`: substructure search, fingerprints, descriptors, and drawing.
+- everything outside `MolOps` and the Morgan generator: substructure search, the other fingerprints, descriptors, and drawing.

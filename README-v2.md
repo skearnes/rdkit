@@ -67,7 +67,7 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
   - `includeChirality` and the bond invariants' `useChirality` raise `ValueErrorException`, as v2 computes no CIP labels yet. There is no generator for feature invariants, which need substructure matching, and generators do not serialize to JSON.
 - `RDKit::v2::SmilesParse::RDMolFromSmiles` (`Code/GraphMol/SmilesParse/V2/SmilesParse.h`): parses a SMILES into an `RDMol` with v1's `MolFromSmiles` and `toRDMol`, taking the same `SmilesParserParams` (skearnes/rdkit#45). It returns null and throws where `MolFromSmiles` does, and throws `ValueErrorException` for a molecule with queries.
 - `RDKit::v2::QueryOps` (`Code/GraphMol/V2/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, and `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, as v1 has them for v1 atoms and bond queries.
-- `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol`, `v2::MolOps`, and `RDMolFromSmiles`, which [Python](#python) describes.
+- `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol`, `v2::MolOps`, `RDMolFromSmiles`, and the Morgan fingerprint generator, which [Python](#python) describes.
 - `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` compares each port with v1.
 
 ## Hydrogens
@@ -98,7 +98,7 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
 
 ## Python
 
-`rdkit.Chem.v2` binds `RDMol`, the ported `v2::MolOps` functions, and `RDMolFromSmiles` with nanobind, under v1's Python names (skearnes/rdkit#39). It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
+`rdkit.Chem.v2` binds `RDMol`, the ported `v2::MolOps` functions, and `RDMolFromSmiles` with nanobind, under v1's Python names (skearnes/rdkit#39), and `rdkit.Chem.v2.rdFingerprintGenerator` binds the Morgan fingerprint generator. It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
 
 ```pycon
 >>> from rdkit import Chem
@@ -120,8 +120,9 @@ Compared with v1's `rdkit.Chem`:
 - **Atoms and bonds are handles.** A `v2.Atom` or `v2.Bond` holds its molecule and an index, so it keeps the molecule alive and never dangles. `GetAtoms()` and `GetBonds()` return lists.
 - **v1's types where v2 shares them.** Arguments and results that v2 shares with v1 are v1's Python types: the enums (`Chem.BondType`, `Chem.HybridizationType`, and the rest), `Chem.SanitizeFlags`, `Chem.AromaticityModel`, `Chem.SymmetrizeSSSRAlgorithm`, `Chem.RemoveHsParameters`, and the sanitization exceptions. `GetRingInfo()` returns a copy, as a `Chem.RingInfo`.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them; [Threads](#threads) gives the rule in C++. v1's MolOps functions hold the GIL.
+- **Fingerprint generators.** `rdkit.Chem.v2.rdFingerprintGenerator` has v1's Morgan generator functions and generator methods, and returns v1's fingerprint types; `AdditionalOutput` and the options are `rdFingerprintGenerator`'s. The methods release the GIL. `GetMorganGenerator` applies `includeRingMembership`, which v1 accepts and ignores, and a molecule or index of the wrong type raises `TypeError` where v1 raises `RuntimeError`. `includeChirality`, `useChirality`, and `GetMorganFeatureAtomInvGen` raise `ValueError`, and there is no `ToJSON`. The other generators and the module's `GetFPs` functions are not bound yet.
 - **Arrays.** A `v2.Mol` returns its adjacency and conformer positions as read-only numpy views, and per-atom and per-bond fields as new arrays ([Arrays](#arrays)).
-- **Not bound yet.** Properties, conformer objects and writing positions, stereo and substance groups, editing, pickling, and everything outside `MolOps` and `MolFromSmiles`. Use `ToV1()` for these.
+- **Not bound yet.** Properties, conformer objects and writing positions, stereo and substance groups, editing, pickling, and everything outside `MolOps`, `MolFromSmiles`, and the Morgan fingerprint generator. Use `ToV1()` for these.
 
 ### Arrays
 
