@@ -162,7 +162,6 @@ std::vector<unsigned int> generateBondHashes(
     return bondHashes;
   }
 
-  // -----------------
   // calculate the bond hashes:
   std::vector<unsigned int> bondNbrs(path.size(), 0);
   bondHashes.reserve(path.size() + 1);
@@ -269,7 +268,6 @@ std::vector<Environment> getEnvironments(
 
   std::vector<Environment> result;
 
-  // get all paths
   INT_PATH_LIST_MAP allPaths;
 
   boost::dynamic_bitset<> ignoreAtomsBitset;
@@ -284,7 +282,6 @@ std::vector<Environment> getEnvironments(
                     fpArguments->d_maxPath,
                     ignoreAtoms ? &ignoreAtomsBitset : nullptr);
 
-  // identify query bonds
   std::vector<short> isQueryBond(A::numBonds(mol), 0);
   std::vector<BondHandle> bondCache;
   identifyQueryBonds(mol, bondCache, isQueryBond);
@@ -293,7 +290,6 @@ std::vector<Environment> getEnvironments(
   for (INT_PATH_LIST_MAP_CI paths = allPaths.begin(); paths != allPaths.end();
        paths++) {
     for (const auto &path : paths->second) {
-      // the bond hashes of the path
       std::vector<std::uint32_t> bondHashes = generateBondHashes(
           mol, atomsInPath, bondCache, isQueryBond, path,
           fpArguments->df_useBondOrder, atomInvariants);
@@ -306,9 +302,8 @@ std::vector<Environment> getEnvironments(
       if (path.size() > 1) {
         std::sort(bondHashes.begin(), bondHashes.end());
 
-        // finally, we will add the number of distinct atoms in the path at the
-        // end
-        // of the vect. This allows us to distinguish C1CC1 from CC(C)C
+        // The number of distinct atoms in the path distinguishes C1CC1 from
+        // CC(C)C.
         bondHashes.push_back(static_cast<std::uint32_t>(atomsInPath.count()));
         seed = gboost::hash_range(bondHashes.begin(), bondHashes.end());
       } else {
