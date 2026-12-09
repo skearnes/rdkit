@@ -8,19 +8,28 @@
 //  of the RDKit source tree.
 //
 //! \file Shared/Chirality.h
-//! The bodies of cleanupStereoGroups, cleanupChirality, and findStereoAtoms,
-//! as templates over the molecule type. Chirality.cpp builds them for v1's
-//! molecules and V2/Chirality.cpp for v2's; each includes its MolAccessor
-//! specialization first. The namespace is not Shared::Chirality, which would
-//! hide RDKit::Chirality from the other Shared namespaces.
+//! The bodies of cleanupStereoGroups, cleanupChirality, findStereoAtoms,
+//! setBondStereoFromDirections, and the non-legacy stereo perception of
+//! assignStereochemistry, as templates over the molecule type. Chirality.cpp
+//! builds them for v1's molecules and V2/Chirality.cpp for v2's; each includes
+//! its MolAccessor specialization first. The namespace is not
+//! Shared::Chirality, which would hide RDKit::Chirality from the other Shared
+//! namespaces.
 #ifndef RD_SHARED_CHIRALITY_H
 #define RD_SHARED_CHIRALITY_H
 
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
+#include <GraphMol/Chirality.h>
+#include <GraphMol/RingInfo.h>
+#include <GraphMol/Shared/Atropisomers.h>
+#include <GraphMol/Shared/FindStereo.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
 #include <RDGeneral/types.h>
+
+#include <boost/dynamic_bitset.hpp>
 
 #include <ranges>
 #include <utility>
@@ -215,5 +224,308 @@ INT_VECT findStereoAtoms(const Mol &mol, BondRef bond) {
 }
 }  // namespace
 }  // namespace RDKit::Shared::StereoAtoms
+
+namespace RDKit::Shared::StereoPerception {
+using BondDir = Bond::BondDir;
+using BondStereo = Bond::BondStereo;
+using Chirality::StereoDescriptor;
+using Chirality::StereoInfo;
+using Chirality::StereoSpecified;
+using Chirality::StereoType;
+
+namespace {
+inline bool isStereoBondDir(BondDir dir) {
+  return dir == BondDir::ENDDOWNRIGHT || dir == BondDir::ENDUPRIGHT;
+}
+
+inline BondDir oppositeBondDir(BondDir dir) {
+  PRECONDITION(isStereoBondDir(dir), "bad bond direction");
+  switch (dir) {
+    case BondDir::ENDDOWNRIGHT:
+      return BondDir::ENDUPRIGHT;
+    case BondDir::ENDUPRIGHT:
+      return BondDir::ENDDOWNRIGHT;
+    default:
+      return BondDir::NONE;
+  }
+}
+
+//! The body of Chirality::getNeighboringDirectedBond: the first bond of
+//! \c atom that is not double and has a stereo direction, or A::noBond.
+template <class Mol, class AtomRef>
+auto getNeighboringDirectedBond(const Mol &mol, AtomRef atom)
+    -> decltype(MolAccessor<Mol>::noBond(mol)) {
+  using A = MolAccessor<Mol>;
+  for (const auto bond : A::atomBonds(mol, atom)) {
+    if (A::bondType(mol, bond) != Bond::BondType::DOUBLE &&
+        isStereoBondDir(A::bondDir(mol, bond))) {
+      return bond;
+    }
+  }
+  return A::noBond(mol);
+}
+
+//! The body of MolOps::setBondStereoFromDirections.
+template <class Mol>
+void setBondStereoFromDirections(Mol &mol) {
+  using A = MolAccessor<Mol>;
+  A::clearMolProp(mol, "_needsDetectBondStereo");
+  for (const auto bond : A::bonds(mol)) {
+    if (A::bondType(mol, bond) != Bond::DOUBLE ||
+        A::bondStereo(mol, bond) == BondStereo::STEREOANY) {
+      continue;
+    }
+    const auto beginIdx = A::beginAtomIndex(mol, bond);
+    const auto endIdx = A::endAtomIndex(mol, bond);
+    const auto directedBondAtBegin =
+        getNeighboringDirectedBond(mol, A::beginAtom(mol, bond));
+    const auto directedBondAtEnd =
+        getNeighboringDirectedBond(mol, A::endAtom(mol, bond));
+    if (!A::hasBond(directedBondAtBegin) || !A::hasBond(directedBondAtEnd)) {
+      continue;
+    }
+    A::setStereoAtoms(mol, bond,
+                      A::otherAtomIndex(mol, directedBondAtBegin, beginIdx),
+                      A::otherAtomIndex(mol, directedBondAtEnd, endIdx));
+
+    auto beginSideBondDirection = A::bondDir(mol, directedBondAtBegin);
+    if (A::beginAtomIndex(mol, directedBondAtBegin) == beginIdx) {
+      beginSideBondDirection = oppositeBondDir(beginSideBondDirection);
+    }
+
+    auto endSideBondDirection = A::bondDir(mol, directedBondAtEnd);
+    if (A::endAtomIndex(mol, directedBondAtEnd) == endIdx) {
+      endSideBondDirection = oppositeBondDir(endSideBondDirection);
+    }
+
+    if (beginSideBondDirection == endSideBondDirection) {
+      A::setBondStereo(mol, bond, BondStereo::STEREOTRANS);
+    } else {
+      A::setBondStereo(mol, bond, BondStereo::STEREOCIS);
+    }
+  }
+}
+
+//! Sets cis or trans on the unspecified double bond \c sinfo describes, from
+//! the directions of the bonds to its controlling atoms, if each end has one.
+template <class Mol>
+void assignBondCisTrans(Mol &mol, const StereoInfo &sinfo) {
+  using A = MolAccessor<Mol>;
+  if (sinfo.type != StereoType::Bond_Double ||
+      sinfo.specified != StereoSpecified::Unspecified ||
+      sinfo.controllingAtoms.size() != 4 ||
+      ((sinfo.controllingAtoms[0] == Atom::NOATOM &&
+        sinfo.controllingAtoms[1] == Atom::NOATOM) ||
+       (sinfo.controllingAtoms[2] == Atom::NOATOM &&
+        sinfo.controllingAtoms[3] == Atom::NOATOM))) {
+    return;
+  }
+
+  const auto dblBond = A::bondWithIndex(mol, sinfo.centeredOn);
+  const auto dblBeginIdx = A::beginAtomIndex(mol, dblBond);
+  const auto dblEndIdx = A::endAtomIndex(mol, dblBond);
+
+  bool begFirstNeighbor = true;
+  auto begBond = A::bondBetween(mol, dblBeginIdx, sinfo.controllingAtoms[0]);
+  CHECK_INVARIANT(A::hasBond(begBond), "no initial bond found");
+  auto begDir = A::bondDir(mol, begBond);
+  if (!isStereoBondDir(begDir)) {
+    begFirstNeighbor = false;
+    if (sinfo.controllingAtoms[1] != Atom::NOATOM) {
+      begBond = A::bondBetween(mol, dblBeginIdx, sinfo.controllingAtoms[1]);
+      CHECK_INVARIANT(A::hasBond(begBond), "no initial bond found");
+      begDir = A::bondDir(mol, begBond);
+    }
+  }
+  // no direction found at beginning
+  if (!isStereoBondDir(begDir)) {
+    return;
+  }
+  if (A::beginAtomIndex(mol, begBond) != dblBeginIdx) {
+    begDir = oppositeBondDir(begDir);
+  }
+
+  bool endFirstNeighbor = true;
+  auto endBond = A::bondBetween(mol, dblEndIdx, sinfo.controllingAtoms[2]);
+  CHECK_INVARIANT(A::hasBond(endBond), "no final bond found");
+  auto endDir = A::bondDir(mol, endBond);
+  if (!isStereoBondDir(endDir)) {
+    endFirstNeighbor = false;
+    if (sinfo.controllingAtoms[3] != Atom::NOATOM) {
+      endBond = A::bondBetween(mol, dblEndIdx, sinfo.controllingAtoms[3]);
+      CHECK_INVARIANT(A::hasBond(endBond), "no final bond found");
+      endDir = A::bondDir(mol, endBond);
+    }
+  }
+  // no direction found at end
+  if (!isStereoBondDir(endDir)) {
+    return;
+  }
+  if (A::beginAtomIndex(mol, endBond) != dblEndIdx) {
+    endDir = oppositeBondDir(endDir);
+  }
+
+  // we've set up the bond directions here so that they correspond to having
+  // both single bonds START at the double bond. This means that if the single
+  // bonds point in the same direction, the bond is cis
+  bool sameDir = begDir == endDir;
+
+  // if either the direction bond at the beginning or the direction bond at the
+  // end wasn't to the first neighbor on that side (but not both), then we need
+  // to swap
+  if (begFirstNeighbor ^ endFirstNeighbor) {
+    sameDir = !sameDir;
+  }
+
+  A::setStereoAtoms(mol, dblBond, sinfo.controllingAtoms[0],
+                    sinfo.controllingAtoms[2]);
+  if (sameDir) {
+    A::setBondStereo(mol, dblBond, BondStereo::STEREOCIS);
+  } else {
+    A::setBondStereo(mol, dblBond, BondStereo::STEREOTRANS);
+  }
+}
+
+//! Sets each double bond's stereo from the perceived \c sinfo; with
+//! \c cleanIt, clears the stereo of double bonds \c sinfo does not list.
+template <class Mol>
+void updateDoubleBondStereo(Mol &mol, const std::vector<StereoInfo> &sinfo,
+                            bool cleanIt) {
+  using A = MolAccessor<Mol>;
+  boost::dynamic_bitset<> bondsTouched(A::numBonds(mol), 0);
+  for (const auto &si : sinfo) {
+    if (si.type != StereoType::Bond_Double) {
+      continue;
+    }
+    const auto bond = A::bondWithIndex(mol, si.centeredOn);
+    bondsTouched.set(si.centeredOn);
+    A::setBondStereo(mol, bond, BondStereo::STEREONONE);
+    if (si.specified == StereoSpecified::Specified) {
+      TEST_ASSERT(si.controllingAtoms.size() == 4);
+      A::setStereoAtoms(mol, bond, si.controllingAtoms[0],
+                        si.controllingAtoms[2]);
+      switch (si.descriptor) {
+        case StereoDescriptor::Bond_Cis:
+          A::setBondStereo(mol, bond, BondStereo::STEREOCIS);
+          break;
+        case StereoDescriptor::Bond_Trans:
+          A::setBondStereo(mol, bond, BondStereo::STEREOTRANS);
+          break;
+        default:
+          BOOST_LOG(rdWarningLog)
+              << "unrecognized bond stereo type" << std::endl;
+      }
+    } else if (si.specified == StereoSpecified::Unknown) {
+      // in cases like imines without explicit Hs, we have double bonds with
+      // Unknown stereo but with only one neighbor on the N. Catch those and
+      // clear the stereochem
+      if (si.controllingAtoms.size() == 4 &&
+          si.controllingAtoms[0] != Atom::NOATOM &&
+          si.controllingAtoms[2] != Atom::NOATOM) {
+        A::setStereoAtoms(mol, bond, si.controllingAtoms[0],
+                          si.controllingAtoms[2]);
+        A::setBondStereo(mol, bond, BondStereo::STEREOANY);
+      } else {
+        A::setBondStereo(mol, bond, BondStereo::STEREONONE);
+      }
+      A::setBondDir(mol, bond, BondDir::NONE);
+    } else if (si.specified == StereoSpecified::Unspecified) {
+      assignBondCisTrans(mol, si);
+    }
+  }
+  if (cleanIt) {
+    for (const auto bond : A::bonds(mol)) {
+      if (bondsTouched[A::bondIndex(mol, bond)] ||
+          A::bondType(mol, bond) != Bond::BondType::DOUBLE) {
+        continue;
+      }
+      // we didn't see it above, so it can't have stereo:
+      A::setBondStereo(mol, bond, BondStereo::STEREONONE);
+      A::setBondDir(mol, bond, BondDir::NONE);
+      A::clearStereoAtoms(mol, bond);
+    }
+  }
+}
+
+//! Detects atropisomers from the wedges and \c conf, which may name none.
+//! With \c cleanIt, detection replaces existing tags, and then the tags on
+//! bonds in rings too small to rotate are cleared if \c rings holds an SSSR.
+//! MolOps::cleanupAtropisomers has already run in sanitization by then, so
+//! this repeats its ring check.
+template <class Mol, class ConfRef>
+void detectAtropisomersPostSanitization(Mol &mol, const RingInfo &rings,
+                                        ConfRef conf, bool cleanIt) {
+  using A = MolAccessor<Mol>;
+  AtropisomerDetection::detectAtropisomerChirality(mol, conf, cleanIt);
+  if (!cleanIt || !rings.isSssrOrBetter()) {
+    return;
+  }
+  bool removedAny = false;
+  for (const auto bond : A::bonds(mol)) {
+    const auto bondIdx = A::bondIndex(mol, bond);
+    if (AtropisomerDetection::isAtropisomerStereo(A::bondStereo(mol, bond)) &&
+        rings.numBondRings(bondIdx) > 0 &&
+        rings.minBondRingSize(bondIdx) <
+            Chirality::minRingSizeForDoubleBondStereo) {
+      A::setBondStereo(mol, bond, BondStereo::STEREONONE);
+      removedAny = true;
+    }
+  }
+  if (removedAny) {
+    AtropisomerCleanup::cleanupAtropisomerStereoGroups(mol);
+  }
+}
+
+//! The body of the non-legacy MolOps::assignStereochemistry. \c rings holds
+//! the molecule's symmetrized SSSR, and \c conf names the conformer that
+//! atropisomer detection reads, or none. The caller updates the property
+//! cache first.
+template <class Mol, class ConfRef>
+void stereoPerception(Mol &mol, const RingInfo &rings, ConfRef conf,
+                      bool cleanIt, bool flagPossibleStereoCenters) {
+  using A = MolAccessor<Mol>;
+  if (cleanIt) {
+    for (const auto atom : A::atoms(mol)) {
+      A::clearAtomProp(mol, atom, common_properties::_CIPCode);
+      A::clearAtomProp(mol, atom, common_properties::_ChiralityPossible);
+    }
+    for (const auto bond : A::bonds(mol)) {
+      A::clearBondProp(mol, bond, common_properties::_CIPCode);
+      if (A::bondDir(mol, bond) == BondDir::EITHERDOUBLE) {
+        A::setBondStereo(mol, bond, BondStereo::STEREOANY);
+        A::clearStereoAtoms(mol, bond);
+        A::setBondDir(mol, bond, BondDir::NONE);
+      }
+    }
+  }
+  // we need cis/trans markers on the double bonds... set those now:
+  setBondStereoFromDirections(mol);
+
+  // do the actual perception
+  const auto sinfo = FindStereo::findPotentialStereo(mol, rings, cleanIt,
+                                                     flagPossibleStereoCenters);
+  A::setMolProp(mol, "_potentialStereo", sinfo, true);
+
+  if (flagPossibleStereoCenters) {
+    for (const auto &si : sinfo) {
+      if (si.type == StereoType::Atom_Tetrahedral ||
+          si.type == StereoType::Atom_SquarePlanar ||
+          si.type == StereoType::Atom_TrigonalBipyramidal ||
+          si.type == StereoType::Atom_Octahedral) {
+        A::setAtomProp(mol, A::atomWithIndex(mol, si.centeredOn),
+                       common_properties::_ChiralityPossible, 1, false);
+      }
+    }
+  }
+  // populate double bond stereo info:
+  updateDoubleBondStereo(mol, sinfo, cleanIt);
+  detectAtropisomersPostSanitization(mol, rings, conf, cleanIt);
+  if (cleanIt) {
+    AtropisomerCleanup::cleanupAtropisomerStereoGroups(mol);
+    ChiralityCleanup::cleanupStereoGroups(mol);
+  }
+}
+}  // namespace
+}  // namespace RDKit::Shared::StereoPerception
 
 #endif
