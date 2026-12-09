@@ -85,6 +85,14 @@ struct MolAccessor<v2::RDMol> {
     return mol.getBond(bondIdx).getBeginAtomIdx();
   }
 
+  //! The bond's begin and end atoms.
+  static atomindex_t beginAtom(const v2::RDMol &mol, std::uint32_t bondIdx) {
+    return mol.getBond(bondIdx).getBeginAtomIdx();
+  }
+  static atomindex_t endAtom(const v2::RDMol &mol, std::uint32_t bondIdx) {
+    return mol.getBond(bondIdx).getEndAtomIdx();
+  }
+
   static unsigned int bondIndex(const v2::RDMol &, std::uint32_t bondIdx) {
     return bondIdx;
   }
@@ -121,6 +129,11 @@ struct MolAccessor<v2::RDMol> {
   //! A bond descriptor that hasBond rejects.
   static std::uint32_t noBond(const v2::RDMol &) {
     return std::numeric_limits<std::uint32_t>::max();
+  }
+
+  //! An atom descriptor for no atom, as for an implicit hydrogen.
+  static atomindex_t noAtom(const v2::RDMol &) {
+    return std::numeric_limits<atomindex_t>::max();
   }
 
   static RingInfo *ringInfo(v2::RDMol &mol) { return &mol.getRingInfo(); }
@@ -463,6 +476,22 @@ struct MolAccessor<v2::RDMol> {
     mol.clearBondStereoAtoms(bondIdx);
   }
 
+  //! The indices of the bond's stereo atoms, or none.
+  static INT_VECT stereoAtoms(const v2::RDMol &mol, std::uint32_t bondIdx) {
+    if (!mol.hasBondStereoAtoms(bondIdx)) {
+      return {};
+    }
+    const atomindex_t *stereoAtoms = mol.getBondStereoAtoms(bondIdx);
+    return {static_cast<int>(stereoAtoms[0]),
+            static_cast<int>(stereoAtoms[1])};
+  }
+
+  static void setStereoAtoms(v2::RDMol &mol, std::uint32_t bondIdx,
+                             unsigned int beginAtomIdx,
+                             unsigned int endAtomIdx) {
+    mol.setBondStereoAtoms(bondIdx, beginAtomIdx, endAtomIdx);
+  }
+
   // Stereo groups, by index. The atoms and bonds of a group are descriptors.
 
   static unsigned int numStereoGroups(const v2::RDMol &mol) {
@@ -562,6 +591,53 @@ struct MolAccessor<v2::RDMol> {
     mol.setMolProp(v2::PropToken(key), value, computed);
   }
 
+  static void clearMolProp(v2::RDMol &mol, std::string_view key) {
+    mol.clearMolPropIfPresent(v2::PropToken(key));
+  }
+
+  // Atom and bond properties
+
+  static bool hasAtomProp(const v2::RDMol &mol, atomindex_t atomIdx,
+                          std::string_view key) {
+    return mol.hasAtomProp(v2::PropToken(key), atomIdx);
+  }
+
+  static bool hasBondProp(const v2::RDMol &mol, std::uint32_t bondIdx,
+                          std::string_view key) {
+    return mol.hasBondProp(v2::PropToken(key), bondIdx);
+  }
+
+  //! Reads the atom's property into \c value, if the atom has it.
+  template <class T>
+  static bool atomPropIfPresent(const v2::RDMol &mol, atomindex_t atomIdx,
+                                std::string_view key, T &value) {
+    return mol.getAtomPropIfPresent(v2::PropToken(key), atomIdx, value);
+  }
+
+  template <class T>
+  static void setAtomProp(v2::RDMol &mol, atomindex_t atomIdx,
+                          std::string_view key, const T &value,
+                          bool computed) {
+    mol.setSingleAtomProp(v2::PropToken(key), atomIdx, value, computed);
+  }
+
+  template <class T>
+  static void setBondProp(v2::RDMol &mol, std::uint32_t bondIdx,
+                          std::string_view key, const T &value,
+                          bool computed) {
+    mol.setSingleBondProp(v2::PropToken(key), bondIdx, value, computed);
+  }
+
+  static void clearAtomProp(v2::RDMol &mol, atomindex_t atomIdx,
+                            std::string_view key) {
+    mol.clearSingleAtomProp(v2::PropToken(key), atomIdx);
+  }
+
+  static void clearBondProp(v2::RDMol &mol, std::uint32_t bondIdx,
+                            std::string_view key) {
+    mol.clearSingleBondProp(v2::PropToken(key), bondIdx);
+  }
+
   //! Updates every atom's cached valences, checking them when \c strict.
   static void updatePropertyCaches(v2::RDMol &mol, bool strict) {
     mol.updatePropertyCache(strict);
@@ -581,6 +657,8 @@ struct MolAccessor<v2::RDMol> {
   // Other entry points
 
   static int findSSSR(v2::RDMol &mol) { return v2::MolOps::findSSSR(mol); }
+
+  static void fastFindRings(v2::RDMol &mol) { v2::MolOps::fastFindRings(mol); }
 
   static int symmetrizeSSSR(v2::RDMol &mol, VECT_INT_VECT &res,
                             MolOps::SymmetrizeSSSRAlgorithm algorithm,

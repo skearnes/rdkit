@@ -121,8 +121,9 @@ class RDKIT_FINGERPRINTSV2_EXPORT BondInvariantsGenerator {
   molecule, as v1's do without legacy stereo perception; v2 ignores that
   setting. v1 assigns what the molecule lacks: its stereochemistry, on a
   copy, when it has no _StereochemDone, and its labels when it has no
-  _CIPComputed. v2 cannot assign either yet and raises ValueErrorException
-  there.
+  _CIPComputed. v2 raises ValueErrorException there: it cannot assign
+  stereochemistry yet, and the caller assigns the labels with
+  v2::CIPLabeler::assignCIPLabels.
 */
 template <typename OutputType>
 class RDKIT_FINGERPRINTSV2_EXPORT FingerprintGenerator {

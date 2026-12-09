@@ -70,6 +70,14 @@ struct MolAccessor<ROMol> {
     return bond->getEndAtomIdx();
   }
 
+  //! The bond's begin and end atoms, writable as Bond hands them out.
+  static Atom *beginAtom(const ROMol &, const Bond *bond) {
+    return bond->getBeginAtom();
+  }
+  static Atom *endAtom(const ROMol &, const Bond *bond) {
+    return bond->getEndAtom();
+  }
+
   static unsigned int beginAtomIndex(const ROMol &, const Bond *bond) {
     return bond->getBeginAtomIdx();
   }
@@ -122,6 +130,10 @@ struct MolAccessor<ROMol> {
   //! A bond descriptor that hasBond rejects.
   static Bond *noBond(ROMol &) { return nullptr; }
   static const Bond *noBond(const ROMol &) { return nullptr; }
+
+  //! An atom descriptor for no atom, as for an implicit hydrogen.
+  static Atom *noAtom(ROMol &) { return nullptr; }
+  static const Atom *noAtom(const ROMol &) { return nullptr; }
 
   //! The ring information, writable even through a const ROMol.
   static RingInfo *ringInfo(const ROMol &mol) { return mol.getRingInfo(); }
@@ -414,6 +426,16 @@ struct MolAccessor<ROMol> {
     bond->getStereoAtoms().clear();
   }
 
+  //! The indices of the bond's stereo atoms, or none.
+  static const INT_VECT &stereoAtoms(const ROMol &, const Bond *bond) {
+    return bond->getStereoAtoms();
+  }
+
+  static void setStereoAtoms(ROMol &, Bond *bond, unsigned int beginAtomIdx,
+                             unsigned int endAtomIdx) {
+    bond->setStereoAtoms(beginAtomIdx, endAtomIdx);
+  }
+
   // Stereo groups, by index. The atoms and bonds of a group are descriptors.
 
   static unsigned int numStereoGroups(const ROMol &mol) {
@@ -501,6 +523,49 @@ struct MolAccessor<ROMol> {
     mol.setProp(key, value, computed);
   }
 
+  static void clearMolProp(ROMol &mol, std::string_view key) {
+    mol.clearProp(key);
+  }
+
+  // Atom and bond properties
+
+  static bool hasAtomProp(const ROMol &, const Atom *atom,
+                          std::string_view key) {
+    return atom->hasProp(key);
+  }
+
+  static bool hasBondProp(const ROMol &, const Bond *bond,
+                          std::string_view key) {
+    return bond->hasProp(key);
+  }
+
+  //! Reads the atom's property into \c value, if the atom has it.
+  template <class T>
+  static bool atomPropIfPresent(const ROMol &, const Atom *atom,
+                                std::string_view key, T &value) {
+    return atom->getPropIfPresent(key, value);
+  }
+
+  template <class T>
+  static void setAtomProp(ROMol &, Atom *atom, std::string_view key,
+                          const T &value, bool computed) {
+    atom->setProp(key, value, computed);
+  }
+
+  template <class T>
+  static void setBondProp(ROMol &, Bond *bond, std::string_view key,
+                          const T &value, bool computed) {
+    bond->setProp(key, value, computed);
+  }
+
+  static void clearAtomProp(ROMol &, Atom *atom, std::string_view key) {
+    atom->clearProp(key);
+  }
+
+  static void clearBondProp(ROMol &, Bond *bond, std::string_view key) {
+    bond->clearProp(key);
+  }
+
   //! Updates every atom's cached valences, checking them when \c strict.
   static void updatePropertyCaches(ROMol &mol, bool strict) {
     mol.updatePropertyCache(strict);
@@ -512,6 +577,8 @@ struct MolAccessor<ROMol> {
   // Other entry points
 
   static int findSSSR(const ROMol &mol) { return MolOps::findSSSR(mol); }
+
+  static void fastFindRings(const ROMol &mol) { MolOps::fastFindRings(mol); }
 
   static int symmetrizeSSSR(ROMol &mol, VECT_INT_VECT &res,
                             MolOps::SymmetrizeSSSRAlgorithm algorithm,

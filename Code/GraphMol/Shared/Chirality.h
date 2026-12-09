@@ -8,17 +8,19 @@
 //  of the RDKit source tree.
 //
 //! \file Shared/Chirality.h
-//! The bodies of cleanupStereoGroups and cleanupChirality, as templates over
-//! the molecule type. Chirality.cpp builds them for v1's molecules and
-//! V2/Chirality.cpp for v2's; each includes its MolAccessor specialization
-//! first. The namespace is not Shared::Chirality, which would hide
-//! RDKit::Chirality from the other Shared namespaces.
+//! The bodies of cleanupStereoGroups, cleanupChirality, and findStereoAtoms,
+//! as templates over the molecule type. Chirality.cpp builds them for v1's
+//! molecules and V2/Chirality.cpp for v2's; each includes its MolAccessor
+//! specialization first. The namespace is not Shared::Chirality, which would
+//! hide RDKit::Chirality from the other Shared namespaces.
 #ifndef RD_SHARED_CHIRALITY_H
 #define RD_SHARED_CHIRALITY_H
 
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <RDGeneral/RDLog.h>
+#include <RDGeneral/types.h>
 
 #include <ranges>
 #include <utility>
@@ -140,5 +142,78 @@ void cleanupChirality(Mol &mol) {
 }
 }  // namespace
 }  // namespace RDKit::Shared::ChiralityCleanup
+
+namespace RDKit::Shared::StereoAtoms {
+namespace {
+//! The neighbor of \c atom, other than \c skipAtom, with the highest
+//! _CIPRank, or no atom if a neighbor has no rank or the highest is tied. A
+//! neighbor after a tie takes its place, whatever its rank.
+template <class Mol, class AtomRef>
+auto findHighestCIPNeighbor(const Mol &mol, AtomRef atom, AtomRef skipAtom) {
+  using A = MolAccessor<Mol>;
+  unsigned bestCipRank = 0;
+  auto bestCipRankedAtom = A::noAtom(mol);
+
+  for (const auto neighbor : A::atomNeighbors(mol, atom)) {
+    if (neighbor == skipAtom) {
+      continue;
+    }
+    unsigned cip = 0;
+    if (!A::atomPropIfPresent(mol, neighbor, common_properties::_CIPRank,
+                              cip)) {
+      // If at least one of the atoms doesn't have a CIP rank, the highest rank
+      // does not make sense, so return no atom.
+      return A::noAtom(mol);
+    } else if (cip > bestCipRank || bestCipRankedAtom == A::noAtom(mol)) {
+      bestCipRank = cip;
+      bestCipRankedAtom = neighbor;
+    } else if (cip == bestCipRank) {
+      // This also doesn't make sense if there is a tie (if that's possible).
+      // We still keep the best CIP rank in case something better comes around
+      // (also not sure if that's possible).
+      BOOST_LOG(rdWarningLog)
+          << "Warning: duplicate CIP ranks found in findHighestCIPNeighbor()"
+          << std::endl;
+      bestCipRankedAtom = A::noAtom(mol);
+    }
+  }
+  return bestCipRankedAtom;
+}
+
+//! The body of Chirality::findStereoAtoms: the double bond's stereo atoms,
+//! or for an E or Z bond without them, each end's highest-ranked neighbor.
+template <class Mol, class BondRef>
+INT_VECT findStereoAtoms(const Mol &mol, BondRef bond) {
+  using A = MolAccessor<Mol>;
+  const auto &stereoAtoms = A::stereoAtoms(mol, bond);
+  if (!stereoAtoms.empty()) {
+    return stereoAtoms;
+  }
+  const auto stereo = A::bondStereo(mol, bond);
+  if (stereo == Bond::BondStereo::STEREOE ||
+      stereo == Bond::BondStereo::STEREOZ) {
+    const auto beginAtom = A::beginAtom(mol, bond);
+    const auto endAtom = A::endAtom(mol, bond);
+    const auto startStereoAtom =
+        findHighestCIPNeighbor(mol, beginAtom, endAtom);
+    const auto endStereoAtom = findHighestCIPNeighbor(mol, endAtom, beginAtom);
+
+    if (startStereoAtom == A::noAtom(mol) || endStereoAtom == A::noAtom(mol)) {
+      return {};
+    }
+
+    int startStereoAtomIdx =
+        static_cast<int>(A::atomIndex(mol, startStereoAtom));
+    int endStereoAtomIdx = static_cast<int>(A::atomIndex(mol, endStereoAtom));
+
+    return {startStereoAtomIdx, endStereoAtomIdx};
+  } else {
+    BOOST_LOG(rdWarningLog) << "Unable to assign stereo atoms for bond "
+                            << A::bondIndex(mol, bond) << std::endl;
+    return {};
+  }
+}
+}  // namespace
+}  // namespace RDKit::Shared::StereoAtoms
 
 #endif

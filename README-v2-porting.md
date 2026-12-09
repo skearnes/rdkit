@@ -141,6 +141,24 @@ array([6, 6, 8], dtype=uint8)
 
 `GetFormalCharges()` and `GetBondTypes()` work the same way; a bond type is the value of its `Chem.BondType`. `GetAdjacency()` views the neighbor lists that `GetNeighbors()` walks ([Arrays](README-v2.md#arrays)).
 
+## CIP labels
+
+`rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels` labels a v2 molecule in place, with v1's arguments, and stores v1's labels. A `v2.Mol` has no `GetProp` yet, so read them from `ToV1()`:
+
+```pycon
+>>> from rdkit.Chem import rdCIPLabeler
+>>> from rdkit.Chem.v2 import rdCIPLabeler as v2CIPLabeler
+>>> mol = Chem.MolFromSmiles("C/C=C/[C@@H](F)Cl")
+>>> v2_mol = v2.Mol(mol)
+>>> rdCIPLabeler.AssignCIPLabels(mol)
+>>> v2CIPLabeler.AssignCIPLabels(v2_mol)
+>>> labeled = v2_mol.ToV1()
+>>> [(atom.GetIdx(), atom.GetProp("_CIPCode")) for atom in labeled.GetAtoms() if atom.HasProp("_CIPCode")]
+[(3, 'S')]
+>>> [(bond.GetIdx(), bond.GetProp("_CIPCode")) for bond in labeled.GetBonds() if bond.HasProp("_CIPCode")]
+[(1, 'E')]
+```
+
 ## Fingerprints
 
 `rdkit.Chem.v2.rdFingerprintGenerator` has v1's Morgan, RDKit, atom-pair, and topological torsion fingerprint generators, and its `GetFPs` functions, under v1's names. Its generators take v2 molecules and return v1's fingerprint types, so code that compares or stores fingerprints is unchanged, and `AdditionalOutput` and the options are v1's classes:
@@ -171,21 +189,21 @@ True
 True
 ```
 
-The chirality options read the CIP labels that `rdCIPLabeler.AssignCIPLabels` stores, as v1's do without legacy stereo perception, and v2 ignores that setting. v1 assigns the labels where they are missing, and the stereochemistry of a molecule that lacks it; v2 cannot yet, and raises `ValueError` there. Assign them in v1 before converting:
+The chirality options read the CIP labels that `AssignCIPLabels` stores, as v1's do without legacy stereo perception, and v2 ignores that setting. v1 assigns the labels where they are missing, and the stereochemistry of a molecule that lacks it. v2 raises `ValueError` there: its generators leave the molecule unchanged, and it cannot assign stereochemistry yet. Label the v2 molecule first, and assign the stereochemistry in v1 before converting:
 
 ```pycon
->>> from rdkit.Chem import rdCIPLabeler
 >>> alanine = Chem.MolFromSmiles("C[C@H](N)C(=O)O")
+>>> v2_alanine = v2.Mol(alanine)
 >>> chiral = v2FingerprintGenerator.GetMorganGenerator(includeChirality=True)
->>> chiral.GetFingerprint(v2.Mol(alanine))
+>>> chiral.GetFingerprint(v2_alanine)
 Traceback (most recent call last):
     ...
-rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels, which v2 cannot assign yet: assign them in v1 first
->>> rdCIPLabeler.AssignCIPLabels(alanine)
+rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels: assign them first with v2's CIPLabeler
+>>> v2CIPLabeler.AssignCIPLabels(v2_alanine)
 >>> legacy = Chem.GetUseLegacyStereoPerception()
 >>> Chem.SetUseLegacyStereoPerception(False)
 >>> v1_chiral = rdFingerprintGenerator.GetMorganGenerator(includeChirality=True)
->>> chiral.GetFingerprint(v2.Mol(alanine)) == v1_chiral.GetFingerprint(alanine)
+>>> chiral.GetFingerprint(v2_alanine) == v1_chiral.GetFingerprint(alanine)
 True
 >>> Chem.SetUseLegacyStereoPerception(legacy)
 ```
@@ -214,4 +232,4 @@ Convert with `ToV1()` to use these with a v2 molecule:
 - properties (`GetProp`, `SetProp`, and their kinds);
 - conformer objects (`GetConformer`, `GetConformers`) and writing positions, stereo groups, and substance groups;
 - editing (`RWMol`), pickling, and copying with `copy.deepcopy`;
-- everything outside `MolOps` and the fingerprint generators: substructure search, the other fingerprints, descriptors, and drawing.
+- everything outside `MolOps`, the fingerprint generators, and `AssignCIPLabels`: substructure search, the other fingerprints, descriptors, and drawing.
