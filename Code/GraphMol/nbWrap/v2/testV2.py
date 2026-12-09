@@ -10,7 +10,9 @@
 """Tests for the rdkit.Chem.v2 bindings to RDMol and the ported MolOps."""
 
 import gc
+import itertools
 import logging
+import re
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
@@ -261,6 +263,73 @@ class TestMolOps(unittest.TestCase):
       Chem.SetUseLegacyRingFinding(legacy)
     with self.assertRaisesRegex(ValueError, "no legacy ring finding"):
       v2.GetSymmSSSR(v2.Mol(v1), algorithm=Chem.SymmetrizeSSSRAlgorithm.LEGACY)
+
+  RANKING_SMILES = SMILES + [
+    "C12C3C4C1C5C2C3C45",
+    "C[C@H]1CC[C@@H](C)CC1",
+    "[*:1]CC[*:2]",
+    "[CH3:2]C[CH3:1]",
+    "C/C(F)=C/Cl",
+    "C[C@H](F)CC(F)C",
+  ]
+  RANKING_FLAGS = ("breakTies", "includeChirality", "includeIsotopes", "includeAtomMaps",
+                   "includeChiralPresence")
+
+  def test_canonical_rank_atoms_matches_v1(self):
+    for smi in self.RANKING_SMILES:
+      v1 = Chem.MolFromSmiles(smi)
+      mol = v2.Mol(v1)
+      for values in itertools.product((False, True), repeat=len(self.RANKING_FLAGS)):
+        kwargs = dict(zip(self.RANKING_FLAGS, values))
+        with self.subTest(smiles=smi, kwargs=kwargs):
+          self.assertEqual(list(v2.CanonicalRankAtoms(mol, **kwargs)),
+                           list(Chem.CanonicalRankAtoms(v1, **kwargs)))
+
+  def test_canonical_rank_atoms_in_fragment_matches_v1(self):
+    for smi in self.RANKING_SMILES:
+      v1 = Chem.MolFromSmiles(smi)
+      mol = v2.Mol(v1)
+      even = range(0, v1.GetNumAtoms(), 2)
+      between = [
+        bond.GetIdx() for bond in v1.GetBonds()
+        if bond.GetBeginAtomIdx() % 2 == 0 and bond.GetEndAtomIdx() % 2 == 0
+      ]
+      fragments = [
+        dict(atomsToUse=range(v1.GetNumAtoms())),
+        dict(atomsToUse=range(v1.GetNumAtoms()), bondsToUse=range(v1.GetNumBonds())),
+        dict(atomsToUse=even, bondsToUse=between),
+        dict(atomsToUse=range(v1.GetNumAtoms()), bondsToUse=range(v1.GetNumBonds()),
+             atomSymbols=[atom.GetSymbol() for atom in v1.GetAtoms()]),
+      ]
+      for fragment in fragments:
+        for values in itertools.product((False, True), repeat=len(self.RANKING_FLAGS)):
+          kwargs = dict(fragment, **dict(zip(self.RANKING_FLAGS, values)))
+          with self.subTest(smiles=smi, kwargs=kwargs):
+            self.assertEqual(list(v2.CanonicalRankAtomsInFragment(mol, **kwargs)),
+                             list(Chem.CanonicalRankAtomsInFragment(v1, **kwargs)))
+
+  def test_canonical_rank_atoms_in_fragment_errors_match_v1(self):
+    v1 = Chem.MolFromSmiles("CCO")
+    mol = v2.Mol(v1)
+    cases = [
+      (dict(atomsToUse=[]), "atomsToUse must not be empty"),
+      (dict(atomsToUse=[0, 3]), "list element larger than allowed value"),
+      (dict(atomsToUse=[0, 1], bondsToUse=[2]), "list element larger than allowed value"),
+      (dict(atomsToUse=[0, 1], atomSymbols=["C"]), "length of atom symbol list != number of atoms"),
+    ]
+    for kwargs, message in cases:
+      with self.subTest(kwargs=kwargs):
+        with self.assertRaisesRegex(ValueError, re.escape(message)):
+          Chem.CanonicalRankAtomsInFragment(v1, **kwargs)
+        with self.assertRaisesRegex(ValueError, re.escape(message)):
+          v2.CanonicalRankAtomsInFragment(mol, **kwargs)
+
+  def test_canonical_rank_atoms_in_fragment_rejects_negative_indices(self):
+    mol = v2.Mol(Chem.MolFromSmiles("CCO"))
+    with self.assertRaisesRegex(ValueError, "list element is negative"):
+      v2.CanonicalRankAtomsInFragment(mol, atomsToUse=[0, -1])
+    with self.assertRaisesRegex(ValueError, "list element is negative"):
+      v2.CanonicalRankAtomsInFragment(mol, atomsToUse=[0, 1], bondsToUse=[-1])
 
   def test_remove_hs_matches_v1(self):
     params = Chem.SmilesParserParams()

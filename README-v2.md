@@ -50,7 +50,7 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
 - `RDKit::v2::Canon::rankMolAtoms` and `rankFragmentAtoms` (`Code/GraphMol/V2/new_canon.h`, bodies in `Shared/NewCanon.h`): canonical atom ranks, as v1's functions of the same names. For a molecule without rings that `fastFindRings` or a fuller search found, they find the rings for the call and leave the molecule's ring info as it is, so they write nothing to a `const RDMol`.
 - `RDKit::v2::SmilesParse::RDMolFromSmiles` (`Code/GraphMol/SmilesParse/V2/SmilesParse.h`): parses a SMILES into an `RDMol` with v1's `MolFromSmiles` and `toRDMol`, taking the same `SmilesParserParams` (skearnes/rdkit#45). It returns null and throws where `MolFromSmiles` does, and throws `ValueErrorException` for a molecule with queries.
 - `RDKit::v2::QueryOps` (`Code/GraphMol/V2/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, and `isComplexQuery` for an `RDMol` atom or bond query, as v1 has them for v1 atoms, bonds, and bond queries.
-- `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol`, `v2::MolOps`, `RDMolFromSmiles`, the fingerprint generators, and CIPLabeler, which [Python](#python) describes.
+- `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol`, `v2::MolOps`, `RDMolFromSmiles`, canonical ranking, the fingerprint generators, and CIPLabeler, which [Python](#python) describes.
 - `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` compares each port with v1.
 
 ## Hydrogens
@@ -81,7 +81,7 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
 
 ## Python
 
-`rdkit.Chem.v2` binds `RDMol`, the ported `v2::MolOps` functions, and `RDMolFromSmiles` with nanobind, under v1's Python names (skearnes/rdkit#39), and `rdkit.Chem.v2.rdFingerprintGenerator` binds the Morgan, RDKit, atom-pair, and topological torsion fingerprint generators. It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
+`rdkit.Chem.v2` binds `RDMol`, the ported `v2::MolOps` functions, `RDMolFromSmiles`, and canonical ranking with nanobind, under v1's Python names (skearnes/rdkit#39), and `rdkit.Chem.v2.rdFingerprintGenerator` binds the Morgan, RDKit, atom-pair, and topological torsion fingerprint generators. It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
 
 ```pycon
 >>> from rdkit import Chem
@@ -106,8 +106,9 @@ Compared with v1's `rdkit.Chem`:
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them; [Threads](#threads) gives the rule in C++. v1's MolOps functions hold the GIL.
 - **Fingerprint generators.** `rdkit.Chem.v2.rdFingerprintGenerator` has v1's generator functions for Morgan, RDKit, atom-pair, and topological torsion fingerprints, its generator methods, and `GetFPs` and the module's other functions for default generators, and returns v1's fingerprint types; `AdditionalOutput` and the options are `rdFingerprintGenerator`'s. The methods release the GIL. `GetMorganGenerator` applies `includeRingMembership`, which v1 accepts and ignores, and a molecule or index of the wrong type raises `TypeError` where v1 raises `RuntimeError`. `includeChirality` and `useChirality` need the labels of v2's `rdCIPLabeler.AssignCIPLabels` ([Fingerprints](README-v2-porting.md#fingerprints)), and `GetMorganFeatureAtomInvGen` raises `ValueError`. A generator's `ToJSON` writes v1's JSON, and each version's `FingerprintGeneratorFromJSON` reads the other's, except that v2's raises `ValueError` for Morgan's feature invariants.
 - **CIP labels.** `rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels` labels a `v2.Mol` in place, as `rdCIPLabeler.AssignCIPLabels` does, and releases the GIL. An index past the molecule raises `IndexError`, and `MaxIterationsExceeded` is `rdCIPLabeler`'s ([CIP labels](README-v2-porting.md#cip-labels)).
+- **Canonical ranking.** `CanonicalRankAtoms` and `CanonicalRankAtomsInFragment` take v1's arguments and release the GIL. A negative index in `atomsToUse` or `bondsToUse` raises `ValueError` ([Canonical ranking](README-v2-porting.md#canonical-ranking)).
 - **Arrays.** A `v2.Mol` returns its adjacency and conformer positions as read-only numpy views, and per-atom and per-bond fields as new arrays ([Arrays](#arrays)).
-- **Not bound yet.** Properties, conformer objects and writing positions, stereo and substance groups, editing, pickling, and everything outside `MolOps`, `MolFromSmiles`, the fingerprint generators, and `AssignCIPLabels`. Use `ToV1()` for these.
+- **Not bound yet.** Properties, conformer objects and writing positions, stereo and substance groups, editing, pickling, and everything outside `MolOps`, `MolFromSmiles`, canonical ranking, the fingerprint generators, and `AssignCIPLabels`. Use `ToV1()` for these.
 
 ### Arrays
 

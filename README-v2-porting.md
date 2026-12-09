@@ -141,6 +141,20 @@ array([6, 6, 8], dtype=uint8)
 
 `GetFormalCharges()` and `GetBondTypes()` work the same way; a bond type is the value of its `Chem.BondType`. `GetAdjacency()` views the neighbor lists that `GetNeighbors()` walks ([Arrays](README-v2.md#arrays)).
 
+## Canonical ranking
+
+`v2.CanonicalRankAtoms` and `v2.CanonicalRankAtomsInFragment` take v1's arguments and return v1's ranks, with -1 for each atom outside the fragment. A negative index raises `ValueError`.
+
+```pycon
+>>> diol = v2.MolFromSmiles("OCCO")
+>>> list(v2.CanonicalRankAtoms(diol, breakTies=False))
+[0, 2, 2, 0]
+>>> list(v2.CanonicalRankAtoms(diol))
+[0, 2, 3, 1]
+>>> list(v2.CanonicalRankAtomsInFragment(diol, atomsToUse=[0, 1], bondsToUse=[0]))
+[3, 2, -1, -1]
+```
+
 ## CIP labels
 
 `rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels` labels a v2 molecule in place, with v1's arguments, and stores v1's labels. A `v2.Mol` has no `GetProp` yet, so read them from `ToV1()`:
@@ -232,4 +246,4 @@ Convert with `ToV1()` to use these with a v2 molecule:
 - properties (`GetProp`, `SetProp`, and their kinds);
 - conformer objects (`GetConformer`, `GetConformers`) and writing positions, stereo groups, and substance groups;
 - editing (`RWMol`), pickling, and copying with `copy.deepcopy`;
-- everything outside `MolOps`, the fingerprint generators, and `AssignCIPLabels`: substructure search, the other fingerprints, descriptors, and drawing.
+- everything outside `MolOps`, canonical ranking, the fingerprint generators, and `AssignCIPLabels`: substructure search, the other fingerprints, descriptors, and drawing.
