@@ -293,7 +293,7 @@ std::unique_ptr<SparseBitVect> sparseFingerprint(
 
   std::uint32_t effectiveSize = resultSize;
   if (fingerprintArguments.df_countSimulation) {
-    // effective size needs to be smaller than result size to compansate for
+    // effective size needs to be smaller than result size to compensate for
     // count simulation
     effectiveSize /= fingerprintArguments.d_countBounds.size();
   }
