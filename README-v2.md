@@ -26,7 +26,7 @@ flowchart TB
   rdmol <--> convert
 ```
 
-- **One body, two entry points.** An algorithm that both molecule types run is a template over the molecule type in a header in `Code/GraphMol/Shared/`, in an unnamed namespace so the compiler can inline it into each entry point. v1's file builds it for `ROMol` and defines v1's entry point; the file of the same name in `V2/` builds it for `RDMol` and defines v2's. A fix to one reaches both (skearnes/rdkit#29), and the template keeps v1's behavior and speed.
+- **One body, two entry points.** An algorithm that both molecule types run is a template over the molecule type in a header in `Code/GraphMol/Shared/`, in an unnamed namespace so the compiler can inline it into each entry point. v1's file builds it for `ROMol` and defines v1's entry point; the file of the same name in `V2/` builds it for `RDMol` and defines v2's. A fix to one reaches both (skearnes/rdkit#29), and the template keeps v1's behavior and speed. [README-shared.md](README-shared.md) gives the design's reasons and costs, with code before and after a port.
 - **v1 names nothing from v2.** No v1 file includes a `V2/` header or names `RDMol`, `AtomEnums`, `BondEnums`, `PropToken`, or `v2::detail`, and no v1 library builds v2 code. The `rdmol` job checks the files.
 - **MolAccessor hides the representation.** A body in `Shared/` reads and edits the molecule only through the static members of `MolAccessor<Mol>`, which `MolAccess.h` specializes for `ROMol` and `RWMol` and `V2/MolAccess.h` for `RDMol`. An atom is an `Atom*` for an `ROMol` and an index for an `RDMol`, and the enums are v1's. Where the types mean different things, as for hydrogen counts, the shared header declares a class template that each entry point's file specializes.
 - **v2 runs on the RDMol itself.** `toRDMol` and `toRWMol` copy a molecule between the types, keeping atom and bond order. v2 code does not convert an `RDMol` to run v1 code on it, except for canonical ranking until it is ported ([Temporary code](#temporary-code)).
@@ -157,6 +157,7 @@ array([6, 6, 8, 8], dtype=uint8)
 Leave these out of pull requests to rdkit/rdkit:
 
 - `README-v2.md`
+- `README-shared.md`
 - `CLAUDE.md`
 - `.github/workflows/rdkit-v2.yml`
 
