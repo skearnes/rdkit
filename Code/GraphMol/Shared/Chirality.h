@@ -447,8 +447,9 @@ void updateDoubleBondStereo(Mol &mol, const std::vector<StereoInfo> &sinfo,
   }
 }
 
-//! Detects atropisomers from the wedges and \c conf, which may name none,
-//! then, with \c cleanIt, clears those in rings too small to rotate.
+//! Detects atropisomers from the wedges and \c conf, which may name none.
+//! With \c cleanIt, detection replaces existing tags, and then the tags on
+//! bonds in rings too small to rotate are cleared if \c rings holds an SSSR.
 //! MolOps::cleanupAtropisomers has already run in sanitization by then, so
 //! this repeats its ring check.
 template <class Mol, class ConfRef>
