@@ -13,8 +13,6 @@
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/Shared/NewCanon.h>
 #include <GraphMol/RDKitBase.h>
-#include <GraphMol/QueryOps.h>
-#include <GraphMol/Atropisomers.h>
 #include <algorithm>
 #include <cstring>
 #include <cassert>
