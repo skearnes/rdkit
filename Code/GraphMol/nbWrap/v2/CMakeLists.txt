@@ -8,19 +8,19 @@ rdkit_nanobind_extension(v2rdchem
                          Arrays.cpp
                          AtomBond.cpp
                          DEST Chem/v2
-                         LINK_LIBRARIES GraphMol)
+                         LINK_LIBRARIES GraphMolV2 GraphMol)
 set_target_properties(v2rdchem PROPERTIES OUTPUT_NAME rdchem)
 
 rdkit_nanobind_extension(v2rdmolops
                          rdmolops.cpp
                          DEST Chem/v2
-                         LINK_LIBRARIES GraphMol)
+                         LINK_LIBRARIES GraphMolV2 GraphMol)
 set_target_properties(v2rdmolops PROPERTIES OUTPUT_NAME rdmolops)
 
 rdkit_nanobind_extension(v2rdmolfiles
                          rdmolfiles.cpp
                          DEST Chem/v2
-                         LINK_LIBRARIES SmilesParse GraphMol)
+                         LINK_LIBRARIES SmilesParse GraphMolV2 GraphMol)
 set_target_properties(v2rdmolfiles PROPERTIES OUTPUT_NAME rdmolfiles)
 
 # The v2 bindings compile without warnings, and these settings keep them so.

@@ -19,6 +19,7 @@
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/V2/rdmol_test_molecules.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
+#include <GraphMol/SmilesParse/V2/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>

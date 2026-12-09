@@ -305,7 +305,7 @@ class BondData {
   std::uint64_t &getFlags() { return d_flags; }
 };
 
-struct RDKIT_GRAPHMOL_EXPORT StereoGroups {
+struct RDKIT_GRAPHMOLV2_EXPORT StereoGroups {
   static constexpr uint32_t undefinedGroupId = 0;
 
   // 1 per group
@@ -407,7 +407,7 @@ template <bool ISBOND, bool ISCONST>
 class IndirectRange;
 }  // namespace Ranges
 
-class RDKIT_GRAPHMOL_EXPORT RDMol;
+class RDKIT_GRAPHMOLV2_EXPORT RDMol;
 
 namespace RDProperties {
 enum class PropertyType : uint8_t {
@@ -478,7 +478,7 @@ inline PropertyType RDValueTagToPropertyType(
 }
 
 //! Variant for holding scalar array properties
-struct RDKIT_GRAPHMOL_EXPORT PropArray {
+struct RDKIT_GRAPHMOLV2_EXPORT PropArray {
   //! Number of elements
   uint32_t size = 0;
   //! Scalar family
@@ -634,7 +634,7 @@ struct RDKIT_GRAPHMOL_EXPORT PropArray {
   void convertToRDValue();
 };
 
-class RDKIT_GRAPHMOL_EXPORT PropIterator;
+class RDKIT_GRAPHMOLV2_EXPORT PropIterator;
 
 enum class Scope : uint8_t {
   MOL,   // Just 1 value (can be an array value)
@@ -642,7 +642,7 @@ enum class Scope : uint8_t {
   BOND   // 1 value per bond
 };
 
-class RDKIT_GRAPHMOL_EXPORT Property {
+class RDKIT_GRAPHMOLV2_EXPORT Property {
   PropToken d_name;
   Scope d_scope;
   bool d_isComputed;
@@ -770,7 +770,7 @@ class RDKIT_GRAPHMOL_EXPORT Property {
   }
 };
 
-class RDKIT_GRAPHMOL_EXPORT PropIterator {
+class RDKIT_GRAPHMOLV2_EXPORT PropIterator {
   std::vector<Property>::const_iterator d_current;
   std::vector<Property>::const_iterator d_end;
   bool d_includeComputed;
@@ -871,7 +871,7 @@ class RDKIT_GRAPHMOL_EXPORT PropIterator {
   computed lazily: caches such as the valence counts are filled only by
   non-const calls like updatePropertyCache.
 */
-class RDKIT_GRAPHMOL_EXPORT RDMol {
+class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   std::vector<AtomData> atomData;
   std::vector<uint32_t> atomBondStarts = {0u};
   std::vector<uint32_t> otherAtomIndices;
@@ -2297,20 +2297,20 @@ inline Ranges::IndirectRange<true, true> RDMol::atomBonds(
 namespace QueryOps {
 //! Returns whether a bond query or any of its children matches bond order, as
 //! v1's \c RDKit::QueryOps::hasBondTypeQuery does. False for a null query.
-RDKIT_GRAPHMOL_EXPORT bool hasBondTypeQuery(
+RDKIT_GRAPHMOLV2_EXPORT bool hasBondTypeQuery(
     const RDMol::QUERYBOND_QUERY *query);
 //! Returns whether a bond query constrains bond order beyond a single bond
 //! type, as v1's \c RDKit::QueryOps::hasComplexBondTypeQuery does. False for
 //! a null query.
-RDKIT_GRAPHMOL_EXPORT bool hasComplexBondTypeQuery(
+RDKIT_GRAPHMOLV2_EXPORT bool hasComplexBondTypeQuery(
     const RDMol::QUERYBOND_QUERY *query);
 //! Returns whether an atom is a metal by the definition of v1's \c M query,
 //! as v1's \c RDKit::QueryOps::isMetal does. Dummy atoms are not metals.
-RDKIT_GRAPHMOL_EXPORT bool isMetal(const AtomData &atom);
+RDKIT_GRAPHMOLV2_EXPORT bool isMetal(const AtomData &atom);
 //! Returns whether an atom is a dummy atom, as v1's \c RDKit::isAtomDummy
 //! does: atomic number 0 without a query, or an \c AtomNull query that is not
 //! negated.
-RDKIT_GRAPHMOL_EXPORT bool isAtomDummy(const RDMol &mol, uint32_t atomIndex);
+RDKIT_GRAPHMOLV2_EXPORT bool isAtomDummy(const RDMol &mol, uint32_t atomIndex);
 }  // namespace QueryOps
 
 }  // namespace RDKit::v2

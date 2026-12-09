@@ -59,7 +59,7 @@ endif(BISON_EXECUTABLE)
 
 
 rdkit_library(SmilesParse
-              SmilesParse.cpp SmilesParseOps.cpp RDMolSmilesParse.cpp
+              SmilesParse.cpp SmilesParseOps.cpp
               SmilesWrite.cpp SmartsWrite.cpp CXSmilesOps.cpp
               CanonicalizeStereoGroups.cpp SmilesJSONParsers.cpp
               ${BISON_OUTPUT_FILES}
@@ -83,3 +83,5 @@ rdkit_catch_test(smiTestCatch catch_tests.cpp LINK_LIBRARIES FileParsers SmilesP
 rdkit_catch_test(nontetrahedralCatch nontetrahedral_tests.cpp LINK_LIBRARIES FileParsers SmilesParse )
 rdkit_catch_test(v2smiTestCatch v2catch_tests.cpp LINK_LIBRARIES SmilesParse )
 rdkit_catch_test(smartsTestCatch smarts_catch_tests.cpp LINK_LIBRARIES FileParsers SmilesParse )
+
+add_subdirectory(V2)

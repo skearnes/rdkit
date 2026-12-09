@@ -9,6 +9,7 @@
 //
 #include "SmilesParse.h"
 
+#include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/RWMol.h>

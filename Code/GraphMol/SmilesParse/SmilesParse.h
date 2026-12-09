@@ -37,8 +37,6 @@ class RDKIT_SMILESPARSE_EXPORT SmilesParseException : public std::exception {
 }  // namespace SmilesParse
 
 namespace v2 {
-class RDMol;
-
 namespace SmilesParse {
 using RDKit::SmilesParse::SmilesParseException;
 
@@ -69,17 +67,6 @@ struct RDKIT_SMILESPARSE_EXPORT SmartsParserParams {
 };
 
 RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::RWMol> MolFromSmiles(
-    const std::string &smi,
-    const SmilesParserParams &params = SmilesParserParams());
-//! Parses a SMILES into an RDMol, with MolFromSmiles and then toRDMol.
-/*!
-  Returns null for a SMILES syntax error. A CXSMILES error or a failed
-  sanitization throws as it does for MolFromSmiles.
-
-  \throws ValueErrorException if the molecule has query atoms or bonds, which
-  toRDMol does not convert, such as a \c ~ bond or a CXSMILES atom list.
-*/
-RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::v2::RDMol> RDMolFromSmiles(
     const std::string &smi,
     const SmilesParserParams &params = SmilesParserParams());
 RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::RWMol> MolFromSmarts(
