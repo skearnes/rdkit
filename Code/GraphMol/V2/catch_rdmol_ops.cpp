@@ -23,6 +23,7 @@
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/V2/MolOps.h>
+#include <GraphMol/V2/Rings.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SanitException.h>
@@ -327,6 +328,32 @@ void checkRingOperations(const ROMol &mol, bool includeDativeBonds = false,
     CHECK(v2Rings == v1Rings);
     checkSameRings(*v1Mol.getRingInfo(), v2Mol.getRingInfo());
   }
+
+  // Symmetrizing into a separate RingInfo finds what symmetrizeSSSR stores
+  // on the molecule, and leaves the molecule's rings unset.
+  INFO("symmetrizeSSSR into a separate RingInfo");
+  RWMol v1Mol(mol);
+  v1Mol.getRingInfo()->reset();
+  const RDMol v2Mol = toRDMol(v1Mol);
+  RDMol inPlace(v2Mol);
+  VECT_INT_VECT expectedRings;
+  int expectedCount = -1, count = -1;
+  RingInfo rings;
+  const auto expectedError = errorFrom([&] {
+    expectedCount = v2::MolOps::symmetrizeSSSR(
+        inPlace, expectedRings, SymmetrizeSSSRAlgorithm::RDL, true,
+        includeDativeBonds, includeHydrogenBonds);
+  });
+  const auto error = errorFrom([&] {
+    count = v2::MolOps::symmetrizeSSSR(v2Mol, rings, includeDativeBonds,
+                                       includeHydrogenBonds);
+  });
+  CHECK(error == expectedError);
+  CHECK(count == expectedCount);
+  if (expectedError.empty()) {
+    checkSameRings(inPlace.getRingInfo(), rings);
+  }
+  CHECK_FALSE(v2Mol.getRingInfo().isInitialized());
 }
 
 }  // namespace
@@ -361,6 +388,27 @@ TEST_CASE("v2's symmetrizeSSSR has no legacy algorithm") {
       Catch::Matchers::ContainsSubstring("no legacy ring finding"));
   // It raises before touching the ring information.
   CHECK(mol.getRingInfo().numRings() == 5);
+}
+
+TEST_CASE("symmetrizeSSSR replaces what a separate RingInfo held") {
+  // The target holds another molecule's rings and ring families, and the
+  // molecule holds fastFindRings' rings, which the call leaves in place.
+  const auto naphthalene = parse("c1ccc2ccccc2c1");
+  const auto benzene = parse("c1ccccc1");
+  REQUIRE(naphthalene);
+  REQUIRE(benzene);
+  RDMol mol = toRDMol(*naphthalene);
+  v2::MolOps::fastFindRings(mol);
+  RDMol other = toRDMol(*benzene);
+  v2::MolOps::findRingFamilies(other);
+  RingInfo rings = other.getRingInfo();
+  REQUIRE(rings.areRingFamiliesInitialized());
+
+  CHECK(v2::MolOps::symmetrizeSSSR(mol, rings) == 2);
+  RDMol inPlace(mol);
+  v2::MolOps::symmetrizeSSSR(inPlace);
+  checkSameRings(inPlace.getRingInfo(), rings);
+  CHECK(mol.getRingInfo().getRingType() == FIND_RING_TYPE_FAST);
 }
 
 TEST_CASE("Ring finding matches v1 on an empty molecule") {
