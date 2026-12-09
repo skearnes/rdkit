@@ -671,7 +671,8 @@ TEST_CASE("Converting a molecule RDMol cannot hold throws") {
 #ifdef RDK_BUILD_THREADSAFE_SSS
 namespace {
 
-//! Returns what const RDMol methods report about \c mol, as text.
+//! Returns what const RDMol methods, and the functions that take a const
+//! RDMol, report about \c mol, as text.
 std::string describeConst(const RDMol &mol) {
   using v2::RDProperties::Scope;
   std::ostringstream out;
@@ -698,6 +699,10 @@ std::string describeConst(const RDMol &mol) {
   for (const auto &group : mol.getSubstanceGroups()) {
     write(propsOf(group));
   }
+  for (const double distance : v2::MolOps::getDistanceMat(mol, true, true)) {
+    out << distance << ' ';
+  }
+  out << '\n';
   // The conversion reads atoms, bonds, conformers, rings, and groups.
   out << MolToCXSmiles(toRWMol(mol));
   return out.str();
@@ -705,7 +710,7 @@ std::string describeConst(const RDMol &mol) {
 
 }  // namespace
 
-TEST_CASE("Const RDMol methods can run on several threads at once") {
+TEST_CASE("Const RDMol methods and functions can run on several threads") {
   std::vector<std::unique_ptr<RWMol>> sources;
   for (const auto &smiles : corpus()) {
     sources.emplace_back(SmilesToMol(smiles));

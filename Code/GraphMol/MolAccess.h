@@ -297,6 +297,10 @@ struct MolAccessor<ROMol> {
     return bond->getBondType();
   }
 
+  static double bondTypeAsDouble(const ROMol &, const Bond *bond) {
+    return bond->getBondTypeAsDouble();
+  }
+
   static void setBondType(ROMol &, Bond *bond, Bond::BondType type) {
     bond->setBondType(type);
   }

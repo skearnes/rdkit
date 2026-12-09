@@ -301,3 +301,16 @@ TEST_CASE("MolOps::cleanupAtropisomers", "[molops]") {
     return total;
   };
 }
+
+TEST_CASE("MolOps::getDistanceMat", "[molops]") {
+  auto samples = bench_common::load_samples();
+  BENCHMARK("MolOps::getDistanceMat") {
+    double total = 0;
+    for (const auto &mol : samples) {
+      // force recomputes the matrix that the previous run cached.
+      const double *distances = MolOps::getDistanceMat(mol, true, false, true);
+      total += mol.getNumAtoms() ? distances[mol.getNumAtoms() - 1] : 0;
+    }
+    return total;
+  };
+}

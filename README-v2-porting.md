@@ -48,6 +48,8 @@ These take a `v2.Mol` where v1's take a `Chem.Mol`:
 | --- | --- |
 | `SanitizeMol`, `Kekulize`, `KekulizeIfPossible`, `SetAromaticity`, `Cleanup`, `CleanupOrganometallics`, `AssignRadicals`, `SetConjugation`, `SetHybridization`, `CleanupChirality`, `CleanupAtropisomers`, `FastFindRings`, `FindRingFamilies`, `GetSSSR`, `GetSymmSSSR` | `RemoveHs`, `RemoveAllHs` |
 
+`GetDistanceMatrix` returns a numpy array as v1's does, but takes no `force` or `prefix`: v2 computes the matrix on each call and stores nothing on the molecule.
+
 ```pycon
 >>> mol = v2.Mol(Chem.MolFromSmiles("c1ccccc1C1CC1", sanitize=False))
 >>> v2.SanitizeMol(mol)
@@ -58,6 +60,9 @@ SanitizeFlags.SANITIZE_NONE
 >>> without_hs = v2.RemoveHs(with_hs)
 >>> with_hs.GetNumAtoms(), without_hs.GetNumAtoms()
 (6, 2)
+>>> v2.GetDistanceMatrix(without_hs)
+array([[0., 1.],
+       [1., 0.]])
 ```
 
 Failures raise v1's exceptions, and `catchErrors` works as in v1:

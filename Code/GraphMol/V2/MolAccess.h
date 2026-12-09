@@ -333,6 +333,10 @@ struct MolAccessor<v2::RDMol> {
     return static_cast<Bond::BondType>(mol.getBond(bondIdx).getBondType());
   }
 
+  static double bondTypeAsDouble(const v2::RDMol &mol, std::uint32_t bondIdx) {
+    return 0.5 * v2::getTwiceBondType(mol.getBond(bondIdx).getBondType());
+  }
+
   static void setBondType(v2::RDMol &mol, std::uint32_t bondIdx,
                           Bond::BondType type) {
     mol.getBond(bondIdx).setBondType(
