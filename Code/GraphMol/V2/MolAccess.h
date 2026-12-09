@@ -22,6 +22,7 @@
 #include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/PropToken.h>
 #include <GraphMol/V2/RDMol.h>
+#include <GraphMol/V2/Rings.h>
 #include <GraphMol/details.h>
 #include <RDGeneral/types.h>
 #include <RDGeneral/utils.h>
@@ -30,9 +31,108 @@
 #include <limits>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace RDKit {
+namespace v2::detail {
+// MolAccessor converts between v1's enums and v2's by value, so each
+// enumerator has the same value in both.
+template <auto V1, auto V2>
+inline constexpr bool sameEnumValue =
+    static_cast<int>(V1) == static_cast<int>(V2);
+static_assert(sameEnumValue<Atom::HybridizationType::UNSPECIFIED,
+                            AtomEnums::HybridizationType::UNSPECIFIED> &&
+              sameEnumValue<Atom::HybridizationType::S,
+                            AtomEnums::HybridizationType::S> &&
+              sameEnumValue<Atom::HybridizationType::SP,
+                            AtomEnums::HybridizationType::SP> &&
+              sameEnumValue<Atom::HybridizationType::SP2,
+                            AtomEnums::HybridizationType::SP2> &&
+              sameEnumValue<Atom::HybridizationType::SP3,
+                            AtomEnums::HybridizationType::SP3> &&
+              sameEnumValue<Atom::HybridizationType::SP2D,
+                            AtomEnums::HybridizationType::SP2D> &&
+              sameEnumValue<Atom::HybridizationType::SP3D,
+                            AtomEnums::HybridizationType::SP3D> &&
+              sameEnumValue<Atom::HybridizationType::SP3D2,
+                            AtomEnums::HybridizationType::SP3D2> &&
+              sameEnumValue<Atom::HybridizationType::OTHER,
+                            AtomEnums::HybridizationType::OTHER>);
+static_assert(sameEnumValue<Atom::ChiralType::CHI_UNSPECIFIED,
+                            AtomEnums::ChiralType::CHI_UNSPECIFIED> &&
+              sameEnumValue<Atom::ChiralType::CHI_TETRAHEDRAL_CW,
+                            AtomEnums::ChiralType::CHI_TETRAHEDRAL_CW> &&
+              sameEnumValue<Atom::ChiralType::CHI_TETRAHEDRAL_CCW,
+                            AtomEnums::ChiralType::CHI_TETRAHEDRAL_CCW> &&
+              sameEnumValue<Atom::ChiralType::CHI_OTHER,
+                            AtomEnums::ChiralType::CHI_OTHER> &&
+              sameEnumValue<Atom::ChiralType::CHI_TETRAHEDRAL,
+                            AtomEnums::ChiralType::CHI_TETRAHEDRAL> &&
+              sameEnumValue<Atom::ChiralType::CHI_ALLENE,
+                            AtomEnums::ChiralType::CHI_ALLENE> &&
+              sameEnumValue<Atom::ChiralType::CHI_SQUAREPLANAR,
+                            AtomEnums::ChiralType::CHI_SQUAREPLANAR> &&
+              sameEnumValue<Atom::ChiralType::CHI_TRIGONALBIPYRAMIDAL,
+                            AtomEnums::ChiralType::CHI_TRIGONALBIPYRAMIDAL> &&
+              sameEnumValue<Atom::ChiralType::CHI_OCTAHEDRAL,
+                            AtomEnums::ChiralType::CHI_OCTAHEDRAL>);
+static_assert(
+    sameEnumValue<Bond::BondType::UNSPECIFIED,
+                  BondEnums::BondType::UNSPECIFIED> &&
+    sameEnumValue<Bond::BondType::SINGLE, BondEnums::BondType::SINGLE> &&
+    sameEnumValue<Bond::BondType::DOUBLE, BondEnums::BondType::DOUBLE> &&
+    sameEnumValue<Bond::BondType::TRIPLE, BondEnums::BondType::TRIPLE> &&
+    sameEnumValue<Bond::BondType::QUADRUPLE, BondEnums::BondType::QUADRUPLE> &&
+    sameEnumValue<Bond::BondType::QUINTUPLE, BondEnums::BondType::QUINTUPLE> &&
+    sameEnumValue<Bond::BondType::HEXTUPLE, BondEnums::BondType::HEXTUPLE> &&
+    sameEnumValue<Bond::BondType::ONEANDAHALF,
+                  BondEnums::BondType::ONEANDAHALF> &&
+    sameEnumValue<Bond::BondType::TWOANDAHALF,
+                  BondEnums::BondType::TWOANDAHALF> &&
+    sameEnumValue<Bond::BondType::THREEANDAHALF,
+                  BondEnums::BondType::THREEANDAHALF> &&
+    sameEnumValue<Bond::BondType::FOURANDAHALF,
+                  BondEnums::BondType::FOURANDAHALF> &&
+    sameEnumValue<Bond::BondType::FIVEANDAHALF,
+                  BondEnums::BondType::FIVEANDAHALF> &&
+    sameEnumValue<Bond::BondType::AROMATIC, BondEnums::BondType::AROMATIC> &&
+    sameEnumValue<Bond::BondType::IONIC, BondEnums::BondType::IONIC> &&
+    sameEnumValue<Bond::BondType::HYDROGEN, BondEnums::BondType::HYDROGEN> &&
+    sameEnumValue<Bond::BondType::THREECENTER,
+                  BondEnums::BondType::THREECENTER> &&
+    sameEnumValue<Bond::BondType::DATIVEONE, BondEnums::BondType::DATIVEONE> &&
+    sameEnumValue<Bond::BondType::DATIVE, BondEnums::BondType::DATIVE> &&
+    sameEnumValue<Bond::BondType::DATIVEL, BondEnums::BondType::DATIVEL> &&
+    sameEnumValue<Bond::BondType::DATIVER, BondEnums::BondType::DATIVER> &&
+    sameEnumValue<Bond::BondType::OTHER, BondEnums::BondType::OTHER> &&
+    sameEnumValue<Bond::BondType::ZERO, BondEnums::BondType::ZERO>);
+static_assert(
+    sameEnumValue<Bond::BondDir::NONE, BondEnums::BondDir::NONE> &&
+    sameEnumValue<Bond::BondDir::BEGINWEDGE, BondEnums::BondDir::BEGINWEDGE> &&
+    sameEnumValue<Bond::BondDir::BEGINDASH, BondEnums::BondDir::BEGINDASH> &&
+    sameEnumValue<Bond::BondDir::ENDDOWNRIGHT,
+                  BondEnums::BondDir::ENDDOWNRIGHT> &&
+    sameEnumValue<Bond::BondDir::ENDUPRIGHT, BondEnums::BondDir::ENDUPRIGHT> &&
+    sameEnumValue<Bond::BondDir::EITHERDOUBLE,
+                  BondEnums::BondDir::EITHERDOUBLE> &&
+    sameEnumValue<Bond::BondDir::UNKNOWN, BondEnums::BondDir::UNKNOWN>);
+static_assert(
+    sameEnumValue<Bond::BondStereo::STEREONONE,
+                  BondEnums::BondStereo::STEREONONE> &&
+    sameEnumValue<Bond::BondStereo::STEREOANY,
+                  BondEnums::BondStereo::STEREOANY> &&
+    sameEnumValue<Bond::BondStereo::STEREOZ, BondEnums::BondStereo::STEREOZ> &&
+    sameEnumValue<Bond::BondStereo::STEREOE, BondEnums::BondStereo::STEREOE> &&
+    sameEnumValue<Bond::BondStereo::STEREOCIS,
+                  BondEnums::BondStereo::STEREOCIS> &&
+    sameEnumValue<Bond::BondStereo::STEREOTRANS,
+                  BondEnums::BondStereo::STEREOTRANS> &&
+    sameEnumValue<Bond::BondStereo::STEREOATROPCW,
+                  BondEnums::BondStereo::STEREOATROPCW> &&
+    sameEnumValue<Bond::BondStereo::STEREOATROPCCW,
+                  BondEnums::BondStereo::STEREOATROPCCW>);
+}  // namespace v2::detail
 
 template <>
 struct MolAccessor<v2::RDMol> {
@@ -250,6 +350,18 @@ struct MolAccessor<v2::RDMol> {
     return v2::QueryOps::isMetal(mol.getAtom(atomIdx));
   }
 
+  //! Whether the atom is a dummy: atomic number 0 without a query, or a query
+  //! that matches any atom.
+  static bool isAtomDummy(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return v2::QueryOps::isAtomDummy(mol, atomIdx);
+  }
+
+  //! The number of hydrogens on the atom that are not in the graph: its
+  //! implicit count.
+  static unsigned int totalNumHs(const v2::RDMol &mol, atomindex_t atomIdx) {
+    return mol.getAtomNumHs(atomIdx, v2::AtomEnums::NeighborType::IMPLICIT);
+  }
+
   //! Whether the atom carries common_properties::isImplicit.
   static bool isImplicitHydrogen(const v2::RDMol &mol, atomindex_t atomIdx) {
     return mol.hasAtomProp(v2::PropToken(common_properties::isImplicit),
@@ -315,6 +427,24 @@ struct MolAccessor<v2::RDMol> {
 
   static bool bondIsAromatic(const v2::RDMol &mol, std::uint32_t bondIdx) {
     return mol.getBond(bondIdx).getIsAromatic();
+  }
+
+  static void setBondIsAromatic(v2::RDMol &mol, std::uint32_t bondIdx,
+                                bool aromatic) {
+    mol.getBond(bondIdx).setIsAromatic(aromatic);
+  }
+
+  //! Whether the bond has a query that matches on bond type.
+  static bool hasBondTypeQuery(const v2::RDMol &mol, std::uint32_t bondIdx) {
+    return v2::QueryOps::hasBondTypeQuery(mol.getBondQuery(bondIdx));
+  }
+
+  //! Whether the bond has a query that matches on bond order: a BondOrder
+  //! query or a complex bond type query.
+  static bool isBondOrderQuery(const v2::RDMol &mol, std::uint32_t bondIdx) {
+    const auto q = mol.getBondQuery(bondIdx);
+    return q && (q->getTypeLabel() == "BondOrder" ||
+                 v2::QueryOps::hasComplexBondTypeQuery(q));
   }
 
   static bool bondIsConjugated(const v2::RDMol &mol, std::uint32_t bondIdx) {
@@ -403,6 +533,18 @@ struct MolAccessor<v2::RDMol> {
     mol.clearComputedProps(includeRings);
   }
 
+  //! Whether the molecule as a whole has the property.
+  static bool hasMolProp(const v2::RDMol &mol, std::string_view key) {
+    return mol.hasProp(v2::PropToken(key));
+  }
+
+  //! Sets a property of the molecule as a whole.
+  template <class T>
+  static void setMolProp(v2::RDMol &mol, std::string_view key, const T &value,
+                         bool computed) {
+    mol.setMolProp(v2::PropToken(key), value, computed);
+  }
+
   //! Updates every atom's cached valences, checking them when \c strict.
   static void updatePropertyCaches(v2::RDMol &mol, bool strict) {
     mol.updatePropertyCache(strict);
@@ -428,6 +570,17 @@ struct MolAccessor<v2::RDMol> {
                             MolOps::SymmetrizeSSSRAlgorithm algorithm,
                             bool recalcSSSR) {
     return v2::MolOps::symmetrizeSSSR(mol, res, algorithm, recalcSSSR);
+  }
+
+  static int symmetrizeSSSR(v2::RDMol &mol) {
+    return v2::MolOps::symmetrizeSSSR(mol);
+  }
+
+  //! Converts each ring from atom indices to bond indices.
+  static void convertToBonds(const v2::RDMol &mol,
+                             const VECT_INT_VECT &atomRings,
+                             VECT_INT_VECT &bondRings) {
+    RingUtils::convertToBonds(atomRings, bondRings, mol);
   }
 
   static void setConjugation(v2::RDMol &mol) {

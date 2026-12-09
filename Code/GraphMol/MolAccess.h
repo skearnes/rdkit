@@ -18,14 +18,17 @@
 #include <GraphMol/Bond.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/MolOps.h>
+#include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/ROMol.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/RingInfo.h>
+#include <GraphMol/Rings.h>
 #include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/SubstanceGroup.h>
 #include <RDGeneral/types.h>
 
+#include <string_view>
 #include <vector>
 
 namespace RDKit {
@@ -227,6 +230,18 @@ struct MolAccessor<ROMol> {
     return QueryOps::isMetal(*atom);
   }
 
+  //! Whether the atom is a dummy: atomic number 0 without a query, or a query
+  //! that matches any atom.
+  static bool isAtomDummy(const ROMol &, const Atom *atom) {
+    return RDKit::isAtomDummy(atom);
+  }
+
+  //! The number of hydrogens on the atom that are not in the graph: the
+  //! explicit and implicit hydrogens.
+  static unsigned int totalNumHs(const ROMol &, const Atom *atom) {
+    return atom->getTotalNumHs();
+  }
+
   //! Whether the atom carries common_properties::isImplicit.
   static bool isImplicitHydrogen(const ROMol &, const Atom *atom) {
     return atom->hasProp(common_properties::isImplicit);
@@ -279,6 +294,26 @@ struct MolAccessor<ROMol> {
 
   static bool bondIsAromatic(const ROMol &, const Bond *bond) {
     return bond->getIsAromatic();
+  }
+
+  static void setBondIsAromatic(ROMol &, Bond *bond, bool aromatic) {
+    bond->setIsAromatic(aromatic);
+  }
+
+  //! Whether the bond has a query that matches on bond type.
+  static bool hasBondTypeQuery(const ROMol &, const Bond *bond) {
+    return QueryOps::hasBondTypeQuery(*bond);
+  }
+
+  //! Whether the bond has a query that matches on bond order: a BondOrder
+  //! query or a complex bond type query.
+  static bool isBondOrderQuery(const ROMol &, const Bond *bond) {
+    if (!bond->hasQuery()) {
+      return false;
+    }
+    const auto q = dynamic_cast<const QueryBond *>(bond)->getQuery();
+    return q->getTypeLabel() == "BondOrder" ||
+           QueryOps::hasComplexBondTypeQuery(*q);
   }
 
   static bool bondIsConjugated(const ROMol &, const Bond *bond) {
@@ -358,6 +393,18 @@ struct MolAccessor<ROMol> {
     mol.clearComputedProps(includeRings);
   }
 
+  //! Whether the molecule as a whole has the property.
+  static bool hasMolProp(const ROMol &mol, std::string_view key) {
+    return mol.hasProp(key);
+  }
+
+  //! Sets a property of the molecule as a whole.
+  template <class T>
+  static void setMolProp(ROMol &mol, std::string_view key, const T &value,
+                         bool computed) {
+    mol.setProp(key, value, computed);
+  }
+
   //! Updates every atom's cached valences, checking them when \c strict.
   static void updatePropertyCaches(ROMol &mol, bool strict) {
     mol.updatePropertyCache(strict);
@@ -374,6 +421,14 @@ struct MolAccessor<ROMol> {
                             MolOps::SymmetrizeSSSRAlgorithm algorithm,
                             bool recalcSSSR) {
     return MolOps::symmetrizeSSSR(mol, res, algorithm, recalcSSSR);
+  }
+
+  static int symmetrizeSSSR(ROMol &mol) { return MolOps::symmetrizeSSSR(mol); }
+
+  //! Converts each ring from atom indices to bond indices.
+  static void convertToBonds(const ROMol &mol, const VECT_INT_VECT &atomRings,
+                             VECT_INT_VECT &bondRings) {
+    RingUtils::convertToBonds(atomRings, bondRings, mol);
   }
 
   static void setConjugation(ROMol &mol) { MolOps::setConjugation(mol); }
