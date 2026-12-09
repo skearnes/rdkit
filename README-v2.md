@@ -6,34 +6,10 @@ The `rdkit-v2` branch of [skearnes/rdkit](https://github.com/skearnes/rdkit) mov
 
 v1 and v2 live side by side on the branch. v1's molecule, `ROMol` (and `RWMol`), is a graph of `Atom` and `Bond` objects. v2's, `RDMol`, holds the same chemistry in flat arrays addressed by atom and bond index. The branch ports v1's algorithms to `RDMol` one at a time (skearnes/rdkit#14), working toward v1 itself adopting `RDMol`.
 
-```mermaid
-flowchart TB
-  v1entry["v1 entry point, in v1's file<br/>MolOps::f(ROMol or RWMol)"]
-  v2entry["v2 entry point, in V2/<br/>v2::MolOps::f(RDMol)"]
-  body["Shared body in Shared/<br/>a template over the molecule type"]
-  access["MolAccessor, specialized per type<br/>MolAccess.h and V2/MolAccess.h"]
-  unported["v1 functions not yet ported<br/>such as canonical ranking"]
-  romol[("ROMol / RWMol<br/>a graph of Atom and Bond objects")]
-  rdmol[("RDMol<br/>flat arrays addressed by index")]
-  convert["toRWMol / toRDMol<br/>copy a molecule between the types"]
-  v1entry --> body
-  v2entry --> body
-  body --> access
-  body -.->|"for an RDMol, on a toRWMol copy"| unported
-  access -->|"Atom*, Bond*"| romol
-  access -->|"atom and bond indices"| rdmol
-  romol <--> convert
-  rdmol <--> convert
-```
-
-- **One body, two entry points.** An algorithm that both molecule types run is a template over the molecule type in a header in `Code/GraphMol/Shared/`, in an unnamed namespace so the compiler can inline it into each entry point. v1's file builds it for `ROMol` and defines v1's entry point; the file of the same name in `V2/` builds it for `RDMol` and defines v2's. A fix to one reaches both (skearnes/rdkit#29), and the template keeps v1's behavior and speed. [README-shared.md](README-shared.md) gives the design's reasons and costs, with code before and after a port.
-- **v1 names nothing from v2.** No v1 file includes a `V2/` header or names `RDMol`, `AtomEnums`, `BondEnums`, `PropToken`, or `v2::detail`, and no v1 library builds v2 code. The `rdmol` job checks the files.
-- **MolAccessor hides the representation.** A body in `Shared/` reads and edits the molecule only through the static members of `MolAccessor<Mol>`, which `MolAccess.h` specializes for `ROMol` and `RWMol` and `V2/MolAccess.h` for `RDMol`. An atom is an `Atom*` for an `ROMol` and an index for an `RDMol`, and the enums are v1's. Where the types mean different things, as for hydrogen counts, the shared header declares a class template that each entry point's file specializes.
+- **One body per algorithm.** An algorithm that both molecule types run is a template over the molecule type in a `Shared/` header, which v1's file builds for `ROMol` and a file under `V2/` builds for `RDMol`. v1 names nothing from v2. [README-shared.md](README-shared.md) describes the design, `MolAccessor`, the rules and the checks that enforce them, the costs, and what would change it.
 - **v2 runs on the RDMol itself.** `toRDMol` and `toRWMol` copy a molecule between the types, keeping atom and bond order. v2 code does not convert an `RDMol` to run v1 code on it, except for canonical ranking until it is ported ([Temporary code](#temporary-code)).
 - **v2 changes two rules.** Each atom holds one implicit-hydrogen count, computed or fixed, in place of v1's explicit and implicit counts ([Hydrogens](#hydrogens)). `const` methods on an `RDMol` are safe to call from several threads at once ([Threads](#threads)).
-- **v2 has no legacy modes.** Where v1 keeps a legacy code path behind a global switch, v2 ports only the path that v1 runs with the switch off, and never reads the switch. This keeps each port to one path and one set of tests. Upstream review may revisit the choice. A shared body tests `MolAccessor<Mol>::hasLegacyModes` with `if constexpr`, so v2 builds no legacy code. So far, the fingerprints' chirality options read CIPLabeler's labels whatever `Chirality::setUseLegacyStereoPerception` says, and `symmetrizeSSSR` takes RingDecomposerLib's relevant cycles whatever `MolOps::setUseLegacyRingFinding` says, raising for the `LEGACY` algorithm.
-- **Tests compare the two.** `catch_rdmol_ops.cpp` runs each ported function on both types for the same molecules and checks that the results match. The `rdmol` CI job also runs v1's own tests of each shared algorithm, and `Code/Bench/molops.cpp` benchmarks the shared v1 functions.
-- **Where it ends.** Once v1's functions take `RDMol` and `ROMol` is retired, the templates need only `RDMol`, and `MolAccessor`'s v1 specializations, the conversions, and the v1 comparisons go ([Temporary code](#temporary-code)).
+- **v2 has no legacy modes.** Where v1 keeps a legacy code path behind a global switch, v2 ports only the path that v1 runs with the switch off, and never reads the switch. This keeps each port to one path and one set of tests. Upstream review may revisit the choice. So far, the fingerprints' chirality options read CIPLabeler's labels whatever `Chirality::setUseLegacyStereoPerception` says, and `symmetrizeSSSR` takes RingDecomposerLib's relevant cycles whatever `MolOps::setUseLegacyRingFinding` says, raising for the `LEGACY` algorithm. [README-shared.md](README-shared.md#example-2-legacy-modes) shows how a shared body leaves the legacy path out of v2.
 
 ## What v2 adds
 
