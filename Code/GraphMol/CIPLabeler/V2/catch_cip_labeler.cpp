@@ -281,6 +281,27 @@ TEST_CASE("v2 labels a selection as v1 does", "[accurateCIP][v2]") {
   }
 }
 
+TEST_CASE("v2 sets the stereo atoms a double bond lacks", "[accurateCIP][v2]") {
+  // Legacy perception leaves Z and _CIPRank on bond 2. Without its stereo
+  // atoms, the labeler takes each end's highest ranked neighbor, F and Cl,
+  // and stores them with cis stereo.
+  UseLegacyStereoPerceptionFixture legacyStereo(true);
+  std::unique_ptr<RWMol> mol(SmilesToMol("C/C(F)=C(/Cl)C"));
+  REQUIRE(mol);
+  REQUIRE(mol->getBondWithIdx(2)->getStereo() == Bond::STEREOZ);
+  mol->getBondWithIdx(2)->getStereoAtoms().clear();
+  RDMol rdmol = toRDMol(*mol);
+  REQUIRE_FALSE(rdmol.hasBondStereoAtoms(2));
+
+  v1CIP::assignCIPLabels(*mol);
+  v2CIP::assignCIPLabels(rdmol);
+  const auto v2 = readLabels(rdmol);
+  checkSame(readLabels(*mol), v2);
+  CHECK(v2.bondCodes[2] == "Z");
+  CHECK(v2.stereoAtoms[2] == std::vector<int>{2, 4});
+  CHECK(v2.bondStereos[2] == Bond::STEREOCIS);
+}
+
 TEST_CASE("v2 raises past the iteration limit", "[accurateCIP][v2]") {
   std::unique_ptr<RWMol> mol(SmilesToMol("C[C@H](F)Cl"));
   REQUIRE(mol);
