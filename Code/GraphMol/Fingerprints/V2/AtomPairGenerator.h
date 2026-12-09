@@ -86,8 +86,8 @@ template <typename OutputType>
 class RDKIT_FINGERPRINTSV2_EXPORT AtomPairEnvGenerator
     : public AtomEnvironmentGenerator<OutputType> {
  public:
-  //! Reads \c fromAtoms, \c ignoreAtoms, and, for 3D distances, \c confId.
-  //! Like v1's, it ignores \c bondInvariants and leaves \c atomInvariants
+  //! Reads \c fromAtoms, \c ignoreAtoms, the size of \c additionalOutput's
+  //! \c atomToBits, and, for 3D distances, \c confId. Like v1's, it ignores \c bondInvariants and leaves \c atomInvariants
   //! and \c hashResults to the environments' bit IDs.
   std::vector<std::unique_ptr<AtomEnvironment<OutputType>>> getEnvironments(
       const RDMol &mol, FingerprintArguments *arguments,
