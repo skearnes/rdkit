@@ -37,6 +37,7 @@ class RDKIT_FINGERPRINTSV2_EXPORT RDKitFPAtomInvGenerator
       const RDMol &mol) const override;
   std::string infoString() const override;
   std::unique_ptr<AtomInvariantsGenerator> clone() const override;
+  void toJSON(boost::property_tree::ptree &pt) const override;
 };
 
 //! An RDKit fingerprint environment's bit ID, with the path its additional
@@ -89,6 +90,7 @@ class RDKIT_FINGERPRINTSV2_EXPORT RDKitFPEnvGenerator
       bool hashResults = false) const override;
   std::string infoString() const override;
   OutputType getResultSize() const override;
+  void toJSON(boost::property_tree::ptree &pt) const override;
 };
 
 //! Returns an RDKit fingerprint generator, as v1's getRDKitFPGenerator does.

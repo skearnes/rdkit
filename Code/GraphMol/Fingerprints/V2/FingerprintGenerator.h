@@ -17,6 +17,8 @@
 
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 
+#include <boost/property_tree/ptree_fwd.hpp>
+
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -69,6 +71,11 @@ class RDKIT_FINGERPRINTSV2_EXPORT AtomEnvironmentGenerator {
   //! The number of bit IDs before folding.
   virtual OutputType getResultSize() const = 0;
 
+  //! Writes the generator's type and settings under v1's keys.
+  virtual void toJSON(boost::property_tree::ptree &pt) const = 0;
+  //! Reads the settings that toJSON writes.
+  virtual void fromJSON(const boost::property_tree::ptree &) {}
+
   //! The arguments of the FingerprintGenerator that owns this generator,
   //! which it sets.
   const FingerprintArguments *dp_fingerprintArguments = nullptr;
@@ -90,6 +97,10 @@ class RDKIT_FINGERPRINTSV2_EXPORT AtomInvariantsGenerator {
   virtual std::string infoString() const = 0;
   //! Returns a copy of the generator.
   virtual std::unique_ptr<AtomInvariantsGenerator> clone() const = 0;
+  //! Writes the generator's type and settings under v1's keys.
+  virtual void toJSON(boost::property_tree::ptree &pt) const = 0;
+  //! Reads the settings that toJSON writes.
+  virtual void fromJSON(const boost::property_tree::ptree &) {}
 };
 
 //! Computes an invariant for each bond, as v1's BondInvariantsGenerator
@@ -108,6 +119,10 @@ class RDKIT_FINGERPRINTSV2_EXPORT BondInvariantsGenerator {
   virtual std::string infoString() const = 0;
   //! Returns a copy of the generator.
   virtual std::unique_ptr<BondInvariantsGenerator> clone() const = 0;
+  //! Writes the generator's type and settings under v1's keys.
+  virtual void toJSON(boost::property_tree::ptree &pt) const = 0;
+  //! Reads the settings that toJSON writes.
+  virtual void fromJSON(const boost::property_tree::ptree &) {}
 };
 
 //! Generates one style of fingerprint in each output format, as v1's
@@ -220,6 +235,9 @@ class RDKIT_FINGERPRINTSV2_EXPORT FingerprintGenerator {
   //! Describes the generator, its arguments, and its invariant generators.
   std::string infoString() const;
 
+  //! Writes the generator under v1's keys, as generatorToJSON describes.
+  void toJSON(boost::property_tree::ptree &pt) const;
+
  private:
   std::unique_ptr<SparseIntVect<OutputType>> getFingerprintHelper(
       const RDMol &mol, FingerprintFuncArguments &args,
@@ -231,6 +249,23 @@ class RDKIT_FINGERPRINTSV2_EXPORT FingerprintGenerator {
   std::unique_ptr<AtomInvariantsGenerator> dp_atomInvariantsGenerator;
   std::unique_ptr<BondInvariantsGenerator> dp_bondInvariantsGenerator;
 };
+
+//! Returns \c generator as JSON, as v1's generatorToJSON does. The text is
+//! v1's for the same generator, so v1's generatorFromJSON reads it.
+template <typename OutputType>
+RDKIT_FINGERPRINTSV2_EXPORT std::string generatorToJSON(
+    const FingerprintGenerator<OutputType> &generator);
+
+//! Reads a generator from the JSON that v1's or v2's generatorToJSON
+//! writes, with 64-bit bit IDs, as v1's generatorFromJSON does.
+/*!
+  Raises ValueErrorException for JSON without arguments or an environment
+  generator, for a part with no type or an unknown one, and for Morgan's
+  feature invariants, which need substructure matching. Raises the JSON
+  parser's exception for text that is not JSON.
+*/
+RDKIT_FINGERPRINTSV2_EXPORT std::unique_ptr<FingerprintGenerator<std::uint64_t>>
+generatorFromJSON(const std::string &json);
 
 using RDKit::FPType;
 

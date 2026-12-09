@@ -69,6 +69,7 @@ class RDKIT_FINGERPRINTSV2_EXPORT TopologicalTorsionEnvGenerator
       bool hashResults = false) const override;
   std::string infoString() const override;
   OutputType getResultSize() const override;
+  void toJSON(boost::property_tree::ptree &pt) const override;
 };
 
 //! Returns a topological torsion fingerprint generator, as v1's

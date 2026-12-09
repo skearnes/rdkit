@@ -390,6 +390,11 @@ ARGUMENTS:
   cls.def("GetInfoString", &Generator::infoString,
           "Returns a description of the generator and its settings.");
   cls.def(
+      "ToJSON", [](const Generator &self) { return generatorToJSON(self); },
+      "Returns the generator as JSON. The text is what "
+      "rdFingerprintGenerator's ToJSON returns for the same generator, so "
+      "v1's and v2's FingerprintGeneratorFromJSON both read it.");
+  cls.def(
       "GetOptions",
       [](Generator &self) { return self.getOptions(); },
       nb::rv_policy::reference_internal,
@@ -637,6 +642,19 @@ std::string defaultFingerprintsDoc(const char *kind, const char *v1Name) {
          "molecules gives None.";
 }
 
+void defineJSON(nb::module_ &m) {
+  m.def(
+      "FingerprintGeneratorFromJSON",
+      [](const std::string &json) { return generatorFromJSON(json); },
+      "jsonString"_a,
+      "Returns the generator that JSON from v1's or v2's ToJSON describes, "
+      "with 64-bit bit IDs, as rdFingerprintGenerator's "
+      "FingerprintGeneratorFromJSON does. Raises ValueError for JSON without "
+      "arguments or an environment generator, for a part with no type or an "
+      "unknown one, and for Morgan's feature invariants, which need "
+      "substructure matching.");
+}
+
 void defineDefaultFingerprints(nb::module_ &m) {
   m.def("GetSparseCountFPs",
         defaultFingerprints(&RDKit::v2::getSparseCountFPBulk),
@@ -687,4 +705,5 @@ NB_MODULE(rdFingerprintGenerator, m) {
   RDKit::v2::python::defineAtomPair(m);
   RDKit::v2::python::defineTopologicalTorsion(m);
   RDKit::v2::python::defineDefaultFingerprints(m);
+  RDKit::v2::python::defineJSON(m);
 }

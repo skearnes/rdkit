@@ -38,6 +38,8 @@ class RDKIT_FINGERPRINTSV2_EXPORT MorganAtomInvGenerator
       const RDMol &mol) const override;
   std::string infoString() const override;
   std::unique_ptr<AtomInvariantsGenerator> clone() const override;
+  void toJSON(boost::property_tree::ptree &pt) const override;
+  void fromJSON(const boost::property_tree::ptree &pt) override;
 
  private:
   bool df_includeRingMembership;
@@ -59,6 +61,8 @@ class RDKIT_FINGERPRINTSV2_EXPORT MorganBondInvGenerator
       const RDMol &mol) const override;
   std::string infoString() const override;
   std::unique_ptr<BondInvariantsGenerator> clone() const override;
+  void toJSON(boost::property_tree::ptree &pt) const override;
+  void fromJSON(const boost::property_tree::ptree &pt) override;
 
  private:
   bool df_useBondTypes;
@@ -121,6 +125,7 @@ class RDKIT_FINGERPRINTSV2_EXPORT MorganEnvGenerator
       bool hashResults = false) const override;
   std::string infoString() const override;
   OutputType getResultSize() const override;
+  void toJSON(boost::property_tree::ptree &pt) const override;
 };
 
 //! Returns a Morgan fingerprint generator, as v1's getMorganGenerator does.

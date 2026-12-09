@@ -18,6 +18,9 @@
 
 #include <string>
 #include <utility>
+#include <RDGeneral/BoostStartInclude.h>
+#include <boost/property_tree/ptree.hpp>
+#include <RDGeneral/BoostEndInclude.h>
 
 namespace RDKit::v2::AtomPair {
 
@@ -47,6 +50,18 @@ std::vector<std::uint32_t> AtomPairAtomInvGenerator::getAtomInvariants(
 std::string AtomPairAtomInvGenerator::infoString() const {
   return "AtomPairInvariantGenerator topologicalTorsionCorrection=" +
          std::to_string(df_topologicalTorsionCorrection);
+}
+
+void AtomPairAtomInvGenerator::toJSON(boost::property_tree::ptree &pt) const {
+  pt.put("type", "AtomPairAtomInvGenerator");
+  pt.put("includeChirality", df_includeChirality);
+  pt.put("topologicalTorsionCorrection", df_topologicalTorsionCorrection);
+}
+
+void AtomPairAtomInvGenerator::fromJSON(const boost::property_tree::ptree &pt) {
+  df_includeChirality = pt.get<bool>("includeChirality", df_includeChirality);
+  df_topologicalTorsionCorrection = pt.get<bool>(
+      "topologicalTorsionCorrection", df_topologicalTorsionCorrection);
 }
 
 std::unique_ptr<AtomInvariantsGenerator> AtomPairAtomInvGenerator::clone()
@@ -106,6 +121,12 @@ AtomPairEnvGenerator<OutputType>::getEnvironments(
 template <typename OutputType>
 std::string AtomPairEnvGenerator<OutputType>::infoString() const {
   return "AtomPairEnvironmentGenerator";
+}
+
+template <typename OutputType>
+void AtomPairEnvGenerator<OutputType>::toJSON(
+    boost::property_tree::ptree &pt) const {
+  pt.put("type", "AtomPairEnvGenerator");
 }
 
 template <typename OutputType>

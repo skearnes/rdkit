@@ -16,6 +16,9 @@
 #include <GraphMol/Fingerprints/Shared/MorganGenerator.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
+#include <RDGeneral/BoostStartInclude.h>
+#include <boost/property_tree/ptree.hpp>
+#include <RDGeneral/BoostEndInclude.h>
 
 #include <limits>
 #include <string>
@@ -60,6 +63,16 @@ std::string MorganAtomInvGenerator::infoString() const {
          std::to_string(df_includeRingMembership);
 }
 
+void MorganAtomInvGenerator::toJSON(boost::property_tree::ptree &pt) const {
+  pt.put("type", "MorganAtomInvGenerator");
+  pt.put("includeRingMembership", df_includeRingMembership);
+}
+
+void MorganAtomInvGenerator::fromJSON(const boost::property_tree::ptree &pt) {
+  df_includeRingMembership =
+      pt.get<bool>("includeRingMembership", df_includeRingMembership);
+}
+
 std::unique_ptr<AtomInvariantsGenerator> MorganAtomInvGenerator::clone()
     const {
   return std::make_unique<MorganAtomInvGenerator>(df_includeRingMembership);
@@ -81,6 +94,17 @@ std::string MorganBondInvGenerator::infoString() const {
   return "MorganInvariantGenerator useBondTypes=" +
          std::to_string(df_useBondTypes) +
          " useChirality=" + std::to_string(df_useChirality);
+}
+
+void MorganBondInvGenerator::toJSON(boost::property_tree::ptree &pt) const {
+  pt.put("type", "MorganBondInvGenerator");
+  pt.put("useBondTypes", df_useBondTypes);
+  pt.put("useChirality", df_useChirality);
+}
+
+void MorganBondInvGenerator::fromJSON(const boost::property_tree::ptree &pt) {
+  df_useBondTypes = pt.get<bool>("useBondTypes", df_useBondTypes);
+  df_useChirality = pt.get<bool>("useChirality", df_useChirality);
 }
 
 std::unique_ptr<BondInvariantsGenerator> MorganBondInvGenerator::clone()
@@ -141,6 +165,12 @@ MorganEnvGenerator<OutputType>::getEnvironments(
 template <typename OutputType>
 std::string MorganEnvGenerator<OutputType>::infoString() const {
   return "MorganEnvironmentGenerator";
+}
+
+template <typename OutputType>
+void MorganEnvGenerator<OutputType>::toJSON(
+    boost::property_tree::ptree &pt) const {
+  pt.put("type", "MorganEnvGenerator");
 }
 
 template <typename OutputType>

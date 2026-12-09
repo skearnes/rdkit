@@ -40,6 +40,8 @@
 #include <GraphMol/test_fixtures.h>
 #include <RDGeneral/Exceptions.h>
 
+#include <boost/property_tree/json_parser.hpp>
+
 #include <cstdint>
 #include <functional>
 #include <future>
@@ -174,6 +176,38 @@ void checkFingerprints(
   }
 }
 
+//! Checks that v2 writes v1's JSON for the generator, and that the
+//! generator v2 reads from it writes the same JSON. Returns the JSON.
+template <typename OutputType>
+std::string checkSameJSON(const V1Generator<OutputType> &v1,
+                          const V2Generator<OutputType> &v2) {
+  const auto json = RDKit::generatorToJSON(v1);
+  CHECK(RDKit::v2::generatorToJSON(v2) == json);
+  CHECK(RDKit::v2::generatorToJSON(*RDKit::v2::generatorFromJSON(json)) ==
+        json);
+  return json;
+}
+
+//! Checks the generator's JSON as checkSameJSON does, and that the
+//! generators v1 and v2 read from it give the same bit and sparse count
+//! fingerprints.
+template <typename OutputType>
+void checkJSON(const V1Generator<OutputType> &v1,
+               const V2Generator<OutputType> &v2) {
+  const auto json = checkSameJSON(v1, v2);
+  const auto v1Read = RDKit::generatorFromJSON(json);
+  const auto v2Read = RDKit::v2::generatorFromJSON(json);
+  for (const auto &mol : testMolecules()) {
+    INFO(MolToSmiles(*mol));
+    const RDMol rdmol = toRDMol(*mol);
+    std::unique_ptr<ExplicitBitVect> v1Bits(v1Read->getFingerprint(*mol));
+    CHECK(*v2Read->getFingerprint(rdmol) == *v1Bits);
+    std::unique_ptr<SparseIntVect<std::uint64_t>> v1Counts(
+        v1Read->getSparseCountFingerprint(*mol));
+    CHECK(*v2Read->getSparseCountFingerprint(rdmol) == *v1Counts);
+  }
+}
+
 //! Checks a generator with chirality options against v1's without legacy
 //! stereo perception, which v2 matches whatever that setting. For each test
 //! molecule, v2 raises where v1 assigns its stereochemistry or CIP labels,
@@ -182,6 +216,7 @@ template <typename OutputType>
 void checkChirality(const V1Generator<OutputType> &v1,
                     const V2Generator<OutputType> &v2) {
   CHECK(v2.infoString() == v1.infoString());
+  checkSameJSON(v1, v2);
   for (const auto &mol : testMolecules()) {
     INFO(MolToSmiles(*mol));
     ROMol copy(*mol);
@@ -297,6 +332,7 @@ void checkMorgan(const MorganOptions &options) {
   v2->getOptions()->d_numBitsPerFeature = options.numBitsPerFeature;
   CHECK(v2->infoString() == v1->infoString());
   checkFingerprints(*v1, *v2);
+  checkJSON(*v1, *v2);
 }
 
 //! The RDKit fingerprint's options, each set to something other than its
@@ -355,6 +391,7 @@ void checkRDKitFP(const RDKitFPOptions &options) {
       options.fpSize, options.numBitsPerFeature);
   CHECK(v2->infoString() == v1->infoString());
   checkFingerprints(*v1, *v2);
+  checkJSON(*v1, *v2);
 }
 
 //! The sparse count fingerprints of v1's and v2's default RDKit fingerprint
@@ -414,6 +451,7 @@ void checkAtomPair(const AtomPairOptions &options) {
       options.countSimulation, options.fpSize);
   CHECK(v2->infoString() == v1->infoString());
   checkFingerprints(*v1, *v2);
+  checkJSON(*v1, *v2);
 }
 
 struct TorsionOptions {
@@ -453,6 +491,7 @@ void checkTorsion(const TorsionOptions &options) {
   auto v2 = v2Torsion::getTopologicalTorsionGenerator<std::uint64_t>(arguments);
   CHECK(v2->infoString() == v1->infoString());
   checkFingerprints(*v1, *v2);
+  checkJSON(*v1, *v2);
 }
 
 //! Checks that v2's generator returns v1's sparse count fingerprints with
@@ -550,6 +589,7 @@ TEST_CASE("Morgan's bond invariant generator matches v1") {
       2, false, false, true, false, false, nullptr, &v2Bonds);
   CHECK(v2->infoString() == v1->infoString());
   checkFingerprints(*v1, *v2);
+  checkJSON(*v1, *v2);
 }
 
 TEST_CASE("Morgan fingerprints of an empty molecule") {
@@ -645,6 +685,7 @@ TEST_CASE("RDKit fingerprints match v1 with an atom invariants generator") {
                                                           true, &v2Atoms);
   CHECK(v2->infoString() == v1->infoString());
   checkFingerprints(*v1, *v2);
+  checkJSON(*v1, *v2);
 }
 
 TEST_CASE("RDKit fingerprints skip paths through complex queries as v1 does") {
@@ -771,6 +812,7 @@ TEST_CASE("Atom-pair fingerprints match v1 with an atom invariants generator") {
                                                             &v2Atoms);
   CHECK(v2->infoString() == v1->infoString());
   checkFingerprints(*v1, *v2);
+  checkJSON(*v1, *v2);
 }
 
 TEST_CASE("Atom-pair invariants match v1") {
@@ -890,6 +932,73 @@ TEST_CASE("Atom-pair and torsion fingerprints of an empty molecule") {
   CHECK(torsions->getSparseCountFingerprint(empty)
             ->getNonzeroElements()
             .empty());
+}
+
+TEST_CASE("v2 reads generators' JSON as v1 does") {
+  std::unique_ptr<V1Generator<std::uint64_t>> v1(
+      v1Morgan::getMorganGenerator<std::uint64_t>(2));
+  const auto json = RDKit::generatorToJSON(*v1);
+  // The message of v1's exception for the JSON.
+  auto v1Message = [](const std::string &bad) -> std::string {
+    try {
+      RDKit::generatorFromJSON(bad);
+    } catch (const ValueErrorException &e) {
+      return e.what();
+    }
+    return "no exception";
+  };
+  // The generator's JSON with the first \c from replaced by \c to.
+  auto edited = [&json](const std::string &from, const std::string &to) {
+    auto bad = json;
+    const auto pos = bad.find(from);
+    REQUIRE(pos != std::string::npos);
+    return bad.replace(pos, from.size(), to);
+  };
+
+  SECTION("a part with no type or an unknown one") {
+    for (const std::string type :
+         {"MorganArguments", "MorganEnvGenerator", "MorganAtomInvGenerator",
+          "MorganBondInvGenerator"}) {
+      const auto field = R"("type":")" + type + R"(")";
+      const auto noType = json.find(field + ",") == std::string::npos
+                              ? edited(field, "")
+                              : edited(field + ",", "");
+      const auto unknown = edited(field, R"("type":"No)" + type + R"(")");
+      for (const auto &bad : {noType, unknown}) {
+        INFO(bad);
+        const auto expected = v1Message(bad);
+        CHECK_THAT(expected, ContainsSubstring(" type"));
+        CHECK_THROWS_WITH(RDKit::v2::generatorFromJSON(bad), expected);
+      }
+    }
+  }
+  SECTION("Morgan's feature invariants") {
+    v1Morgan::MorganFeatureAtomInvGenerator features;
+    std::unique_ptr<V1Generator<std::uint64_t>> withFeatures(
+        v1Morgan::getMorganGenerator<std::uint64_t>(2, false, false, true,
+                                                    false, false, &features));
+    CHECK_THROWS_WITH(
+        RDKit::v2::generatorFromJSON(RDKit::generatorToJSON(*withFeatures)),
+        ContainsSubstring("feature invariants need substructure matching"));
+  }
+  SECTION("JSON without arguments or an environment generator") {
+    // v1 dereferences the missing part (skearnes/rdkit#70), so only v2 reads
+    // this JSON.
+    CHECK_THROWS_WITH(
+        RDKit::v2::generatorFromJSON(
+            R"({"atomEnvironmentGenerator":{"type":"MorganEnvGenerator"}})"),
+        "FingerprintGenerator JSON has no fingerprintArguments");
+    CHECK_THROWS_WITH(
+        RDKit::v2::generatorFromJSON(
+            R"({"fingerprintArguments":{"type":"MorganArguments"}})"),
+        "FingerprintGenerator JSON has no atomEnvironmentGenerator");
+  }
+  SECTION("text that is not JSON") {
+    CHECK_THROWS_AS(RDKit::generatorFromJSON("{"),
+                    boost::property_tree::json_parser_error);
+    CHECK_THROWS_AS(RDKit::v2::generatorFromJSON("{"),
+                    boost::property_tree::json_parser_error);
+  }
 }
 
 TEST_CASE("Default generators' fingerprints match v1") {
