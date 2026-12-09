@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -38,15 +39,21 @@ namespace {
 using Indices = std::unique_ptr<std::vector<std::uint32_t>>;
 
 //! Returns the integers in \c values, or null for None or an empty sequence,
-//! which v1's bindings also treat as not given.
-Indices toIndices(nb::handle values) {
+//! which v1's bindings also treat as not given. Raises TypeError, naming the
+//! argument \c name, for an item that is not a uint32.
+Indices toIndices(nb::handle values, const char *name) {
   if (values.is_none() || !nb::len(values)) {
     return nullptr;
   }
   auto result = std::make_unique<std::vector<std::uint32_t>>();
   result->reserve(nb::len(values));
   for (nb::handle item : values) {
-    result->push_back(nb::cast<std::uint32_t>(item));
+    std::uint32_t value = 0;
+    if (!nb::try_cast(item, value)) {
+      throw nb::type_error(
+          (std::string(name) + " must hold non-negative integers").c_str());
+    }
+    result->push_back(value);
   }
   return result;
 }
@@ -101,10 +108,12 @@ auto fingerprint(MolHolder &holder, nb::handle fromAtoms,
                  nb::handle customAtomInvariants,
                  nb::handle customBondInvariants,
                  nb::handle additionalOutput, F &&f) {
-  const Indices from = toIndices(fromAtoms);
-  const Indices ignore = toIndices(ignoreAtoms);
-  const Indices atomInvariants = toIndices(customAtomInvariants);
-  const Indices bondInvariants = toIndices(customBondInvariants);
+  const Indices from = toIndices(fromAtoms, "fromAtoms");
+  const Indices ignore = toIndices(ignoreAtoms, "ignoreAtoms");
+  const Indices atomInvariants =
+      toIndices(customAtomInvariants, "customAtomInvariants");
+  const Indices bondInvariants =
+      toIndices(customBondInvariants, "customBondInvariants");
   AdditionalOutput *output = nullptr;
   if (!additionalOutput.is_none()) {
     output = nb::cast<AdditionalOutput *>(additionalOutput);
@@ -181,8 +190,11 @@ auto fingerprintsMethod(Method method) {
     std::vector<MolHolder *> holders;
     holders.reserve(molList.size());
     for (nb::handle item : molList) {
-      holders.push_back(item.is_none() ? nullptr
-                                       : nb::cast<MolHolder *>(item));
+      MolHolder *holder = nullptr;
+      if (!item.is_none() && !nb::try_cast(item, holder)) {
+        throw nb::type_error("mols must hold v2.Mol or None");
+      }
+      holders.push_back(holder);
     }
     auto fingerprints =
         readMols(holders, [&](const std::vector<const RDMol *> &rdmols) {

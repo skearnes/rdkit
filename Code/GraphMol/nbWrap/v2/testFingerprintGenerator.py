@@ -165,9 +165,15 @@ class TestMorgan(unittest.TestCase):
                           DataStructs.ULongSparseIntVect)
     self.assertEqual(generator.GetFingerprintAsNumPy(mol).dtype, np.uint8)
     self.assertEqual(generator.GetCountFingerprintAsNumPy(mol).dtype, np.uint32)
-    with self.assertRaises(TypeError):
+    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
       generator.GetFingerprint(Chem.MolFromSmiles("CCO"))
-    with self.assertRaises(TypeError):
+    with self.assertRaisesRegex(TypeError, "mols must hold v2.Mol or None"):
+      generator.GetFingerprints([mol, Chem.MolFromSmiles("CCO")])
+    for name in ("fromAtoms", "ignoreAtoms", "customAtomInvariants", "customBondInvariants"):
+      with self.subTest(argument=name):
+        with self.assertRaisesRegex(TypeError, f"{name} must hold non-negative integers"):
+          generator.GetFingerprint(mol, **{name: [0, -1]})
+    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
       v2FingerprintGenerator.GetMorganGenerator(
         atomInvariantsGenerator=rdFingerprintGenerator.GetMorganAtomInvGen())
 
