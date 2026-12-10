@@ -52,7 +52,7 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
 - `RDKit::v2::SmilesParse::RDMolFromSmiles` (`Code/GraphMol/SmilesParse/V2/SmilesParse.h`): parses a SMILES into an `RDMol` with v1's `MolFromSmiles` and `toRDMol`, taking the same `SmilesParserParams` (skearnes/rdkit#45). It returns null and throws where `MolFromSmiles` does, and throws `ValueErrorException` for a molecule with queries.
 - `RDKit::v2::MolToSmiles`, `MolFragmentToSmiles`, and `MolToRandomSmilesVect` (`Code/GraphMol/SmilesParse/V2/SmilesWrite.h`, bodies in `SmilesParse/Shared/SmilesWrite.h` and `Shared/Canon.h`): v1's SMILES writer for a `const RDMol`, taking v1's `SmilesWriteParams`.
   - They write from a copy and change nothing on the molecule. The output order comes back through an optional `v2::SmilesOutputOrder`, where v1 stores `_smilesAtomOutputOrder` and `_smilesBondOutputOrder` on the molecule.
-  - They raise `ValueErrorException` for a molecule with query atoms or bonds, which v1 writes as SMARTS.
+  - They raise `ValueErrorException` for a molecule with query atoms or bonds, which v1 writes partly from the queries: `*O` for `[C,N]O`, `C~O` for `[#6]~[#8]`.
   - `MolFragmentToSmiles` raises `Invar::Invariant` for an atom or bond index out of range, where v1 sets a bit past its bitset (skearnes/rdkit#95).
   - Each fragment of a molecule with several is written from a copy of the whole molecule with the other fragments removed one atom at a time, so a large molecule with many fragments writes slowly (skearnes/rdkit#98).
   - `params.doRandom` and `MolToRandomSmilesVect` draw from the random number generator all of RDKit shares, so only one thread at a time may write that way.
