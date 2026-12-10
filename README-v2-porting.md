@@ -172,7 +172,7 @@ array([6, 6, 8], dtype=uint8)
 
 ## SMILES
 
-`v2.MolToSmiles` and `v2.MolFragmentToSmiles` take v1's arguments, or a `Chem.SmilesWriteParams`, and write v1's SMILES:
+`v2.MolToSmiles`, `v2.MolFragmentToSmiles`, `v2.MolToCXSmiles`, and `v2.MolFragmentToCXSmiles` take v1's arguments, or a `Chem.SmilesWriteParams`, and write v1's SMILES and CXSMILES:
 
 ```pycon
 >>> serine = v2.MolFromSmiles("N[C@@H](CO)C(=O)O")
@@ -184,9 +184,14 @@ array([6, 6, 8], dtype=uint8)
 >>> params.allHsExplicit = True
 >>> v2.MolFragmentToSmiles(serine, params, atomsToUse=[0, 1, 2, 3])
 '[NH2][CH][CH2][OH]'
+>>> lactate = v2.MolFromSmiles("C[C@H](O)C(=O)O |&1:1|")
+>>> v2.MolToCXSmiles(lactate)
+'C[C@H](O)C(=O)O |&1:1|'
+>>> v2.MolToCXSmiles(lactate, Chem.SmilesWriteParams(), Chem.CXSmilesFields.CX_NONE)
+'C[C@H](O)C(=O)O'
 ```
 
-They leave the molecule as it is, where v1 stores the output order on it as `_smilesAtomOutputOrder` and `_smilesBondOutputOrder`. A negative index in `atomsToUse` or `bondsToUse` raises `ValueError`. Random SMILES (`doRandom`) draw from the generator that v1's writers share, so v2 writes them with the GIL held, as v1 does.
+`MolToCXSmiles` takes v1's `Chem.CXSmilesFields` and `Chem.RestoreBondDirOption`. The writers leave the molecule as it is, where v1 stores the output order on it as `_smilesAtomOutputOrder` and `_smilesBondOutputOrder`, and v1's `MolFragmentToCXSmiles` wedges its bonds. A negative index in `atomsToUse` or `bondsToUse` raises `ValueError`. Random SMILES (`doRandom`) draw from the generator that v1's writers share, so v2 writes them with the GIL held, as v1 does.
 
 ## CIP labels
 
@@ -275,7 +280,7 @@ v1's MolOps functions hold the GIL, so Python threads take turns running them. v
 
 Convert with `ToV1()` to use these with a v2 molecule:
 
-- writing CXSMILES, mol blocks, and random SMILES lists (`MolToCXSmiles`, `MolToMolBlock`, `MolToRandomSmilesVect`), and parsing anything but SMILES (`MolFromSmarts`, mol blocks);
+- writing mol blocks and random SMILES lists (`MolToMolBlock`, `MolToRandomSmilesVect`), and parsing anything but SMILES (`MolFromSmarts`, mol blocks);
 - properties (`GetProp`, `SetProp`, and their kinds);
 - conformer objects (`GetConformer`, `GetConformers`) and writing positions, stereo groups, and substance groups;
 - editing (`RWMol`), pickling, and copying with `copy.deepcopy`;

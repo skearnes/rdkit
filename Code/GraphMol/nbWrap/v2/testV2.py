@@ -13,13 +13,14 @@ import contextlib
 import gc
 import itertools
 import logging
+import os
 import re
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from rdkit import Chem, rdBase
+from rdkit import Chem, RDConfig, rdBase
 from rdkit.Chem import v2
 
 SMILES = [
@@ -773,6 +774,49 @@ def written(write, *args, **kwargs):
     return type(error), [line.strip() for line in str(error).splitlines()[:2]]
 
 
+# CXSMILES with the extensions the writers write: enhanced stereo, data and
+# polymer groups, attachment points, link nodes, coordinates with wedged and
+# wavy bonds, radicals, atom labels and properties, coordinate, hydrogen, and
+# zero-order bonds, and ring double bond stereo.
+CX_SMILES = [
+  "C[C@H](F)Cl.C[C@@H](F)Br.CC.O |&1:1,o1:5|",
+  "C[C@H](O)[C@H](F)[C@@H](C)F |o2:1,5,&1:3,SgD:4:atom_data:foo::::|",
+  "CNCCOC |Sg:n:1,2::ht,Sg:any:3,4::hh|",
+  "CCCC* |$;;;;_AP1$,Sg:n:2:2&#44;6-7:ht|",
+  "CCCC |atomProp:3.molAttchpt.1,Sg:n:2:2&#44;6-7:ht:::|",
+  "COC1=NNC(*)=C1 |$;;;;;;AEL_p;$,LN:1:1.3|",
+  "[Fe]N([O])[O] |^1:2,3,C:1.0|",
+  "CN |$_AV:val1;val2$,atomProp:0.p2.v2:1.p1.v1|",
+  "CC(F)Cl |(-1.3,0,;0,0,;0.75,1.3,;0.75,-1.3,),wU:1.2|",
+  "CC=CC |(0,0,;1,0,;2,0,;3,0,),w:1.0|",
+  "Cc1cccc(Cl)c1-c1c(C)cccc1I |wU:7.6,&1:7|",
+  "C->[Fe]<-N",
+  "CC1O[H]O=C(C)C1 |H:4.3|",
+  "C[Fe] |Z:0|",
+  "C1CCC/C=C/CCCCC1",
+  "[CH3:3][CH2:1][OH:2]",
+]
+
+# Mol files with wedged atropisomers, enhanced stereo, and substance groups.
+CX_MOL_FILES = [
+  ("FileParsers", "test_data", "atropisomers", "AtropTest.sdf"),
+  ("FileParsers", "test_data", "atropisomers", "JDQ443_atrop1.sdf"),
+  ("FileParsers", "test_data", "two_centers_and.mol"),
+  ("FileParsers", "test_data", "github1034.1.mol"),
+  ("FileParsers", "test_data", "AtomProps2.mol"),
+  ("test_data", "sgroups_copolymer.mol"),
+]
+
+
+def cx_writing_mols():
+  """Returns (label, v1 molecule, v2 copy) for each input of the CXSMILES writers' tests."""
+  labeled = [(smi, Chem.MolFromSmiles(smi)) for smi in CX_SMILES]
+  for parts in CX_MOL_FILES:
+    path = os.path.join(RDConfig.RDBaseDir, "Code", "GraphMol", *parts)
+    labeled.append((parts[-1], Chem.MolFromMolFile(path)))
+  return [(label, v1, v2.Mol(v1)) for label, v1 in labeled]
+
+
 def seed_random_smiles(mol):
   """Seeds the generator that random SMILES draw from, through v1's MolToRandomSmilesVect."""
   Chem.MolToRandomSmilesVect(mol, 1, randomSeed=42)
@@ -903,6 +947,130 @@ class TestWriting(unittest.TestCase):
           getattr(v2, name)(mol, *args, rootedAtAtom=rootedAtAtom)
 
 
+class TestCXSmilesWriting(unittest.TestCase):
+
+  KEYWORDS = TestWriting.FRAGMENT_KEYWORDS
+
+  def setUp(self):
+    # v2's cleanStereo perceives stereo with the new algorithm only.
+    previous = Chem.GetUseLegacyStereoPerception()
+    Chem.SetUseLegacyStereoPerception(False)
+    self.addCleanup(Chem.SetUseLegacyStereoPerception, previous)
+
+  def test_fields_match_v1(self):
+    params = Chem.SmilesWriteParams()
+    for label, v1, mol in cx_writing_mols():
+      for flags in Chem.CXSmilesFields:
+        for restore in Chem.RestoreBondDirOption:
+          with self.subTest(smiles=label, flags=flags, restoreBondDirs=restore):
+            self.assertEqual(v2.MolToCXSmiles(mol, params, flags, restore),
+                             Chem.MolToCXSmiles(v1, params, flags, restore))
+            self.assertEqual(v2.MolToCXSmiles(mol, params, flags=flags, restoreBondDirs=restore),
+                             Chem.MolToCXSmiles(v1, params, flags=flags, restoreBondDirs=restore))
+
+  def test_keywords_match_v1(self):
+    for label, v1, mol in cx_writing_mols():
+      for rootedAtAtom in (-1, v1.GetNumAtoms() - 1):
+        for values in itertools.product((False, True), repeat=len(self.KEYWORDS)):
+          kwargs = dict(zip(self.KEYWORDS, values), rootedAtAtom=rootedAtAtom)
+          with self.subTest(smiles=label, kwargs=kwargs):
+            self.assertEqual(written(v2.MolToCXSmiles, mol, **kwargs),
+                             written(Chem.MolToCXSmiles, v1, **kwargs))
+
+  def test_params_match_v1(self):
+    for label, v1, mol in cx_writing_mols():
+      atoms = range(v1.GetNumAtoms())
+      for field, value in TestWriting.PARAMS:
+        params = Chem.SmilesWriteParams()
+        setattr(params, field, value)
+        with self.subTest(smiles=label, field=field):
+          self.assertEqual(written(v2.MolToCXSmiles, mol, params),
+                           written(Chem.MolToCXSmiles, v1, params))
+          self.assertEqual(written(v2.MolFragmentToCXSmiles, mol, params, atoms),
+                           written(Chem.MolFragmentToCXSmiles, Chem.Mol(v1), params, atoms))
+
+  def test_positional_arguments_match_v1(self):
+    v1 = Chem.MolFromSmiles("C[C@H](F)/C=C/c1ccccc1 |a:1|")
+    mol = v2.Mol(v1)
+    args = (False, True, 2, False, True, True, False)
+    self.assertEqual(v2.MolToCXSmiles(mol, *args), Chem.MolToCXSmiles(v1, *args))
+    args = ([0, 1, 2, 3], [0, 1, 2], None, None, False, True, 2, False, True, True)
+    self.assertEqual(v2.MolFragmentToCXSmiles(mol, *args), Chem.MolFragmentToCXSmiles(v1, *args))
+
+  def test_random_cx_smiles_match_v1(self):
+    params = Chem.SmilesWriteParams()
+    params.doRandom = True
+    for label, v1, mol in cx_writing_mols():
+      atoms = range(v1.GetNumAtoms())
+      with self.subTest(smiles=label):
+        seed_random_smiles(v1)
+        expected = [Chem.MolToCXSmiles(v1, doRandom=True) for _ in range(5)]
+        expected += [Chem.MolFragmentToCXSmiles(Chem.Mol(v1), params, atoms) for _ in range(5)]
+        seed_random_smiles(v1)
+        actual = [v2.MolToCXSmiles(mol, doRandom=True) for _ in range(5)]
+        actual += [v2.MolFragmentToCXSmiles(mol, params, atoms) for _ in range(5)]
+        self.assertEqual(actual, expected)
+
+  def test_mol_fragment_to_cx_smiles_matches_v1(self):
+    for label, v1, mol in cx_writing_mols():
+      even = range(0, v1.GetNumAtoms(), 2)
+      between = [
+        bond.GetIdx() for bond in v1.GetBonds()
+        if bond.GetBeginAtomIdx() % 2 == 0 and bond.GetEndAtomIdx() % 2 == 0
+      ]
+      atoms = range(v1.GetNumAtoms())
+      symbols = [f"[{atom.GetSymbol()}:{atom.GetIdx()}]" for atom in v1.GetAtoms()]
+      fragments = [
+        dict(atomsToUse=atoms),
+        dict(atomsToUse=atoms, bondsToUse=[]),
+        dict(atomsToUse=even, bondsToUse=between),
+        dict(atomsToUse=atoms, atomSymbols=symbols, bondSymbols=["~"] * v1.GetNumBonds()),
+      ]
+      for fragment in fragments:
+        for values in itertools.product((False, True), repeat=len(self.KEYWORDS)):
+          kwargs = dict(fragment, **dict(zip(self.KEYWORDS, values)))
+          with self.subTest(smiles=label, kwargs=kwargs):
+            self.assertEqual(written(v2.MolFragmentToCXSmiles, mol, **kwargs),
+                             written(Chem.MolFragmentToCXSmiles, Chem.Mol(v1), **kwargs))
+
+  def test_mol_fragment_to_cx_smiles_errors_match_v1(self):
+    v1 = Chem.MolFromSmiles("CCO")
+    mol = v2.Mol(v1)
+    cases = [
+      (dict(atomsToUse=[]), "atomsToUse must not be empty"),
+      (dict(atomsToUse=[0, 3]), "list element larger than allowed value"),
+      (dict(atomsToUse=[0, 1], bondsToUse=[2]), "list element larger than allowed value"),
+      (dict(atomsToUse=[0, 1], atomSymbols=["C"]), "length of atom symbol list != number of atoms"),
+      (dict(atomsToUse=[0, 1], bondSymbols=["-"]), "length of bond symbol list != number of bonds"),
+    ]
+    for kwargs, message in cases:
+      with self.subTest(kwargs=kwargs):
+        with self.assertRaisesRegex(ValueError, re.escape(message)):
+          Chem.MolFragmentToCXSmiles(v1, **kwargs)
+        with self.assertRaisesRegex(ValueError, re.escape(message)):
+          v2.MolFragmentToCXSmiles(mol, **kwargs)
+    with self.assertRaisesRegex(ValueError, "list element is negative"):
+      v2.MolFragmentToCXSmiles(mol, atomsToUse=[0, -1])
+
+  def test_writing_leaves_the_molecule_unchanged(self):
+    # v1's MolFragmentToCXSmiles wedges an atropisomer on its input
+    # (skearnes/rdkit#104); v2's wedges a copy.
+    path = os.path.join(RDConfig.RDBaseDir, "Code", "GraphMol", *CX_MOL_FILES[0])
+    v1 = Chem.MolFromMolFile(path)
+    Chem.WedgeMolBonds(v1, v1.GetConformer())
+    for bond in v1.GetBonds():
+      bond.SetBondDir(Chem.BondDir.NONE)
+    mol = v2.Mol(v1)
+    before = Chem.MolToMolBlock(mol.ToV1())
+    atoms = range(v1.GetNumAtoms())
+    v2.MolToCXSmiles(mol)
+    v2.MolToCXSmiles(mol, Chem.SmilesWriteParams(),
+                     restoreBondDirs=Chem.RestoreBondDirOption.RestoreBondDirOptionTrue)
+    self.assertEqual(v2.MolFragmentToCXSmiles(mol, atoms), Chem.MolFragmentToCXSmiles(v1, atoms))
+    self.assertEqual(Chem.MolToMolBlock(mol.ToV1()), before)
+    self.assertNotEqual(Chem.MolToMolBlock(v1), before)
+
+
 class TestThreads(unittest.TestCase):
 
   def run_threads(self, *workers):
@@ -941,6 +1109,22 @@ class TestThreads(unittest.TestCase):
 
     expected = [(Chem.MolToSmiles(v1), Chem.MolToSmiles(v1, params),
                  Chem.MolFragmentToSmiles(v1, [0, 1, 2, 3]))] * 100
+    for result in self.run_threads(*[write] * 8):
+      self.assertEqual(result, expected)
+
+  def test_concurrent_cx_writing(self):
+    v1 = Chem.MolFromSmiles("C[C@H](F)Cl.C[C@@H](F)Br |(-1.3,0,;0,0,;0.75,1.3,;0.75,-1.3,;"
+                            "3,0,;4,0,;4.75,1.3,;4.75,-1.3,),&1:1,o1:5,atomProp:0.p.v|")
+    mol = v2.Mol(v1)
+    params = Chem.SmilesWriteParams()
+    restore = Chem.RestoreBondDirOption.RestoreBondDirOptionTrue
+
+    def write():
+      return [(v2.MolToCXSmiles(mol), v2.MolToCXSmiles(mol, params, restoreBondDirs=restore),
+               v2.MolFragmentToCXSmiles(mol, [0, 1, 2, 3])) for _ in range(100)]
+
+    expected = [(Chem.MolToCXSmiles(v1), Chem.MolToCXSmiles(v1, params, restoreBondDirs=restore),
+                 Chem.MolFragmentToCXSmiles(Chem.Mol(v1), [0, 1, 2, 3]))] * 100
     for result in self.run_threads(*[write] * 8):
       self.assertEqual(result, expected)
 
