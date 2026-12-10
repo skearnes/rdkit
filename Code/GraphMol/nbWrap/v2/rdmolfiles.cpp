@@ -244,14 +244,15 @@ std::string writeSmiles(MolHolder &holder, bool doRandom, F &&write) {
   return write(copy);
 }
 
-std::string molToSmiles(MolHolder &holder, const SmilesWriteParams &params) {
+// The writers take params by value: the copy is made with the GIL held, so
+// another Python thread cannot change it while they write.
+std::string molToSmiles(MolHolder &holder, SmilesWriteParams params) {
   return writeSmiles(holder, params.doRandom, [&](const RDMol &mol) {
     return v2::MolToSmiles(mol, params);
   });
 }
 
-std::string molFragmentToSmiles(MolHolder &holder,
-                                const SmilesWriteParams &params,
+std::string molFragmentToSmiles(MolHolder &holder, SmilesWriteParams params,
                                 const nb::object &atomsToUse,
                                 const nb::object &bondsToUse,
                                 const nb::object &atomSymbols,
