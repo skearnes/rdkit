@@ -11,9 +11,10 @@
 //! The stereo information that the chirality options of v2's fingerprints
 //! read: CIPLabeler's labels, stored on the molecule, as v1's read them
 //! without legacy stereo perception. v1 assigns what a molecule lacks: its
-//! stereochemistry, on a copy, and its labels, in place. v2 raises there: it
-//! cannot assign stereochemistry yet, and its generators take a const
-//! molecule, so the caller labels it with v2's CIPLabeler.
+//! stereochemistry, on a copy, and its labels, in place. v2 raises there,
+//! since its generators take a const molecule: the caller assigns the
+//! stereochemistry with v2::MolOps::assignStereochemistry and the labels with
+//! v2's CIPLabeler.
 #ifndef RD_V2_FINGERPRINTS_CIPLABELS_H
 #define RD_V2_FINGERPRINTS_CIPLABELS_H
 
@@ -32,7 +33,7 @@ inline void requireStereochemistry(const RDMol &mol) {
   if (!mol.getIsStereochemDone()) {
     throw ValueErrorException(
         "the chirality options need the molecule's stereochemistry "
-        "assigned, which v2 cannot do yet: assign it in v1 first");
+        "assigned: assign it first with v2's assignStereochemistry");
   }
 }
 

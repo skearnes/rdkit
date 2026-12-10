@@ -2125,8 +2125,9 @@ void stereoPerception(ROMol &mol, bool cleanIt,
   }
   const Conformer *conf =
       mol.getNumConformers() ? &mol.getConformer() : nullptr;
-  Shared::StereoPerception::stereoPerception(
+  const auto sinfo = Shared::StereoPerception::stereoPerception(
       mol, *mol.getRingInfo(), conf, cleanIt, flagPossibleStereoCenters);
+  mol.setProp("_potentialStereo", sinfo, true);
 }
 
 bool canBeStereoBond(const Bond *bond) {

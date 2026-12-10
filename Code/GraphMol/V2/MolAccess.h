@@ -18,6 +18,8 @@
 
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
+#include <GraphMol/PeriodicTable.h>
+#include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/PropToken.h>
@@ -25,19 +27,40 @@
 #include <GraphMol/V2/Rings.h>
 #include <GraphMol/V2/new_canon.h>
 #include <GraphMol/details.h>
+#include <Geometry/point.h>
 #include <RDGeneral/types.h>
 #include <RDGeneral/utils.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 namespace RDKit {
+namespace v2::detail {
+//! A conformer's positions and whether it is 3D. Null positions name none.
+struct ConformerView {
+  const double *positions = nullptr;
+  bool is3D = false;
+};
+
+//! The molecule's first conformer, or none if it has no conformers.
+inline ConformerView firstConformer(const RDMol &mol) {
+  if (!mol.getNumConformers()) {
+    return {};
+  }
+  const auto id = mol.getConformerId(0);
+  return {mol.getConformerPositions(static_cast<int32_t>(id)),
+          mol.is3DConformer(id)};
+}
+}  // namespace v2::detail
+
 template <>
 struct MolAccessor<v2::RDMol> {
   static constexpr bool hasLegacyModes = false;
@@ -151,6 +174,18 @@ struct MolAccessor<v2::RDMol> {
 
   static int atomicNum(const v2::RDMol &mol, atomindex_t atomIdx) {
     return mol.getAtom(atomIdx).getAtomicNum();
+  }
+
+  //! The element symbol, or a dummy atom's label.
+  static std::string symbol(const v2::RDMol &mol, atomindex_t atomIdx) {
+    const int atomicNum = mol.getAtom(atomIdx).getAtomicNum();
+    std::string res;
+    if (atomicNum != 0 ||
+        !mol.getAtomPropIfPresent(v2::PropToken(common_properties::dummyLabel),
+                                  atomIdx, res)) {
+      res = PeriodicTable::getTable()->getElementSymbol(atomicNum);
+    }
+    return res;
   }
 
   static int formalCharge(const v2::RDMol &mol, atomindex_t atomIdx) {
@@ -290,6 +325,12 @@ struct MolAccessor<v2::RDMol> {
     return v2::QueryOps::isMetal(mol.getAtom(atomIdx));
   }
 
+  //! Whether the atom is a bridgehead, as queryIsAtomBridgehead decides, in
+  //! \c rings, which must hold the symmetrized SSSR. Defined in
+  //! V2/Chirality.cpp, which builds the shared bridgehead finder.
+  static bool isAtomBridgehead(const v2::RDMol &mol, const RingInfo &rings,
+                               atomindex_t atomIdx);
+
   //! Whether the atom is a dummy: atomic number 0 without a query, or a query
   //! that matches any atom.
   static bool isAtomDummy(const v2::RDMol &mol, atomindex_t atomIdx) {
@@ -358,6 +399,12 @@ struct MolAccessor<v2::RDMol> {
   //! Updates the atom's cached valences without checking them.
   static void updatePropertyCache(v2::RDMol &mol, atomindex_t atomIdx) {
     mol.updateAtomPropertyCache(atomIdx, false);
+  }
+
+  //! Whether the atom's cached valences are missing or stale.
+  static bool atomNeedsUpdatePropertyCache(const v2::RDMol &mol,
+                                           atomindex_t atomIdx) {
+    return mol.getAtom(atomIdx).needsUpdatePropertyCache();
   }
 
   // Bond fields
@@ -615,6 +662,13 @@ struct MolAccessor<v2::RDMol> {
     return mol.getAtomPropIfPresent(v2::PropToken(key), atomIdx, value);
   }
 
+  //! Reads the bond's property into \c value, if the bond has it.
+  template <class T>
+  static bool bondPropIfPresent(const v2::RDMol &mol, std::uint32_t bondIdx,
+                                std::string_view key, T &value) {
+    return mol.getBondPropIfPresent(v2::PropToken(key), bondIdx, value);
+  }
+
   template <class T>
   static void setAtomProp(v2::RDMol &mol, atomindex_t atomIdx,
                           std::string_view key, const T &value,
@@ -642,6 +696,28 @@ struct MolAccessor<v2::RDMol> {
   //! Updates every atom's cached valences, checking them when \c strict.
   static void updatePropertyCaches(v2::RDMol &mol, bool strict) {
     mol.updatePropertyCache(strict);
+  }
+
+  //! Whether any atom's cached valences are missing or stale.
+  static bool needsUpdatePropertyCaches(const v2::RDMol &mol) {
+    return mol.needsUpdatePropertyCache();
+  }
+
+  // Conformers. v2 names one by its positions, null for none.
+
+  static bool hasConformer(const v2::RDMol &, v2::detail::ConformerView conf) {
+    return conf.positions != nullptr;
+  }
+
+  static bool conformerIs3D(const v2::RDMol &, v2::detail::ConformerView conf) {
+    return conf.is3D;
+  }
+
+  static RDGeom::Point3D conformerAtomPos(const v2::RDMol &,
+                                          v2::detail::ConformerView conf,
+                                          atomindex_t atomIdx) {
+    const double *pos = conf.positions + std::size_t(3) * atomIdx;
+    return {pos[0], pos[1], pos[2]};
   }
 
   //! A copy of the molecule that can be edited.

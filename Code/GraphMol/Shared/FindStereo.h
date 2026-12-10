@@ -10,10 +10,12 @@
 //! \file Shared/FindStereo.h
 //! The bodies of Chirality::findPotentialStereo, its stereo predicates, and
 //! the ring stereo special cases, as templates over the molecule type.
-//! FindStereo.cpp and Chirality.cpp build them for v1's molecules; each
-//! includes its MolAccessor specialization first. Ring membership comes from
-//! the RingInfo the caller passes, which for findPotentialStereo and
-//! findChiralAtomSpecialCases must hold the symmetrized SSSR.
+//! FindStereo.cpp and Chirality.cpp build them for v1's molecules and
+//! V2/Chirality.cpp for v2's; each includes its MolAccessor specialization
+//! first. Ring membership comes from the RingInfo the caller passes, which for
+//! findPotentialStereo and findChiralAtomSpecialCases must hold the
+//! symmetrized SSSR. findPotentialStereo also takes a const molecule, which it
+//! leaves as it is: it then neither cleans nor sets properties.
 #ifndef RD_SHARED_FINDSTEREO_H
 #define RD_SHARED_FINDSTEREO_H
 
@@ -38,6 +40,7 @@
 #include <numeric>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -597,7 +600,7 @@ void initAtomInfo(Mol &mol, const RingInfo &rings, bool flagPossible,
                   bool cleanIt, boost::dynamic_bitset<> &knownAtoms,
                   std::vector<Canon::AtomCompareCode> &atomCompareCodes,
                   boost::dynamic_bitset<> &possibleAtoms) {
-  using A = MolAccessor<Mol>;
+  using A = MolAccessor<std::remove_const_t<Mol>>;
   std::vector<std::string> uniqueSymbols;
   std::vector<std::uint32_t> symbolIds(A::numAtoms(mol));
   for (const auto atom : A::atoms(mol)) {
@@ -662,7 +665,9 @@ void initAtomInfo(Mol &mol, const RingInfo &rings, bool flagPossible,
           throw ValueErrorException("bad StereoInfo.specified type");
       }
     } else if (cleanIt) {
-      A::setChiralTag(mol, atom, Atom::ChiralType::CHI_UNSPECIFIED);
+      if constexpr (!std::is_const_v<Mol>) {
+        A::setChiralTag(mol, atom, Atom::ChiralType::CHI_UNSPECIFIED);
+      }
     }
   }
 }
@@ -672,7 +677,7 @@ void initBondInfo(Mol &mol, const RingInfo &rings, bool flagPossible,
                   bool cleanIt, boost::dynamic_bitset<> &knownBonds,
                   std::vector<std::string> &bondSymbols,
                   boost::dynamic_bitset<> &possibleBonds) {
-  using A = MolAccessor<Mol>;
+  using A = MolAccessor<std::remove_const_t<Mol>>;
   for (const auto bond : A::bonds(mol)) {
     const auto bidx = A::bondIndex(mol, bond);
     bondSymbols[bidx] = getBondSymbol(mol, bond);
@@ -714,7 +719,9 @@ void initBondInfo(Mol &mol, const RingInfo &rings, bool flagPossible,
       knownBonds.set(bidx);
       bondSymbols[bidx] += "_atropccw";
     } else if (cleanIt) {
-      A::setBondStereo(mol, bond, Bond::BondStereo::STEREONONE);
+      if constexpr (!std::is_const_v<Mol>) {
+        A::setBondStereo(mol, bond, Bond::BondStereo::STEREONONE);
+      }
     }
   }
 }
@@ -727,7 +734,7 @@ void flagRingStereo(Mol &mol, const RingInfo &rings,
                     const boost::dynamic_bitset<> *possibleAtoms,
                     const boost::dynamic_bitset<> &knownBonds,
                     const boost::dynamic_bitset<> *possibleBonds) {
-  using A = MolAccessor<Mol>;
+  using A = MolAccessor<std::remove_const_t<Mol>>;
   // flag possible ring stereo cases. The relevant cases here are:
   //    1) even-sized rings with possible (or specified) atoms opposite each
   //       other, like CC1CC(C)C1 or CC1CCC(C)CC1
@@ -787,10 +794,12 @@ void flagRingStereo(Mol &mol, const RingInfo &rings,
                  indexIncrement += incrementSize) {
               possibleAtomsInRing.set(aring[(ai + indexIncrement) % sz]);
             }
-            if (ringDivisor == 2) {
-              A::setAtomProp(mol, A::atomWithIndex(mol, aidx),
-                             common_properties::_ringStereoOtherAtom,
-                             aring[(ai + incrementSize) % sz], false);
+            if constexpr (!std::is_const_v<Mol>) {
+              if (ringDivisor == 2) {
+                A::setAtomProp(mol, A::atomWithIndex(mol, aidx),
+                               common_properties::_ringStereoOtherAtom,
+                               aring[(ai + incrementSize) % sz], false);
+              }
             }
 
             continue;
@@ -816,12 +825,14 @@ void flagRingStereo(Mol &mol, const RingInfo &rings,
             nHere += 2;
             possibleAtomsInRing.set(aidx);
             possibleAtomsInRing.set(otherIdx);
-            A::setAtomProp(mol, A::atomWithIndex(mol, aidx),
-                           common_properties::_ringStereoOtherAtom, otherIdx,
-                           false);
-            A::setAtomProp(mol, A::atomWithIndex(mol, otherIdx),
-                           common_properties::_ringStereoOtherAtom, aidx,
-                           false);
+            if constexpr (!std::is_const_v<Mol>) {
+              A::setAtomProp(mol, A::atomWithIndex(mol, aidx),
+                             common_properties::_ringStereoOtherAtom, otherIdx,
+                             false);
+              A::setAtomProp(mol, A::atomWithIndex(mol, otherIdx),
+                             common_properties::_ringStereoOtherAtom, aidx,
+                             false);
+            }
             break;
           }
           previousOtherIdx = otherIdx;
@@ -853,7 +864,7 @@ bool updateAtoms(Mol &mol, const RingInfo &rings,
                  std::vector<unsigned int> &possibleRingStereoAtoms,
                  std::vector<unsigned int> &possibleRingStereoBonds,
                  std::vector<StereoInfo> &sinfos) {
-  using A = MolAccessor<Mol>;
+  using A = MolAccessor<std::remove_const_t<Mol>>;
   bool needAnotherRound = false;
   for (const auto atom : A::atoms(mol)) {
     const auto aidx = A::atomIndex(mol, atom);
@@ -979,7 +990,7 @@ bool updateBonds(Mol &mol, const RingInfo &rings,
                  const boost::dynamic_bitset<> &knownBonds,
                  boost::dynamic_bitset<> &fixedBonds,
                  std::vector<StereoInfo> &sinfos) {
-  using A = MolAccessor<Mol>;
+  using A = MolAccessor<std::remove_const_t<Mol>>;
   bool needAnotherRound = false;
   for (const auto bond : A::bonds(mol)) {
     const auto bidx = A::bondIndex(mol, bond);
@@ -1362,7 +1373,10 @@ void findChiralAtomSpecialCases(Mol &mol, const RingInfo &rings,
 template <class Mol>
 std::vector<StereoInfo> findPotentialStereo(Mol &mol, const RingInfo &rings,
                                             bool cleanIt, bool flagPossible) {
-  using A = MolAccessor<Mol>;
+  using A = MolAccessor<std::remove_const_t<Mol>>;
+  if constexpr (std::is_const_v<Mol>) {
+    PRECONDITION(!cleanIt, "cleaning stereo needs a non-const molecule");
+  }
   // This potentially does two passes of "canonicalization" to identify
   // stereo atoms/bonds:
   //   - if cleanIt is true we start with a pass which ignores possible
@@ -1424,8 +1438,9 @@ std::vector<StereoInfo> findPotentialStereo(Mol &mol, const RingInfo &rings,
   NewCanon::initFragmentCanonAtoms(mol, canonAtoms, false, nullptr,
                                    &bondSymbols, atomsInPlay, bondsInPlay,
                                    canonNeighborIds, true);
-  NewCanon::AtomCompareFunctor<Mol> ftor(&canonAtoms.front(), mol, &atomsInPlay,
-                                         &bondsInPlay, atomCompareCodes.data());
+  NewCanon::AtomCompareFunctor<std::remove_const_t<Mol>> ftor(
+      &canonAtoms.front(), mol, &atomsInPlay, &bondsInPlay,
+      atomCompareCodes.data());
   std::vector<int> atomOrder(numAtoms);
   std::vector<unsigned int> aranks(numAtoms);
   const auto updateRanks = [&]() {
@@ -1461,9 +1476,11 @@ std::vector<StereoInfo> findPotentialStereo(Mol &mol, const RingInfo &rings,
   };
   rankUntilStable();
 
-  if (cleanIt) {
-    // remove stereo specs from atoms/bonds which should not have them
-    cleanMolStereo(mol, fixedAtoms, knownAtoms, fixedBonds, knownBonds);
+  if constexpr (!std::is_const_v<Mol>) {
+    if (cleanIt) {
+      // remove stereo specs from atoms/bonds which should not have them
+      cleanMolStereo(mol, fixedAtoms, knownAtoms, fixedBonds, knownBonds);
+    }
   }
   if (flagPossible && (possibleAtoms != origPossibleAtoms ||
                        possibleBonds != origPossibleBonds)) {
@@ -1498,13 +1515,17 @@ std::vector<StereoInfo> findPotentialStereo(Mol &mol, const RingInfo &rings,
     rankUntilStable();
   }
 
-  boost::dynamic_bitset<> possibleSpecialCases(numAtoms);
-  findChiralAtomSpecialCases(mol, rings, possibleSpecialCases, aranks,
-                             false /* allowPartialGroups */);
+  // These only set properties, the ring stereo special cases and the ranks,
+  // which the result does not depend on, so a const molecule skips them.
+  if constexpr (!std::is_const_v<Mol>) {
+    boost::dynamic_bitset<> possibleSpecialCases(numAtoms);
+    findChiralAtomSpecialCases(mol, rings, possibleSpecialCases, aranks,
+                               false /* allowPartialGroups */);
 
-  for (const auto atom : A::atoms(mol)) {
-    A::setAtomProp(mol, atom, common_properties::_ChiralAtomRank,
-                   aranks[A::atomIndex(mol, atom)], true);
+    for (const auto atom : A::atoms(mol)) {
+      A::setAtomProp(mol, atom, common_properties::_ChiralAtomRank,
+                     aranks[A::atomIndex(mol, atom)], true);
+    }
   }
 
   return res;

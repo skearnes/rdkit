@@ -19,6 +19,7 @@
 #ifndef RD_RDMOLOPS_H
 #define RD_RDMOLOPS_H
 
+#include <GraphMol/Chirality.h>
 #include <GraphMol/MolOps.h>
 
 #include <boost/dynamic_bitset.hpp>
@@ -297,6 +298,39 @@ RDKIT_GRAPHMOLV2_EXPORT void cleanupChirality(RDMol &mol);
 */
 RDKIT_GRAPHMOLV2_EXPORT void cleanupAtropisomers(RDMol &mol);
 
+//! Finds the molecule's stereo atoms and bonds and assigns their stereo, as
+//! v1's assignStereochemistry does without legacy perception.
+/*!
+  Sets cis or trans on double bonds from the directions of their neighboring
+  bonds, finds the potential stereo atoms and bonds, and detects atropisomers
+  from the wedges and the first conformer. v2 has no legacy perception, so
+  RDKit::Chirality::setUseLegacyStereoPerception changes nothing here.
+
+  \param mol the molecule of interest
+  \param cleanIt whether to clear every \c _CIPCode and
+      \c _ChiralityPossible first, and then stereo from atoms and bonds that
+      cannot have it
+  \param force whether to run when RDMol::getIsStereochemDone holds, which
+      this sets
+  \param flagPossibleStereoCenters whether to set \c _ChiralityPossible on
+      atoms that could be stereocenters
+
+  Updates the property cache when it needs it, and symmetrizes the SSSR when
+  the ring information holds anything else.
+*/
+RDKIT_GRAPHMOLV2_EXPORT void assignStereochemistry(
+    RDMol &mol, bool cleanIt = false, bool force = false,
+    bool flagPossibleStereoCenters = false);
+
+//! Sets cis or trans on each double bond from the directions of its
+//! neighboring bonds, and sets its stereo atoms to their other atoms.
+/*!
+  At each end, reads the first neighboring bond that is not double and has
+  \c ENDUPRIGHT or \c ENDDOWNRIGHT. Skips double bonds with \c STEREOANY or
+  without such a bond at both ends.
+*/
+RDKIT_GRAPHMOLV2_EXPORT void setBondStereoFromDirections(RDMol &mol);
+
 //! @}
 
 //! \name Sanitization
@@ -438,6 +472,35 @@ namespace Chirality {
   and write IDs.
 */
 RDKIT_GRAPHMOLV2_EXPORT void cleanupStereoGroups(RDMol &mol);
+
+//! Finds the atoms and bonds that are or could be stereo centers, as v1's
+//! findPotentialStereo(const ROMol &) does, leaving the molecule as it is.
+/*!
+  Reads the molecule's rings when they are the symmetrized SSSR, and
+  otherwise finds them for the call. Unlike v1's overload, it sets no
+  properties.
+
+  \throws ValueErrorException if the property cache needs updating.
+*/
+RDKIT_GRAPHMOLV2_EXPORT std::vector<RDKit::Chirality::StereoInfo>
+findPotentialStereo(const RDMol &mol);
+
+//! Finds the atoms and bonds that are or could be stereo centers, as v1's
+//! findPotentialStereo(ROMol &, bool, bool) does.
+/*!
+  \param mol the molecule of interest. Its SSSR is symmetrized and its
+      property cache updated when they need it.
+  \param cleanIt whether to clear stereo from atoms and bonds that cannot
+      have it
+  \param flagPossible whether to include atoms and bonds that could be stereo
+      centers but have no stereo specified
+
+  Sets each atom's \c _ChiralAtomRank, and \c _ringStereochemCand,
+  \c _ringStereoAtoms, and \c _ringStereoOtherAtom on the ring atoms it
+  examines. Unlike v1, it does not store the result as a property.
+*/
+RDKIT_GRAPHMOLV2_EXPORT std::vector<RDKit::Chirality::StereoInfo>
+findPotentialStereo(RDMol &mol, bool cleanIt, bool flagPossible = true);
 }  // namespace Chirality
 
 namespace Atropisomers {

@@ -10,18 +10,108 @@
 #include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/RDMol.h>
+#include <GraphMol/V2/Rings.h>
+#include <GraphMol/RingInfo.h>
+#include <GraphMol/Shared/Bridgeheads.h>
 #include <GraphMol/Shared/Chirality.h>
+#include <RDGeneral/Exceptions.h>
+
+#include <algorithm>
+#include <vector>
+
+namespace RDKit {
+bool MolAccessor<v2::RDMol>::isAtomBridgehead(const v2::RDMol &mol,
+                                              const RingInfo &rings,
+                                              atomindex_t atomIdx) {
+  if (degree(mol, atomIdx) < 3) {
+    return false;
+  }
+  unsigned int numRingBonds = 0;
+  for (const auto bondIdx : atomBonds(mol, atomIdx)) {
+    if (rings.numBondRings(bondIdx)) {
+      ++numRingBonds;
+    }
+  }
+  if (numRingBonds < 3) {
+    return false;
+  }
+  const auto bridgeheads =
+      Shared::Bridgeheads::findBridgeheads(mol, rings, {atomIdx});
+  return std::ranges::any_of(bridgeheads, [atomIdx](const auto &bh) {
+    return bh.atom1 == atomIdx || bh.atom2 == atomIdx;
+  });
+}
+}  // namespace RDKit
 
 namespace RDKit::v2 {
+namespace {
+using StereoInfo = RDKit::Chirality::StereoInfo;
+
+void symmetrizeRingsIfNeeded(RDMol &mol) {
+  if (!mol.getRingInfo().isSymmSssr()) {
+    MolOps::symmetrizeSSSR(mol);
+  }
+}
+
+void updatePropertyCacheIfNeeded(RDMol &mol) {
+  if (mol.needsUpdatePropertyCache()) {
+    mol.updatePropertyCache(false);
+  }
+}
+}  // namespace
+
 namespace Chirality {
 void cleanupStereoGroups(RDMol &mol) {
   RDKit::Shared::ChiralityCleanup::cleanupStereoGroups(mol);
+}
+
+std::vector<StereoInfo> findPotentialStereo(const RDMol &mol) {
+  if (mol.needsUpdatePropertyCache()) {
+    throw ValueErrorException(
+        "findPotentialStereo on a const molecule needs its property cache: "
+        "call updatePropertyCache first");
+  }
+  const bool cleanIt = false;
+  const bool flagPossible = true;
+  if (mol.getRingInfo().isSymmSssr()) {
+    return RDKit::Shared::FindStereo::findPotentialStereo(
+        mol, mol.getRingInfo(), cleanIt, flagPossible);
+  }
+  RingInfo rings;
+  MolOps::symmetrizeSSSR(mol, rings);
+  return RDKit::Shared::FindStereo::findPotentialStereo(mol, rings, cleanIt,
+                                                        flagPossible);
+}
+
+std::vector<StereoInfo> findPotentialStereo(RDMol &mol, bool cleanIt,
+                                            bool flagPossible) {
+  symmetrizeRingsIfNeeded(mol);
+  updatePropertyCacheIfNeeded(mol);
+  return RDKit::Shared::FindStereo::findPotentialStereo(mol, mol.getRingInfo(),
+                                                        cleanIt, flagPossible);
 }
 }  // namespace Chirality
 
 namespace MolOps {
 void cleanupChirality(RDMol &mol) {
   RDKit::Shared::ChiralityCleanup::cleanupChirality(mol);
+}
+
+void setBondStereoFromDirections(RDMol &mol) {
+  RDKit::Shared::StereoPerception::setBondStereoFromDirections(mol);
+}
+
+void assignStereochemistry(RDMol &mol, bool cleanIt, bool force,
+                           bool flagPossibleStereoCenters) {
+  if (!force && mol.getIsStereochemDone()) {
+    return;
+  }
+  updatePropertyCacheIfNeeded(mol);
+  symmetrizeRingsIfNeeded(mol);
+  RDKit::Shared::StereoPerception::stereoPerception(
+      mol, mol.getRingInfo(), detail::firstConformer(mol), cleanIt,
+      flagPossibleStereoCenters);
+  mol.setIsStereochemDone(true);
 }
 }  // namespace MolOps
 }  // namespace RDKit::v2
