@@ -393,8 +393,8 @@ bool sameOutcome(const ROMol &mol, V1Op v1Op, V2Op v2Op) {
   return sameOutcome(mol, v1Op, v2Op, [](RDMol &) {});
 }
 
-//! Ring information other than the symmetrized SSSR: none, or the rings
-//! fastFindRings finds.
+//! The ring information a comparison starts from: what toRDMol converted,
+//! none, or the rings fastFindRings finds.
 enum class Rings {
   AsConverted,
   None,
@@ -554,8 +554,8 @@ TEST_CASE("assignStereochemistry matches v1") {
 }
 
 TEST_CASE("assignStereochemistry ignores the legacy switch") {
-  // Ring stereo and the double bond to sulfur are where legacy perception
-  // differs.
+  // Legacy perception leaves each of these differently, so the last check
+  // tells which perception v2 ran.
   for (const char *smiles : {"C[C@H]1CC[C@@H](C)CC1",
                              "C[C@H]1CC2(CC[C@@H](C)CC2)C[C@@H]1F", "CC=S=O"}) {
     CAPTURE(smiles);
