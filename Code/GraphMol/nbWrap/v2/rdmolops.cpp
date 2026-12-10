@@ -11,6 +11,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/vector.h>
 
+#include <GraphMol/Chirality.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/MolOps.h>
@@ -231,6 +232,60 @@ void defineHydrogens(nb::module_ &m) {
       "Chem.RemoveAllHs does.");
 }
 
+void defineStereo(nb::module_ &m) {
+  m.def(
+      "AssignStereochemistry",
+      [](MolHolder &holder, bool cleanIt, bool force,
+         bool flagPossibleStereoCenters) {
+        writeMol(holder, [=](RDMol &mol) {
+          MolOps::assignStereochemistry(mol, cleanIt, force,
+                                        flagPossibleStereoCenters);
+        });
+      },
+      "mol"_a, "cleanIt"_a = false, "force"_a = false,
+      "flagPossibleStereoCenters"_a = false,
+      "Perceives stereochemistry in place, as Chem.AssignStereochemistry does "
+      "with legacy stereo perception off, whatever "
+      "Chem.SetUseLegacyStereoPerception says.\n\n"
+      "With cleanIt, clears every _CIPCode and _ChiralityPossible first, and "
+      "then stereo from atoms and bonds that cannot have it. Without force, "
+      "does nothing for a molecule whose stereochemistry is already assigned. "
+      "With flagPossibleStereoCenters, sets _ChiralityPossible on the atoms "
+      "that could be stereo centers. Sets no _CIPCode: assign CIP labels with "
+      "rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels.");
+  m.def(
+      "SetBondStereoFromDirections",
+      [](MolHolder &holder) {
+        writeMol(holder,
+                 [](RDMol &mol) { MolOps::setBondStereoFromDirections(mol); });
+      },
+      "mol"_a,
+      "Sets the stereo of double bonds from the directions of their "
+      "neighboring single bonds, in place, as "
+      "Chem.SetBondStereoFromDirections does.");
+  m.def(
+      "FindPotentialStereo",
+      [](MolHolder &holder, bool cleanIt, bool flagPossible) {
+        if (cleanIt) {
+          return writeMol(holder, [flagPossible](RDMol &mol) {
+            return Chirality::findPotentialStereo(mol, true, flagPossible);
+          });
+        }
+        return readMol(holder, [flagPossible](const RDMol &mol) {
+          return Chirality::findPotentialStereo(mol, flagPossible);
+        });
+      },
+      "mol"_a, "cleanIt"_a = false, "flagPossible"_a = true,
+      "Returns the atoms and bonds that are or could be stereo centers, as "
+      "Chem.FindPotentialStereo does, as a list of Chem.StereoInfo.\n\n"
+      "Without cleanIt, leaves the molecule as it is, where v1 sets "
+      "properties on it, and raises ValueError if its property cache needs "
+      "updating. With cleanIt, clears stereo from atoms and bonds that cannot "
+      "have it and sets v1's properties, except that it stores no "
+      "_potentialStereo. With flagPossible, includes atoms and bonds that "
+      "could be stereo centers but have no stereo specified.");
+}
+
 void defineMatrices(nb::module_ &m) {
   m.def(
       "GetDistanceMatrix",
@@ -263,5 +318,6 @@ NB_MODULE(rdmolops, m) {
   RDKit::v2::python::defineSanitization(m);
   RDKit::v2::python::defineRings(m);
   RDKit::v2::python::defineHydrogens(m);
+  RDKit::v2::python::defineStereo(m);
   RDKit::v2::python::defineMatrices(m);
 }

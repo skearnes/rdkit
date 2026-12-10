@@ -19,6 +19,7 @@ import numpy as np
 from rdkit import Chem, DataStructs
 from rdkit.Chem import rdCIPLabeler, rdFingerprintGenerator
 from rdkit.Chem import v2
+from rdkit.Chem.v2 import rdCIPLabeler as v2CIPLabeler
 from rdkit.Chem.v2 import rdFingerprintGenerator as v2FingerprintGenerator
 
 SMILES = [
@@ -352,6 +353,24 @@ class TestMorgan(GeneratorTestCase):
       generator = v2FingerprintGenerator.GetMorganGenerator()
       generator.GetOptions().includeChirality = True
       self.assertChiralityMatches(v1_generator, generator)
+
+  def test_chirality_after_assigning_in_each_version(self):
+    """A molecule whose stereochemistry and labels each version assigns gives v1's fingerprint."""
+    v1_generator = rdFingerprintGenerator.GetMorganGenerator(
+      includeChirality=True,
+      bondInvariantsGenerator=rdFingerprintGenerator.GetMorganBondInvGen(useChirality=True))
+    v2_generator = v2FingerprintGenerator.GetMorganGenerator(
+      includeChirality=True,
+      bondInvariantsGenerator=v2FingerprintGenerator.GetMorganBondInvGen(useChirality=True))
+    for v1_mol, v2_mol in unassigned(molecules()):
+      with self.subTest(smiles=Chem.MolToCXSmiles(v1_mol)):
+        with legacy_stereo(False):
+          Chem.AssignStereochemistry(v1_mol)
+          rdCIPLabeler.AssignCIPLabels(v1_mol)
+          expected = fingerprints(v1_generator, v1_mol)
+        v2.AssignStereochemistry(v2_mol)
+        v2CIPLabeler.AssignCIPLabels(v2_mol)
+        self.assertEqual(fingerprints(v2_generator, v2_mol), expected)
 
   def test_unsupported_options(self):
     with self.assertRaisesRegex(ValueError, "substructure matching"):
