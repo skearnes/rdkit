@@ -139,7 +139,7 @@ std::unique_ptr<RWMol> wavyStereocenter() {
 //! A carbon between two dummy atoms that differ only in their labels.
 std::unique_ptr<RWMol> labeledDummies() {
   std::unique_ptr<RWMol> mol(SmilesToMol("CC(C)(F)Cl"));
-  for (const auto [atomIdx, label] :
+  for (const auto &[atomIdx, label] :
        {std::pair{0u, "R1"}, std::pair{2u, "R2"}}) {
     auto atom = mol->getAtomWithIdx(atomIdx);
     atom->setAtomicNum(0);
