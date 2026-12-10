@@ -800,6 +800,12 @@ struct MolAccessor<ROMol> {
   static void cleanupAtropisomerStereoGroups(ROMol &mol) {
     Atropisomers::cleanupAtropisomerStereoGroups(mol);
   }
+
+  static void wedgeBondsFromAtropisomers(
+      ROMol &mol, const Conformer *conf,
+      std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> &wedgeBonds) {
+    Atropisomers::wedgeBondsFromAtropisomers(mol, conf, wedgeBonds);
+  }
 };
 
 template <>
