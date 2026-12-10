@@ -267,7 +267,7 @@ struct MolAccessor<ROMol> {
   }
 
   //! Whether the atom's query requires exactly one hydrogen, as the SMARTS
-  //! [C@@H] does.
+  //! [C;H1] does.
   static bool hasSingleHQuery(const ROMol &, const Atom *atom) {
     return atom->hasQuery() &&
            Canon::details::hasSingleHQuery(atom->getQuery());
