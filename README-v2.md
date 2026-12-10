@@ -94,7 +94,7 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
 
 ## Python
 
-`rdkit.Chem.v2` binds `RDMol`, the ported `v2::MolOps` functions, `RDMolFromSmiles`, `MolToSmiles`, `MolFragmentToSmiles`, and canonical ranking with nanobind, under v1's Python names (skearnes/rdkit#39), and `rdkit.Chem.v2.rdFingerprintGenerator` binds the Morgan, RDKit, atom-pair, and topological torsion fingerprint generators. It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
+`rdkit.Chem.v2` binds `RDMol`, the ported `v2::MolOps` functions, `RDMolFromSmiles`, the SMILES and CXSMILES writers, and canonical ranking with nanobind, under v1's Python names (skearnes/rdkit#39), and `rdkit.Chem.v2.rdFingerprintGenerator` binds the Morgan, RDKit, atom-pair, and topological torsion fingerprint generators. It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
 
 ```pycon
 >>> from rdkit import Chem
@@ -121,9 +121,9 @@ Compared with v1's `rdkit.Chem`:
 - **CIP labels.** `rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels` labels a `v2.Mol` in place, as `rdCIPLabeler.AssignCIPLabels` does, and releases the GIL. An index past the molecule raises `IndexError`, and `MaxIterationsExceeded` is `rdCIPLabeler`'s ([CIP labels](README-v2-porting.md#cip-labels)).
 - **Stereo perception.** `AssignStereochemistry`, `SetBondStereoFromDirections`, and `FindPotentialStereo` take v1's arguments and release the GIL. `FindPotentialStereo` returns v1's `Chem.StereoInfo` objects. Without `cleanIt` it leaves the molecule as it is, where v1 sets properties on it, and raises `ValueError` if the molecule's property cache needs updating ([Stereo perception](README-v2-porting.md#stereo-perception)).
 - **Canonical ranking.** `CanonicalRankAtoms` and `CanonicalRankAtomsInFragment` take v1's arguments and release the GIL. A negative index in `atomsToUse` or `bondsToUse` raises `ValueError` ([Canonical ranking](README-v2-porting.md#canonical-ranking)).
-- **SMILES writers.** `MolToSmiles` and `MolFragmentToSmiles` take v1's arguments or a `Chem.SmilesWriteParams` and release the GIL, except while they write random SMILES, which draw from the generator v1's writers share. They leave the molecule as it is, where v1 stores the output order on it, and a negative index in `atomsToUse` or `bondsToUse` raises `ValueError` ([SMILES](README-v2-porting.md#smiles)).
+- **SMILES writers.** `MolToSmiles`, `MolFragmentToSmiles`, `MolToCXSmiles`, and `MolFragmentToCXSmiles` take v1's arguments or a `Chem.SmilesWriteParams`, and `MolToCXSmiles` v1's `Chem.CXSmilesFields` and `Chem.RestoreBondDirOption`. They release the GIL, except while they write random SMILES, which draw from the generator v1's writers share. They leave the molecule as it is, where v1 stores the output order on it and `MolFragmentToCXSmiles` wedges it, and a negative index in `atomsToUse` or `bondsToUse` raises `ValueError` ([SMILES](README-v2-porting.md#smiles)).
 - **Arrays.** A `v2.Mol` returns its adjacency and conformer positions as read-only numpy views, and per-atom and per-bond fields as new arrays ([Arrays](#arrays)).
-- **Not bound yet.** Properties, conformer objects and writing positions, stereo and substance groups, editing, pickling, and everything outside `MolOps`, stereo perception, `MolFromSmiles`, `MolToSmiles`, `MolFragmentToSmiles`, canonical ranking, the fingerprint generators, and `AssignCIPLabels`. Use `ToV1()` for these.
+- **Not bound yet.** Properties, conformer objects and writing positions, stereo and substance groups, editing, pickling, and everything outside `MolOps`, stereo perception, `MolFromSmiles`, the SMILES and CXSMILES writers, canonical ranking, the fingerprint generators, and `AssignCIPLabels`. Use `ToV1()` for these.
 
 ### Arrays
 
