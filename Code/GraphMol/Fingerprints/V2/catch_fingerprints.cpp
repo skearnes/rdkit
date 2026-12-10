@@ -71,7 +71,9 @@ std::vector<std::unique_ptr<ROMol>> molecules() {
   std::vector<std::string> smiles = v2::test::corpus();
   for (const char *extra :
        {"[13CH3]C(=O)[O-]", "[2H]C([2H])Cl", "C[NH3+].[Cl-]", "C/C=C/C",
-        "C1CC1.C", "[Na+].[O-]c1ccccc1", "CC(C)(C)C(C)(C)C"}) {
+        "C1CC1.C", "[Na+].[O-]c1ccccc1", "CC(C)(C)C(C)(C)C",
+        // a center whose label comes from its double bonds' stereo
+        "C/C=C/[C@H](Cl)/C=C\\C"}) {
     smiles.emplace_back(extra);
   }
   std::vector<std::unique_ptr<ROMol>> result;
@@ -109,6 +111,34 @@ std::vector<std::unique_ptr<ROMol>> labeledTestMolecules() {
     auto &labeled = result.emplace_back(new ROMol(*mol));
     MolOps::assignStereochemistry(*labeled);
     CIPLabeler::assignCIPLabels(*labeled);
+  }
+  return result;
+}
+
+//! A copy of \c mol whose stereochemistry is unassigned: no
+//! _StereochemDone, and no stereo on its double bonds, whose neighbors keep
+//! their directions. With \c keepBondStereo, the double bonds keep theirs.
+std::unique_ptr<ROMol> unassigned(const ROMol &mol, bool keepBondStereo) {
+  auto copy = std::make_unique<ROMol>(mol);
+  copy->clearProp(common_properties::_StereochemDone);
+  if (!keepBondStereo) {
+    for (const auto bond : copy->bonds()) {
+      if (bond->getBondType() == Bond::DOUBLE) {
+        bond->setStereo(Bond::STEREONONE);
+        bond->getStereoAtoms().clear();
+      }
+    }
+  }
+  return copy;
+}
+
+//! The test molecules, then copies of them with their stereochemistry
+//! unassigned.
+std::vector<std::unique_ptr<ROMol>> chiralityTestMolecules() {
+  std::vector<std::unique_ptr<ROMol>> result;
+  for (const auto &mol : testMolecules()) {
+    result.emplace_back(new ROMol(*mol));
+    result.push_back(unassigned(*mol, false));
   }
   return result;
 }
@@ -210,45 +240,53 @@ void checkJSON(const V1Generator<OutputType> &v1,
 
 //! Checks a generator with chirality options against v1's without legacy
 //! stereo perception, which v2 matches whatever that setting. For each test
-//! molecule, v2 raises where v1 assigns its stereochemistry or CIP labels,
-//! and otherwise matches v1; with them assigned, v2 matches v1.
+//! molecule, as parsed and with its stereochemistry unassigned, v2 raises
+//! where v1 labels the caller's molecule with CIPLabeler, and otherwise
+//! matches v1 and leaves the molecule as it was. With the labels assigned, v2
+//! matches v1, whether or not the stereochemistry is.
 template <typename OutputType>
 void checkChirality(const V1Generator<OutputType> &v1,
                     const V2Generator<OutputType> &v2) {
   CHECK(v2.infoString() == v1.infoString());
   checkSameJSON(v1, v2);
-  for (const auto &mol : testMolecules()) {
-    INFO(MolToSmiles(*mol));
+  for (const auto &mol : chiralityTestMolecules()) {
+    INFO(MolToCXSmiles(*mol)
+         << " stereochemistry assigned "
+         << mol->hasProp(common_properties::_StereochemDone));
     ROMol copy(*mol);
     std::unique_ptr<SparseIntVect<OutputType>> v1Counts;
     {
       UseLegacyStereoPerceptionFixture newStereo(false);
       v1Counts.reset(v1.getSparseCountFingerprint(copy));
     }
-    std::string message;
-    if (v2.getOptions()->df_includeChirality &&
-        !mol->hasProp(common_properties::_StereochemDone)) {
-      message = "stereochemistry assigned";
-    } else if (copy.hasProp(common_properties::_CIPComputed)) {
-      message = "CIPLabeler's labels";
-    }
+    const bool v1Labeled = copy.hasProp(common_properties::_CIPComputed);
     const RDMol rdmol = toRDMol(*mol);
+    const auto before = MolToCXSmiles(v2::toRWMol(rdmol));
     for (const bool legacy : {false, true}) {
       INFO("legacy stereo perception " << legacy);
       UseLegacyStereoPerceptionFixture stereo(legacy);
-      if (message.empty()) {
-        CHECK(*v2.getSparseCountFingerprint(rdmol) == *v1Counts);
-      } else {
+      if (v1Labeled) {
         CHECK_THROWS_WITH(v2.getSparseCountFingerprint(rdmol),
-                          ContainsSubstring(message));
+                          ContainsSubstring("CIPLabeler's labels"));
+      } else {
+        CHECK(*v2.getSparseCountFingerprint(rdmol) == *v1Counts);
       }
     }
+    CHECK(rdmol.getIsStereochemDone() ==
+          mol->hasProp(common_properties::_StereochemDone));
+    CHECK_FALSE(rdmol.hasProp(v2::common_properties::_CIPComputedToken));
+    CHECK(MolToCXSmiles(v2::toRWMol(rdmol)) == before);
   }
 
-  const auto labeled = labeledTestMolecules();
+  auto labeled = labeledTestMolecules();
   {
     UseLegacyStereoPerceptionFixture newStereo(false);
     checkFingerprints(v1, v2, labeled);
+    std::vector<std::unique_ptr<ROMol>> labeledUnassigned;
+    for (const auto &mol : labeled) {
+      labeledUnassigned.push_back(unassigned(*mol, true));
+    }
+    checkFingerprints(v1, v2, labeledUnassigned);
   }
   // Legacy stereo perception can change v1's results, but not v2's.
   std::vector<std::unique_ptr<SparseIntVect<OutputType>>> v2Counts;

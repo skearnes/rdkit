@@ -10,11 +10,11 @@
 //! \file Fingerprints/V2/CIPLabels.h
 //! The stereo information that the chirality options of v2's fingerprints
 //! read: CIPLabeler's labels, stored on the molecule, as v1's read them
-//! without legacy stereo perception. v1 assigns what a molecule lacks: its
-//! stereochemistry, on a copy, and its labels, in place. v2 raises there,
-//! since its generators take a const molecule: the caller assigns the
-//! stereochemistry with v2::MolOps::assignStereochemistry and the labels with
-//! v2's CIPLabeler.
+//! without legacy stereo perception. Where a molecule lacks its
+//! stereochemistry, v1 and v2 assign it and the labels on a copy, which the
+//! environments read. Where an option reads labels that the caller's molecule
+//! lacks, v1 assigns them in place and v2 raises, since its generators take a
+//! const molecule: the caller labels it with v2's CIPLabeler.
 #ifndef RD_V2_FINGERPRINTS_CIPLABELS_H
 #define RD_V2_FINGERPRINTS_CIPLABELS_H
 
@@ -26,16 +26,6 @@
 #include <string>
 
 namespace RDKit::v2::detail {
-
-//! Raises ValueErrorException for a molecule without its stereochemistry,
-//! which v1 would assign on a copy.
-inline void requireStereochemistry(const RDMol &mol) {
-  if (!mol.getIsStereochemDone()) {
-    throw ValueErrorException(
-        "the chirality options need the molecule's stereochemistry "
-        "assigned: assign it first with v2's assignStereochemistry");
-  }
-}
 
 //! Raises ValueErrorException for a molecule without _CIPComputed, whose
 //! labels v1 would assign with CIPLabeler.

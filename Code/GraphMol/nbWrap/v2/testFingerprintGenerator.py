@@ -131,6 +131,28 @@ def molecules(labeled=False):
   return pairs
 
 
+def unassigned(pairs, keep_bond_stereo=False):
+  """Returns copies of the pairs whose stereochemistry is unassigned.
+
+  The copies have no _StereochemDone. Their double bonds have no stereo, while their
+  neighbors keep their directions.
+
+  Args:
+    pairs: pairs of a v1 molecule and its v2 copy, as molecules returns them.
+    keep_bond_stereo: whether the double bonds keep their stereo.
+  """
+  result = []
+  for v1_mol, _ in pairs:
+    mol = Chem.Mol(v1_mol)
+    mol.ClearProp("_StereochemDone")
+    if not keep_bond_stereo:
+      for bond in mol.GetBonds():
+        if bond.GetBondType() == Chem.BondType.DOUBLE:
+          bond.SetStereo(Chem.BondStereo.STEREONONE)
+    result.append((mol, v2.Mol(mol)))
+  return result
+
+
 def with_conformers(mol):
   """Returns a copy of a v1 molecule with two conformers, the second with ID 7."""
   mol = Chem.Mol(mol)
@@ -196,13 +218,17 @@ class GeneratorTestCase(unittest.TestCase):
   def assertChiralityMatches(self, v1_generator, v2_generator):
     """Checks chirality options against v1's without legacy stereo perception.
 
-    v2 raises where v1 assigns a molecule's stereochemistry or CIP labels, and ignores the
-    legacy setting.
+    For each test molecule, as parsed and with its stereochemistry unassigned, v2 raises
+    where v1 labels the caller's molecule with CIPLabeler, and otherwise matches v1 and
+    leaves the molecule as it was. With the labels assigned, v2 matches v1, whether or not
+    the stereochemistry is. v2 ignores the legacy setting.
     """
     self.assertJSONMatches(v1_generator, v2_generator)
     labeled = molecules(labeled=True)
     with legacy_stereo(False):
       self.assertMatches(v1_generator, v2_generator, pairs=labeled)
+      self.assertMatches(v1_generator, v2_generator,
+                         pairs=unassigned(labeled, keep_bond_stereo=True))
       expected = [fingerprints(v2_generator, v2_mol) for _, v2_mol in labeled]
     with legacy_stereo(True):
       self.assertEqual([fingerprints(v2_generator, v2_mol) for _, v2_mol in labeled], expected)
@@ -211,25 +237,26 @@ class GeneratorTestCase(unittest.TestCase):
         [fp.GetNonzeroElements() for fp in v2_generator.GetSparseCountFingerprints(v2_mols, 4)],
         [fp[3] for fp in expected])
 
-    for v1_mol, v2_mol in molecules():
-      with self.subTest(unlabeled=Chem.MolToSmiles(v1_mol)):
+    parsed = molecules()
+    for v1_mol, v2_mol in parsed + unassigned(parsed):
+      assigned = v1_mol.HasProp("_StereochemDone")
+      with self.subTest(unlabeled=Chem.MolToCXSmiles(v1_mol), assigned=assigned):
         copy = Chem.Mol(v1_mol)
         with legacy_stereo(False):
           v1_counts = v1_generator.GetSparseCountFingerprint(copy).GetNonzeroElements()
-        message = None
-        if (v2_generator.GetOptions().includeChirality
-            and not v1_mol.HasProp("_StereochemDone")):
-          message = "stereochemistry assigned"
-        elif copy.HasProp("_CIPComputed"):
-          message = "CIPLabeler's labels"
+        before = Chem.MolToCXSmiles(v2_mol.ToV1())
         for legacy in (False, True):
           with legacy_stereo(legacy):
-            if message:
-              with self.assertRaisesRegex(ValueError, message):
+            if copy.HasProp("_CIPComputed"):
+              with self.assertRaisesRegex(ValueError, "CIPLabeler's labels"):
                 v2_generator.GetSparseCountFingerprint(v2_mol)
             else:
               self.assertEqual(
                 v2_generator.GetSparseCountFingerprint(v2_mol).GetNonzeroElements(), v1_counts)
+        after = v2_mol.ToV1()
+        self.assertEqual(Chem.MolToCXSmiles(after), before)
+        self.assertEqual(after.HasProp("_StereochemDone"), assigned)
+        self.assertFalse(after.HasProp("_CIPComputed"))
 
 
 class TestMorgan(GeneratorTestCase):

@@ -7,11 +7,12 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
+#include <GraphMol/CIPLabeler/V2/CIPLabeler.h>
 #include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/Fingerprints/V2/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/V2/AtomPairGenerator.h>
-#include <GraphMol/Fingerprints/V2/CIPLabels.h>
 #include <GraphMol/Fingerprints/V2/MorganGenerator.h>
 #include <GraphMol/Fingerprints/V2/RDKitFPGenerator.h>
 #include <GraphMol/Fingerprints/V2/TopologicalTorsionGenerator.h>
@@ -20,6 +21,7 @@
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
 
+#include <optional>
 #include <utility>
 
 namespace RDKit::v2 {
@@ -68,11 +70,23 @@ std::unique_ptr<SparseIntVect<OutputType>>
 FingerprintGenerator<OutputType>::getFingerprintHelper(
     const RDMol &mol, FingerprintFuncArguments &args,
     std::uint64_t fpSize) const {
-  if (dp_fingerprintArguments->df_includeChirality) {
-    detail::requireStereochemistry(mol);
+  // As v1 does, the environments read a copy with the stereochemistry
+  // assigned. v1's Morgan labels that copy when it reaches it; v2's
+  // environment generators take a const molecule, so the copy is labeled
+  // here.
+  std::optional<RDMol> assigned;
+  const RDMol *envMol = &mol;
+  if (dp_fingerprintArguments->df_includeChirality &&
+      !mol.getIsStereochemDone()) {
+    assigned.emplace(mol);
+    MolOps::assignStereochemistry(*assigned);
+    if (!assigned->hasProp(common_properties::_CIPComputedToken)) {
+      CIPLabeler::assignCIPLabels(*assigned);
+    }
+    envMol = &*assigned;
   }
   return RDKit::Shared::FingerprintAssembly::countEnvironments<OutputType>(
-      mol, mol, args, fpSize, dp_fingerprintArguments.get(),
+      mol, *envMol, args, fpSize, dp_fingerprintArguments.get(),
       *dp_atomEnvironmentGenerator, dp_atomInvariantsGenerator.get(),
       dp_bondInvariantsGenerator.get());
 }
