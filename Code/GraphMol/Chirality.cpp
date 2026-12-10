@@ -18,6 +18,7 @@
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/Shared/Chirality.h>
 #include <GraphMol/Shared/FindStereo.h>
+#include <GraphMol/Shared/WedgeBonds.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
 #include <RDGeneral/types.h>
@@ -39,6 +40,13 @@
 namespace RDKit {
 
 namespace {
+// The molecule a bond belongs to, or an empty one when it belongs to none:
+// the shared bodies then read nothing from the molecule.
+const ROMol &owningMolOrEmpty(const Bond *bond) {
+  static const ROMol noMol;
+  return bond->hasOwningMol() ? bond->getOwningMol() : noMol;
+}
+
 bool shouldDetectDoubleBondStereo(const Bond *bond) {
   const RingInfo *ri = bond->getOwningMol().getRingInfo();
   return (!ri->numBondRings(bond->getIdx()) ||
@@ -867,17 +875,13 @@ void setStereoForBond(ROMol &mol, Bond *bond, Bond::BondStereo stereo,
 }
 
 bool hasUnknownStereoAnnotation(const Bond *bond) {
-  int hasWigglyBond = 0;
-  return bond->getBondDir() == Bond::BondDir::UNKNOWN ||
-         (bond->getPropIfPresent<int>(common_properties::_UnknownStereo,
-                                      hasWigglyBond) &&
-          hasWigglyBond);
+  return Shared::Wedging::hasUnknownStereoAnnotation(owningMolOrEmpty(bond),
+                                                     bond);
 }
 
 bool isWigglyBond(const Bond *bond, const Atom *atom) {
-  return bond->getBeginAtomIdx() == atom->getIdx() &&
-         bond->getBondType() == Bond::BondType::SINGLE &&
-         hasUnknownStereoAnnotation(bond);
+  return Shared::Wedging::isWigglyBond(owningMolOrEmpty(bond), bond,
+                                       atom->getIdx());
 }
 }  // namespace detail
 
@@ -2288,26 +2292,16 @@ void GetMolFileBondStereoInfo(
   reverse = false;
   dir = Bond::NONE;
   if (canHaveDirection(*bond)) {
-    // single bond stereo chemistry
-
-    dir = Chirality::detail::determineBondWedgeState(bond, wedgeBonds, conf);
-
-    // if this bond needs to be wedged it is possible that this
-    // wedging was determined by a chiral atom at the end of the
-    // bond (instead of at the beginning). In this case we need to
-    // reverse the begin and end atoms for the bond when we write
-    // the mol file
-    if ((dir == Bond::BEGINDASH) ||
-        (dir == Bond::BEGINWEDGE || dir == Bond::UNKNOWN)) {
-      auto wbi = wedgeBonds.find(bond->getIdx());
-      if (wbi != wedgeBonds.end() &&
-          wbi->second->getType() ==
-              Chirality::WedgeInfoType::WedgeInfoTypeChiral &&
-          static_cast<unsigned int>(wbi->second->getIdx()) !=
-              bond->getBeginAtomIdx()) {
-        reverse = true;
-      }
-    }
+    // single bond stereo chemistry; only a wedge picked for a chiral atom
+    // reads the bond's molecule
+    const auto wbi = wedgeBonds.find(bond->getIdx());
+    const auto &mol = wbi != wedgeBonds.end() &&
+                              wbi->second->getType() ==
+                                  Chirality::WedgeInfoType::WedgeInfoTypeChiral
+                          ? bond->getOwningMol()
+                          : owningMolOrEmpty(bond);
+    Shared::Wedging::getWedgeBondStereoInfo(mol, bond, wedgeBonds, conf, dir,
+                                            reverse);
   } else if (bond->getBondType() == Bond::DOUBLE) {
     if (Chirality::shouldBeACrossedBond(bond)) {
       dir = Bond::BondDir::EITHERDOUBLE;
@@ -3131,18 +3125,7 @@ void clearSingleBondDirFlags(ROMol &mol, bool onlyWedgeFlags) {
 }
 
 void clearDirFlags(ROMol &mol, bool onlyWedgeTypeBondDirs) {
-  for (auto bond : mol.bonds()) {
-    if (bond->getBondDir() == Bond::UNKNOWN ||
-        bond->getBondDir() == Bond::BondDir::EITHERDOUBLE) {
-      bond->setProp(common_properties::_UnknownStereo, 1);
-    }
-
-    if (onlyWedgeTypeBondDirs == false ||
-        (bond->getBondDir() != Bond::BondDir::ENDDOWNRIGHT &&
-         bond->getBondDir() != Bond::BondDir::ENDUPRIGHT)) {
-      bond->setBondDir(Bond::NONE);
-    }
-  }
+  Shared::Wedging::clearDirFlags(mol, onlyWedgeTypeBondDirs);
 }
 
 void clearAllBondDirFlags(ROMol &mol) { clearDirFlags(mol, false); }
