@@ -11,11 +11,10 @@
 //! The stereo information that the chirality options of v2's fingerprints
 //! read: CIPLabeler's labels, stored on the molecule, as v1's read them
 //! without legacy stereo perception. Where a molecule lacks its
-//! stereochemistry, v1 and v2 assign it on a copy, which the environments
-//! read and which v2 labels. Where an atom invariant needs labels that the
-//! caller's molecule lacks, v1 assigns them in place and v2 raises, since its
-//! generators take a const molecule: the caller labels it with v2's
-//! CIPLabeler.
+//! stereochemistry, v1 and v2 assign it and the labels on a copy, which the
+//! environments read. Where an option reads labels that the caller's molecule
+//! lacks, v1 assigns them in place and v2 raises, since its generators take a
+//! const molecule: the caller labels it with v2's CIPLabeler.
 #ifndef RD_V2_FINGERPRINTS_CIPLABELS_H
 #define RD_V2_FINGERPRINTS_CIPLABELS_H
 
