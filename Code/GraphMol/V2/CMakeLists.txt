@@ -26,3 +26,6 @@ rdkit_catch_test(rdmolOpsCatch catch_rdmol_ops.cpp
 
 rdkit_catch_test(rdmolCanonCatch catch_rdmol_canon.cpp
         LINK_LIBRARIES SmilesParse GraphMolV2)
+
+rdkit_catch_test(rdmolStereoCatch catch_rdmol_stereo.cpp
+        LINK_LIBRARIES FileParsers SmilesParse GraphMolV2)

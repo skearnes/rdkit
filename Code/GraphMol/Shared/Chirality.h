@@ -476,13 +476,14 @@ void detectAtropisomersPostSanitization(Mol &mol, const RingInfo &rings,
   }
 }
 
-//! The body of the non-legacy MolOps::assignStereochemistry. \c rings holds
-//! the molecule's symmetrized SSSR, and \c conf names the conformer that
-//! atropisomer detection reads, or none. The caller updates the property
-//! cache first.
+//! The body of the non-legacy MolOps::assignStereochemistry, returning the
+//! potential stereo it found. \c rings holds the molecule's symmetrized SSSR,
+//! and \c conf names the conformer that atropisomer detection reads, or none.
+//! The caller updates the property cache first.
 template <class Mol, class ConfRef>
-void stereoPerception(Mol &mol, const RingInfo &rings, ConfRef conf,
-                      bool cleanIt, bool flagPossibleStereoCenters) {
+std::vector<StereoInfo> stereoPerception(Mol &mol, const RingInfo &rings,
+                                         ConfRef conf, bool cleanIt,
+                                         bool flagPossibleStereoCenters) {
   using A = MolAccessor<Mol>;
   if (cleanIt) {
     for (const auto atom : A::atoms(mol)) {
@@ -502,9 +503,8 @@ void stereoPerception(Mol &mol, const RingInfo &rings, ConfRef conf,
   setBondStereoFromDirections(mol);
 
   // do the actual perception
-  const auto sinfo = FindStereo::findPotentialStereo(mol, rings, cleanIt,
-                                                     flagPossibleStereoCenters);
-  A::setMolProp(mol, "_potentialStereo", sinfo, true);
+  auto sinfo = FindStereo::findPotentialStereo(mol, rings, cleanIt,
+                                               flagPossibleStereoCenters);
 
   if (flagPossibleStereoCenters) {
     for (const auto &si : sinfo) {
@@ -524,6 +524,7 @@ void stereoPerception(Mol &mol, const RingInfo &rings, ConfRef conf,
     AtropisomerCleanup::cleanupAtropisomerStereoGroups(mol);
     ChiralityCleanup::cleanupStereoGroups(mol);
   }
+  return sinfo;
 }
 }  // namespace
 }  // namespace RDKit::Shared::StereoPerception
