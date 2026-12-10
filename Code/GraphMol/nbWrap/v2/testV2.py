@@ -733,6 +733,176 @@ class TestParsing(unittest.TestCase):
       v2.MolFromSmiles("CO* |$;;star_e$|")
 
 
+# Writer inputs that SMILES and STEREO_SMILES lack: double-bond stereo across
+# a ring closure and along a conjugated chain, non-tetrahedral centers, atom
+# maps, an isotope next to a cation, and molecules with more than one
+# fragment.
+WRITING_SMILES = [
+  "C/C=C/1CCCCC/1",
+  "C/C=C/C=C/C",
+  "F[Pt@SP1](Cl)(Br)I",
+  "S[As@TB1](F)(Cl)(Br)N",
+  "[*:1]CC[*:2]",
+  "[CH3:2]C[CH3:1]",
+  "[13CH3][CH2+]",
+  "CC.O.[Na+].[Cl-]",
+  "C[C@H](F)Cl.C[C@@H](F)Cl",
+]
+
+
+def writing_mols():
+  """Returns (label, v1 molecule, v2 copy) for each input of the writers' tests.
+
+  One molecule has explicit hydrogens, some of them on a double bond's atoms.
+  """
+  labeled = [(smi, Chem.MolFromSmiles(smi)) for smi in SMILES + STEREO_SMILES + WRITING_SMILES]
+  hydrogens = "C[C@H](F)/C=C/C with explicit hydrogens"
+  labeled.append((hydrogens, Chem.AddHs(Chem.MolFromSmiles("C[C@H](F)/C=C/C"))))
+  return [(label, v1, v2.Mol(v1)) for label, v1 in labeled]
+
+
+def written(write, *args, **kwargs):
+  """Returns write's SMILES, or its exception's type and the first two lines of its message.
+
+  An invariant violation's message goes on to give the check's file and line, which differ between
+  v1 and v2.
+  """
+  try:
+    return write(*args, **kwargs)
+  except (RuntimeError, ValueError) as error:
+    return type(error), [line.strip() for line in str(error).splitlines()[:2]]
+
+
+def seed_random_smiles(mol):
+  """Seeds the generator that random SMILES draw from, through v1's MolToRandomSmilesVect."""
+  Chem.MolToRandomSmilesVect(mol, 1, randomSeed=42)
+
+
+class TestWriting(unittest.TestCase):
+
+  KEYWORDS = ("isomericSmiles", "kekuleSmiles", "canonical", "allBondsExplicit", "allHsExplicit",
+              "ignoreAtomMapNumbers")
+  FRAGMENT_KEYWORDS = KEYWORDS[:-1]
+  PARAMS = (
+    ("doIsomericSmiles", False),
+    ("doKekule", True),
+    ("canonical", False),
+    ("cleanStereo", False),
+    ("allBondsExplicit", True),
+    ("allHsExplicit", True),
+    ("rootedAtAtom", 1),
+    ("includeDativeBonds", False),
+    ("ignoreAtomMapNumbers", True),
+  )
+
+  def test_mol_to_smiles_matches_v1(self):
+    for label, v1, mol in writing_mols():
+      for rootedAtAtom in (-1, 0, v1.GetNumAtoms() - 1):
+        for values in itertools.product((False, True), repeat=len(self.KEYWORDS)):
+          kwargs = dict(zip(self.KEYWORDS, values), rootedAtAtom=rootedAtAtom)
+          with self.subTest(smiles=label, kwargs=kwargs):
+            self.assertEqual(v2.MolToSmiles(mol, **kwargs), Chem.MolToSmiles(v1, **kwargs))
+
+  def test_params_match_v1(self):
+    for label, v1, mol in writing_mols():
+      atoms = range(v1.GetNumAtoms())
+      for field, value in self.PARAMS:
+        params = Chem.SmilesWriteParams()
+        setattr(params, field, value)
+        with self.subTest(smiles=label, field=field):
+          self.assertEqual(v2.MolToSmiles(mol, params), Chem.MolToSmiles(v1, params))
+          self.assertEqual(written(v2.MolFragmentToSmiles, mol, params, atoms),
+                           written(Chem.MolFragmentToSmiles, v1, params, atoms))
+
+  def test_positional_arguments_match_v1(self):
+    v1 = Chem.MolFromSmiles("[CH3:1]/C=C/c1ccccc1")
+    mol = v2.Mol(v1)
+    args = (False, True, 2, False, True, True, False, True)
+    self.assertEqual(v2.MolToSmiles(mol, *args), Chem.MolToSmiles(v1, *args))
+    args = ([0, 1, 2, 3], [0, 1, 2], None, None, False, True, 2, False, True, True)
+    self.assertEqual(v2.MolFragmentToSmiles(mol, *args), Chem.MolFragmentToSmiles(v1, *args))
+
+  def test_random_smiles_match_v1(self):
+    params = Chem.SmilesWriteParams()
+    params.doRandom = True
+    for label, v1, mol in writing_mols():
+      atoms = range(v1.GetNumAtoms())
+      with self.subTest(smiles=label):
+        seed_random_smiles(v1)
+        expected = [Chem.MolToSmiles(v1, doRandom=True) for _ in range(5)]
+        expected += [Chem.MolFragmentToSmiles(v1, params, atoms) for _ in range(5)]
+        seed_random_smiles(v1)
+        actual = [v2.MolToSmiles(mol, doRandom=True) for _ in range(5)]
+        actual += [v2.MolFragmentToSmiles(mol, params, atoms) for _ in range(5)]
+        self.assertEqual(actual, expected)
+
+  def test_mol_fragment_to_smiles_matches_v1(self):
+    for label, v1, mol in writing_mols():
+      even = range(0, v1.GetNumAtoms(), 2)
+      between = [
+        bond.GetIdx() for bond in v1.GetBonds()
+        if bond.GetBeginAtomIdx() % 2 == 0 and bond.GetEndAtomIdx() % 2 == 0
+      ]
+      atoms = range(v1.GetNumAtoms())
+      symbols = [f"[{atom.GetSymbol()}:{atom.GetIdx()}]" for atom in v1.GetAtoms()]
+      fragments = [
+        dict(atomsToUse=atoms),
+        dict(atomsToUse=atoms, bondsToUse=range(v1.GetNumBonds())),
+        dict(atomsToUse=atoms, bondsToUse=[]),
+        dict(atomsToUse=even, bondsToUse=between),
+        dict(atomsToUse=even, rootedAtAtom=even[-1]),
+        dict(atomsToUse=atoms, atomSymbols=symbols, bondSymbols=["~"] * v1.GetNumBonds()),
+      ]
+      for fragment in fragments:
+        for values in itertools.product((False, True), repeat=len(self.FRAGMENT_KEYWORDS)):
+          kwargs = dict(fragment, **dict(zip(self.FRAGMENT_KEYWORDS, values)))
+          with self.subTest(smiles=label, kwargs=kwargs):
+            self.assertEqual(written(v2.MolFragmentToSmiles, mol, **kwargs),
+                             written(Chem.MolFragmentToSmiles, v1, **kwargs))
+
+  def test_mol_fragment_to_smiles_errors_match_v1(self):
+    v1 = Chem.MolFromSmiles("CCO")
+    mol = v2.Mol(v1)
+    cases = [
+      (dict(atomsToUse=[]), "atomsToUse must not be empty"),
+      (dict(atomsToUse=[0, 3]), "list element larger than allowed value"),
+      (dict(atomsToUse=[0, 1], bondsToUse=[2]), "list element larger than allowed value"),
+      (dict(atomsToUse=[0, 1], atomSymbols=["C"]), "length of atom symbol list != number of atoms"),
+      (dict(atomsToUse=[0, 1], bondSymbols=["-"]), "length of bond symbol list != number of bonds"),
+    ]
+    for kwargs, message in cases:
+      with self.subTest(kwargs=kwargs):
+        with self.assertRaisesRegex(ValueError, re.escape(message)):
+          Chem.MolFragmentToSmiles(v1, **kwargs)
+        with self.assertRaisesRegex(ValueError, re.escape(message)):
+          v2.MolFragmentToSmiles(mol, **kwargs)
+
+  def test_mol_fragment_to_smiles_rejects_negative_indices(self):
+    mol = v2.Mol(Chem.MolFromSmiles("CCO"))
+    with self.assertRaisesRegex(ValueError, "list element is negative"):
+      v2.MolFragmentToSmiles(mol, atomsToUse=[0, -1])
+    with self.assertRaisesRegex(ValueError, "list element is negative"):
+      v2.MolFragmentToSmiles(mol, atomsToUse=[0, 1], bondsToUse=[-1])
+
+  def test_rooted_errors_match_v1(self):
+    v1 = Chem.MolFromSmiles("CC.O")
+    mol = v2.Mol(v1)
+    cases = [
+      ("MolToSmiles", (), "rootedAtAtom must be less than the number of atoms", 3),
+      ("MolFragmentToSmiles", ([0, 1], ), "rootedAtAtom not found in atomsToUse", 2),
+      ("MolFragmentToSmiles", ([0, 1], ), "rootedAtomAtom must be less than the number of atoms",
+       7),
+      ("MolFragmentToSmiles", ([0, 1, 2], ),
+       "rootedAtAtom can only be used with molecules that have a single fragment", 0),
+    ]
+    for name, args, message, rootedAtAtom in cases:
+      with self.subTest(name=name, rootedAtAtom=rootedAtAtom):
+        with self.assertRaisesRegex(RuntimeError, re.escape(message)):
+          getattr(Chem, name)(v1, *args, rootedAtAtom=rootedAtAtom)
+        with self.assertRaisesRegex(RuntimeError, re.escape(message)):
+          getattr(v2, name)(mol, *args, rootedAtAtom=rootedAtAtom)
+
+
 class TestThreads(unittest.TestCase):
 
   def run_threads(self, *workers):
@@ -758,6 +928,30 @@ class TestThreads(unittest.TestCase):
 
     results = self.run_threads(*[copy_and_convert] * 8)
     self.assertEqual(set().union(*results), {"c1ccc2ccccc2c1"})
+
+  def test_concurrent_writing(self):
+    v1 = Chem.MolFromSmiles("C[C@H](N)C(=O)O.c1ccc2ccccc2c1")
+    mol = v2.Mol(v1)
+    params = Chem.SmilesWriteParams()
+    params.doKekule = True
+
+    def write():
+      return [(v2.MolToSmiles(mol), v2.MolToSmiles(mol, params),
+               v2.MolFragmentToSmiles(mol, [0, 1, 2, 3])) for _ in range(100)]
+
+    expected = [(Chem.MolToSmiles(v1), Chem.MolToSmiles(v1, params),
+                 Chem.MolFragmentToSmiles(v1, [0, 1, 2, 3]))] * 100
+    for result in self.run_threads(*[write] * 8):
+      self.assertEqual(result, expected)
+
+  def test_concurrent_random_writing(self):
+    mol = v2.Mol(Chem.MolFromSmiles("C[C@H](N)C(=O)O.c1ccc2ccccc2c1"))
+
+    def write():
+      return {Chem.CanonSmiles(v2.MolToSmiles(mol, doRandom=True)) for _ in range(100)}
+
+    results = self.run_threads(*[write] * 8)
+    self.assertEqual(set().union(*results), {v2.MolToSmiles(mol)})
 
   def test_reads_during_writes(self):
     mol = v2.Mol(Chem.MolFromSmiles("c1ccc2ccccc2c1"))
