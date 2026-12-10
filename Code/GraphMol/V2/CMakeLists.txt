@@ -2,11 +2,12 @@ rdkit_library(GraphMolV2
         RDMol.cpp SubstanceGroup.cpp RDMolConversion.cpp PropToken.cpp
         ConjugHybrid.cpp AddHs.cpp FindRings.cpp MolOps.cpp Kekulize.cpp
         Aromaticity.cpp Chirality.cpp Atropisomers.cpp Matrices.cpp Atom.cpp
-        new_canon.cpp
+        new_canon.cpp Canon.cpp
         LINK_LIBRARIES GraphMol RDGeneral)
 target_compile_definitions(GraphMolV2 PRIVATE RDKIT_GRAPHMOLV2_BUILD)
 
-rdkit_headers(GraphMolEnums.h
+rdkit_headers(Canon.h
+        GraphMolEnums.h
         MolOps.h
         PropToken.h
         RDMol.h

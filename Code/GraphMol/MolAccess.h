@@ -192,6 +192,18 @@ struct MolAccessor<ROMol> {
     atom->setProp(common_properties::_chiralPermutation, perm);
   }
 
+  //! Reads the atom's common_properties::_chiralPermutation as an int, which
+  //! a caller may have set negative, if the atom has one.
+  static bool signedChiralPermutationIfPresent(const ROMol &, const Atom *atom,
+                                               int &perm) {
+    return atom->getPropIfPresent(common_properties::_chiralPermutation, perm);
+  }
+
+  //! Stores the permutation as an int.
+  static void setSignedChiralPermutation(ROMol &, Atom *atom, int perm) {
+    atom->setProp(common_properties::_chiralPermutation, perm);
+  }
+
   //! The permutation that describes the atom's non-tetrahedral stereo with
   //! its bonds in the order of \c probe, or 0 without one.
   static unsigned int chiralPermutationForOrder(const ROMol &, const Atom *atom,
@@ -729,6 +741,12 @@ struct MolAccessor<ROMol> {
   //! common_properties::_StereochemDone.
   static bool isStereochemDone(const ROMol &mol) {
     return mol.hasProp(common_properties::_StereochemDone);
+  }
+
+  //! Marks stereochemistry as assigned, so that assignStereochemistry skips
+  //! the molecule.
+  static void setStereochemDone(ROMol &mol) {
+    mol.setProp(common_properties::_StereochemDone, 1);
   }
 
   static void assignStereochemistry(ROMol &mol, bool cleanIt) {

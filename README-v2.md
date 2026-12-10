@@ -50,9 +50,15 @@ New types are in the `RDKit::v2` namespace, in `Code/GraphMol/V2/`, which builds
 - `RDKit::v2::CIPLabeler::assignCIPLabels` (`Code/GraphMol/CIPLabeler/V2/CIPLabeler.h`, body in `CIPLabeler/Shared/`): v1's CIP labeler, for all of an `RDMol` or a selection of its atoms and bonds. It stores v1's `_CIPCode`, `_CIPNeighborOrder`, and `_CIPComputed` properties, sets the stereo of the double bonds it labels as v1's does, and raises v1's `CIPLabeler::MaxIterationsExceeded` and `TooManyNodesException`.
 - `RDKit::v2::Canon::rankMolAtoms` and `rankFragmentAtoms` (`Code/GraphMol/V2/new_canon.h`, bodies in `Shared/NewCanon.h`): canonical atom ranks, as v1's functions of the same names. For a molecule without rings that `fastFindRings` or a fuller search found, they find the rings for the call and leave the molecule's ring info as it is, so they write nothing to a `const RDMol`.
 - `RDKit::v2::SmilesParse::RDMolFromSmiles` (`Code/GraphMol/SmilesParse/V2/SmilesParse.h`): parses a SMILES into an `RDMol` with v1's `MolFromSmiles` and `toRDMol`, taking the same `SmilesParserParams` (skearnes/rdkit#45). It returns null and throws where `MolFromSmiles` does, and throws `ValueErrorException` for a molecule with queries.
+- `RDKit::v2::MolToSmiles`, `MolFragmentToSmiles`, and `MolToRandomSmilesVect` (`Code/GraphMol/SmilesParse/V2/SmilesWrite.h`, bodies in `SmilesParse/Shared/SmilesWrite.h` and `Shared/Canon.h`): v1's SMILES writer for a `const RDMol`, taking v1's `SmilesWriteParams`.
+  - They write from a copy and change nothing on the molecule. The output order comes back through an optional `v2::SmilesOutputOrder`, where v1 stores `_smilesAtomOutputOrder` and `_smilesBondOutputOrder` on the molecule.
+  - They raise `ValueErrorException` for a molecule with query atoms or bonds, which v1 writes as SMARTS.
+  - `MolFragmentToSmiles` raises `Invar::Invariant` for an atom or bond index out of range, where v1 sets a bit past its bitset (skearnes/rdkit#95).
+  - Each fragment of a molecule with several is written from a copy of the whole molecule with the other fragments removed one atom at a time, so a large molecule with many fragments writes slowly (skearnes/rdkit#98).
+  - `params.doRandom` and `MolToRandomSmilesVect` draw from the random number generator all of RDKit shares, so only one thread at a time may write that way.
 - `RDKit::v2::QueryOps` (`Code/GraphMol/V2/RDMol.h`): `isMetal` for an `AtomData`, `isAtomDummy` for an `RDMol` atom, `hasBondTypeQuery` and `hasComplexBondTypeQuery` for an `RDMol` bond query, and `isComplexQuery` for an `RDMol` atom or bond query, as v1 has them for v1 atoms, bonds, and bond queries.
 - `rdkit.Chem.v2` (`Code/GraphMol/nbWrap/v2`, `rdkit/Chem/v2`): nanobind bindings to `RDMol`, `v2::MolOps`, `RDMolFromSmiles`, canonical ranking, the fingerprint generators, and CIPLabeler, which [Python](#python) describes.
-- `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` compares each port with v1.
+- `Code/Bench/data`: NVIDIA's curated SMILES sets (hard Kekulé structures, organometallics, radicals, hypervalent atoms, atropisomers, and molecules binned by ring count and size), on which `catch_rdmol_ops.cpp` and the other v2 tests compare each port with v1.
 
 ## Hydrogens
 
@@ -160,6 +166,8 @@ These files build the new ones:
 
 `Code/GraphMol/Atom.h` defines `detail::AtomValenceCaches` and makes it a friend. It reads and sets an atom's valence caches, which `Atom` keeps private, so that `toRDMol` and `toRWMol` can copy them.
 
+`Code/GraphMol/Chirality.h` declares `Chirality::detail::chiralPermutationForOrder`, the body of `getChiralPermutation` taking the center's bonds as indices, which `NontetrahedralStereo.cpp` defines and both molecule types call.
+
 `Code/GraphMol/MolAccess.h` specializes `MolAccessor` for `ROMol` and `RWMol`. These build a body from `Code/GraphMol/Shared/` for v1's molecules through it and define v1's entry points; the file of the same name in `V2/` builds the body for `RDMol`. v1's behavior is unchanged.
 
 - `Code/GraphMol/ConjugHybrid.cpp` (`Shared/ConjugHybrid.h`): `setConjugation`, `setHybridization`, and `atomHasConjugatedBond`.
@@ -173,7 +181,7 @@ These files build the new ones:
 - `Code/GraphMol/Bridgeheads.cpp` (`Shared/Bridgeheads.h`): `MolOps::findBridgeheads` and `MolOps::details::findRingPairs`, which take the rings as a `RingInfo`. v1 passes the molecule's own, symmetrizing them first for `findBridgeheads`.
 - `Code/GraphMol/Atropisomers.cpp` (`Shared/Atropisomers.h`): `Atropisomers::cleanupAtropisomerStereoGroups`, `Atropisomers::getAtropisomerAtomsAndBonds`, and `Atropisomers::detectAtropisomerChirality` with the geometry its wedging shares. The bodies read a conformer through the accessor; v1 names one by pointer, null for none.
 - `Code/GraphMol/new_canon.cpp` (`Shared/NewCanon.h`): `Canon::rankMolAtoms` and `Canon::rankFragmentAtoms`, with the canon atoms' setup, the three atom comparisons, and `Canon::detail::rankWithFunctor`. The bodies take the molecule's rings; v1 finds them with `fastFindRings` when the molecule has none and clears them afterward, and v2 finds them into a `RingInfo` of its own. `new_canon.h` declares the comparison functors' `operator()`, which `new_canon.cpp` defines, and gives `RefinePartitions` and `BreakTies` an overload taking the atom count.
-- `Code/GraphMol/Canon.cpp` (`Shared/Canon.h`): `Canon::canonicalizeFragment`, the traversal that orders a fragment's atoms and bonds for writing, with the canonicalization of its double bond directions and chiral tags, and `Canon::chiralAtomNeedsTagInversion`. `MolStackOps`, which each stack element type specializes, builds and reads the traversal's stack: v1's is `Canon::MolStackElem`.
+- `Code/GraphMol/Canon.cpp` (`Shared/Canon.h`): `Canon::canonicalizeFragment`, the traversal that orders a fragment's atoms and bonds for writing, with the canonicalization of its double bond directions and chiral tags, `Canon::chiralAtomNeedsTagInversion`, and `Canon::canonicalizeEnhancedStereo`. `MolStackOps`, which each stack element type specializes, builds and reads the traversal's stack: v1's is `Canon::MolStackElem`.
 - `Code/GraphMol/SmilesParse/SmilesWrite.cpp` (`SmilesParse/Shared/SmilesWrite.h`): `SmilesWrite::GetAtomSmiles`, `SmilesWrite::GetBondSmiles`, `SmilesWrite::detail::MolToSmiles`, and `MolFragmentToSmiles`. The last two write each fragment from an edited copy and return the atom and bond output orders, which v1's functions store on the molecule as `_smilesAtomOutputOrder` and `_smilesBondOutputOrder`.
 - `Code/GraphMol/Atom.cpp` (`Shared/Atom.h`): `numPiElectrons`. v1 answers for an aromatic or sp3 atom without an owning molecule before calling the body.
 - `Code/GraphMol/Matrices.cpp` (`Shared/Matrices.h`): `getDistanceMat` for the whole molecule, the Floyd-Warshall search that its overload for a subset of the atoms also runs, and `get3DDistanceMat`'s distances. v1 passes `get3DDistanceMat`'s body the positions of a `Conformer`, v2 those of `getConformerPositions`.
@@ -194,7 +202,8 @@ These files build the new ones:
 - `RDKit::v2::PropToken` and its tokens (`V2/PropToken.{h,cpp}`) live in `types.h` and `types.cpp` on NVIDIA's branch.
 - `hasNonTetrahedralStereo` for an `RDMol`, in `V2/MolAccess.h`, repeats the chiral tags that v1's `Chirality::hasNonTetrahedralStereo` checks.
 - `isAtomBridgehead` for an `RDMol`, in `V2/Chirality.cpp`, repeats the degree and ring bond checks of v1's `queryIsAtomBridgehead` before calling the shared bridgehead finder, and `symbol`, in `V2/MolAccess.h`, repeats v1's `Atom::getSymbol`.
-- `molFrags` for an `RDMol`, in `V2/FindRings.cpp`, repeats v1's `MolOps::getMolFrags` for atom indices.
+- `molFrags` for an `RDMol`, in `V2/FindRings.cpp`, repeats v1's `MolOps::getMolFrags` for atom indices, and `fragmentIndices` and `fragmentCopies`, in `V2/MolAccess.h`, repeat its numbering of the fragments and its copies of them for the SMILES writer.
+- `RDKit::v2::detail::MolStackElem` (`V2/Canon.h`) repeats v1's `Canon::MolStackElem` with an atom or bond index in place of a pointer.
 - `RDKit::v2::QueryOps::isMetal` repeats the element list of v1's `M` query, and `RDKit::v2::QueryOps::isAtomDummy`, `hasBondTypeQuery`, `hasComplexBondTypeQuery`, and `isComplexQuery` repeat v1's functions of those names for `RDMol` atoms and queries.
 - v2's fingerprint generator classes (`Fingerprints/V2/FingerprintGenerator.h`, `MorganGenerator.h`, `RDKitFPGenerator.h`, `AtomPairGenerator.h`, and `TopologicalTorsionGenerator.h`) repeat v1's declarations for an `RDMol`, since a virtual method cannot be a template over the molecule type. Their bodies are shared; only the classes and their small methods (`infoString`, `clone`, `getResultSize`, the factories) are repeated, with `defaultGenerator`'s switch in `Fingerprints/V2/FingerprintGenerator.cpp` repeating the one in v1's default-generator functions.
 
@@ -203,7 +212,7 @@ These files build the new ones:
 Remove these once v1 functions accept `RDMol` and `ROMol` is retired:
 
 - `Code/GraphMol/V2/RDMolConversion.{h,cpp}` and `Code/GraphMol/V2/catch_rdmol_conversion.cpp`.
-- The v1 comparisons in `Code/GraphMol/V2/catch_rdmol_ops.cpp`, which need the conversions and v1's functions.
+- The v1 comparisons in `Code/GraphMol/V2/catch_rdmol_ops.cpp` and `Code/GraphMol/SmilesParse/V2/catch_smiles_write.cpp`, which need the conversions and v1's functions.
 - `Code/GraphMol/MolAccess.h`, `MolAccessor`, and the templates in `Shared/`, which then need only `RDMol`.
 - `RDMolFromSmiles` parses with v1's `MolFromSmiles` and converts with `toRDMol`, so it throws for SMILES with queries, until the parser builds an `RDMol`. #14 has NVIDIA's parser as a later fast path.
 - `RDMol::getConformerId`, `RDMol::getAtomBookmarks`, and `RDMol::getBondBookmarks`, unless other code has come to use them.

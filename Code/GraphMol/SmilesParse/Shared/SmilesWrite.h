@@ -86,8 +86,7 @@ std::string getAtomChiralityInfo(const Mol &mol, AtomRef atom) {
       // we need to also add permutation info
       int permutation = 0;
       if (chiralTag > Atom::ChiralType::CHI_OTHER &&
-          A::atomPropIfPresent(mol, atom, common_properties::_chiralPermutation,
-                               permutation) &&
+          A::signedChiralPermutationIfPresent(mol, atom, permutation) &&
           !SmilesParseOps::checkChiralPermutation(chiralTag, permutation)) {
         throw ValueErrorException("bad chirality spec");
       } else if (permutation) {
@@ -412,7 +411,7 @@ std::string fragmentSmilesConstruct(
   std::map<int, int> ringClosureMap;
   int ringIdx, closureVal;
   if (!params.canonical) {
-    A::setMolProp(mol, common_properties::_StereochemDone, 1, false);
+    A::setStereochemDone(mol);
   }
   std::vector<unsigned int> ringClosuresToErase;
 
@@ -683,6 +682,12 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
       }
     }
     CHECK_INVARIANT(nextAtomIdx >= 0, "no start atom found");
+    // TODO(skearnes/rdkit#94): rootedAtAtom's index in its fragment is
+    // right only when the fragment's atoms are numbered consecutively.
+    // Named idx so that v1's error text matches the check in
+    // ROMol::getAtomWithIdx that this one precedes.
+    const auto idx = static_cast<unsigned int>(nextAtomIdx);
+    URANGE_CHECK(idx, nAtoms);
     vfragsmi[fragIdx] = fragmentSmilesConstruct(
         tmol, nextAtomIdx, colors, ranks, params, atomOrdering, bondOrdering);
 
@@ -784,6 +789,8 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
   }
   std::string res;
 
+  // TODO(skearnes/rdkit#95): v1's MolFragmentToSmiles passes the indices
+  // unchecked.
   boost::dynamic_bitset<> atomsInPlay(A::numAtoms(mol), 0);
   for (auto aidx : atomsToUse) {
     atomsInPlay.set(aidx);
@@ -854,7 +861,7 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
     if (!A::isStereochemDone(mol)) {
       A::assignStereochemistry(tmol, true);
     } else {
-      A::setMolProp(tmol, common_properties::_StereochemDone, 1, false);
+      A::setStereochemDone(tmol);
       // we need the CIP codes:
       for (auto aidx : atomsToUse) {
         std::string cipCode;
@@ -892,10 +899,14 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
                     A::otherAtomIndex(tmol, nbrBond, bondAtomIdx);
                 if (nbrIdx != static_cast<unsigned int>(stereoAtomIdx) &&
                     atomsInPlay[nbrIdx]) {
-                  if (stereoAtomIdx == stereoAtoms[0]) {
-                    A::setStereoAtoms(tmol, bnd, nbrIdx, stereoAtoms[1]);
+                  // TODO(skearnes/rdkit#96): nbrIdx can be the double bond's
+                  // other atom. The stereo atoms are read again so that the
+                  // second end sees what the first end set.
+                  const auto &current = A::stereoAtoms(tmol, bnd);
+                  if (stereoAtomIdx == current[0]) {
+                    A::setStereoAtoms(tmol, bnd, nbrIdx, current[1]);
                   } else {
-                    A::setStereoAtoms(tmol, bnd, stereoAtoms[0], nbrIdx);
+                    A::setStereoAtoms(tmol, bnd, current[0], nbrIdx);
                   }
                   updated = true;
                   const auto stereo = A::bondStereo(tmol, bnd);

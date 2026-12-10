@@ -18,9 +18,11 @@
 
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
+#include <GraphMol/Chirality.h>
 #include <GraphMol/PeriodicTable.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/V2/Canon.h>
 #include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/PropToken.h>
 #include <GraphMol/V2/RDMol.h>
@@ -223,6 +225,36 @@ struct MolAccessor<v2::RDMol> {
                           atomIdx, perm);
   }
 
+  //! Reads the atom's permutation as an int, if the atom has one. v2 stores
+  //! it unsigned.
+  static bool signedChiralPermutationIfPresent(const v2::RDMol &mol,
+                                               atomindex_t atomIdx, int &perm) {
+    unsigned int value = 0;
+    if (!mol.getAtomPropIfPresent(
+            v2::common_properties::_chiralPermutationToken, atomIdx, value)) {
+      return false;
+    }
+    perm = static_cast<int>(value);
+    return true;
+  }
+
+  //! Stores a permutation that is not negative.
+  static void setSignedChiralPermutation(v2::RDMol &mol, atomindex_t atomIdx,
+                                         int perm) {
+    PRECONDITION(perm >= 0, "negative chiral permutation");
+    setChiralPermutation(mol, atomIdx, static_cast<unsigned int>(perm));
+  }
+
+  //! The permutation of a non-tetrahedral center's bonds for writing them in
+  //! the order of \c probe, as v1's Chirality::getChiralPermutation.
+  static unsigned int chiralPermutationForOrder(const v2::RDMol &mol,
+                                                atomindex_t atomIdx,
+                                                const INT_LIST &probe) {
+    return Chirality::detail::chiralPermutationForOrder(
+        chiralTag(mol, atomIdx), chiralPermutation(mol, atomIdx),
+        atomBonds(mol, atomIdx), probe);
+  }
+
   static Atom::HybridizationType hybridization(const v2::RDMol &mol,
                                                atomindex_t atomIdx) {
     return static_cast<Atom::HybridizationType>(
@@ -265,6 +297,14 @@ struct MolAccessor<v2::RDMol> {
     return mol.calcAtomImplicitValence(atomIdx, false);
   }
 
+  //! v1's implicit valence: the computed hydrogen count, or 0 when the
+  //! count is fixed. Needs the cached valences.
+  static unsigned int implicitValence(const v2::RDMol &mol,
+                                      atomindex_t atomIdx) {
+    const auto &atom = mol.getAtom(atomIdx);
+    return atom.getImplicitHsFixed() ? 0 : atom.getNumImplicitHs();
+  }
+
   //! v1's explicit-hydrogen count: the fixed hydrogen count, or 0 when the
   //! count is computed.
   static unsigned int numExplicitHs(const v2::RDMol &mol,
@@ -301,8 +341,27 @@ struct MolAccessor<v2::RDMol> {
     return mol.getAtomMapNum(atomIdx);
   }
 
+  //! Sets the atom's map number, clearing it for 0.
+  static void setAtomMapNum(v2::RDMol &mol, atomindex_t atomIdx, int mapNum) {
+    if (mapNum) {
+      mol.setSingleAtomProp(v2::common_properties::molAtomMapNumberToken,
+                            atomIdx, mapNum);
+    } else {
+      mol.clearSingleAtomProp(v2::common_properties::molAtomMapNumberToken,
+                              atomIdx);
+    }
+  }
+
   static bool hasQuery(const v2::RDMol &mol, atomindex_t atomIdx) {
     return mol.hasAtomQuery(atomIdx);
+  }
+
+  //! Whether the atom's query requires exactly one hydrogen. v2's SMILES
+  //! writer, the caller, rejects query atoms, so this requires an atom
+  //! without a query.
+  static bool hasSingleHQuery(const v2::RDMol &mol, atomindex_t atomIdx) {
+    PRECONDITION(!mol.hasAtomQuery(atomIdx), "query atoms are not supported");
+    return false;
   }
 
   //! Whether the atom or one of its bonds is aromatic.
@@ -731,6 +790,124 @@ struct MolAccessor<v2::RDMol> {
     mol.removeAtom(atomIdx, false);
   }
 
+  // SMILES writing
+
+  using MolStack = std::vector<v2::detail::MolStackElem>;
+
+  //! Whether stereochemistry has been assigned.
+  static bool isStereochemDone(const v2::RDMol &mol) {
+    return mol.getIsStereochemDone();
+  }
+
+  //! Marks stereochemistry as assigned, so that assignStereochemistry skips
+  //! the molecule.
+  static void setStereochemDone(v2::RDMol &mol) {
+    mol.setIsStereochemDone(true);
+  }
+
+  static void assignStereochemistry(v2::RDMol &mol, bool cleanIt) {
+    v2::MolOps::assignStereochemistry(mol, cleanIt);
+  }
+
+  //! The writer's working copy: the whole molecule without its conformers.
+  //! RDMol's quick copy, unlike v1's, drops the atoms' and bonds' properties.
+  static v2::RDMol quickCopy(const v2::RDMol &mol) {
+    v2::RDMol res(mol);
+    res.clearConformers();
+    return res;
+  }
+
+  //! Fills \c fragmentOf with each atom's fragment, numbered in the order of
+  //! the fragments' first atoms, and returns the number of fragments.
+  static unsigned int fragmentIndices(const v2::RDMol &mol,
+                                      std::vector<int> &fragmentOf) {
+    fragmentOf.assign(mol.getNumAtoms(), -1);
+    int numFragments = 0;
+    std::vector<atomindex_t> toVisit;
+    for (atomindex_t start = 0; start < mol.getNumAtoms(); ++start) {
+      if (fragmentOf[start] >= 0) {
+        continue;
+      }
+      fragmentOf[start] = numFragments;
+      toVisit.push_back(start);
+      while (!toVisit.empty()) {
+        const atomindex_t atomIdx = toVisit.back();
+        toVisit.pop_back();
+        for (const auto bondIdx : atomBonds(mol, atomIdx)) {
+          const auto nbrIdx = otherAtomIndex(mol, bondIdx, atomIdx);
+          if (fragmentOf[nbrIdx] < 0) {
+            fragmentOf[nbrIdx] = numFragments;
+            toVisit.push_back(nbrIdx);
+          }
+        }
+      }
+      ++numFragments;
+    }
+    return numFragments;
+  }
+
+  //! A copy of each fragment, with \c atomMapping holding each fragment's
+  //! atom indices in the molecule. The copies have no conformers. As v1's
+  //! MolOps::getMolFrags does, a molecule with more than one fragment gives
+  //! copies without computed properties, which RDMol::removeAtom clears, or
+  //! the mark that stereochemistry is assigned.
+  static std::vector<std::unique_ptr<v2::RDMol>> fragmentCopies(
+      const v2::RDMol &mol, std::vector<std::vector<int>> &atomMapping) {
+    std::vector<int> fragmentOf;
+    const unsigned int numFragments = fragmentIndices(mol, fragmentOf);
+    atomMapping.assign(numFragments, {});
+    for (atomindex_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
+      atomMapping[fragmentOf[atomIdx]].push_back(atomIdx);
+    }
+    std::vector<std::unique_ptr<v2::RDMol>> res;
+    res.reserve(numFragments);
+    for (unsigned int fragIdx = 0; fragIdx < numFragments; ++fragIdx) {
+      // TODO(skearnes/rdkit#98): each copy removes the other fragments'
+      // atoms one at a time, which is quadratic in the number of atoms.
+      auto &frag = *res.emplace_back(std::make_unique<v2::RDMol>(mol));
+      frag.clearConformers();
+      if (numFragments == 1) {
+        break;
+      }
+      frag.beginBatchEdit();
+      for (atomindex_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
+        if (fragmentOf[atomIdx] != static_cast<int>(fragIdx)) {
+          frag.removeAtom(atomIdx);
+        }
+      }
+      frag.commitBatchEdit();
+      frag.setIsStereochemDone(false);
+    }
+    return res;
+  }
+
+  //! The number of fragments.
+  static unsigned int numFragments(const v2::RDMol &mol) {
+    std::vector<int> fragmentOf;
+    return fragmentIndices(mol, fragmentOf);
+  }
+
+  //! Atoms always belong to a molecule in v2.
+  static bool atomHasOwningMol(const v2::RDMol &, atomindex_t) { return true; }
+
+  //! Bonds always belong to a molecule in v2.
+  static bool bondHasOwningMol(const v2::RDMol &, std::uint32_t) {
+    return true;
+  }
+
+  static void kekulizeForWriting(v2::RDMol &mol) { v2::MolOps::Kekulize(mol); }
+
+  static void kekulizeFragmentForWriting(
+      v2::RDMol &mol, const boost::dynamic_bitset<> &atomsInPlay,
+      const boost::dynamic_bitset<> &bondsInPlay) {
+    v2::MolOps::details::KekulizeFragment(mol, atomsInPlay, bondsInPlay);
+  }
+
+  static void canonicalizeEnhancedStereo(
+      v2::RDMol &mol, const std::vector<unsigned int> *atomRanks) {
+    v2::Canon::canonicalizeEnhancedStereo(mol, atomRanks);
+  }
+
   // Other entry points
 
   static int findSSSR(v2::RDMol &mol) { return v2::MolOps::findSSSR(mol); }
@@ -753,12 +930,42 @@ struct MolAccessor<v2::RDMol> {
     v2::Canon::rankMolAtoms(mol, ranks);
   }
 
+  //! Ranks the atoms canonically, with the invariants the options choose.
+  static void rankMolAtoms(const v2::RDMol &mol,
+                           std::vector<unsigned int> &ranks, bool breakTies,
+                           bool includeChirality, bool includeIsotopes,
+                           bool includeAtomMaps, bool includeChiralPresence,
+                           bool includeStereoGroups, bool useNonStereoRanks) {
+    v2::Canon::rankMolAtoms(mol, ranks, breakTies, includeChirality,
+                            includeIsotopes, includeAtomMaps,
+                            includeChiralPresence, includeStereoGroups,
+                            useNonStereoRanks);
+  }
+
   //! Ranks the atoms of a fragment canonically.
   static void rankFragmentAtoms(const v2::RDMol &mol,
                                 std::vector<unsigned int> &ranks,
                                 const boost::dynamic_bitset<> &atomsInPlay,
                                 const boost::dynamic_bitset<> &bondsInPlay) {
     v2::Canon::rankFragmentAtoms(mol, ranks, atomsInPlay, bondsInPlay);
+  }
+
+  //! Ranks the atoms of a fragment canonically, with the invariants the
+  //! options choose.
+  static void rankFragmentAtoms(const v2::RDMol &mol,
+                                std::vector<unsigned int> &ranks,
+                                const boost::dynamic_bitset<> &atomsInPlay,
+                                const boost::dynamic_bitset<> &bondsInPlay,
+                                const std::vector<std::string> *atomSymbols,
+                                const std::vector<std::string> *bondSymbols,
+                                bool breakTies, bool includeChirality,
+                                bool includeIsotopes, bool includeAtomMaps,
+                                bool includeChiralPresence,
+                                bool includeRingStereo) {
+    v2::Canon::rankFragmentAtoms(
+        mol, ranks, atomsInPlay, bondsInPlay, atomSymbols, bondSymbols,
+        breakTies, includeChirality, includeIsotopes, includeAtomMaps,
+        includeChiralPresence, includeRingStereo);
   }
 
   //! Converts each ring from atom indices to bond indices.
