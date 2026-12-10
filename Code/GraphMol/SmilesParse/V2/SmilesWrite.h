@@ -16,6 +16,7 @@
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/V2/RDMol.h>
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,39 @@ RDKIT_SMILESPARSEV2_EXPORT std::string MolToSmiles(
   \throws Invar::Invariant if an atom or bond index is out of range.
 */
 RDKIT_SMILESPARSEV2_EXPORT std::string MolFragmentToSmiles(
+    const RDMol &mol, const SmilesWriteParams &params,
+    const std::vector<int> &atomsToUse,
+    const std::vector<int> *bondsToUse = nullptr,
+    const std::vector<std::string> *atomSymbols = nullptr,
+    const std::vector<std::string> *bondSymbols = nullptr,
+    SmilesOutputOrder *order = nullptr);
+
+//! Returns canonical CXSMILES for the molecule, as v1's MolToCXSmiles.
+/*!
+  Writes SMILES followed by the CXSMILES extensions that \c flags selects,
+  from a copy, so the molecule is unchanged, and several threads may write one
+  molecule at once. With \c params.doRandom, only one thread at a time may
+  write, as for MolToSmiles.
+  \param restoreBondDirs RestoreBondDirOptionTrue restores the bond directions
+  that the molecule's mol block wedging records; RestoreBondDirOptionClear
+  clears every bond direction but a wavy bond's.
+  \throws ValueErrorException if the molecule has query atoms or bonds.
+*/
+RDKIT_SMILESPARSEV2_EXPORT std::string MolToCXSmiles(
+    const RDMol &mol, const SmilesWriteParams &params = {},
+    std::uint32_t flags = SmilesWrite::CXSmilesFields::CX_ALL,
+    RestoreBondDirOption restoreBondDirs =
+        RestoreBondDirOption::RestoreBondDirOptionClear);
+
+//! Returns CXSMILES for part of the molecule, as v1's MolFragmentToCXSmiles.
+/*!
+  Writes MolFragmentToSmiles' SMILES followed by every CXSMILES extension. The
+  molecule is unchanged.
+  \param order if not null, receives the output order.
+  \throws ValueErrorException if the molecule has query atoms or bonds.
+  \throws Invar::Invariant if an atom or bond index is out of range.
+*/
+RDKIT_SMILESPARSEV2_EXPORT std::string MolFragmentToCXSmiles(
     const RDMol &mol, const SmilesWriteParams &params,
     const std::vector<int> &atomsToUse,
     const std::vector<int> *bondsToUse = nullptr,
