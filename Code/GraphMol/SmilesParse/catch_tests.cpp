@@ -3664,3 +3664,31 @@ TEST_CASE(
     CHECK(cip2 == cip);
   }
 }
+
+TEST_CASE("SMILES writer details") {
+  SECTION("a fragment's double bond keeps its stereo through another atom") {
+    UseLegacyStereoPerceptionFixture fx(false);
+    auto m = "F/C(Cl)=C(/F)Br"_smiles;
+    REQUIRE(m);
+    SmilesWriteParams ps;
+    // Without its first fluorine, the bond's stereo is written from chlorine.
+    CHECK(MolFragmentToSmiles(*m, ps, {1, 2, 3, 4, 5}) == "F/C(Br)=C\\Cl");
+  }
+  SECTION("fragments update stale property caches") {
+    auto m = "CC"_smiles;
+    REQUIRE(m);
+    m->addAtom(new Atom(8), true, true);
+    m->addBond(1, 2, Bond::SINGLE);
+    REQUIRE(m->needsUpdatePropertyCache());
+    SmilesWriteParams ps;
+    CHECK(MolFragmentToSmiles(*m, ps, {0, 1, 2}) == "CCO");
+  }
+  SECTION("atom map numbers rank a fragment's atoms unless ignored") {
+    auto m = "[CH3:3][CH2:1][OH:2]"_smiles;
+    REQUIRE(m);
+    SmilesWriteParams ps;
+    CHECK(MolFragmentToSmiles(*m, ps, {0, 1, 2}) == "[CH2:1]([OH:2])[CH3:3]");
+    ps.ignoreAtomMapNumbers = true;
+    CHECK(MolFragmentToSmiles(*m, ps, {0, 1, 2}) == "[CH3:3][CH2:1][OH:2]");
+  }
+}

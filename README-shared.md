@@ -353,7 +353,7 @@ The ways a port handles a difference, from lightest to heaviest:
 1. **An accessor member** that each type implements its own way, such as `explicitValence`.
 2. **A trait** tested with `if constexpr`, such as `hasLegacyModes`.
 3. **Work in the entry point** before or after the body, such as v1's `numPiElectrons` answer for an atom without an owner.
-4. **A per-type class template** that the body calls, such as `MorganChirality`.
+4. **A per-type class template** that the body calls, such as `MorganChirality`, or `MolStackOps`, which builds and reads the canonical traversal's stack elements: v1's hold an `Atom *` or `Bond *`.
 5. **Separate code under `V2/`** that calls shared pieces. v2's `FingerprintGenerator` has its own class hierarchy over `RDMol`, and calls the shared `FingerprintAssembly` functions, generator bodies, and JSON layout (`FingerprintJSON`).
 
 ## Rules, and what checks them
