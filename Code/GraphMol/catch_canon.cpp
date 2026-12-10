@@ -21,6 +21,7 @@
 #include <GraphMol/FileParsers/FileParsers.h>
 #include <GraphMol/FileParsers/MolFileStereochem.h>
 #include <GraphMol/FileParsers/MolSupplier.h>
+#include <GraphMol/SmilesParse/SmartsWrite.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/SmilesParse/CanonicalizeStereoGroups.h>
@@ -1849,5 +1850,40 @@ TEST_CASE("Ring stereo canonicalization is independent of atom order") {
     std::shuffle(order.begin(), order.end(), rng);
     std::unique_ptr<ROMol> renumbered{MolOps::renumberAtoms(*mol, order)};
     CHECK(MolToSmiles(*renumbered) == expected);
+  }
+}
+
+TEST_CASE("Canonical traversal details") {
+  SECTION("an H1 query counts as a chiral atom's hydrogen") {
+    std::unique_ptr<RWMol> query{SmartsToMol("[C@@;H1](C)(F)Cl")};
+    std::unique_ptr<RWMol> explicitH{SmartsToMol("[C@@H](C)(F)Cl")};
+    REQUIRE(query);
+    REQUIRE(explicitH);
+    CHECK(query->getAtomWithIdx(0)->getNumExplicitHs() == 0);
+    CHECK(MolToSmarts(*query) == "C[C@&H1](F)Cl");
+    CHECK(MolToSmarts(*explicitH) == "C[C@&H1](F)Cl");
+  }
+  SECTION("no directions on both ends of a ring double bond without stereo") {
+    auto mol = R"(CC1=N/C(=C/C)C(=O)N/C1=C/C)"_smiles;
+    REQUIRE(mol);
+    MolOps::Kekulize(*mol);
+    SmilesWriteParams params;
+    params.doKekule = true;
+    // Directions on both ends of the ring's N=C bond would give it stereo,
+    // so the single bond next to its nitrogen carries none.
+    CHECK(MolToSmiles(*mol, params) == R"(C/C=C1N=C(C)/C(=C\C)NC/1=O)");
+  }
+  SECTION("bond symbols decide which branch the traversal takes first") {
+    auto mol = "C1CCC2=C(C1)CCCC2"_smiles;
+    REQUIRE(mol);
+    std::vector<int> atoms(mol->getNumAtoms());
+    std::iota(atoms.begin(), atoms.end(), 0);
+    std::vector<std::string> bondSymbols;
+    for (const auto bond : mol->bonds()) {
+      bondSymbols.push_back(bond->getBondType() == Bond::DOUBLE ? "=" : "~");
+    }
+    SmilesWriteParams params;
+    CHECK(MolFragmentToSmiles(*mol, params, atoms, nullptr, nullptr,
+                              &bondSymbols) == "C1~C~C~C2=C(~C~1)~C~C~C~C~2");
   }
 }
