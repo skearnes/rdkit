@@ -19,6 +19,7 @@
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
 #include <GraphMol/Chirality.h>
+#include <GraphMol/JointRing.h>
 #include <GraphMol/PeriodicTable.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/MolAccessor.h>
@@ -36,6 +37,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <memory>
 #include <ranges>
 #include <span>
@@ -61,6 +63,27 @@ inline ConformerView firstConformer(const RDMol &mol) {
   return {mol.getConformerPositions(static_cast<int32_t>(id)),
           mol.is3DConformer(id)};
 }
+
+//! The body of Chirality::pickBondsToWedge: the bonds to wedge, by bond
+//! index, with what each wedge marks. It finds rings, and sets the direction
+//! of each bond it wedges for an atropisomer, starting the bond at the atom the
+//! wedge starts from. V2/WedgeBonds.cpp builds it.
+RDKIT_GRAPHMOLV2_EXPORT
+std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
+pickBondsToWedge(RDMol &mol, ConformerView conf);
+
+//! The body of Atropisomers::wedgeBondsFromAtropisomers: for each atropisomer
+//! bond, wedges a neighboring bond where it finds a good one, setting its
+//! direction, and adds it to \c wedgeBonds. It finds rings. V2/WedgeBonds.cpp
+//! builds it.
+RDKIT_GRAPHMOLV2_EXPORT void wedgeBondsFromAtropisomers(
+    RDMol &mol, ConformerView conf,
+    std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
+        &wedgeBonds);
+
+//! The body of collectJRConstraints. V2/JointRing.cpp builds it.
+RDKIT_GRAPHMOLV2_EXPORT std::vector<JointRingConstraint> collectJRConstraints(
+    const RDMol &mol);
 }  // namespace v2::detail
 
 template <>
@@ -616,6 +639,28 @@ struct MolAccessor<v2::RDMol> {
     return mol.getStereoGroups()->getReadID(groupIdx);
   }
 
+  static unsigned int stereoGroupWriteId(const v2::RDMol &mol,
+                                         unsigned int groupIdx) {
+    return mol.getStereoGroups()->getWriteID(groupIdx);
+  }
+
+  //! Assigns write IDs, as StereoGroups::assignStereoGroupIds does, to groups
+  //! of the given types whose write IDs are \c writeIds, in that order: a
+  //! duplicate ID or a zero gets the next free one.
+  static void assignStereoGroupWriteIds(
+      const v2::RDMol &, const std::vector<StereoGroupType> &types,
+      std::vector<unsigned int> &writeIds) {
+    v2::StereoGroups groups;
+    for (unsigned int i = 0; i < types.size(); ++i) {
+      groups.addGroup(types[i], {}, {});
+      groups.setWriteID(i, writeIds[i]);
+    }
+    groups.assignStereoGroupIds();
+    for (unsigned int i = 0; i < types.size(); ++i) {
+      writeIds[i] = groups.getWriteID(i);
+    }
+  }
+
   static std::span<const std::uint32_t> stereoGroupAtoms(
       const v2::RDMol &mol, unsigned int groupIdx) {
     auto [begin, end] = mol.getStereoGroups()->getAtoms(groupIdx);
@@ -691,6 +736,13 @@ struct MolAccessor<v2::RDMol> {
     return mol.hasProp(v2::PropToken(key));
   }
 
+  //! Reads the molecule's property into \c value, if it has it.
+  template <class T>
+  static bool molPropIfPresent(const v2::RDMol &mol, std::string_view key,
+                               T &value) {
+    return mol.getMolPropIfPresent(v2::PropToken(key), value);
+  }
+
   //! Sets a property of the molecule as a whole.
   template <class T>
   static void setMolProp(v2::RDMol &mol, std::string_view key, const T &value,
@@ -719,6 +771,20 @@ struct MolAccessor<v2::RDMol> {
   static bool atomPropIfPresent(const v2::RDMol &mol, atomindex_t atomIdx,
                                 std::string_view key, T &value) {
     return mol.getAtomPropIfPresent(v2::PropToken(key), atomIdx, value);
+  }
+
+  //! The names of the atom's properties that are neither private nor
+  //! computed.
+  static STR_VECT atomPropNames(const v2::RDMol &mol, atomindex_t atomIdx) {
+    bool includePrivate = false, includeComputed = false;
+    return mol.getPropList(includePrivate, includeComputed,
+                           v2::RDProperties::Scope::ATOM, atomIdx);
+  }
+
+  //! The atom's property as a string, converting a value of another type.
+  static std::string atomPropString(const v2::RDMol &mol, atomindex_t atomIdx,
+                                    const std::string &key) {
+    return mol.getAtomProp<std::string>(v2::PropToken(key), atomIdx);
   }
 
   //! Reads the bond's property into \c value, if the bond has it.
@@ -911,6 +977,22 @@ struct MolAccessor<v2::RDMol> {
   // Other entry points
 
   static int findSSSR(v2::RDMol &mol) { return v2::MolOps::findSSSR(mol); }
+
+  static std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>>
+  pickBondsToWedge(v2::RDMol &mol, v2::detail::ConformerView conf) {
+    return v2::detail::pickBondsToWedge(mol, conf);
+  }
+
+  static void wedgeBondsFromAtropisomers(
+      v2::RDMol &mol, v2::detail::ConformerView conf,
+      std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> &wedgeBonds) {
+    v2::detail::wedgeBondsFromAtropisomers(mol, conf, wedgeBonds);
+  }
+
+  static std::vector<JointRingConstraint> collectJRConstraints(
+      const v2::RDMol &mol) {
+    return v2::detail::collectJRConstraints(mol);
+  }
 
   static void fastFindRings(v2::RDMol &mol) { v2::MolOps::fastFindRings(mol); }
 

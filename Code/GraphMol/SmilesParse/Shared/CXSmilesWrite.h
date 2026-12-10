@@ -22,6 +22,7 @@
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
 #include <GraphMol/Chirality.h>
+#include <GraphMol/JointRing.h>
 #include <GraphMol/MolEnumerator/LinkNode.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/RingInfo.h>
