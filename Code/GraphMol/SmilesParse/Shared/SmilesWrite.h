@@ -17,7 +17,7 @@
 //!
 //! The writers work on copies of the molecule, which they edit: kekulizing,
 //! assigning stereochemistry, and the traversal's own edits. They return the
-//! atom and bond output orders instead of storing them on the molecule.
+//! atom and bond output orders, which v1's functions store on the molecule.
 #ifndef RD_SHARED_SMILESWRITE_H
 #define RD_SHARED_SMILESWRITE_H
 
@@ -506,8 +506,8 @@ std::string fragmentSmilesConstruct(
   return res;
 }
 
-//! The body of SmilesWrite::detail::MolToSmiles, which fills \c atomOrder
-//! and \c bondOrder with the output orders instead of storing them.
+//! The body of SmilesWrite::detail::MolToSmiles. It fills \c atomOrder and
+//! \c bondOrder with the output orders, and the caller stores them.
 template <class Mol>
 std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
                         bool doingCXSmiles, bool includeStereoGroups,
@@ -747,8 +747,8 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
   return result;
 }
 
-//! The body of MolFragmentToSmiles, which fills \c atomOrder and
-//! \c bondOrder with the output orders instead of storing them.
+//! The body of MolFragmentToSmiles. It fills \c atomOrder and \c bondOrder
+//! with the output orders, and the caller stores them.
 template <class Mol>
 std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
                                 const std::vector<int> &atomsToUse,
