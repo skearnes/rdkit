@@ -7354,3 +7354,21 @@ TEST_CASE(
     CHECK(bond->getBondDir() == Bond::BondDir::NONE);
   }
 }
+
+TEST_CASE("wedge helpers read a bond without an owning molecule") {
+  Atom atom(6);
+  Bond bond(Bond::SINGLE);
+  bond.setBondDir(Bond::BondDir::UNKNOWN);
+  REQUIRE(!bond.hasOwningMol());
+  CHECK(Chirality::detail::hasUnknownStereoAnnotation(&bond));
+  CHECK(Chirality::detail::isWigglyBond(&bond, &atom));
+
+  const std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> wedgeBonds;
+  Bond::BondDir dir = Bond::BondDir::NONE;
+  bool reverse = true;
+  Chirality::GetMolFileBondStereoInfo(&bond, wedgeBonds, nullptr, dir, reverse);
+  CHECK(dir == Bond::BondDir::UNKNOWN);
+  CHECK(!reverse);
+  CHECK(Chirality::detail::determineBondWedgeState(
+            &bond, wedgeBonds, nullptr) == Bond::BondDir::UNKNOWN);
+}

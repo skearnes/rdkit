@@ -487,9 +487,9 @@ void getWedgeBondStereoInfo(const Mol &mol, BondRef bond,
   }
 }
 
-//! The body of Chirality::detail::pickBondToWedge, with a conformer: picks a
-//! bond for \c atom that we will wedge when we write the mol file, and
-//! returns its index, or -1 if there is none.
+//! The body of Chirality::detail::pickBondToWedge: the index of the bond to
+//! wedge for \c atom, or -1 if there is none. With a 2D conformer, the bonds
+//! of a bridged ring system rank by their distance from its center.
 template <class Mol, class AtomRef, class ConfRef>
 int pickBondToWedge(Mol &mol, AtomRef atom, const INT_VECT &nChiralNbrs,
                     const WedgeInfoMap &wedgeBonds, int noNbrs, ConfRef conf) {
@@ -671,8 +671,8 @@ WedgeInfoMap pickBondsToWedge(Mol &mol, ConfRef conf) {
   return wedgeInfo;
 }
 
-//! Whether wedging \c bond can mean something: its begin atom has chirality
-//! or is part of an atropisomer bond.
+//! Whether a wedge on \c b can mean something: its begin atom has a chiral
+//! tag or another single bond that is an atropisomer bond.
 template <class Mol, class BondRef>
 bool wedgingHasChirality(const Mol &mol, BondRef b) {
   using A = MolAccessor<Mol>;
@@ -1449,8 +1449,8 @@ void wedgeBondsFromAtropisomers(Mol &mol, ConfRef conf,
 }
 
 //! The body of Atropisomers::getAllAtomIdsForStereoGroup: the indices of
-//! \c groupAtoms, then of the atoms at either end of \c groupBonds that a
-//! wedge or hash starts from.
+//! \c groupAtoms, then of each atom of \c groupBonds with another bond that is
+//! a wedge or hash or that \c wedgeBonds picked for an atropisomer.
 template <class Mol, class AtomRange, class BondRange>
 void getAllAtomIdsForStereoGroup(const Mol &mol, const AtomRange &groupAtoms,
                                  const BondRange &groupBonds,
@@ -1466,10 +1466,11 @@ void getAllAtomIdsForStereoGroup(const Mol &mol, const AtomRange &groupAtoms,
     // figure out which atoms of the bond get wedge/hash indications
     // mark the atom with the wedge/hash
 
+    const auto bondIdx = A::bondIndex(mol, bond);
     for (auto atom : {A::beginAtom(mol, bond), A::endAtom(mol, bond)}) {
       const auto atomIdx = A::atomIndex(mol, atom);
       for (const auto atomBond : A::atomBonds(mol, atom)) {
-        if (atomBond == bond) {
+        if (A::bondIndex(mol, atomBond) == bondIdx) {
           continue;
         }
 
