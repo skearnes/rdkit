@@ -9,6 +9,7 @@
 #
 """Tests for the rdkit.Chem.v2 bindings to RDMol and the ported MolOps."""
 
+import contextlib
 import gc
 import itertools
 import logging
@@ -402,6 +403,142 @@ class TestMolOps(unittest.TestCase):
     self.assertEqual(v2.GetDistanceMatrix(v2.Mol(Chem.Mol())).shape, (0, 0))
 
 
+# Stereo inputs that the molecules in SMILES lack: ring stereo, a center whose
+# label comes from its double bonds' stereo, unspecified centers and double
+# bonds, a sulfoxide, and an atropisomer.
+STEREO_SMILES = [
+  "C[C@H]1CC[C@@H](C)CC1",
+  "C[C@H]1CC[C@H](C)CC1",
+  "C[C@H]1CC[C@H]2CC[C@@H](C)C[C@H]2C1",
+  "C/C=C/[C@H](Cl)/C=C\\C",
+  "CC(F)Cl",
+  "CC=CC",
+  "C[S@](=O)c1ccccc1",
+  "Cc1cccc(Cl)c1-c1c(C)cccc1Br",
+]
+
+# The atom and bond properties that stereo perception sets.
+STEREO_PROPS = ("_CIPCode", "_ChiralityPossible", "_ChiralAtomRank", "_ringStereochemCand",
+                "_ringStereoAtoms", "_ringStereoOtherAtom", "_UnknownStereo")
+
+
+@contextlib.contextmanager
+def legacy_stereo(value):
+  """Sets whether v1 uses legacy stereo perception, restoring the setting on exit."""
+  previous = Chem.GetUseLegacyStereoPerception()
+  Chem.SetUseLegacyStereoPerception(value)
+  try:
+    yield
+  finally:
+    Chem.SetUseLegacyStereoPerception(previous)
+
+
+def parsed(smi):
+  """Returns a v1 molecule parsed from smi, with its stereochemistry assigned."""
+  return Chem.RWMol(Chem.MolFromSmiles(smi))
+
+
+def stereo_unassigned(smi):
+  """Returns a v1 molecule parsed from smi, with its stereochemistry unassigned.
+
+  It has no _StereochemDone, and its double bonds no stereo, while their neighbors keep their
+  directions.
+  """
+  mol = parsed(smi)
+  mol.ClearProp("_StereochemDone")
+  for bond in mol.GetBonds():
+    if bond.GetBondType() == Chem.BondType.DOUBLE:
+      bond.SetStereo(Chem.BondStereo.STEREONONE)
+  return mol
+
+
+def describe_stereo(mol):
+  """Returns the stereo facts that stereo perception sets, for a v1 molecule."""
+
+  def props(item):
+    return sorted((name, str(item.GetProp(name))) for name in STEREO_PROPS if item.HasProp(name))
+
+  atoms = [(atom.GetChiralTag(), props(atom)) for atom in mol.GetAtoms()]
+  bonds = [(bond.GetStereo(), list(bond.GetStereoAtoms()), bond.GetBondDir(), props(bond))
+           for bond in mol.GetBonds()]
+  return atoms, bonds, mol.HasProp("_StereochemDone")
+
+
+def describe_stereo_info(infos):
+  """Returns the fields of each StereoInfo that FindPotentialStereo returns."""
+  return [(info.type, info.specified, info.centeredOn, info.descriptor, info.permutation,
+           list(info.controllingAtoms)) for info in infos]
+
+
+class TestStereo(unittest.TestCase):
+
+  def test_assign_stereochemistry_matches_v1(self):
+    for smi, prepare in itertools.product(STEREO_SMILES + SMILES, (parsed, stereo_unassigned)):
+      for clean_it, force, flag in itertools.product((False, True), repeat=3):
+        kwargs = {"cleanIt": clean_it, "force": force, "flagPossibleStereoCenters": flag}
+        with self.subTest(smiles=smi, input=prepare.__name__, **kwargs):
+          expected = prepare(smi)
+          mol = v2.Mol(expected)
+          with legacy_stereo(False):
+            Chem.AssignStereochemistry(expected, **kwargs)
+          v2.AssignStereochemistry(mol, **kwargs)
+          self.assertEqual(describe_stereo(mol.ToV1()), describe_stereo(expected))
+
+  def test_assign_stereochemistry_ignores_legacy_switch(self):
+    differs = False
+    for smi in STEREO_SMILES:
+      with self.subTest(smiles=smi):
+        results = []
+        for legacy in (False, True):
+          expected = stereo_unassigned(smi)
+          mol = v2.Mol(expected)
+          with legacy_stereo(legacy):
+            Chem.AssignStereochemistry(expected, cleanIt=True, force=True)
+            v2.AssignStereochemistry(mol, cleanIt=True, force=True)
+          results.append((describe_stereo(mol.ToV1()), describe_stereo(expected)))
+        self.assertEqual(results[1][0], results[0][0])
+        self.assertEqual(results[0][0], results[0][1])
+        differs |= results[1][1] != results[0][1]
+    # Legacy perception changes v1's result for some molecule, so the checks
+    # above tell which perception v2 ran.
+    self.assertTrue(differs)
+
+  def test_set_bond_stereo_from_directions_matches_v1(self):
+    for smi in STEREO_SMILES + SMILES:
+      with self.subTest(smiles=smi):
+        expected = stereo_unassigned(smi)
+        mol = v2.Mol(expected)
+        Chem.SetBondStereoFromDirections(expected)
+        v2.SetBondStereoFromDirections(mol)
+        self.assertEqual(describe_stereo(mol.ToV1()), describe_stereo(expected))
+
+  def test_find_potential_stereo_matches_v1(self):
+    for smi, prepare in itertools.product(STEREO_SMILES + SMILES, (parsed, stereo_unassigned)):
+      for clean_it, flag_possible in itertools.product((False, True), repeat=2):
+        kwargs = {"cleanIt": clean_it, "flagPossible": flag_possible}
+        with self.subTest(smiles=smi, input=prepare.__name__, **kwargs):
+          expected = prepare(smi)
+          mol = v2.Mol(expected)
+          infos = v2.FindPotentialStereo(mol, **kwargs)
+          self.assertTrue(all(isinstance(info, Chem.StereoInfo) for info in infos))
+          self.assertEqual(describe_stereo_info(infos),
+                           describe_stereo_info(Chem.FindPotentialStereo(expected, **kwargs)))
+          if clean_it:
+            self.assertEqual(describe_stereo(mol.ToV1()), describe_stereo(expected))
+
+  def test_find_potential_stereo_leaves_mol_unchanged(self):
+    for smi, flag_possible in itertools.product(STEREO_SMILES, (False, True)):
+      with self.subTest(smiles=smi, flagPossible=flag_possible):
+        mol = v2.Mol(stereo_unassigned(smi))
+        before = describe_stereo(mol.ToV1())
+        expected = describe_stereo_info(v2.FindPotentialStereo(mol, flagPossible=flag_possible))
+        with ThreadPoolExecutor(4) as pool:
+          results = list(
+            pool.map(lambda _: v2.FindPotentialStereo(mol, flagPossible=flag_possible), range(8)))
+        self.assertEqual([describe_stereo_info(r) for r in results], [expected] * 8)
+        self.assertEqual(describe_stereo(mol.ToV1()), before)
+
+
 def with_conformers(smi, ids, add_hs=False, sanitize=True):
   """Returns a v1 molecule with one conformer per ID, each with distinct positions."""
   mol = Chem.MolFromSmiles(smi, sanitize=sanitize)
@@ -452,7 +589,8 @@ class TestArrays(unittest.TestCase):
       v2.SanitizeMol, v2.Kekulize, v2.KekulizeIfPossible, v2.SetAromaticity, v2.Cleanup,
       v2.CleanupOrganometallics, v2.AssignRadicals, v2.SetConjugation, v2.SetHybridization,
       v2.CleanupChirality, v2.CleanupAtropisomers, v2.FastFindRings, v2.FindRingFamilies,
-      v2.GetSSSR, v2.GetSymmSSSR
+      v2.GetSSSR, v2.GetSymmSSSR, v2.AssignStereochemistry, v2.SetBondStereoFromDirections,
+      lambda mol: v2.FindPotentialStereo(mol, cleanIt=True)
     ]
     # SanitizeMol turns the second molecule's Pt-N bond into a dative N->Pt bond.
     for smi, sanitize in (("c1ccc2ccccc2c1O", True), ("[Pt]N(C)(C)C", False)):

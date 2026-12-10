@@ -46,7 +46,7 @@ These take a `v2.Mol` where v1's take a `Chem.Mol`:
 
 | Changes the molecule in place | Returns a new molecule |
 | --- | --- |
-| `SanitizeMol`, `Kekulize`, `KekulizeIfPossible`, `SetAromaticity`, `Cleanup`, `CleanupOrganometallics`, `AssignRadicals`, `SetConjugation`, `SetHybridization`, `CleanupChirality`, `CleanupAtropisomers`, `FastFindRings`, `FindRingFamilies`, `GetSSSR`, `GetSymmSSSR` | `RemoveHs`, `RemoveAllHs` |
+| `SanitizeMol`, `Kekulize`, `KekulizeIfPossible`, `SetAromaticity`, `Cleanup`, `CleanupOrganometallics`, `AssignRadicals`, `SetConjugation`, `SetHybridization`, `CleanupChirality`, `CleanupAtropisomers`, `AssignStereochemistry`, `SetBondStereoFromDirections`, `FastFindRings`, `FindRingFamilies`, `GetSSSR`, `GetSymmSSSR` | `RemoveHs`, `RemoveAllHs` |
 
 `GetDistanceMatrix` returns a numpy array as v1's does, but takes no `force` or `prefix`: v2 computes the matrix on each call and stores nothing on the molecule.
 
@@ -78,6 +78,21 @@ SanitizeFlags.SANITIZE_KEKULIZE
 ```
 
 As in v1, a failed sanitization can leave the molecule partly changed (here, its ring's bonds become single), so retry on a fresh copy.
+
+## Stereo perception
+
+`AssignStereochemistry`, `SetBondStereoFromDirections`, and `FindPotentialStereo` take v1's arguments and run v1's perception without legacy stereo perception, whatever `Chem.SetUseLegacyStereoPerception` says. Like v1's, `AssignStereochemistry` then sets no CIP labels: assign them with `AssignCIPLabels` ([CIP labels](#cip-labels)). `FindPotentialStereo` returns v1's `Chem.StereoInfo` objects. Without `cleanIt` it leaves the molecule as it is, where v1 sets properties such as `_ChiralAtomRank`, so it can run while other threads read the molecule:
+
+```pycon
+>>> ring = Chem.MolFromSmiles("C[C@H]1CC[C@@H](C)CC1")
+>>> v2_ring = v2.Mol(ring)
+>>> [(info.type.name, info.centeredOn) for info in v2.FindPotentialStereo(v2_ring)]
+[('Atom_Tetrahedral', 1), ('Atom_Tetrahedral', 4)]
+>>> def describe(infos):
+...     return [(info.type, info.centeredOn, info.descriptor) for info in infos]
+>>> describe(v2.FindPotentialStereo(v2_ring)) == describe(Chem.FindPotentialStereo(ring))
+True
+```
 
 ## Hydrogens
 

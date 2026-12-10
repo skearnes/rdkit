@@ -447,7 +447,8 @@ TEST_CASE("findPotentialStereo matches v1") {
 TEST_CASE(
     "findPotentialStereo on a const RDMol matches v1 and changes nothing") {
   const auto rings = GENERATE(Rings::AsConverted, Rings::None, Rings::Fast);
-  CAPTURE(static_cast<int>(rings));
+  const bool flagPossible = GENERATE(true, false);
+  CAPTURE(static_cast<int>(rings), flagPossible);
   unsigned int idx = 0;
   for (const auto &mol : testMolecules()) {
     CAPTURE(idx++);
@@ -460,9 +461,10 @@ TEST_CASE(
     const auto before = describe(v1Mol);
 
     const RDMol &constMol = rdmol;
-    const auto actual = v2::Chirality::findPotentialStereo(constMol);
+    const auto actual =
+        v2::Chirality::findPotentialStereo(constMol, flagPossible);
     const auto expected =
-        Chirality::findPotentialStereo(static_cast<const ROMol &>(v1Mol));
+        Chirality::findPotentialStereo(v1Mol, false, flagPossible);
     CHECK(describe(actual) == describe(expected));
     CHECK(describe(v2::toRWMol(rdmol)) == before);
   }
