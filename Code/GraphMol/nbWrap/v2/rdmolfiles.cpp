@@ -18,6 +18,7 @@
 #include <GraphMol/V2/new_canon.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
+#include <GraphMol/SmilesParse/V2/SmilesWrite.h>
 #include <RDGeneral/Exceptions.h>
 
 #include <boost/dynamic_bitset.hpp>
@@ -122,14 +123,21 @@ std::vector<int> readIndices(const nb::object &obj) {
   return res;
 }
 
-//! Returns a bitset of \c count bits with \c indices set.
-/*!
-  Throws ValueErrorException for an index outside [0, count), with v1's
-  message for one past the end.
-*/
-boost::dynamic_bitset<> toBitset(const std::vector<int> &indices,
-                                 unsigned int count) {
-  boost::dynamic_bitset<> res(count);
+//! Returns the items of \c obj as strings, or nothing for None.
+std::optional<std::vector<std::string>> readStrings(const nb::object &obj) {
+  std::optional<std::vector<std::string>> res;
+  if (!obj.is_none()) {
+    res.emplace();
+    for (nb::handle item : obj) {
+      res->push_back(nb::cast<std::string>(item));
+    }
+  }
+  return res;
+}
+
+//! Throws ValueErrorException for an index outside [0, count), with v1's
+//! message for one past the end.
+void checkIndices(const std::vector<int> &indices, unsigned int count) {
   for (int idx : indices) {
     if (idx < 0) {
       throw ValueErrorException("list element is negative");
@@ -137,6 +145,16 @@ boost::dynamic_bitset<> toBitset(const std::vector<int> &indices,
     if (static_cast<unsigned int>(idx) >= count) {
       throw ValueErrorException("list element larger than allowed value");
     }
+  }
+}
+
+//! Returns a bitset of \c count bits with \c indices set, after checking
+//! them as checkIndices does.
+boost::dynamic_bitset<> toBitset(const std::vector<int> &indices,
+                                 unsigned int count) {
+  checkIndices(indices, count);
+  boost::dynamic_bitset<> res(count);
+  for (int idx : indices) {
     res.set(idx);
   }
   return res;
@@ -149,13 +167,7 @@ std::vector<int> canonicalRankAtomsInFragment(
     bool includeChiralPresence) {
   const std::vector<int> atoms = readIndices(atomsToUse);
   const std::vector<int> bonds = readIndices(bondsToUse);
-  std::optional<std::vector<std::string>> symbols;
-  if (!atomSymbols.is_none()) {
-    symbols.emplace();
-    for (nb::handle item : atomSymbols) {
-      symbols->push_back(nb::cast<std::string>(item));
-    }
-  }
+  const auto symbols = readStrings(atomSymbols);
   return readMol(holder, [&](const RDMol &mol) {
     // v1's checks, in v1's order.
     const auto atomsInPlay = toBitset(atoms, mol.getNumAtoms());
@@ -216,16 +228,145 @@ void defineRanking(nb::module_ &m) {
         "invariants after it. A negative index raises ValueError.");
 }
 
+//! Returns \c write's result for the molecule in \c holder.
+/*!
+  Random SMILES draw from the generator that v1's writers share, which is not
+  thread-safe, so they are written from a copy with the GIL held, as v1's
+  bindings write them. Other SMILES are written with the GIL released.
+*/
+template <class F>
+std::string writeSmiles(MolHolder &holder, bool doRandom, F &&write) {
+  if (!doRandom) {
+    return readMol(holder, write);
+  }
+  const RDMol copy =
+      readMol(holder, [](const RDMol &mol) { return RDMol(mol); });
+  return write(copy);
+}
+
+// The writers take params by value: the copy is made with the GIL held, so
+// another Python thread cannot change it while they write.
+std::string molToSmiles(MolHolder &holder, SmilesWriteParams params) {
+  return writeSmiles(holder, params.doRandom, [&](const RDMol &mol) {
+    return v2::MolToSmiles(mol, params);
+  });
+}
+
+std::string molFragmentToSmiles(MolHolder &holder, SmilesWriteParams params,
+                                const nb::object &atomsToUse,
+                                const nb::object &bondsToUse,
+                                const nb::object &atomSymbols,
+                                const nb::object &bondSymbols) {
+  const std::vector<int> atoms = readIndices(atomsToUse);
+  std::optional<std::vector<int>> bonds;
+  if (!bondsToUse.is_none()) {
+    bonds = readIndices(bondsToUse);
+  }
+  const auto atomStrings = readStrings(atomSymbols);
+  const auto bondStrings = readStrings(bondSymbols);
+  return writeSmiles(holder, params.doRandom, [&](const RDMol &mol) {
+    // v1's checks, in v1's order.
+    checkIndices(atoms, mol.getNumAtoms());
+    if (atoms.empty()) {
+      throw ValueErrorException("atomsToUse must not be empty");
+    }
+    if (bonds) {
+      checkIndices(*bonds, mol.getNumBonds());
+    }
+    if (atomStrings && atomStrings->size() != mol.getNumAtoms()) {
+      throw ValueErrorException(
+          "length of atom symbol list != number of atoms");
+    }
+    if (bondStrings && bondStrings->size() != mol.getNumBonds()) {
+      throw ValueErrorException(
+          "length of bond symbol list != number of bonds");
+    }
+    return v2::MolFragmentToSmiles(mol, params, atoms,
+                                   bonds ? &*bonds : nullptr,
+                                   atomStrings ? &*atomStrings : nullptr,
+                                   bondStrings ? &*bondStrings : nullptr);
+  });
+}
+
+const char *molToSmilesDoc =
+    R"DOC(Returns a v2.Mol's SMILES, as Chem.MolToSmiles does.
+
+Takes Chem.MolToSmiles's arguments, or a Chem.SmilesWriteParams. Other Python
+threads run while it writes, except while it writes random SMILES (doRandom):
+those draw from the generator that v1's writers share, so they are written
+with the GIL held.)DOC";
+
+const char *molFragmentToSmilesDoc =
+    R"DOC(Returns a fragment's SMILES, as Chem.MolFragmentToSmiles does.
+
+The fragment is the atoms in atomsToUse and the bonds in bondsToUse, or
+without it the bonds between those atoms. atomSymbols and bondSymbols hold a
+symbol for each of the molecule's atoms and bonds, written in place of its
+own. A negative index raises ValueError. Random SMILES are written with the
+GIL held, as for MolToSmiles.)DOC";
+
+void defineWriters(nb::module_ &m) {
+  m.def("MolToSmiles", molToSmiles, "mol"_a, "params"_a, molToSmilesDoc);
+  m.def(
+      "MolToSmiles",
+      [](MolHolder &holder, bool isomericSmiles, bool kekuleSmiles,
+         int rootedAtAtom, bool canonical, bool allBondsExplicit,
+         bool allHsExplicit, bool doRandom, bool ignoreAtomMapNumbers) {
+        SmilesWriteParams params;
+        params.doIsomericSmiles = isomericSmiles;
+        params.doKekule = kekuleSmiles;
+        params.rootedAtAtom = rootedAtAtom;
+        params.canonical = canonical;
+        params.allBondsExplicit = allBondsExplicit;
+        params.allHsExplicit = allHsExplicit;
+        params.doRandom = doRandom;
+        params.ignoreAtomMapNumbers = ignoreAtomMapNumbers;
+        return molToSmiles(holder, params);
+      },
+      "mol"_a, "isomericSmiles"_a = true, "kekuleSmiles"_a = false,
+      "rootedAtAtom"_a = -1, "canonical"_a = true, "allBondsExplicit"_a = false,
+      "allHsExplicit"_a = false, "doRandom"_a = false,
+      "ignoreAtomMapNumbers"_a = false, molToSmilesDoc);
+
+  m.def("MolFragmentToSmiles", molFragmentToSmiles, "mol"_a, "params"_a,
+        "atomsToUse"_a, "bondsToUse"_a = nb::none(),
+        "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
+        molFragmentToSmilesDoc);
+  m.def(
+      "MolFragmentToSmiles",
+      [](MolHolder &holder, const nb::object &atomsToUse,
+         const nb::object &bondsToUse, const nb::object &atomSymbols,
+         const nb::object &bondSymbols, bool isomericSmiles, bool kekuleSmiles,
+         int rootedAtAtom, bool canonical, bool allBondsExplicit,
+         bool allHsExplicit) {
+        SmilesWriteParams params;
+        params.doIsomericSmiles = isomericSmiles;
+        params.doKekule = kekuleSmiles;
+        params.rootedAtAtom = rootedAtAtom;
+        params.canonical = canonical;
+        params.allBondsExplicit = allBondsExplicit;
+        params.allHsExplicit = allHsExplicit;
+        return molFragmentToSmiles(holder, params, atomsToUse, bondsToUse,
+                                   atomSymbols, bondSymbols);
+      },
+      "mol"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
+      "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
+      "isomericSmiles"_a = true, "kekuleSmiles"_a = false,
+      "rootedAtAtom"_a = -1, "canonical"_a = true, "allBondsExplicit"_a = false,
+      "allHsExplicit"_a = false, molFragmentToSmilesDoc);
+}
+
 }  // namespace
 }  // namespace RDKit::v2::python
 
 NB_MODULE(rdmolfiles, m) {
   m.doc() =
-      "RDKit v2's molecule parsers and canonical ranking, with v1's Python "
-      "names.";
-  // v2.Mol, and v1's SmilesParserParams.
+      "RDKit v2's molecule parsers, SMILES writers, and canonical ranking, "
+      "with v1's Python names.";
+  // v2.Mol, and v1's SmilesParserParams and SmilesWriteParams.
   nb::module_::import_("rdkit.Chem.v2.rdchem");
   nb::module_::import_("rdkit.Chem.rdmolfiles");
   RDKit::v2::python::defineSmiles(m);
   RDKit::v2::python::defineRanking(m);
+  RDKit::v2::python::defineWriters(m);
 }

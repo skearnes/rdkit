@@ -7,7 +7,7 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 1. Parse with `v2.MolFromSmiles(smiles)`, or convert a v1 molecule with `v2.Mol(mol)`.
 2. Replace `Chem.F(mol, ...)` with `v2.F(mol, ...)` for each [bound function](#molops-functions). Arguments, keywords, and defaults are unchanged.
 3. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
-4. Convert back with `mol.ToV1()` for everything else, such as writing SMILES.
+4. Convert back with `mol.ToV1()` for everything else, such as reading properties.
 
 ## Molecules
 
@@ -18,7 +18,7 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 >>> from rdkit.Chem import v2
 >>> mol = v2.MolFromSmiles("c1ccccc1O")
 >>> copy = v2.Mol(mol)
->>> Chem.MolToSmiles(copy.ToV1())
+>>> v2.MolToSmiles(copy)
 'Oc1ccccc1'
 >>> v2.MolFromSmiles("c1cccc1") is None
 True
@@ -170,6 +170,24 @@ array([6, 6, 8], dtype=uint8)
 [3, 2, -1, -1]
 ```
 
+## SMILES
+
+`v2.MolToSmiles` and `v2.MolFragmentToSmiles` take v1's arguments, or a `Chem.SmilesWriteParams`, and write v1's SMILES:
+
+```pycon
+>>> serine = v2.MolFromSmiles("N[C@@H](CO)C(=O)O")
+>>> v2.MolToSmiles(serine)
+'N[C@@H](CO)C(=O)O'
+>>> v2.MolToSmiles(serine, isomericSmiles=False)
+'NC(CO)C(=O)O'
+>>> params = Chem.SmilesWriteParams()
+>>> params.allHsExplicit = True
+>>> v2.MolFragmentToSmiles(serine, params, atomsToUse=[0, 1, 2, 3])
+'[NH2][CH][CH2][OH]'
+```
+
+They leave the molecule as it is, where v1 stores the output order on it as `_smilesAtomOutputOrder` and `_smilesBondOutputOrder`. A negative index in `atomsToUse` or `bondsToUse` raises `ValueError`. Random SMILES (`doRandom`) draw from the generator that v1's writers share, so v2 writes them with the GIL held, as v1 does.
+
 ## CIP labels
 
 `rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels` labels a v2 molecule in place, with v1's arguments, and stores v1's labels. A `v2.Mol` has no `GetProp` yet, so read them from `ToV1()`:
@@ -247,7 +265,7 @@ v1's MolOps functions hold the GIL, so Python threads take turns running them. v
 >>> def kekulized_copy(_):
 ...     copy = v2.Mol(shared)
 ...     v2.Kekulize(copy, clearAromaticFlags=True)
-...     return Chem.MolToSmiles(copy.ToV1())
+...     return v2.MolToSmiles(copy)
 >>> with ThreadPoolExecutor(8) as pool:
 ...     sorted(set(pool.map(kekulized_copy, range(100))))
 ['C1=CC=C2C=CC=CC2=C1']
@@ -257,8 +275,8 @@ v1's MolOps functions hold the GIL, so Python threads take turns running them. v
 
 Convert with `ToV1()` to use these with a v2 molecule:
 
-- writing (`MolToSmiles`), and parsing anything but SMILES (`MolFromSmarts`, mol blocks);
+- writing CXSMILES, mol blocks, and random SMILES lists (`MolToCXSmiles`, `MolToMolBlock`, `MolToRandomSmilesVect`), and parsing anything but SMILES (`MolFromSmarts`, mol blocks);
 - properties (`GetProp`, `SetProp`, and their kinds);
 - conformer objects (`GetConformer`, `GetConformers`) and writing positions, stereo groups, and substance groups;
 - editing (`RWMol`), pickling, and copying with `copy.deepcopy`;
-- everything outside `MolOps`, canonical ranking, the fingerprint generators, and `AssignCIPLabels`: substructure search, the other fingerprints, descriptors, and drawing.
+- everything outside `MolOps`, stereo perception, the SMILES writers, canonical ranking, the fingerprint generators, and `AssignCIPLabels`: substructure search, the other fingerprints, descriptors, and drawing.

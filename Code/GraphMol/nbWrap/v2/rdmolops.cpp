@@ -211,8 +211,9 @@ void defineHydrogens(nb::module_ &m) {
       "Chem.RemoveHs does.");
   m.def(
       "RemoveHs",
-      [](MolHolder &holder, const MolOps::RemoveHsParameters &ps,
-         bool sanitize) {
+      // ps is a copy, which another Python thread cannot change while the
+      // GIL is released.
+      [](MolHolder &holder, MolOps::RemoveHsParameters ps, bool sanitize) {
         return changedCopy(holder, [&ps, sanitize](RDMol &mol) {
           MolOps::removeHs(mol, ps, sanitize);
         });
