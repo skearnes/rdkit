@@ -19,6 +19,7 @@
 #include <GraphMol/Canon.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/Conformer.h>
+#include <GraphMol/JointRing.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
@@ -516,6 +517,30 @@ struct MolAccessor<ROMol> {
     return mol.getStereoGroups()[groupIdx].getReadId();
   }
 
+  static unsigned int stereoGroupWriteId(const ROMol &mol,
+                                         unsigned int groupIdx) {
+    return mol.getStereoGroups()[groupIdx].getWriteId();
+  }
+
+  //! Assigns write IDs, as assignStereoGroupIds does, to groups of the given
+  //! types whose write IDs are \c writeIds, in that order: a duplicate ID or
+  //! a zero gets the next free one.
+  static void assignStereoGroupWriteIds(
+      const ROMol &, const std::vector<StereoGroupType> &types,
+      std::vector<unsigned int> &writeIds) {
+    std::vector<StereoGroup> groups;
+    groups.reserve(types.size());
+    for (unsigned int i = 0; i < types.size(); ++i) {
+      groups.emplace_back(types[i], std::vector<Atom *>{},
+                          std::vector<Bond *>{});
+      groups.back().setWriteId(writeIds[i]);
+    }
+    assignStereoGroupIds(groups);
+    for (unsigned int i = 0; i < groups.size(); ++i) {
+      writeIds[i] = groups[i].getWriteId();
+    }
+  }
+
   static const std::vector<Atom *> &stereoGroupAtoms(const ROMol &mol,
                                                      unsigned int groupIdx) {
     return mol.getStereoGroups()[groupIdx].getAtoms();
@@ -596,6 +621,13 @@ struct MolAccessor<ROMol> {
     return mol.hasProp(key);
   }
 
+  //! Reads the molecule's property into \c value, if it has it.
+  template <class T>
+  static bool molPropIfPresent(const ROMol &mol, std::string_view key,
+                               T &value) {
+    return mol.getPropIfPresent(key, value);
+  }
+
   //! Sets a property of the molecule as a whole.
   template <class T>
   static void setMolProp(ROMol &mol, std::string_view key, const T &value,
@@ -624,6 +656,19 @@ struct MolAccessor<ROMol> {
   static bool atomPropIfPresent(const ROMol &, const Atom *atom,
                                 std::string_view key, T &value) {
     return atom->getPropIfPresent(key, value);
+  }
+
+  //! The names of the atom's properties that are neither private nor
+  //! computed.
+  static STR_VECT atomPropNames(const ROMol &, const Atom *atom) {
+    bool includePrivate = false, includeComputed = false;
+    return atom->getPropList(includePrivate, includeComputed);
+  }
+
+  //! The atom's property as a string, converting a value of another type.
+  static std::string atomPropString(const ROMol &, const Atom *atom,
+                                    const std::string &key) {
+    return atom->getProp<std::string>(key);
   }
 
   //! Reads the bond's property into \c value, if the bond has it.
@@ -805,6 +850,16 @@ struct MolAccessor<ROMol> {
       ROMol &mol, const Conformer *conf,
       std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> &wedgeBonds) {
     Atropisomers::wedgeBondsFromAtropisomers(mol, conf, wedgeBonds);
+  }
+
+  static std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>>
+  pickBondsToWedge(ROMol &mol, const Conformer *conf) {
+    return Chirality::pickBondsToWedge(mol, nullptr, conf);
+  }
+
+  static std::vector<JointRingConstraint> collectJRConstraints(
+      const ROMol &mol) {
+    return RDKit::collectJRConstraints(mol);
   }
 };
 

@@ -14,7 +14,9 @@
 #include <RDGeneral/Invariant.h>
 
 #include <map>
+#include <optional>
 #include <sstream>
+#include <string>
 #include <boost/lexical_cast.hpp>
 #include <boost/tokenizer.hpp>
 #include <algorithm>
@@ -32,16 +34,14 @@ struct LinkNode {
 };
 
 namespace utils {
-inline std::vector<LinkNode> getMolLinkNodes(
-    const ROMol &mol, bool strict = true,
-    const std::map<unsigned, Atom *> *atomIdxMap = nullptr) {
+//! Parses the text of a molecule's molFileLinkNodes property. \c atomIndex
+//! maps an atom number from the text, which counts from one, to an atom
+//! index, or to none when the molecule has no such atom; \c hasBond says
+//! whether two atoms, by index, are bonded.
+template <class AtomIndex, class HasBond>
+std::vector<LinkNode> parseLinkNodes(const std::string &pval, bool strict,
+                                     AtomIndex atomIndex, HasBond hasBond) {
   std::vector<LinkNode> res;
-  std::string pval;
-  if (!mol.getPropIfPresent(common_properties::molFileLinkNodes, pval)) {
-    return res;
-  }
-  std::vector<int> mapping;
-
   boost::char_separator<char> pipesep("|");
   boost::char_separator<char> spacesep(" ");
   for (auto linknodetext : tokenizer(pval, pipesep)) {
@@ -114,34 +114,27 @@ inline std::vector<LinkNode> getMolLinkNodes(
       }
     }
 
-    if (atomIdxMap) {
-      // map the indices back to the original atom numbers
-      for (unsigned int i = 3; i <= 6; ++i) {
-        const auto aidx = atomIdxMap->find(data[i] - 1);
-        if (aidx == atomIdxMap->end()) {
-          std::ostringstream errout;
-          errout << "atom index " << data[i]
-                 << " cannot be found in molecule for LINKNODE '"
-                 << linknodetext << "'";
-          if (strict) {
-            throw ValueErrorException(errout.str());
-          } else {
-            BOOST_LOG(rdWarningLog) << errout.str() << std::endl;
-            continue;
-          }
+    // map the atom numbers to atom indices
+    for (unsigned int i = 3; i <= 6; ++i) {
+      const std::optional<unsigned int> aidx = atomIndex(data[i]);
+      if (!aidx) {
+        std::ostringstream errout;
+        errout << "atom index " << data[i]
+               << " cannot be found in molecule for LINKNODE '" << linknodetext
+               << "'";
+        if (strict) {
+          throw ValueErrorException(errout.str());
         } else {
-          data[i] = aidx->second->getIdx();
+          BOOST_LOG(rdWarningLog) << errout.str() << std::endl;
+          continue;
         }
-      }
-    } else {
-      for (unsigned int i = 3; i <= 6; ++i) {
-        --data[i];
+      } else {
+        data[i] = *aidx;
       }
     }
     node.bondAtoms.push_back(std::make_pair(data[3], data[4]));
     node.bondAtoms.push_back(std::make_pair(data[5], data[6]));
-    if (!mol.getBondBetweenAtoms(data[4], data[3]) ||
-        !mol.getBondBetweenAtoms(data[6], data[5])) {
+    if (!hasBond(data[4], data[3]) || !hasBond(data[6], data[5])) {
       std::ostringstream errout;
       errout << "bond not found between atoms in LINKNODE '" << linknodetext
              << "'";
@@ -155,6 +148,31 @@ inline std::vector<LinkNode> getMolLinkNodes(
     res.push_back(std::move(node));
   }
   return res;
+}
+
+inline std::vector<LinkNode> getMolLinkNodes(
+    const ROMol &mol, bool strict = true,
+    const std::map<unsigned, Atom *> *atomIdxMap = nullptr) {
+  std::string pval;
+  if (!mol.getPropIfPresent(common_properties::molFileLinkNodes, pval)) {
+    return {};
+  }
+  return parseLinkNodes(
+      pval, strict,
+      [atomIdxMap](unsigned int number) -> std::optional<unsigned int> {
+        if (!atomIdxMap) {
+          return number - 1;
+        }
+        // map the number back to the original atom
+        const auto aidx = atomIdxMap->find(number - 1);
+        if (aidx == atomIdxMap->end()) {
+          return std::nullopt;
+        }
+        return aidx->second->getIdx();
+      },
+      [&mol](unsigned int atom1, unsigned int atom2) {
+        return mol.getBondBetweenAtoms(atom1, atom2) != nullptr;
+      });
 }
 
 }  // namespace utils
