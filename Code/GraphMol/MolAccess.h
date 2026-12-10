@@ -16,6 +16,7 @@
 #include <GraphMol/Atom.h>
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/Bond.h>
+#include <GraphMol/Canon.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/Conformer.h>
 #include <GraphMol/MolOps.h>
@@ -45,6 +46,9 @@ RDKIT_GRAPHMOL_EXPORT bool hasSingleHQuery(const Atom::QUERYATOM_QUERY *q);
 template <>
 struct MolAccessor<ROMol> {
   static constexpr bool hasLegacyModes = true;
+
+  //! The canonical traversal's stack for this molecule type.
+  using MolStack = Canon::MolStack;
 
   // Topology
 
@@ -264,6 +268,10 @@ struct MolAccessor<ROMol> {
 
   static int atomMapNum(const ROMol &, const Atom *atom) {
     return atom->getAtomMapNum();
+  }
+
+  static void setAtomMapNum(ROMol &, Atom *atom, int mapNum) {
+    atom->setAtomMapNum(mapNum);
   }
 
   //! Whether the atom's query requires exactly one hydrogen, as the SMARTS
@@ -646,6 +654,55 @@ struct MolAccessor<ROMol> {
   //! A copy of the molecule that can be edited.
   static RWMol editableCopy(const ROMol &mol) { return RWMol(mol); }
 
+  //! A copy without conformers, substance groups, bookmarks, or the
+  //! molecule's properties: ROMol's quick copy.
+  static ROMol quickCopy(const ROMol &mol) { return ROMol(mol, true); }
+
+  //! A copy of each fragment, with \c atomMapping holding each fragment's
+  //! atom indices in the molecule.
+  static std::vector<boost::shared_ptr<ROMol>> fragmentCopies(
+      const ROMol &mol, std::vector<std::vector<int>> &atomMapping) {
+    return MolOps::getMolFrags(mol, false, nullptr, &atomMapping, false);
+  }
+
+  //! The number of fragments. Copies and sanitizes each fragment to count it.
+  static unsigned int numFragments(const ROMol &mol) {
+    return MolOps::getMolFrags(mol).size();
+  }
+
+  //! Whether the atom belongs to a molecule. SmilesWrite::GetAtomSmiles
+  //! accepts atoms that do not.
+  static bool atomHasOwningMol(const ROMol &, const Atom *atom) {
+    return atom->hasOwningMol();
+  }
+
+  //! Whether the bond belongs to a molecule. SmilesWrite::GetBondSmiles
+  //! accepts bonds that do not.
+  static bool bondHasOwningMol(const ROMol &, const Bond *bond) {
+    return bond->hasOwningMol();
+  }
+
+  //! Kekulizes a copy that the SMILES writer made.
+  //! TODO(skearnes/rdkit#92): the copies are ROMols, so this cast and the one
+  //! in kekulizeFragmentForWriting are undefined behavior.
+  static void kekulizeForWriting(ROMol &mol) {
+    MolOps::Kekulize(static_cast<RWMol &>(mol));
+  }
+
+  //! Kekulizes the atoms and bonds in play of a copy that the SMILES writer
+  //! made.
+  static void kekulizeFragmentForWriting(
+      ROMol &mol, const boost::dynamic_bitset<> &atomsInPlay,
+      const boost::dynamic_bitset<> &bondsInPlay) {
+    MolOps::details::KekulizeFragment(static_cast<RWMol &>(mol), atomsInPlay,
+                                      bondsInPlay);
+  }
+
+  static void canonicalizeEnhancedStereo(
+      ROMol &mol, const std::vector<unsigned int> *atomRanks) {
+    Canon::canonicalizeEnhancedStereo(mol, atomRanks);
+  }
+
   // Other entry points
 
   static int findSSSR(const ROMol &mol) { return MolOps::findSSSR(mol); }
@@ -685,12 +742,41 @@ struct MolAccessor<ROMol> {
     Canon::rankMolAtoms(mol, ranks);
   }
 
+  //! Ranks the atoms canonically, with the invariants the options choose.
+  static void rankMolAtoms(const ROMol &mol, std::vector<unsigned int> &ranks,
+                           bool breakTies, bool includeChirality,
+                           bool includeIsotopes, bool includeAtomMaps,
+                           bool includeChiralPresence, bool includeStereoGroups,
+                           bool useNonStereoRanks) {
+    Canon::rankMolAtoms(mol, ranks, breakTies, includeChirality,
+                        includeIsotopes, includeAtomMaps, includeChiralPresence,
+                        includeStereoGroups, useNonStereoRanks);
+  }
+
   //! Ranks the atoms of a fragment canonically.
   static void rankFragmentAtoms(const ROMol &mol,
                                 std::vector<unsigned int> &ranks,
                                 const boost::dynamic_bitset<> &atomsInPlay,
                                 const boost::dynamic_bitset<> &bondsInPlay) {
     Canon::rankFragmentAtoms(mol, ranks, atomsInPlay, bondsInPlay);
+  }
+
+  //! Ranks the atoms of a fragment canonically, with the invariants the
+  //! options choose.
+  static void rankFragmentAtoms(const ROMol &mol,
+                                std::vector<unsigned int> &ranks,
+                                const boost::dynamic_bitset<> &atomsInPlay,
+                                const boost::dynamic_bitset<> &bondsInPlay,
+                                const std::vector<std::string> *atomSymbols,
+                                const std::vector<std::string> *bondSymbols,
+                                bool breakTies, bool includeChirality,
+                                bool includeIsotopes, bool includeAtomMaps,
+                                bool includeChiralPresence,
+                                bool includeRingStereo) {
+    Canon::rankFragmentAtoms(mol, ranks, atomsInPlay, bondsInPlay, atomSymbols,
+                             bondSymbols, breakTies, includeChirality,
+                             includeIsotopes, includeAtomMaps,
+                             includeChiralPresence, includeRingStereo);
   }
 
   static void cleanupAtropisomerStereoGroups(ROMol &mol) {
