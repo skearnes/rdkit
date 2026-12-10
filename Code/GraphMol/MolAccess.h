@@ -682,15 +682,15 @@ struct MolAccessor<ROMol> {
     return bond->hasOwningMol();
   }
 
-  //! Kekulizes a copy that the SMILES writer made.
-  //! TODO(skearnes/rdkit#92): the copies are ROMols, so this cast and the one
-  //! in kekulizeFragmentForWriting are undefined behavior.
+  //! Kekulizes a fragment that the SMILES writer copied with getMolFrags,
+  //! which builds each fragment as an RWMol.
   static void kekulizeForWriting(ROMol &mol) {
     MolOps::Kekulize(static_cast<RWMol &>(mol));
   }
 
   //! Kekulizes the atoms and bonds in play of a copy that the SMILES writer
-  //! made.
+  //! made. TODO(skearnes/rdkit#92): MolFragmentToSmiles's copy is an ROMol,
+  //! so this cast is undefined behavior.
   static void kekulizeFragmentForWriting(
       ROMol &mol, const boost::dynamic_bitset<> &atomsInPlay,
       const boost::dynamic_bitset<> &bondsInPlay) {
