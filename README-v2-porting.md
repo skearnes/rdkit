@@ -203,7 +203,7 @@ True
 True
 ```
 
-The chirality options read the CIP labels that `AssignCIPLabels` stores, as v1's do without legacy stereo perception, and v2 ignores that setting. v1 assigns the labels where they are missing, and the stereochemistry of a molecule that lacks it. v2 raises `ValueError` there: its generators leave the molecule unchanged, and it cannot assign stereochemistry yet. Label the v2 molecule first, and assign the stereochemistry in v1 before converting:
+The chirality options read the CIP labels that `AssignCIPLabels` stores, as v1's do without legacy stereo perception, and v2 ignores that setting. For a molecule whose stereochemistry is not assigned, v1 and v2 assign it and the labels on a copy, which Morgan's environments read. Where an option reads labels that the molecule itself lacks, v1 adds them to the molecule and v2 raises `ValueError`, since its generators leave the molecule unchanged. Label the v2 molecule first:
 
 ```pycon
 >>> alanine = Chem.MolFromSmiles("C[C@H](N)C(=O)O")

@@ -132,13 +132,15 @@ class RDKIT_FINGERPRINTSV2_EXPORT BondInvariantsGenerator {
   one generator may run concurrently, each with its own additional output,
   on the same molecule or different ones.
 
-  The chirality options read the CIP labels that CIPLabeler stores on the
-  molecule, as v1's do without legacy stereo perception; v2 ignores that
-  setting. v1 assigns what the molecule lacks: its stereochemistry, on a
-  copy, when it has no _StereochemDone, and its labels when it has no
-  _CIPComputed. v2 raises ValueErrorException there: it cannot assign
-  stereochemistry yet, and the caller assigns the labels with
-  v2::CIPLabeler::assignCIPLabels.
+  The chirality options read the CIP labels that CIPLabeler stores, as v1's
+  do without legacy stereo perception; v2 ignores that setting. For a
+  molecule whose stereochemistry is not assigned, as
+  RDMol::getIsStereochemDone reports, the environments read a copy with its
+  stereochemistry and labels assigned, as v1's do. The invariant generators,
+  and the environments of a molecule whose stereochemistry is assigned, read
+  the molecule itself. Where it has no _CIPComputed, v1 labels it and v2
+  raises ValueErrorException, since its generators take a const molecule:
+  the caller assigns the labels with v2::CIPLabeler::assignCIPLabels.
 */
 template <typename OutputType>
 class RDKIT_FINGERPRINTSV2_EXPORT FingerprintGenerator {
