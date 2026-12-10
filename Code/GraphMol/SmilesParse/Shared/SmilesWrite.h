@@ -818,7 +818,7 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
     std::vector<unsigned int> retainedRings;
     retainedRings.reserve(rings->numRings());
     for (unsigned int ridx = 0; ridx < rings->numRings(); ++ridx) {
-      const auto &aring = rings->atomRings()[ridx];
+      const auto aring = rings->atomRings()[ridx];
       bool keepIt = true;
       for (auto aidx : aring) {
         if (!atomsInPlay[aidx]) {
@@ -827,7 +827,7 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
         }
       }
       if (keepIt) {
-        const auto &bring = rings->bondRings()[ridx];
+        const auto bring = rings->bondRings()[ridx];
         for (auto bidx : bring) {
           if (!bondsInPlay[bidx]) {
             keepIt = false;
