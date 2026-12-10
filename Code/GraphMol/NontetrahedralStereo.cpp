@@ -12,6 +12,10 @@
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
 
+#include <algorithm>
+#include <cstdint>
+#include <span>
+
 #include "Chirality.h"
 
 namespace RDKit {
@@ -490,9 +494,25 @@ unsigned int getChiralPermutation(const Atom *cen, const INT_LIST &probe,
       perm <= 0) {
     return 0;
   }
+  std::vector<std::uint32_t> centerBonds;
+  centerBonds.reserve(cen->getDegree());
+  for (const auto bnd : cen->getOwningMol().atomBonds(cen)) {
+    centerBonds.push_back(bnd->getIdx());
+  }
+  return detail::chiralPermutationForOrder(cen->getChiralTag(), perm,
+                                           centerBonds, probe, inverse);
+}
+
+namespace detail {
+unsigned int chiralPermutationForOrder(
+    Atom::ChiralType tag, int perm, std::span<const std::uint32_t> centerBonds,
+    const INT_LIST &probe, bool inverse) {
+  if (perm <= 0) {
+    return 0;
+  }
 
   decltype(&swap_octahedral) swap_func = nullptr;
-  switch (cen->getChiralTag()) {
+  switch (tag) {
     case Atom::ChiralType::CHI_OCTAHEDRAL:
       if (probe.size() > 6) {
         return 0;
@@ -517,19 +537,20 @@ unsigned int getChiralPermutation(const Atom *cen, const INT_LIST &probe,
   if (!swap_func) {
     return 0;
   }
-  unsigned int nbrIdx = 0;
-  std::vector<int> order(cen->getOwningMol().getNumBonds(), -1);
-  for (const auto bnd : cen->getOwningMol().atomBonds(cen)) {
-    order[bnd->getIdx()] = nbrIdx++;
-  }
-
   // nbrPerm maps original index to array position
-  std::vector<unsigned int> nbrPerm(nbrIdx);
+  std::vector<unsigned int> nbrPerm(centerBonds.size());
   std::iota(nbrPerm.begin(), nbrPerm.end(), 0);
   std::vector<unsigned int> probePerm(probe.size());
-  nbrIdx = 0;
+  unsigned int nbrIdx = 0;
   for (auto v : probe) {
-    probePerm[nbrIdx++] = v < 0 ? -1 : order[v];
+    int pos = -1;
+    if (v >= 0) {
+      const auto found = std::ranges::find(centerBonds, std::uint32_t(v));
+      if (found != centerBonds.end()) {
+        pos = found - centerBonds.begin();
+      }
+    }
+    probePerm[nbrIdx++] = pos;
   }
 
   // Missing (implicit) neighbors are at the end when in storage order
@@ -558,6 +579,7 @@ unsigned int getChiralPermutation(const Atom *cen, const INT_LIST &probe,
 
   return perm;
 }
+}  // namespace detail
 
 }  // namespace Chirality
 }  // namespace RDKit

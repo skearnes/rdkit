@@ -92,8 +92,7 @@ void canonicalizeFragment(ROMol &mol, int atomIdx,
 
 void canonicalizeEnhancedStereo(ROMol &mol,
                                 const std::vector<unsigned int> *atomRanks) {
-  const auto &sgs = mol.getStereoGroups();
-  if (sgs.empty()) {
+  if (mol.getStereoGroups().empty()) {
     return;
   }
 
@@ -103,85 +102,7 @@ void canonicalizeEnhancedStereo(ROMol &mol,
     rankMolAtoms(mol, lranks, breakTies);
     atomRanks = &lranks;
   }
-  // one thing that makes this all easier is that the stereogroups are
-  // independent of each other
-  std::vector<StereoGroup> newSgs;
-  for (auto &sg : sgs) {
-    // we don't do anything to ABS groups
-    if (sg.getGroupType() == StereoGroupType::STEREO_ABSOLUTE) {
-      newSgs.push_back(sg);
-      continue;
-    }
-
-    // sort the atoms by rank:
-    auto getAtomRank = [&atomRanks](const Atom *at1, const Atom *at2) {
-      return atomRanks->at(at1->getIdx()) < atomRanks->at(at2->getIdx());
-    };
-    auto sgAtoms = sg.getAtoms();
-    std::sort(sgAtoms.begin(), sgAtoms.end(), getAtomRank);
-
-    // sort the bonds by atom rank:
-    auto getBondRank = [&atomRanks](const Bond *bd1, const Bond *bd2) {
-      unsigned int bd1at1 = atomRanks->at(bd1->getBeginAtomIdx());
-      unsigned int bd1at2 = atomRanks->at(bd1->getEndAtomIdx());
-      unsigned int bd2at1 = atomRanks->at(bd2->getBeginAtomIdx());
-      unsigned int bd2at2 = atomRanks->at(bd2->getEndAtomIdx());
-      if (bd1at1 < bd1at2) {
-        std::swap(bd1at1, bd1at2);
-      }
-      if (bd2at1 < bd2at2) {
-        std::swap(bd2at1, bd2at2);
-      }
-      if (bd1at1 != bd2at1) {
-        return bd1at1 < bd2at1;
-      }
-      return bd1at2 < bd2at2;
-    };
-    auto sgBonds = sg.getBonds();
-    std::sort(sgBonds.begin(), sgBonds.end(), getBondRank);
-
-    // find the reference (lowest-ranked) atom (or lowest-ranked bond)
-
-    Atom::ChiralType foundRefState = Atom::ChiralType::CHI_TETRAHEDRAL_CCW;
-    if (sgAtoms.size() > 0) {
-      foundRefState = sgAtoms.front()->getChiralTag();
-    } else if (sgBonds.size() > 0) {
-      if (sgBonds.front()->getStereo() == Bond::BondStereo::STEREOATROPCCW) {
-        foundRefState =
-            Atom::ChiralType::CHI_TETRAHEDRAL_CCW;  // convert atropisomer CCW
-                                                    // to atom CCW
-      } else {
-        foundRefState =
-            Atom::ChiralType::CHI_TETRAHEDRAL_CW;  // convert atropisomer CW
-                                                   // to atom CW
-      }
-    }
-    // we will use CCW as the "canonical" state for chirality, so if the
-    // referenceAtom is already CCW then we don't need to do anything more
-    // with this stereogroup
-    auto refState = Atom::ChiralType::CHI_TETRAHEDRAL_CCW;
-    if (foundRefState != refState) {
-      // we need to flip everyone... so loop over the other atoms and bonds
-      // and flip them all:
-
-      for (auto atom : sgAtoms) {
-        atom->invertChirality();
-      }
-      for (auto bond : sgBonds) {
-        bond->invertChirality();
-      }
-    }
-
-    if (!sgAtoms.empty()) {
-      sgAtoms.front()->setProp("_stereoGroup", newSgs.size(), true);
-    }
-
-    // note that we do not forward the Group Ids: this is intentional, so that
-    // the Ids are reassigned based on the canonicalized order.
-    newSgs.emplace_back(
-        StereoGroup(sg.getGroupType(), std::move(sgAtoms), std::move(sgBonds)));
-  }
-  mol.setStereoGroups(newSgs);
+  Shared::CanonTraversal::canonicalizeEnhancedStereo(mol, *atomRanks);
 }
 
 void addSingleAbsGroup(ROMol &mol) {

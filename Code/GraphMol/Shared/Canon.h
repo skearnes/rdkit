@@ -10,7 +10,8 @@
 //! \file Shared/Canon.h
 //! The body of Canon::canonicalizeFragment, the traversal that orders a
 //! fragment's atoms and bonds for writing, and of
-//! Canon::chiralAtomNeedsTagInversion, as templates over the molecule type.
+//! Canon::chiralAtomNeedsTagInversion and Canon::canonicalizeEnhancedStereo,
+//! as templates over the molecule type.
 //! Canon.cpp builds them for v1's molecules; it includes its MolAccessor
 //! specialization first. The namespace is not Shared::Canon, which would hide
 //! RDKit::Canon from the other Shared namespaces.
@@ -48,6 +49,7 @@
 #include <ranges>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <unordered_map>
 #include <vector>
 
@@ -850,10 +852,10 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
     }
 
     if (!isCanonicalizableStereoDoubleBond(mol, bond) ||
-        std::ranges::find_if(A::stereoAtoms(mol, bond),
-                             [&atomVisitOrders](const auto &atomIdx) {
-                               return !atomVisitOrders[atomIdx];
-                             }) != A::stereoAtoms(mol, bond).end()) {
+        std::ranges::any_of(A::stereoAtoms(mol, bond),
+                            [&atomVisitOrders](const auto &atomIdx) {
+                              return !atomVisitOrders[atomIdx];
+                            })) {
       // not a bond that can have stereo or that needs canonicalization
       // or one of the stereo atoms has not been traversed
       A::setBondStereo(mol, bond, Bond::STEREONONE);
@@ -1544,8 +1546,7 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
             A::hasNonTetrahedralStereo(mol, atom)) {
           int perm = 0;
           if (A::hasNonTetrahedralStereo(mol, atom)) {
-            A::atomPropIfPresent(mol, atom,
-                                 common_properties::_chiralPermutation, perm);
+            A::signedChiralPermutationIfPresent(mol, atom, perm);
           }
 
           const unsigned int firstIdx =
@@ -1707,8 +1708,7 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
             A::invertChirality(mol, atom);
           }
         } else if (atomPermutationIndices[idx]) {
-          A::setAtomProp(mol, atom, common_properties::_chiralPermutation,
-                         atomPermutationIndices[idx], false);
+          A::setSignedChiralPermutation(mol, atom, atomPermutationIndices[idx]);
         }
       }
     }
@@ -1751,6 +1751,93 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
   CanonTraversal::canonicalizeFragment(
       mol, atomIdx, colors, ranks, molStack, &atomsInPlay, bondsInPlay,
       bondSymbols, doIsomericSmiles, doRandom, doChiralInversions);
+}
+
+//! The body of Canon::canonicalizeEnhancedStereo, given the atom ranks.
+//! Absolute groups are kept as they are. Each AND or OR group's atoms and
+//! bonds are sorted by rank, and the whole group is inverted unless its
+//! first atom, or else its first bond, is counterclockwise. The group's first
+//! atom gets the property _stereoGroup, holding the group's index. The new
+//! groups get no IDs, so that IDs are reassigned in canonical order.
+template <class Mol>
+void canonicalizeEnhancedStereo(Mol &mol,
+                                const std::vector<unsigned int> &atomRanks) {
+  using A = MolAccessor<Mol>;
+  const unsigned int numGroups = A::numStereoGroups(mol);
+  auto newGroups = A::newStereoGroups(mol);
+  size_t numNewGroups = 0;
+  for (unsigned int groupIdx = 0; groupIdx < numGroups; ++groupIdx) {
+    const auto groupType = A::stereoGroupType(mol, groupIdx);
+    if (groupType == StereoGroupType::STEREO_ABSOLUTE) {
+      A::copyStereoGroup(mol, groupIdx, newGroups);
+      ++numNewGroups;
+      continue;
+    }
+
+    const auto &groupAtoms = A::stereoGroupAtoms(mol, groupIdx);
+    std::vector<std::remove_cvref_t<decltype(*groupAtoms.begin())>> sgAtoms(
+        groupAtoms.begin(), groupAtoms.end());
+    std::sort(sgAtoms.begin(), sgAtoms.end(),
+              [&mol, &atomRanks](const auto at1, const auto at2) {
+                return atomRanks.at(A::atomIndex(mol, at1)) <
+                       atomRanks.at(A::atomIndex(mol, at2));
+              });
+
+    // a bond sorts by its higher-ranked atom, then by its lower-ranked one
+    const auto &groupBonds = A::stereoGroupBonds(mol, groupIdx);
+    std::vector<std::remove_cvref_t<decltype(*groupBonds.begin())>> sgBonds(
+        groupBonds.begin(), groupBonds.end());
+    std::sort(sgBonds.begin(), sgBonds.end(),
+              [&mol, &atomRanks](const auto bd1, const auto bd2) {
+                unsigned int bd1at1 = atomRanks.at(A::beginAtomIndex(mol, bd1));
+                unsigned int bd1at2 = atomRanks.at(A::endAtomIndex(mol, bd1));
+                unsigned int bd2at1 = atomRanks.at(A::beginAtomIndex(mol, bd2));
+                unsigned int bd2at2 = atomRanks.at(A::endAtomIndex(mol, bd2));
+                if (bd1at1 < bd1at2) {
+                  std::swap(bd1at1, bd1at2);
+                }
+                if (bd2at1 < bd2at2) {
+                  std::swap(bd2at1, bd2at2);
+                }
+                if (bd1at1 != bd2at1) {
+                  return bd1at1 < bd2at1;
+                }
+                return bd1at2 < bd2at2;
+              });
+
+    // counterclockwise is the canonical state of the group's reference, its
+    // lowest-ranked atom or, without atoms, its lowest-ranked bond
+    auto foundRefState = Atom::ChiralType::CHI_TETRAHEDRAL_CCW;
+    if (!sgAtoms.empty()) {
+      foundRefState = A::chiralTag(mol, sgAtoms.front());
+    } else if (!sgBonds.empty()) {
+      foundRefState =
+          A::bondStereo(mol, sgBonds.front()) == Bond::STEREOATROPCCW
+              ? Atom::ChiralType::CHI_TETRAHEDRAL_CCW
+              : Atom::ChiralType::CHI_TETRAHEDRAL_CW;
+    }
+    if (foundRefState != Atom::ChiralType::CHI_TETRAHEDRAL_CCW) {
+      for (const auto atom : sgAtoms) {
+        A::invertChirality(mol, atom);
+      }
+      for (const auto bond : sgBonds) {
+        const auto stereo = A::bondStereo(mol, bond);
+        if (stereo == Bond::STEREOATROPCW) {
+          A::setBondStereo(mol, bond, Bond::STEREOATROPCCW);
+        } else if (stereo == Bond::STEREOATROPCCW) {
+          A::setBondStereo(mol, bond, Bond::STEREOATROPCW);
+        }
+      }
+    }
+
+    if (!sgAtoms.empty()) {
+      A::setAtomProp(mol, sgAtoms.front(), "_stereoGroup", numNewGroups, true);
+    }
+    A::addStereoGroup(newGroups, groupType, std::move(sgAtoms),
+                      std::move(sgBonds));
+    ++numNewGroups;
+  }
+  A::setStereoGroups(mol, std::move(newGroups));
 }
 }  // namespace
 }  // namespace RDKit::Shared::CanonTraversal

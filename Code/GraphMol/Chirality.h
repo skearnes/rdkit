@@ -17,7 +17,9 @@
 #include <GraphMol/Atom.h> /* for Atom:ChiralType enum */
 #include <GraphMol/Bond.h> /* for Bond::BondDir enum */
 #include <boost/dynamic_bitset.hpp>
+#include <cstdint>
 #include <limits>
+#include <span>
 
 namespace RDKit {
 class Atom;
@@ -228,6 +230,17 @@ RDKIT_GRAPHMOL_EXPORT unsigned int getMaxNbors(const Atom::ChiralType tag);
 RDKIT_GRAPHMOL_EXPORT unsigned int getChiralPermutation(const Atom *center,
                                                         const INT_LIST &probe,
                                                         bool inverse = false);
+
+namespace detail {
+//! getChiralPermutation for a center with chiral tag \c tag, permutation
+//! \c perm, and bond indices \c centerBonds in storage order. Returns 0
+//! when \c perm is not positive, \c tag is not square-planar,
+//! trigonal-bipyramidal, or octahedral, or \c probe has more neighbors than
+//! \c tag allows.
+RDKIT_GRAPHMOL_EXPORT unsigned int chiralPermutationForOrder(
+    Atom::ChiralType tag, int perm, std::span<const std::uint32_t> centerBonds,
+    const INT_LIST &probe, bool inverse = false);
+}  // namespace detail
 //! @}
 
 RDKIT_GRAPHMOL_EXPORT std::ostream &operator<<(std::ostream &oss,
