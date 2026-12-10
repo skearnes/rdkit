@@ -37,6 +37,10 @@
 #include <vector>
 
 namespace RDKit {
+namespace Canon::details {
+// Defined in Canon.cpp.
+RDKIT_GRAPHMOL_EXPORT bool hasSingleHQuery(const Atom::QUERYATOM_QUERY *q);
+}  // namespace Canon::details
 
 template <>
 struct MolAccessor<ROMol> {
@@ -184,6 +188,13 @@ struct MolAccessor<ROMol> {
     atom->setProp(common_properties::_chiralPermutation, perm);
   }
 
+  //! The permutation that describes the atom's non-tetrahedral stereo with
+  //! its bonds in the order of \c probe, or 0 without one.
+  static unsigned int chiralPermutationForOrder(const ROMol &, const Atom *atom,
+                                                const INT_LIST &probe) {
+    return Chirality::getChiralPermutation(atom, probe);
+  }
+
   static Atom::HybridizationType hybridization(const ROMol &,
                                                const Atom *atom) {
     return atom->getHybridization();
@@ -220,6 +231,11 @@ struct MolAccessor<ROMol> {
     return atom->calcImplicitValence(false);
   }
 
+  //! The implicit valence. Needs the implicit valence computed.
+  static unsigned int implicitValence(const ROMol &, const Atom *atom) {
+    return atom->getValence(Atom::ValenceType::IMPLICIT);
+  }
+
   static unsigned int numExplicitHs(const ROMol &, const Atom *atom) {
     return atom->getNumExplicitHs();
   }
@@ -248,6 +264,13 @@ struct MolAccessor<ROMol> {
 
   static int atomMapNum(const ROMol &, const Atom *atom) {
     return atom->getAtomMapNum();
+  }
+
+  //! Whether the atom's query requires exactly one hydrogen, as the SMARTS
+  //! [C;H1] does.
+  static bool hasSingleHQuery(const ROMol &, const Atom *atom) {
+    return atom->hasQuery() &&
+           Canon::details::hasSingleHQuery(atom->getQuery());
   }
 
   static bool hasQuery(const ROMol &, const Atom *atom) {
@@ -644,6 +667,16 @@ struct MolAccessor<ROMol> {
   }
 
   static void setConjugation(ROMol &mol) { MolOps::setConjugation(mol); }
+
+  //! Whether stereochemistry has been assigned:
+  //! common_properties::_StereochemDone.
+  static bool isStereochemDone(const ROMol &mol) {
+    return mol.hasProp(common_properties::_StereochemDone);
+  }
+
+  static void assignStereochemistry(ROMol &mol, bool cleanIt) {
+    MolOps::assignStereochemistry(mol, cleanIt);
+  }
 
   static void setHybridization(ROMol &mol) { MolOps::setHybridization(mol); }
 
