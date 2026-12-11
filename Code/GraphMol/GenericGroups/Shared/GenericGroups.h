@@ -32,10 +32,11 @@ void convertGenericQueriesToSubstanceGroups(Mol &mol) {
   const MolHandle molecule(mol);
   for (const auto atom : molecule.atoms()) {
     std::string label;
-    if (atom.propIfPresent(common_properties::_QueryAtomGenericLabel, label)) {
+    if (atom.getPropIfPresent(common_properties::_QueryAtomGenericLabel,
+                              label)) {
       auto sg = molecule.newSubstanceGroup("SUP");
       sg.setProp("LABEL", label);
-      sg.addAtomWithIdx(atom.index());
+      sg.addAtomWithIdx(atom.getIdx());
       molecule.addSubstanceGroup(std::move(sg));
       atom.clearProp(common_properties::_QueryAtomGenericLabel);
     }

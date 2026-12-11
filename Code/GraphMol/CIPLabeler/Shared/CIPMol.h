@@ -53,7 +53,7 @@ class CIPMol {
   CIPMol() = delete;
 
   explicit CIPMol(Mol &mol) : d_mol{mol} {
-    d_bonds.reserve(molecule().numBonds());
+    d_bonds.reserve(molecule().getNumBonds());
     for (const auto bond : molecule().bonds()) {
       d_bonds.push_back(bond.descriptor());
     }
@@ -69,12 +69,12 @@ class CIPMol {
     return d_atomnums[atomIndex(atom)];
   }
 
-  unsigned getNumAtoms() const { return molecule().numAtoms(); }
+  unsigned getNumAtoms() const { return molecule().getNumAtoms(); }
 
-  unsigned getNumBonds() const { return molecule().numBonds(); }
+  unsigned getNumBonds() const { return molecule().getNumBonds(); }
 
   AtomRef<Mol> getAtom(int idx) const {
-    return molecule().atom(idx).descriptor();
+    return molecule().getAtomWithIdx(idx).descriptor();
   }
 
   //! The atoms, as descriptors.
@@ -99,7 +99,7 @@ class CIPMol {
   // Finds the rings first if the molecule has none.
   bool isInRing(BondRef<Mol> bond) {
     PRECONDITION(bond != noBond(), "bad bond")
-    const auto rings = molecule().ringInfo();
+    const auto rings = molecule().getRingInfo();
 
     if (!rings->isFindFastOrBetter()) {
       molecule().fastFindRings();
@@ -120,9 +120,9 @@ class CIPMol {
         copy.Kekulize(true, true);
       } catch (const MolSanitizeException &) {
       }
-      d_kekulized_bonds.reserve(molecule().numBonds());
+      d_kekulized_bonds.reserve(molecule().getNumBonds());
       for (const auto b : copy.bonds()) {
-        d_kekulized_bonds.push_back(b.bondType());
+        d_kekulized_bonds.push_back(b.getBondType());
       }
     }
 
@@ -164,43 +164,43 @@ class CIPMol {
   BondRef<Mol> noBond() const { return molecule().noBond(); }
 
   unsigned int atomIndex(AtomRef<Mol> atom) const {
-    return AtomHandle<Mol>(d_mol, atom).index();
+    return AtomHandle<Mol>(d_mol, atom).getIdx();
   }
   unsigned int bondIndex(BondRef<Mol> bond) const {
-    return BondHandle<Mol>(d_mol, bond).index();
+    return BondHandle<Mol>(d_mol, bond).getIdx();
   }
   AtomRef<Mol> otherAtom(BondRef<Mol> bond, AtomRef<Mol> atom) const {
     return BondHandle<Mol>(d_mol, bond)
-        .otherAtom(AtomHandle<Mol>(d_mol, atom))
+        .getOtherAtom(AtomHandle<Mol>(d_mol, atom))
         .descriptor();
   }
   AtomRef<Mol> beginAtom(BondRef<Mol> bond) const {
-    return BondHandle<Mol>(d_mol, bond).beginAtom().descriptor();
+    return BondHandle<Mol>(d_mol, bond).getBeginAtom().descriptor();
   }
   AtomRef<Mol> endAtom(BondRef<Mol> bond) const {
-    return BondHandle<Mol>(d_mol, bond).endAtom().descriptor();
+    return BondHandle<Mol>(d_mol, bond).getEndAtom().descriptor();
   }
 
   int atomicNum(AtomRef<Mol> atom) const {
-    return AtomHandle<Mol>(d_mol, atom).atomicNum();
+    return AtomHandle<Mol>(d_mol, atom).getAtomicNum();
   }
   int formalCharge(AtomRef<Mol> atom) const {
-    return AtomHandle<Mol>(d_mol, atom).formalCharge();
+    return AtomHandle<Mol>(d_mol, atom).getFormalCharge();
   }
   unsigned int isotope(AtomRef<Mol> atom) const {
-    return AtomHandle<Mol>(d_mol, atom).isotope();
+    return AtomHandle<Mol>(d_mol, atom).getIsotope();
   }
   unsigned int totalNumHs(AtomRef<Mol> atom) const {
-    return AtomHandle<Mol>(d_mol, atom).totalNumHs();
+    return AtomHandle<Mol>(d_mol, atom).getTotalNumHs();
   }
   Atom::ChiralType chiralTag(AtomRef<Mol> atom) const {
-    return AtomHandle<Mol>(d_mol, atom).chiralTag();
+    return AtomHandle<Mol>(d_mol, atom).getChiralTag();
   }
   Bond::BondType bondType(BondRef<Mol> bond) const {
-    return BondHandle<Mol>(d_mol, bond).bondType();
+    return BondHandle<Mol>(d_mol, bond).getBondType();
   }
   Bond::BondStereo bondStereo(BondRef<Mol> bond) const {
-    return BondHandle<Mol>(d_mol, bond).bondStereo();
+    return BondHandle<Mol>(d_mol, bond).getStereo();
   }
 
   //! The double bond's stereo atoms, as Chirality::findStereoAtoms finds them.
@@ -225,7 +225,7 @@ class CIPMol {
   }
 
   void setBondStereo(BondRef<Mol> bond, Bond::BondStereo stereo) {
-    BondHandle<Mol>(d_mol, bond).setBondStereo(stereo);
+    BondHandle<Mol>(d_mol, bond).setStereo(stereo);
   }
   void setStereoAtoms(BondRef<Mol> bond, unsigned int beginAtomIdx,
                       unsigned int endAtomIdx) {

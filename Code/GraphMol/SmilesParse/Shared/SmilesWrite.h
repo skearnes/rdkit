@@ -55,7 +55,7 @@ template <class Mol, class AtomRef>
 std::string getAtomChiralityInfo(const Mol &mol, AtomRef atomDescriptor) {
   const AtomHandle<const Mol> atom(mol, atomDescriptor);
   auto allowNontet = Chirality::getAllowNontetrahedralChirality();
-  const auto chiralTag = atom.chiralTag();
+  const auto chiralTag = atom.getChiralTag();
   std::string atString;
   switch (chiralTag) {
     case Atom::CHI_TETRAHEDRAL_CW:
@@ -113,15 +113,15 @@ bool atomNeedsBracket(const Mol &mol, AtomRef atomDescriptor,
                       const SmilesWriteParams &params) {
   const MolHandle molecule(mol);
   const AtomHandle<const Mol> atom(mol, atomDescriptor);
-  auto num = atom.atomicNum();
+  auto num = atom.getAtomicNum();
   if (!SmilesWrite::inOrganicSubset(num)) {
     return true;
   }
 
-  if (atom.formalCharge()) {
+  if (atom.getFormalCharge()) {
     return true;
   }
-  if (params.doIsomericSmiles && (atom.isotope() || !atString.empty())) {
+  if (params.doIsomericSmiles && (atom.getIsotope() || !atString.empty())) {
     return true;
   }
   if (atom.hasProp(common_properties::molAtomMapNumber)) {
@@ -129,17 +129,17 @@ bool atomNeedsBracket(const Mol &mol, AtomRef atomDescriptor,
   }
 
   const INT_VECT &defaultVs = PeriodicTable::getTable()->getValenceList(num);
-  int totalValence = atom.totalValence();
+  int totalValence = atom.getTotalValence();
   bool nonStandard = false;
-  if (atom.numRadicalElectrons()) {
+  if (atom.getNumRadicalElectrons()) {
     nonStandard = true;
-  } else if ((num == 7 || num == 15) && atom.isAromatic() &&
-             atom.numExplicitHs()) {
+  } else if ((num == 7 || num == 15) && atom.getIsAromatic() &&
+             atom.getNumExplicitHs()) {
     // another type of "nonstandard" valence is an aromatic N or P with
     // explicit Hs indicated:
     nonStandard = true;
   } else {
-    nonStandard = (totalValence != defaultVs.front() && atom.totalNumHs());
+    nonStandard = (totalValence != defaultVs.front() && atom.getTotalNumHs());
   }
   if (nonStandard) {
     return true;
@@ -148,7 +148,7 @@ bool atomNeedsBracket(const Mol &mol, AtomRef atomDescriptor,
   // check for bonds to a metal
   if (molecule.atomHasOwningMol(atom.descriptor())) {
     for (const auto bond : atom.bonds()) {
-      if (bond.otherAtom(atom).isMetal()) {
+      if (bond.getOtherAtom(atom).isMetal()) {
         return true;
       }
     }
@@ -164,13 +164,13 @@ std::string getAtomSmiles(const Mol &mol, AtomRef atomDescriptor,
                           const SmilesWriteParams &params) {
   const AtomHandle<const Mol> atom(mol, atomDescriptor);
   std::string res;
-  int fc = atom.formalCharge();
-  int num = atom.atomicNum();
-  int isotope = atom.isotope();
+  int fc = atom.getFormalCharge();
+  int num = atom.getAtomicNum();
+  int isotope = atom.getIsotope();
 
   std::string symb;
   bool hasCustomSymbol =
-      atom.propIfPresent(common_properties::smilesSymbol, symb);
+      atom.getPropIfPresent(common_properties::smilesSymbol, symb);
   if (!hasCustomSymbol) {
     symb = PeriodicTable::getTable()->getElementSymbol(num);
   }
@@ -178,7 +178,7 @@ std::string getAtomSmiles(const Mol &mol, AtomRef atomDescriptor,
   // check for atomic stereochemistry
   std::string atString;
   if (params.doIsomericSmiles) {
-    if (atom.chiralTag() != Atom::CHI_UNSPECIFIED &&
+    if (atom.getChiralTag() != Atom::CHI_UNSPECIFIED &&
         !atom.hasProp(common_properties::_brokenChirality)) {
       atString = getAtomChiralityInfo(mol, atomDescriptor);
     }
@@ -198,7 +198,7 @@ std::string getAtomSmiles(const Mol &mol, AtomRef atomDescriptor,
   // applying it to other atom-types is a fix for Issue 3152751:
   // Only accept for atom->getAtomicNum() in [5, 6, 7, 8, 14, 15, 16, 33, 34,
   // 52]
-  if (!params.doKekule && atom.isAromatic() && symb[0] >= 'A' &&
+  if (!params.doKekule && atom.getIsAromatic() && symb[0] >= 'A' &&
       symb[0] <= 'Z') {
     switch (num) {
       case 5:
@@ -219,7 +219,7 @@ std::string getAtomSmiles(const Mol &mol, AtomRef atomDescriptor,
   res += atString;
 
   if (needsBracket) {
-    unsigned int totNumHs = atom.totalNumHs();
+    unsigned int totNumHs = atom.getTotalNumHs();
     if (totNumHs > 0) {
       res += "H";
       if (totNumHs > 1) {
@@ -240,7 +240,7 @@ std::string getAtomSmiles(const Mol &mol, AtomRef atomDescriptor,
     }
 
     int mapNum;
-    if (atom.propIfPresent(common_properties::molAtomMapNumber, mapNum)) {
+    if (atom.getPropIfPresent(common_properties::molAtomMapNumber, mapNum)) {
       res += ":";
       res += std::to_string(mapNum);
     }
@@ -250,7 +250,8 @@ std::string getAtomSmiles(const Mol &mol, AtomRef atomDescriptor,
   // If the atom has this property, the contained string will
   // be inserted directly in the SMILES:
   std::string label;
-  if (atom.propIfPresent(common_properties::_supplementalSmilesLabel, label)) {
+  if (atom.getPropIfPresent(common_properties::_supplementalSmilesLabel,
+                            label)) {
     res += label;
   }
 
@@ -267,9 +268,9 @@ std::string getBondSmiles(const Mol &mol, BondRef bondDescriptor,
   const MolHandle molecule(mol);
   const BondHandle<const Mol> bond(mol, bondDescriptor);
   if (atomToLeftIdx < 0) {
-    atomToLeftIdx = bond.beginAtomIndex();
+    atomToLeftIdx = bond.getBeginAtomIdx();
   }
-  const auto bondType = bond.bondType();
+  const auto bondType = bond.getBondType();
 
   std::string res = "";
   bool aromatic = false;
@@ -277,10 +278,10 @@ std::string getBondSmiles(const Mol &mol, BondRef bondDescriptor,
       (bondType == Bond::SINGLE || bondType == Bond::DOUBLE ||
        bondType == Bond::AROMATIC)) {
     if (molecule.bondHasOwningMol(bond.descriptor())) {
-      auto a1 = molecule.atom(atomToLeftIdx);
-      auto a2 = molecule.atom(bond.otherAtomIndex(atomToLeftIdx));
-      if ((a1.isAromatic() && a2.isAromatic()) &&
-          (a1.atomicNum() || a2.atomicNum())) {
+      auto a1 = molecule.getAtomWithIdx(atomToLeftIdx);
+      auto a2 = molecule.getAtomWithIdx(bond.getOtherAtomIdx(atomToLeftIdx));
+      if ((a1.getIsAromatic() && a2.getIsAromatic()) &&
+          (a1.getAtomicNum() || a2.getAtomicNum())) {
         aromatic = true;
       }
     } else {
@@ -288,7 +289,7 @@ std::string getBondSmiles(const Mol &mol, BondRef bondDescriptor,
     }
   }
 
-  Bond::BondDir dir = bond.bondDir();
+  Bond::BondDir dir = bond.getBondDir();
 
   switch (bondType) {
     case Bond::SINGLE:
@@ -319,14 +320,14 @@ std::string getBondSmiles(const Mol &mol, BondRef bondDescriptor,
         //   isAromatic flags, but there should maybe be another way
         if (params.allBondsExplicit) {
           res = "-";
-        } else if (aromatic && !bond.isAromatic()) {
+        } else if (aromatic && !bond.getIsAromatic()) {
           res = "-";
         }
       }
       break;
     case Bond::DOUBLE:
       // see note above
-      if (!aromatic || !bond.isAromatic() || params.allBondsExplicit) {
+      if (!aromatic || !bond.getIsAromatic() || params.allBondsExplicit) {
         res = "=";
       }
       break;
@@ -361,7 +362,7 @@ std::string getBondSmiles(const Mol &mol, BondRef bondDescriptor,
       break;
     case Bond::DATIVE:
       if (atomToLeftIdx >= 0 &&
-          bond.beginAtomIndex() == static_cast<unsigned int>(atomToLeftIdx)) {
+          bond.getBeginAtomIdx() == static_cast<unsigned int>(atomToLeftIdx)) {
         res = "->";
       } else {
         res = "<-";
@@ -386,13 +387,13 @@ std::string fragmentSmilesConstruct(
   const MolHandle molecule(mol);
   using Stack = typename MolHandle<Mol>::MolStack;
   using Ops = CanonTraversal::MolStackOps<typename Stack::value_type>;
-  PRECONDITION(!atomsInPlay || atomsInPlay->size() >= molecule.numAtoms(),
+  PRECONDITION(!atomsInPlay || atomsInPlay->size() >= molecule.getNumAtoms(),
                "bad atomsInPlay");
-  PRECONDITION(!bondsInPlay || bondsInPlay->size() >= molecule.numBonds(),
+  PRECONDITION(!bondsInPlay || bondsInPlay->size() >= molecule.getNumBonds(),
                "bad bondsInPlay");
-  PRECONDITION(!atomSymbols || atomSymbols->size() >= molecule.numAtoms(),
+  PRECONDITION(!atomSymbols || atomSymbols->size() >= molecule.getNumAtoms(),
                "bad atomSymbols");
-  PRECONDITION(!bondSymbols || bondSymbols->size() >= molecule.numBonds(),
+  PRECONDITION(!bondSymbols || bondSymbols->size() >= molecule.getNumBonds(),
                "bad bondSymbols");
   if (params.doKekule) {
     if (atomsInPlay && bondsInPlay) {
@@ -404,7 +405,7 @@ std::string fragmentSmilesConstruct(
 
   Stack molStack;
   // try to prevent excessive reallocation
-  molStack.reserve(molecule.numAtoms() + molecule.numBonds());
+  molStack.reserve(molecule.getNumAtoms() + molecule.getNumBonds());
 
   std::map<int, int> ringClosureMap;
   int ringIdx, closureVal;
@@ -428,7 +429,7 @@ std::string fragmentSmilesConstruct(
         }
         ringClosuresToErase.clear();
         const AtomHandle<Mol> atom(mol, Ops::atomOf(mSE));
-        const auto stackAtomIdx = atom.index();
+        const auto stackAtomIdx = atom.getIdx();
         if (!atomSymbols) {
           res += getAtomSmiles(mol, atom.descriptor(), params);
         } else {
@@ -439,7 +440,7 @@ std::string fragmentSmilesConstruct(
       }
       case Canon::MOL_STACK_BOND: {
         const BondHandle<Mol> bond(mol, Ops::bondOf(mSE));
-        const auto bondIdx = bond.index();
+        const auto bondIdx = bond.getIdx();
         if (!bondSymbols) {
           bond.clearProp(common_properties::_TraversalRingClosureBond);
           res += getBondSmiles(mol, bond.descriptor(), params, mSE.number);
@@ -512,13 +513,13 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
   const MolHandle molecule(mol);
   atomOrder.clear();
   bondOrder.clear();
-  if (!molecule.numAtoms()) {
+  if (!molecule.getNumAtoms()) {
     return "";
   }
-  PRECONDITION(
-      params.rootedAtAtom < 0 ||
-          static_cast<unsigned int>(params.rootedAtAtom) < molecule.numAtoms(),
-      "rootedAtAtom must be less than the number of atoms");
+  PRECONDITION(params.rootedAtAtom < 0 ||
+                   static_cast<unsigned int>(params.rootedAtAtom) <
+                       molecule.getNumAtoms(),
+               "rootedAtAtom must be less than the number of atoms");
 
   int rootedAtAtom;
   std::vector<int> fragsRootedAtAtom;
@@ -526,9 +527,9 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
   auto mols = molecule.fragmentCopies(fragsMolAtomMapping);
   // we got the mapping between fragments and atoms; repeat that for bonds
   std::vector<std::vector<int>> fragsMolBondMapping;
-  boost::dynamic_bitset<> atsPresent(molecule.numAtoms());
+  boost::dynamic_bitset<> atsPresent(molecule.getNumAtoms());
   std::vector<int> bondsInFrag;
-  bondsInFrag.reserve(molecule.numBonds());
+  bondsInFrag.reserve(molecule.getNumBonds());
   for (const auto &atsInFrag : fragsMolAtomMapping) {
     atsPresent.reset();
     bondsInFrag.clear();
@@ -543,8 +544,9 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
     fragsRootedAtAtom.push_back(rootedAtAtom);
 
     for (const auto bnd : molecule.bonds()) {
-      if (atsPresent[bnd.beginAtomIndex()] && atsPresent[bnd.endAtomIndex()]) {
-        bondsInFrag.push_back(bnd.index());
+      if (atsPresent[bnd.getBeginAtomIdx()] &&
+          atsPresent[bnd.getEndAtomIdx()]) {
+        bondsInFrag.push_back(bnd.getIdx());
       }
     }
     fragsMolBondMapping.push_back(bondsInFrag);
@@ -559,11 +561,11 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
     const MolHandle fragment(tmol);
 
     // update property cache
-    std::vector<int> atomMapNums(fragment.numAtoms(), 0);
+    std::vector<int> atomMapNums(fragment.getNumAtoms(), 0);
     for (auto atom : fragment.atoms()) {
       if (params.canonical && params.ignoreAtomMapNumbers) {
-        atomMapNums[atom.index()] = atom.mapNum();
-        atom.setMapNum(0);
+        atomMapNums[atom.getIdx()] = atom.getAtomMapNum();
+        atom.setAtomMapNum(0);
       }
       atom.updatePropertyCache();
     }
@@ -586,12 +588,12 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
       // remove any wiggle bonds, unspecified double bond stereochemistry, or
       // dative bonds (if we aren't doing dative bonds in the standard SMILES)
       for (auto bond : fragment.bonds()) {
-        if (bond.bondDir() == Bond::BondDir::UNKNOWN ||
-            bond.bondDir() == Bond::BondDir::EITHERDOUBLE) {
+        if (bond.getBondDir() == Bond::BondDir::UNKNOWN ||
+            bond.getBondDir() == Bond::BondDir::EITHERDOUBLE) {
           bond.setBondDir(Bond::BondDir::NONE);
         }
-        if (bond.bondStereo() == Bond::BondStereo::STEREOANY) {
-          bond.setBondStereo(Bond::BondStereo::STEREONONE);
+        if (bond.getStereo() == Bond::BondStereo::STEREOANY) {
+          bond.setStereo(Bond::BondStereo::STEREONONE);
         }
       }
       // if other CXSMILES features are added to the canonicalization code
@@ -602,7 +604,7 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
       // do not output dative bonds in the SMILES if we are doing CXSmiles (we
       // output coordinate bonds there) or if the flag is set to ignore them
       for (auto bond : fragment.bonds()) {
-        if (bond.bondType() == Bond::DATIVE) {
+        if (bond.getBondType() == Bond::DATIVE) {
           // we are intentionally only handling DATIVE here. The other weird
           // RDKit dative alternatives really shouldn't ever show up.
           bond.setBondType(Bond::SINGLE);
@@ -611,7 +613,7 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
           // TODO(skearnes/rdkit#91): with doKekule, each fragment's copy is
           // kekulized after this, and the donor loses hydrogens or fails to
           // kekulize.
-          bond.beginAtom().calcExplicitValence();
+          bond.getBeginAtom().calcExplicitValence();
         }
       }
     }
@@ -622,7 +624,7 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
 
     if (doingCXSmiles) {
       for (auto bond : fragment.bonds()) {
-        if (bond.bondType() == Bond::HYDROGEN) {
+        if (bond.getBondType() == Bond::HYDROGEN) {
           bond.setBondType(Bond::SINGLE);
         }
       }
@@ -633,10 +635,10 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
     if (params.doRandom && rootedAtAtom == -1) {
       // need to find a random atom id between 0 and mol.getNumAtoms()
       // exclusively
-      rootedAtAtom = getRandomGenerator()() % fragment.numAtoms();
+      rootedAtAtom = getRandomGenerator()() % fragment.getNumAtoms();
     }
 
-    unsigned int nAtoms = fragment.numAtoms();
+    unsigned int nAtoms = fragment.getNumAtoms();
     std::vector<unsigned int> ranks(nAtoms);
     std::vector<unsigned int> atomOrdering;
     std::vector<unsigned int> bondOrdering;
@@ -655,7 +657,7 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
                             includeStereoGroups, useNonStereoRanks);
       if (params.canonical && params.ignoreAtomMapNumbers) {
         for (auto atom : fragment.atoms()) {
-          atom.setMapNum(atomMapNums[atom.index()]);
+          atom.setAtomMapNum(atomMapNums[atom.getIdx()]);
         }
       }
     } else {
@@ -701,8 +703,8 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
   }
 
   std::string result;
-  atomOrder.reserve(molecule.numAtoms());
-  bondOrder.reserve(molecule.numBonds());
+  atomOrder.reserve(molecule.getNumAtoms());
+  bondOrder.reserve(molecule.getNumBonds());
   if (params.canonical) {
     // Sort the vfragsmi, but also sort the atom and bond order vectors into
     // the same order
@@ -763,19 +765,19 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
   atomOrder.clear();
   bondOrder.clear();
   PRECONDITION(atomsToUse.size(), "no atoms provided");
-  PRECONDITION(
-      params.rootedAtAtom < 0 ||
-          static_cast<unsigned int>(params.rootedAtAtom) < molecule.numAtoms(),
-      "rootedAtomAtom must be less than the number of atoms");
+  PRECONDITION(params.rootedAtAtom < 0 ||
+                   static_cast<unsigned int>(params.rootedAtAtom) <
+                       molecule.getNumAtoms(),
+               "rootedAtomAtom must be less than the number of atoms");
   PRECONDITION(params.rootedAtAtom < 0 ||
                    std::find(atomsToUse.begin(), atomsToUse.end(),
                              params.rootedAtAtom) != atomsToUse.end(),
                "rootedAtAtom not found in atomsToUse");
-  PRECONDITION(!atomSymbols || atomSymbols->size() >= molecule.numAtoms(),
+  PRECONDITION(!atomSymbols || atomSymbols->size() >= molecule.getNumAtoms(),
                "bad atomSymbols vector");
-  PRECONDITION(!bondSymbols || bondSymbols->size() >= molecule.numBonds(),
+  PRECONDITION(!bondSymbols || bondSymbols->size() >= molecule.getNumBonds(),
                "bad bondSymbols vector");
-  if (!molecule.numAtoms()) {
+  if (!molecule.getNumAtoms()) {
     return "";
   }
   int rootedAtAtom = params.rootedAtAtom;
@@ -789,12 +791,12 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
 
   // TODO(skearnes/rdkit#95): v1's MolFragmentToSmiles passes the indices
   // unchecked.
-  boost::dynamic_bitset<> atomsInPlay(molecule.numAtoms(), 0);
+  boost::dynamic_bitset<> atomsInPlay(molecule.getNumAtoms(), 0);
   for (auto aidx : atomsToUse) {
     atomsInPlay.set(aidx);
   }
   // figure out which bonds are actually in play:
-  boost::dynamic_bitset<> bondsInPlay(molecule.numBonds(), 0);
+  boost::dynamic_bitset<> bondsInPlay(molecule.getNumBonds(), 0);
   if (bondsToUse) {
     for (auto bidx : *bondsToUse) {
       bondsInPlay.set(bidx);
@@ -806,18 +808,18 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
         "fragment");
 
     for (auto aidx : atomsToUse) {
-      for (const auto bond : molecule.atom(aidx).bonds()) {
-        if (atomsInPlay[bond.otherAtomIndex(aidx)]) {
-          bondsInPlay.set(bond.index());
+      for (const auto bond : molecule.getAtomWithIdx(aidx).bonds()) {
+        if (atomsInPlay[bond.getOtherAtomIdx(aidx)]) {
+          bondsInPlay.set(bond.getIdx());
         }
       }
     }
   }
 
   // copy over the rings that only involve atoms/bonds in this fragment:
-  const auto *rings = molecule.ringInfo();
+  const auto *rings = molecule.getRingInfo();
   if (rings->isInitialized()) {
-    auto *tmolRings = copy.ringInfo();
+    auto *tmolRings = copy.getRingInfo();
     tmolRings->reset();
     tmolRings->initialize();
     std::vector<unsigned int> retainedRings;
@@ -846,13 +848,13 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
     }
     tmolRings->addRings(*rings, retainedRings);
   }
-  if (copy.needsUpdatePropertyCaches()) {
+  if (copy.needsUpdatePropertyCache()) {
     for (auto atom : copy.atoms()) {
       atom.updatePropertyCache();
     }
   }
 
-  UINT_VECT ranks(copy.numAtoms());
+  UINT_VECT ranks(copy.getNumAtoms());
 
   // check stereochemistry:
   if (params.doIsomericSmiles) {
@@ -863,17 +865,18 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
       // we need the CIP codes:
       for (auto aidx : atomsToUse) {
         std::string cipCode;
-        if (molecule.atom(aidx).propIfPresent(common_properties::_CIPCode,
-                                              cipCode)) {
-          copy.atom(aidx).setProp(common_properties::_CIPCode, cipCode, false);
+        if (molecule.getAtomWithIdx(aidx).getPropIfPresent(
+                common_properties::_CIPCode, cipCode)) {
+          copy.getAtomWithIdx(aidx).setProp(common_properties::_CIPCode,
+                                            cipCode, false);
         }
       }
     }
     // check for double bonds where the atoms defining stereo are not included
     for (auto bnd : copy.bonds()) {
-      if (bondsInPlay[bnd.index()] && bnd.bondType() == Bond::DOUBLE &&
-          bnd.bondStereo() != Bond::BondStereo::STEREONONE) {
-        const auto &stereoAtoms = bnd.stereoAtoms();
+      if (bondsInPlay[bnd.getIdx()] && bnd.getBondType() == Bond::DOUBLE &&
+          bnd.getStereo() != Bond::BondStereo::STEREONONE) {
+        const auto &stereoAtoms = bnd.getStereoAtoms();
         if (stereoAtoms.size() != 2) {
           continue;
         }
@@ -882,45 +885,45 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
         // then keep the stereochemistry and swap the stereo atoms. If not,
         // remove the stereochemistry.
         const int stereoAtomsAndBondAtoms[2][2] = {
-            {stereoAtoms[0], static_cast<int>(bnd.beginAtomIndex())},
-            {stereoAtoms[1], static_cast<int>(bnd.endAtomIndex())}};
+            {stereoAtoms[0], static_cast<int>(bnd.getBeginAtomIdx())},
+            {stereoAtoms[1], static_cast<int>(bnd.getEndAtomIdx())}};
         for (const auto &[stereoAtomIdx, bondAtomIdx] :
              stereoAtomsAndBondAtoms) {
           if (!atomsInPlay[stereoAtomIdx]) {
-            const auto bondAtom = copy.atom(bondAtomIdx);
-            if (bondAtom.degree() > 2) {
+            const auto bondAtom = copy.getAtomWithIdx(bondAtomIdx);
+            if (bondAtom.getDegree() > 2) {
               bool updated = false;
               for (const auto nbrBond : bondAtom.bonds()) {
-                const auto nbrIdx = nbrBond.otherAtomIndex(bondAtomIdx);
+                const auto nbrIdx = nbrBond.getOtherAtomIdx(bondAtomIdx);
                 if (nbrIdx != static_cast<unsigned int>(stereoAtomIdx) &&
                     atomsInPlay[nbrIdx]) {
                   // TODO(skearnes/rdkit#96): nbrIdx can be the double bond's
                   // other atom. The stereo atoms are read again so that the
                   // second end sees what the first end set.
-                  const auto &current = bnd.stereoAtoms();
+                  const auto &current = bnd.getStereoAtoms();
                   if (stereoAtomIdx == current[0]) {
                     bnd.setStereoAtoms(nbrIdx, current[1]);
                   } else {
                     bnd.setStereoAtoms(current[0], nbrIdx);
                   }
                   updated = true;
-                  const auto stereo = bnd.bondStereo();
+                  const auto stereo = bnd.getStereo();
                   if (stereo == Bond::BondStereo::STEREOZ ||
                       stereo == Bond::BondStereo::STEREOCIS) {
-                    bnd.setBondStereo(Bond::BondStereo::STEREOTRANS);
+                    bnd.setStereo(Bond::BondStereo::STEREOTRANS);
                   } else if (stereo == Bond::BondStereo::STEREOE ||
                              stereo == Bond::BondStereo::STEREOTRANS) {
-                    bnd.setBondStereo(Bond::BondStereo::STEREOCIS);
+                    bnd.setStereo(Bond::BondStereo::STEREOCIS);
                   }
                   break;
                 }
               }
               if (!updated) {
-                bnd.setBondStereo(Bond::BondStereo::STEREONONE);
+                bnd.setStereo(Bond::BondStereo::STEREONONE);
                 break;
               }
             } else {
-              bnd.setBondStereo(Bond::BondStereo::STEREONONE);
+              bnd.setStereo(Bond::BondStereo::STEREONONE);
               break;
             }
           }
@@ -937,12 +940,12 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
         params.doIsomericSmiles, params.doIsomericSmiles,
         !params.ignoreAtomMapNumbers, includeChiralPresence, includeRingStereo);
   } else {
-    for (unsigned int i = 0; i < copy.numAtoms(); ++i) {
+    for (unsigned int i = 0; i < copy.getNumAtoms(); ++i) {
       ranks[i] = i;
     }
   }
 
-  std::vector<Canon::AtomColors> colors(copy.numAtoms(), Canon::BLACK_NODE);
+  std::vector<Canon::AtomColors> colors(copy.getNumAtoms(), Canon::BLACK_NODE);
   for (auto aidx : atomsToUse) {
     colors[aidx] = Canon::WHITE_NODE;
   }
@@ -958,7 +961,7 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
       nextAtomIdx = rootedAtAtom;
       rootedAtAtom = -1;
     } else {
-      unsigned int nextRank = copy.numAtoms() + 1;
+      unsigned int nextRank = copy.getNumAtoms() + 1;
       for (auto i : atomsToUse) {
         if (colors[i] == Canon::WHITE_NODE && ranks[i] < nextRank) {
           nextRank = ranks[i];

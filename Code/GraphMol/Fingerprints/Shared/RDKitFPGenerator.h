@@ -48,11 +48,11 @@ void defaultAtomInvariants(const Mol &mol,
                            std::vector<std::uint32_t> &invariants) {
   const MolHandle molecule(mol);
   invariants.clear();
-  invariants.reserve(molecule.numAtoms());
-  for (unsigned int i = 0; i < molecule.numAtoms(); ++i) {
-    const auto atom = molecule.atom(i);
-    unsigned int aHash = (atom.atomicNum() % 128) << 1 |
-                         static_cast<unsigned int>(atom.isAromatic());
+  invariants.reserve(molecule.getNumAtoms());
+  for (unsigned int i = 0; i < molecule.getNumAtoms(); ++i) {
+    const auto atom = molecule.getAtomWithIdx(i);
+    unsigned int aHash = (atom.getAtomicNum() % 128) << 1 |
+                         static_cast<unsigned int>(atom.getIsAromatic());
     invariants.push_back(aHash);
   }
 }
@@ -65,7 +65,7 @@ void enumerateAllPaths(const Mol &mol, INT_PATH_LIST_MAP &allPaths,
                        bool branchedPaths, bool useHs, unsigned int minPath,
                        unsigned int maxPath, IgnoreAtoms ignoreAtoms) {
   const MolHandle molecule(mol);
-  PRECONDITION(!ignoreAtoms || ignoreAtoms->size() == molecule.numAtoms(),
+  PRECONDITION(!ignoreAtoms || ignoreAtoms->size() == molecule.getNumAtoms(),
                "bad ignoreAtoms size");
   if (!fromAtoms) {
     if (branchedPaths) {
@@ -110,18 +110,18 @@ template <class Mol, class BondCache>
 void identifyQueryBonds(const Mol &mol, BondCache &bondCache,
                         std::vector<short> &isQueryBond) {
   const MolHandle molecule(mol);
-  bondCache.resize(molecule.numBonds());
-  for (unsigned int i = 0; i < molecule.numBonds(); ++i) {
-    const auto bond = molecule.bond(i);
+  bondCache.resize(molecule.getNumBonds());
+  for (unsigned int i = 0; i < molecule.getNumBonds(); ++i) {
+    const auto bond = molecule.getBondWithIdx(i);
     isQueryBond[i] = 0x0;
     bondCache[i] = bond.descriptor();
     if (bond.isComplexQuery()) {
       isQueryBond[i] = 0x1;
     }
-    if (molecule.atom(bond.beginAtomIndex()).isComplexQuery()) {
+    if (molecule.getAtomWithIdx(bond.getBeginAtomIdx()).isComplexQuery()) {
       isQueryBond[i] |= 0x2;
     }
-    if (molecule.atom(bond.endAtomIndex()).isComplexQuery()) {
+    if (molecule.getAtomWithIdx(bond.getEndAtomIdx()).isComplexQuery()) {
       isQueryBond[i] |= 0x4;
     }
   }
@@ -137,20 +137,21 @@ std::vector<unsigned int> generateBondHashes(
     const PATH_TYPE &path, bool useBondOrder,
     const std::vector<std::uint32_t> *atomInvariants) {
   const MolHandle molecule(mol);
-  PRECONDITION(!atomInvariants || atomInvariants->size() >= molecule.numAtoms(),
-               "bad atomInvariants size");
+  PRECONDITION(
+      !atomInvariants || atomInvariants->size() >= molecule.getNumAtoms(),
+      "bad atomInvariants size");
 
   std::vector<unsigned int> bondHashes;
   atomsInPath.reset();
   bool queryInPath = false;
-  std::vector<unsigned int> atomDegrees(molecule.numAtoms(), 0);
+  std::vector<unsigned int> atomDegrees(molecule.getNumAtoms(), 0);
   for (unsigned int i = 0; i < path.size() && !queryInPath; ++i) {
     const BondHandle<const Mol> bi(mol, bondCache[path[i]]);
     CHECK_INVARIANT(bi, "bond not in cache");
-    atomDegrees[bi.beginAtomIndex()]++;
-    atomDegrees[bi.endAtomIndex()]++;
-    atomsInPath.set(bi.beginAtomIndex());
-    atomsInPath.set(bi.endAtomIndex());
+    atomDegrees[bi.getBeginAtomIdx()]++;
+    atomDegrees[bi.getEndAtomIdx()]++;
+    atomsInPath.set(bi.getBeginAtomIdx());
+    atomsInPath.set(bi.getEndAtomIdx());
     if (isQueryBond[path[i]]) {
       queryInPath = true;
     }
@@ -165,12 +166,12 @@ std::vector<unsigned int> generateBondHashes(
 
   for (unsigned int i = 0; i < path.size(); ++i) {
     const BondHandle<const Mol> bi(mol, bondCache[path[i]]);
-    const unsigned int biBegin = bi.beginAtomIndex();
-    const unsigned int biEnd = bi.endAtomIndex();
+    const unsigned int biBegin = bi.getBeginAtomIdx();
+    const unsigned int biEnd = bi.getEndAtomIdx();
     for (unsigned int j = i + 1; j < path.size(); ++j) {
       const BondHandle<const Mol> bj(mol, bondCache[path[j]]);
-      const unsigned int bjBegin = bj.beginAtomIndex();
-      const unsigned int bjEnd = bj.endAtomIndex();
+      const unsigned int bjBegin = bj.getBeginAtomIdx();
+      const unsigned int bjEnd = bj.getEndAtomIdx();
       if (biBegin == bjBegin || biBegin == bjEnd || biEnd == bjBegin ||
           biEnd == bjEnd) {
         ++bondNbrs[i];
@@ -190,11 +191,11 @@ std::vector<unsigned int> generateBondHashes(
     }
     unsigned int bondHash = 1;
     if (useBondOrder) {
-      if (bi.isAromatic() || bi.bondType() == Bond::AROMATIC) {
+      if (bi.getIsAromatic() || bi.getBondType() == Bond::AROMATIC) {
         // makes sure aromatic bonds always hash as aromatic
         bondHash = Bond::AROMATIC;
       } else {
-        bondHash = bi.bondType();
+        bondHash = bi.getBondType();
       }
     }
     std::uint32_t ourHash = bondNbrs[i];
@@ -256,8 +257,9 @@ std::vector<Environment> getEnvironments(
     const std::vector<std::uint32_t> *atomInvariants,
     MakeEnvironment makeEnvironment) {
   const MolHandle molecule(mol);
-  PRECONDITION(!atomInvariants || atomInvariants->size() >= molecule.numAtoms(),
-               "bad atomInvariants size");
+  PRECONDITION(
+      !atomInvariants || atomInvariants->size() >= molecule.getNumAtoms(),
+      "bad atomInvariants size");
 
   auto *fpArguments = dynamic_cast<RDKitFP::RDKitFPArguments *>(arguments);
   PRECONDITION(fpArguments, "bad arguments type");
@@ -268,7 +270,7 @@ std::vector<Environment> getEnvironments(
 
   boost::dynamic_bitset<> ignoreAtomsBitset;
   if (ignoreAtoms) {
-    ignoreAtomsBitset.resize(molecule.numAtoms());
+    ignoreAtomsBitset.resize(molecule.getNumAtoms());
     std::ranges::for_each(*ignoreAtoms, [&](const auto atomIdx) {
       ignoreAtomsBitset.set(atomIdx);
     });
@@ -278,11 +280,11 @@ std::vector<Environment> getEnvironments(
                     fpArguments->d_maxPath,
                     ignoreAtoms ? &ignoreAtomsBitset : nullptr);
 
-  std::vector<short> isQueryBond(molecule.numBonds(), 0);
+  std::vector<short> isQueryBond(molecule.getNumBonds(), 0);
   std::vector<BondDescriptor<const Mol>> bondCache;
   identifyQueryBonds(mol, bondCache, isQueryBond);
 
-  boost::dynamic_bitset<> atomsInPath(molecule.numAtoms());
+  boost::dynamic_bitset<> atomsInPath(molecule.getNumAtoms());
   for (INT_PATH_LIST_MAP_CI paths = allPaths.begin(); paths != allPaths.end();
        paths++) {
     for (const auto &path : paths->second) {

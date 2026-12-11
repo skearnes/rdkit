@@ -59,15 +59,15 @@ template <class Mol, class AtomRef>
 void _DFS(const Mol &mol, AtomRef atom, INT_VECT &atomColors,
           std::vector<AtomRef> &traversalOrder, VECT_INT_VECT &res,
           int fromAtomIdx = -1) {
-  const unsigned int atomIdx = AtomHandle<const Mol>(mol, atom).index();
+  const unsigned int atomIdx = AtomHandle<const Mol>(mol, atom).getIdx();
   PRECONDITION(atomColors[atomIdx] == 0, "bad color");
   atomColors[atomIdx] = 1;
   traversalOrder.push_back(atom);
 
   for (const auto nbr : AtomHandle<const Mol>(mol, atom).neighbors()) {
-    unsigned int nbrIdx = nbr.index();
+    unsigned int nbrIdx = nbr.getIdx();
     if (atomColors[nbrIdx] == 0) {
-      if (nbr.degree() < 2) {
+      if (nbr.getDegree() < 2) {
         atomColors[nbrIdx] = 2;
       } else {
         _DFS(mol, AtomRef(nbr.descriptor()), atomColors, traversalOrder, res,
@@ -81,9 +81,9 @@ void _DFS(const Mol &mol, AtomRef atom, INT_VECT &atomColors,
             std::find(traversalOrder.rbegin(), traversalOrder.rend(), atom);
         for (auto rIt = lastElem;  // traversalOrder.rbegin();
              rIt != traversalOrder.rend() &&
-             AtomHandle<const Mol>(mol, *rIt).index() != nbrIdx;
+             AtomHandle<const Mol>(mol, *rIt).getIdx() != nbrIdx;
              ++rIt) {
-          cycle.push_back(AtomHandle<const Mol>(mol, *rIt).index());
+          cycle.push_back(AtomHandle<const Mol>(mol, *rIt).getIdx());
         }
         cycle.push_back(nbrIdx);
         res.push_back(cycle);
@@ -108,19 +108,19 @@ void ringToBonds(const INT_VECT &ring, INT_VECT &bondRing, const Mol &mol) {
   const auto rsiz = rdcast<unsigned int>(ring.size());
   bondRing.resize(rsiz);
   for (unsigned int i = 0; i < (rsiz - 1); i++) {
-    const auto bnd = molecule.bondBetween(ring[i], ring[i + 1]);
+    const auto bnd = molecule.getBondBetweenAtoms(ring[i], ring[i + 1]);
     if (!bnd) {
       throw ValueErrorException("expected bond not found");
     }
-    bondRing[i] = bnd.index();
+    bondRing[i] = bnd.getIdx();
   }
   // bond from last to first atom
-  const auto bnd = molecule.bondBetween(ring[rsiz - 1], ring[0]);
+  const auto bnd = molecule.getBondBetweenAtoms(ring[rsiz - 1], ring[0]);
   if (!bnd) {
     throw ValueErrorException("expected bond not found");
   }
 
-  bondRing[rsiz - 1] = bnd.index();
+  bondRing[rsiz - 1] = bnd.getIdx();
 }
 
 template <class Mol>
@@ -150,15 +150,15 @@ void ringsToBonds(const VECT_INT_VECT &res, VECT_INT_VECT &brings,
 template <class Mol>
 void trimBonds(unsigned int cand, const Mol &tMol, std::queue<int> &changed,
                INT_VECT &atomDegrees, boost::dynamic_bitset<> &activeBonds) {
-  for (auto bond : MolHandle(tMol).atom(cand).bonds()) {
-    if (!activeBonds[bond.index()]) {
+  for (auto bond : MolHandle(tMol).getAtomWithIdx(cand).bonds()) {
+    if (!activeBonds[bond.getIdx()]) {
       continue;
     }
-    unsigned int oIdx = bond.otherAtomIndex(cand);
+    unsigned int oIdx = bond.getOtherAtomIdx(cand);
     if (atomDegrees[oIdx] <= 2) {
       changed.push(oIdx);
     }
-    activeBonds[bond.index()] = 0;
+    activeBonds[bond.getIdx()] = 0;
     atomDegrees[oIdx] -= 1;
     atomDegrees[cand] -= 1;
   }
@@ -198,15 +198,15 @@ int smallestRingsBfs(const Mol &mol, int root, VECT_INT_VECT &rings,
   constexpr const int GRAY = 1;
   constexpr const int BLACK = 2;
 
-  std::vector<int> done(molecule.numAtoms(), WHITE);
+  std::vector<int> done(molecule.getNumAtoms(), WHITE);
   if (forbidden) {
     for (auto i : *forbidden) {
       done[i] = BLACK;
     }
   }
 
-  std::vector<int> parents(molecule.numAtoms(), -1);
-  std::vector<int> depths(molecule.numAtoms(), 0);
+  std::vector<int> parents(molecule.getNumAtoms(), -1);
+  std::vector<int> depths(molecule.getNumAtoms(), 0);
 
   std::deque<int> bfsq;
   bfsq.push_back(root);
@@ -233,11 +233,11 @@ int smallestRingsBfs(const Mol &mol, int root, VECT_INT_VECT &rings,
       break;
     }
 
-    for (auto bond : molecule.atom(curr).bonds()) {
-      if (!activeBonds[bond.index()]) {
+    for (auto bond : molecule.getAtomWithIdx(curr).bonds()) {
+      if (!activeBonds[bond.getIdx()]) {
         continue;
       }
-      int nbrIdx = bond.otherAtomIndex(curr);
+      int nbrIdx = bond.getOtherAtomIdx(curr);
       if (done[nbrIdx] == BLACK || parents[curr] == nbrIdx) {
         continue;
       }
@@ -303,7 +303,7 @@ void storeRingsInfo(const Mol &mol, const VECT_INT_VECT &rings,
 template <class Mol>
 void storeRingsInfo(Mol &mol, const VECT_INT_VECT &rings) {
   const MolHandle molecule(mol);
-  storeRingsInfo(mol, rings, *molecule.ringInfo());
+  storeRingsInfo(mol, rings, *molecule.getRingInfo());
 }
 
 template <class Mol>
@@ -312,11 +312,11 @@ void markUselessD2s(unsigned int root, const Mol &tMol,
                     const boost::dynamic_bitset<> &activeBonds) {
   // recursive function to mark any degree 2 nodes that are already represented
   // by root for the purpose of finding smallest rings.
-  for (auto bond : MolHandle(tMol).atom(root).bonds()) {
-    if (!activeBonds[bond.index()]) {
+  for (auto bond : MolHandle(tMol).getAtomWithIdx(root).bonds()) {
+    if (!activeBonds[bond.getIdx()]) {
       continue;
     }
-    unsigned int oIdx = bond.otherAtomIndex(root);
+    unsigned int oIdx = bond.getOtherAtomIdx(root);
     if (!forb[oIdx] && atomDegrees[oIdx] == 2) {
       forb[oIdx] = 1;
       markUselessD2s(oIdx, tMol, forb, atomDegrees, activeBonds);
@@ -332,7 +332,7 @@ void pickD2Nodes(const Mol &tMol, INT_VECT &d2nodes, const INT_VECT &currFrag,
   d2nodes.resize(0);
 
   // forb contains all d2 nodes, not just the ones we want to keep
-  boost::dynamic_bitset<> forb(molecule.numAtoms());
+  boost::dynamic_bitset<> forb(molecule.getNumAtoms());
   while (1) {
     int root = -1;
     for (int axci : currFrag) {
@@ -389,7 +389,7 @@ void findSSSRforDupCands(const Mol &mol, VECT_INT_VECT &res,
       }
       for (const auto &nring : nrings) {
         if (nring.size() == minSiz) {
-          auto invr = computeRingInvariant(nring, molecule.numAtoms());
+          auto invr = computeRingInvariant(nring, molecule.getNumAtoms());
           if (invars.find(invr) == invars.end()) {
             res.push_back(nring);
             invars.insert(invr);
@@ -431,7 +431,7 @@ void findRingsD2nodes(const Mol &tMol, VECT_INT_VECT &res,
     smallestRingsBfs(tMol, cand, srings, activeBonds);
     for (const auto &nring : srings) {
       // check if this ring is duplicate with something else
-      auto invr = computeRingInvariant(nring, molecule.numAtoms());
+      auto invr = computeRingInvariant(nring, molecule.getNumAtoms());
       auto &duplicateInvars = dupD2Cands[invr];
       if (invars.find(invr) == invars.end()) {
         // Not a duplicate. Store it.
@@ -439,12 +439,13 @@ void findRingsD2nodes(const Mol &tMol, VECT_INT_VECT &res,
         invars.insert(invr);
         for (unsigned int i = 0; i < nring.size() - 1; ++i) {
           unsigned int bIdx =
-              molecule.bondBetween(nring[i], nring[i + 1]).index();
+              molecule.getBondBetweenAtoms(nring[i], nring[i + 1]).getIdx();
           ringBonds.set(bIdx);
           ringAtoms.set(nring[i]);
         }
         ringBonds.set(
-            molecule.bondBetween(nring[0], nring[nring.size() - 1]).index());
+            molecule.getBondBetweenAtoms(nring[0], nring[nring.size() - 1])
+                .getIdx());
         ringAtoms.set(nring[nring.size() - 1]);
       } else {
         // This is a duplicate. Flag it for later.
@@ -518,7 +519,7 @@ void findRingsD3Node(const Mol &tMol, VECT_INT_VECT &res, RINGINVAR_SET &invars,
   auto nsmall = smallestRingsBfs(tMol, cand, srings, activeBonds);
 
   for (const auto &nring : srings) {
-    auto invr = computeRingInvariant(nring, molecule.numAtoms());
+    auto invr = computeRingInvariant(nring, molecule.getNumAtoms());
     if (invars.find(invr) == invars.end()) {
       res.push_back(nring);
       invars.insert(invr);
@@ -530,16 +531,16 @@ void findRingsD3Node(const Mol &tMol, VECT_INT_VECT &res, RINGINVAR_SET &invars,
   if (nsmall < 3) {
     int n1 = -1, n2 = -1, n3 = -1;
 
-    for (auto bond : molecule.atom(cand).bonds()) {
-      if (!activeBonds[bond.index()]) {
+    for (auto bond : molecule.getAtomWithIdx(cand).bonds()) {
+      if (!activeBonds[bond.getIdx()]) {
         continue;
       }
       if (n1 == -1) {
-        n1 = bond.otherAtomIndex(cand);
+        n1 = bond.getOtherAtomIdx(cand);
       } else if (n2 == -1) {
-        n2 = bond.otherAtomIndex(cand);
+        n2 = bond.getOtherAtomIdx(cand);
       } else if (n3 == -1) {
-        n3 = bond.otherAtomIndex(cand);
+        n3 = bond.getOtherAtomIdx(cand);
         break;
       }
     }
@@ -574,7 +575,7 @@ void findRingsD3Node(const Mol &tMol, VECT_INT_VECT &res, RINGINVAR_SET &invars,
       forb.push_back(f);
       smallestRingsBfs(tMol, cand, trings, activeBonds, &forb);
       for (const auto &nring : trings) {
-        auto invr = computeRingInvariant(nring, molecule.numAtoms());
+        auto invr = computeRingInvariant(nring, molecule.getNumAtoms());
 
         if (invars.find(invr) == invars.end()) {
           res.push_back(nring);
@@ -612,7 +613,7 @@ void findRingsD3Node(const Mol &tMol, VECT_INT_VECT &res, RINGINVAR_SET &invars,
       forb.push_back(f2);
       smallestRingsBfs(tMol, cand, trings, activeBonds, &forb);
       for (const auto &nring : trings) {
-        auto invr = computeRingInvariant(nring, molecule.numAtoms());
+        auto invr = computeRingInvariant(nring, molecule.getNumAtoms());
         if (invars.find(invr) == invars.end()) {
           res.push_back(nring);
           invars.insert(invr);
@@ -625,7 +626,7 @@ void findRingsD3Node(const Mol &tMol, VECT_INT_VECT &res, RINGINVAR_SET &invars,
       forb.push_back(f1);
       smallestRingsBfs(tMol, cand, trings, activeBonds, &forb);
       for (const auto &nring : trings) {
-        auto invr = computeRingInvariant(nring, molecule.numAtoms());
+        auto invr = computeRingInvariant(nring, molecule.getNumAtoms());
         if (invars.find(invr) == invars.end()) {
           res.push_back(nring);
           invars.insert(invr);
@@ -680,9 +681,9 @@ bool _atomSearchBFS(const Mol &tMol, unsigned int startAtomIdx,
     bfsq.pop_front();
 
     unsigned int currAtomIdx = tv.back();
-    const auto currAtom = molecule.atom(currAtomIdx);
+    const auto currAtom = molecule.getAtomWithIdx(currAtomIdx);
     for (auto nbr : currAtom.neighbors()) {
-      auto nbrIdx = nbr.index();
+      auto nbrIdx = nbr.getIdx();
       if (nbrIdx == endAtomIdx) {
         if (currAtomIdx != startAtomIdx) {
           INT_VECT nv(tv);
@@ -690,7 +691,7 @@ bool _atomSearchBFS(const Mol &tMol, unsigned int startAtomIdx,
           nv.push_back(rdcast<unsigned int>(nbrIdx));
           // make sure the ring we just found isn't already in our set
           // of rings (this was an extension of sf.net issue 249)
-          auto invr = computeRingInvariant(nv, molecule.numAtoms());
+          auto invr = computeRingInvariant(nv, molecule.getNumAtoms());
           if (invars.find(invr) == invars.end()) {
             // we're done!
             res.resize(nv.size());
@@ -718,25 +719,26 @@ bool findRingConnectingAtoms(const Mol &tMol, BondRef descriptor,
   const MolHandle molecule(tMol);
   const BondHandle<const Mol> bond(tMol, descriptor);
   PRECONDITION(bond, "bad bond");
-  PRECONDITION(!ringBonds[bond.index()], "not a ring bond");
-  PRECONDITION(ringAtoms[bond.beginAtomIndex()], "not a ring atom");
-  PRECONDITION(ringAtoms[bond.endAtomIndex()], "not a ring atom");
+  PRECONDITION(!ringBonds[bond.getIdx()], "not a ring bond");
+  PRECONDITION(ringAtoms[bond.getBeginAtomIdx()], "not a ring atom");
+  PRECONDITION(ringAtoms[bond.getEndAtomIdx()], "not a ring atom");
 
   INT_VECT nring;
-  if (_atomSearchBFS(tMol, bond.beginAtomIndex(), bond.endAtomIndex(),
+  if (_atomSearchBFS(tMol, bond.getBeginAtomIdx(), bond.getEndAtomIdx(),
                      ringAtoms, nring, invars)) {
-    auto invr = computeRingInvariant(nring, molecule.numAtoms());
+    auto invr = computeRingInvariant(nring, molecule.getNumAtoms());
     if (invars.find(invr) == invars.end()) {
       res.push_back(nring);
       invars.insert(invr);
       for (unsigned int i = 0; i < nring.size() - 1; ++i) {
         unsigned int bIdx =
-            molecule.bondBetween(nring[i], nring[i + 1]).index();
+            molecule.getBondBetweenAtoms(nring[i], nring[i + 1]).getIdx();
         ringBonds.set(bIdx);
         ringAtoms.set(nring[i]);
       }
       ringBonds.set(
-          molecule.bondBetween(nring[0], nring[nring.size() - 1]).index());
+          molecule.getBondBetweenAtoms(nring[0], nring[nring.size() - 1])
+              .getIdx());
       ringAtoms.set(nring[nring.size() - 1]);
     }
   } else {
@@ -750,7 +752,7 @@ void fastFindRingsHeuristic(const Mol &mol,
                             std::vector<std::vector<int>> &res) {
   const MolHandle molecule(mol);
   res.clear();
-  unsigned int nats = molecule.numAtoms();
+  unsigned int nats = molecule.getNumAtoms();
 
   INT_VECT atomColors(nats, 0);
 
@@ -758,8 +760,8 @@ void fastFindRingsHeuristic(const Mol &mol,
     if (atomColors[i]) {
       continue;
     }
-    auto atom = molecule.atom(i);
-    if (atom.degree() < 2) {
+    auto atom = molecule.getAtomWithIdx(i);
+    if (atom.getDegree() < 2) {
       atomColors[i] = 2;
       continue;
     }
@@ -776,27 +778,27 @@ void findRingsFigueras(const Mol &mol, VECT_INT_VECT &res,
 
   // Zero-order bonds are not candidates for rings, and dative bonds and
   // hydrogen bonds may also be out
-  const int nbnds = molecule.numBonds();
+  const int nbnds = molecule.getNumBonds();
   boost::dynamic_bitset<> activeBonds(nbnds);
   activeBonds.set();
   for (auto bond : molecule.bonds()) {
-    if (auto bt = bond.bondType();
+    if (auto bt = bond.getBondType();
         bt == BondType::ZERO || (!includeDativeBonds && isDative(bt)) ||
         (!includeHydrogenBonds && bt == BondType::HYDROGEN)) {
-      activeBonds[bond.index()] = 0;
+      activeBonds[bond.getIdx()] = 0;
     }
   }
 
-  const unsigned int nats = molecule.numAtoms();
+  const unsigned int nats = molecule.getNumAtoms();
   INT_VECT atomDegrees(nats);
   INT_VECT atomDegreesWithZeroOrderBonds(nats);
   for (unsigned int i = 0; i < nats; ++i) {
-    const auto atom = molecule.atom(i);
-    int deg = atom.degree();
+    const auto atom = molecule.getAtomWithIdx(i);
+    int deg = atom.getDegree();
     atomDegrees[i] = deg;
     atomDegreesWithZeroOrderBonds[i] = deg;
     for (const auto bond : atom.bonds()) {
-      auto bt = bond.bondType();
+      auto bt = bond.getBondType();
       if (bt == BondType::ZERO ||
           (!includeHydrogenBonds && bt == BondType::HYDROGEN) ||
           (!includeDativeBonds && isDative(bt))) {
@@ -923,29 +925,29 @@ void findRingsFigueras(const Mol &mol, VECT_INT_VECT &res,
       std::vector<BondDescriptor<const Mol>> possibleBonds;
       for (unsigned int i = 0; i < nbnds; ++i) {
         if (!ringBonds[i]) {
-          const auto bnd = molecule.bond(i);
-          if (ringAtoms[bnd.beginAtomIndex()] &&
-              ringAtoms[bnd.endAtomIndex()]) {
+          const auto bnd = molecule.getBondWithIdx(i);
+          if (ringAtoms[bnd.getBeginAtomIdx()] &&
+              ringAtoms[bnd.getEndAtomIdx()]) {
             possibleBonds.push_back(bnd.descriptor());
             break;
           }
         }
       }
-      boost::dynamic_bitset<> deadBonds(molecule.numBonds());
+      boost::dynamic_bitset<> deadBonds(molecule.getNumBonds());
       while (possibleBonds.size()) {
         bool ringFound = findRingConnectingAtoms(
             mol, possibleBonds[0], fragRes, invars, ringBonds, ringAtoms);
         if (!ringFound) {
-          deadBonds.set(BondHandle<const Mol>(mol, possibleBonds[0]).index(),
+          deadBonds.set(BondHandle<const Mol>(mol, possibleBonds[0]).getIdx(),
                         1);
         }
         possibleBonds.clear();
         // check if we need to repeat the process:
         for (unsigned int i = 0; i < nbnds; ++i) {
           if (!ringBonds[i]) {
-            const auto bnd = molecule.bond(i);
-            if (!deadBonds[bnd.index()] && ringAtoms[bnd.beginAtomIndex()] &&
-                ringAtoms[bnd.endAtomIndex()]) {
+            const auto bnd = molecule.getBondWithIdx(i);
+            if (!deadBonds[bnd.getIdx()] && ringAtoms[bnd.getBeginAtomIdx()] &&
+                ringAtoms[bnd.getEndAtomIdx()]) {
               possibleBonds.push_back(bnd.descriptor());
               break;
             }
@@ -979,13 +981,13 @@ int findSSSR(Mol &mol, VECT_INT_VECT &res, bool includeDativeBonds,
              bool includeHydrogenBonds) {
   const MolHandle molecule(mol);
   res.clear();
-  auto ringInfo = molecule.ringInfo();
+  auto ringInfo = molecule.getRingInfo();
   if (ringInfo->isInitialized()) {
     ringInfo->reset();
   }
   ringInfo->initialize(FIND_RING_TYPE_SSSR);
 
-  ringInfo->preallocate(molecule.numAtoms(), molecule.numBonds());
+  ringInfo->preallocate(molecule.getNumAtoms(), molecule.getNumBonds());
   findRingFamilies(mol, *ringInfo, includeDativeBonds, includeHydrogenBonds);
   auto urfdata = ringInfo->dp_urfData.get();
 
@@ -1018,7 +1020,7 @@ void legacySymmetrizeSSSR(Mol &mol, VECT_INT_VECT &res, bool includeDativeBonds,
   const MolHandle molecule(mol);
   findSSSR(mol, res, includeDativeBonds, includeHydrogenBonds);
   // Mark this as symmetrized so later code does not discard the extra rings.
-  molecule.ringInfo()->initialize(FIND_RING_TYPE_SYMM_SSSR);
+  molecule.getRingInfo()->initialize(FIND_RING_TYPE_SYMM_SSSR);
 
   // now check if there are any extra rings on the molecule.
   // We do this using the legacy way: using the modified Figueras
@@ -1043,7 +1045,7 @@ void legacySymmetrizeSSSR(Mol &mol, VECT_INT_VECT &res, bool includeDativeBonds,
 
   // get the bond rings: we should have these from the SSSR calculation,
   // so no need to make the conversion, just make a copy.
-  auto ringInfo = molecule.ringInfo();
+  auto ringInfo = molecule.getRingInfo();
   const auto bondsssrs = ringInfo->bondRings();
 
   //
@@ -1062,7 +1064,7 @@ void legacySymmetrizeSSSR(Mol &mol, VECT_INT_VECT &res, bool includeDativeBonds,
   // to be included.
 
   // counts of each bond
-  std::vector<int> bondCounts(molecule.numBonds(), 0);
+  std::vector<int> bondCounts(molecule.getNumBonds(), 0);
   for (const auto &r : bondsssrs) {
     for (const auto &b : r) {
       bondCounts[b] += 1;
@@ -1123,7 +1125,7 @@ int symmetrizeSSSR(const Mol &mol, RingInfo &ringInfo, VECT_INT_VECT &res,
   }
   ringInfo.initialize(FIND_RING_TYPE_SYMM_SSSR);
   if (!ringInfo.areRingFamiliesInitialized()) {
-    ringInfo.preallocate(molecule.numAtoms(), molecule.numBonds());
+    ringInfo.preallocate(molecule.getNumAtoms(), molecule.getNumBonds());
     findRingFamilies(mol, ringInfo, includeDativeBonds, includeHydrogenBonds);
   }
   res = ringInfo.atomRelevantCycles();
@@ -1150,7 +1152,7 @@ int symmetrizeSSSR(Mol &mol, VECT_INT_VECT &res,
                       : SymmetrizeSSSRAlgorithm::RDL;
     }
     if (algorithm == SymmetrizeSSSRAlgorithm::LEGACY) {
-      auto ringInfo = molecule.ringInfo();
+      auto ringInfo = molecule.getRingInfo();
       if (ringInfo->isInitialized()) {
         ringInfo->reset(recalcSSSR);
       }
@@ -1159,7 +1161,7 @@ int symmetrizeSSSR(Mol &mol, VECT_INT_VECT &res,
       return rdcast<int>(res.size());
     }
   }
-  return symmetrizeSSSR(mol, *molecule.ringInfo(), res, recalcSSSR,
+  return symmetrizeSSSR(mol, *molecule.getRingInfo(), res, recalcSSSR,
                         includeDativeBonds, includeHydrogenBonds);
 }
 
@@ -1180,7 +1182,7 @@ void fastFindRings(const Mol &mol, RingInfo &ringInfo) {
 template <class Mol>
 void fastFindRings(Mol &mol) {
   const MolHandle molecule(mol);
-  fastFindRings(mol, *molecule.ringInfo());
+  fastFindRings(mol, *molecule.getRingInfo());
 }
 
 //! Finds \c mol's ring families into \c ringInfo, unless it holds them.
@@ -1199,20 +1201,20 @@ void findRingFamilies(const Mol &mol, RingInfo &ringInfo,
 
   // RDL_calculate fails and returns null if the graph is empty,
   // just trick it into not freaking out by giving it a fake atom
-  auto numAtoms = molecule.numAtoms();
+  auto numAtoms = molecule.getNumAtoms();
   if (numAtoms == 0) {
     numAtoms = 1;
   }
 
   RDL_graph *graph = RDL_initNewGraph(numAtoms);
   for (auto cbi : molecule.bonds()) {
-    if (auto bt = cbi.bondType();
+    if (auto bt = cbi.getBondType();
         bt == BondType::ZERO || (!includeDativeBonds && isDative(bt)) ||
         (!includeHydrogenBonds && bt == BondType::HYDROGEN)) {
       continue;
     }
 
-    RDL_addUEdge(graph, cbi.beginAtomIndex(), cbi.endAtomIndex());
+    RDL_addUEdge(graph, cbi.getBeginAtomIdx(), cbi.getEndAtomIdx());
   }
   RDL_data *urfdata = RDL_calculate(graph);
   if (urfdata == nullptr) {
@@ -1242,7 +1244,7 @@ void findRingFamilies(const Mol &mol, RingInfo &ringInfo,
     for (unsigned int ridx = 0; ridx < nEdges; ++ridx) {
       unsigned int bidx = edges[ridx][0];
       unsigned int eidx = edges[ridx][1];
-      evect[ridx] = molecule.bondBetween(bidx, eidx).index();
+      evect[ridx] = molecule.getBondBetweenAtoms(bidx, eidx).getIdx();
     }
     ringInfo.addRingFamily(nvect, evect);
     free(nodes);
@@ -1254,7 +1256,7 @@ template <class Mol>
 void findRingFamilies(Mol &mol, bool includeDativeBonds,
                       bool includeHydrogenBonds) {
   const MolHandle molecule(mol);
-  findRingFamilies(mol, *molecule.ringInfo(), includeDativeBonds,
+  findRingFamilies(mol, *molecule.getRingInfo(), includeDativeBonds,
                    includeHydrogenBonds);
 }
 }  // namespace

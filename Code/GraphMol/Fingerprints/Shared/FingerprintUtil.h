@@ -35,22 +35,22 @@ template <class Mol>
 void getConnectivityInvariants(const Mol &mol, std::vector<uint32_t> &invars,
                                bool includeRingMembership) {
   const MolHandle molecule(mol);
-  unsigned int nAtoms = molecule.numAtoms();
+  unsigned int nAtoms = molecule.getNumAtoms();
   PRECONDITION(invars.size() >= nAtoms, "vector too small");
   gboost::hash<std::vector<uint32_t>> vectHasher;
   for (unsigned int i = 0; i < nAtoms; ++i) {
-    const auto atom = molecule.atom(i);
+    const auto atom = molecule.getAtomWithIdx(i);
     std::vector<uint32_t> components;
-    components.push_back(atom.atomicNum());
-    components.push_back(atom.totalDegree());
-    components.push_back(atom.totalNumHsWithNeighbors());
-    components.push_back(atom.formalCharge());
+    components.push_back(atom.getAtomicNum());
+    components.push_back(atom.getTotalDegree());
+    components.push_back(atom.getTotalNumHs(true));
+    components.push_back(atom.getFormalCharge());
     int deltaMass = static_cast<int>(
-        atom.mass() -
-        PeriodicTable::getTable()->getAtomicWeight(atom.atomicNum()));
+        atom.getMass() -
+        PeriodicTable::getTable()->getAtomicWeight(atom.getAtomicNum()));
     components.push_back(deltaMass);
 
-    if (includeRingMembership && molecule.ringInfo()->numAtomRings(i)) {
+    if (includeRingMembership && molecule.getRingInfo()->numAtomRings(i)) {
       components.push_back(1);
     }
     invars[i] = vectHasher(components);

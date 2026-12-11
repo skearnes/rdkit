@@ -21,7 +21,7 @@ namespace {
 template <>
 VECT_INT_VECT molFrags(const v2::RDMol &mol) {
   const MolHandle molecule(mol);
-  const unsigned int nats = molecule.numAtoms();
+  const unsigned int nats = molecule.getNumAtoms();
   std::vector<int> mapping(nats, -1);
   int numFrags = 0;
   std::vector<atomindex_t> stack;
@@ -34,10 +34,10 @@ VECT_INT_VECT molFrags(const v2::RDMol &mol) {
     while (!stack.empty()) {
       const auto curr = stack.back();
       stack.pop_back();
-      for (const auto nbr : molecule.atom(curr).neighbors()) {
-        if (mapping[nbr.index()] < 0) {
-          mapping[nbr.index()] = numFrags;
-          stack.push_back(nbr.index());
+      for (const auto nbr : molecule.getAtomWithIdx(curr).neighbors()) {
+        if (mapping[nbr.getIdx()] < 0) {
+          mapping[nbr.getIdx()] = numFrags;
+          stack.push_back(nbr.getIdx());
         }
       }
     }

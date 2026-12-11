@@ -110,7 +110,7 @@ template <class Mol>
 void getDistanceMat(const Mol &mol, bool useBO, bool useAtomWts, double *dMat,
                     int *pathMat) {
   const MolHandle molecule(mol);
-  int nAts = molecule.numAtoms();
+  int nAts = molecule.getNumAtoms();
   int i, j;
   // initialize off diagonals to LOCAL_INF and diagonals to 0
   for (i = 0; i < nAts * nAts; i++) {
@@ -121,12 +121,12 @@ void getDistanceMat(const Mol &mol, bool useBO, bool useAtomWts, double *dMat,
   }
 
   for (const auto bond : molecule.bonds()) {
-    i = bond.beginAtomIndex();
-    j = bond.endAtomIndex();
+    i = bond.getBeginAtomIdx();
+    j = bond.getEndAtomIdx();
     double contrib;
     if (useBO) {
-      if (!bond.isAromatic()) {
-        contrib = 1. / bond.bondTypeAsDouble();
+      if (!bond.getIsAromatic()) {
+        contrib = 1. / bond.getBondTypeAsDouble();
       } else {
         contrib = 2. / 3.;
       }
@@ -142,7 +142,7 @@ void getDistanceMat(const Mol &mol, bool useBO, bool useAtomWts, double *dMat,
 
   if (useAtomWts) {
     for (i = 0; i < nAts; i++) {
-      int anum = molecule.atom(i).atomicNum();
+      int anum = molecule.getAtomWithIdx(i).getAtomicNum();
       dMat[i * nAts + i] = 6.0 / anum;
     }
   }
@@ -155,10 +155,10 @@ template <class Mol, class PositionOf>
 void get3DDistanceMat(const Mol &mol, PositionOf positionOf, bool useAtomWts,
                       double *dMat) {
   const MolHandle molecule(mol);
-  unsigned int nAts = molecule.numAtoms();
+  unsigned int nAts = molecule.getNumAtoms();
   for (unsigned int i = 0; i < nAts; ++i) {
     if (useAtomWts) {
-      dMat[i * nAts + i] = 6.0 / molecule.atom(i).atomicNum();
+      dMat[i * nAts + i] = 6.0 / molecule.getAtomWithIdx(i).getAtomicNum();
     } else {
       dMat[i * nAts + i] = 0.0;
     }

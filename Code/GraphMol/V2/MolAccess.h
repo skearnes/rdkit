@@ -117,8 +117,8 @@ class MolHandle<Mol> {
   Mol &mol() const { return *d_mol; }
 
   // Atoms and bonds.
-  unsigned int numAtoms() const { return constMol().getNumAtoms(); }
-  unsigned int numBonds() const { return constMol().getNumBonds(); }
+  unsigned int getNumAtoms() const { return constMol().getNumAtoms(); }
+  unsigned int getNumBonds() const { return constMol().getNumBonds(); }
   //! The atoms, as handles.
   auto atoms() const {
     return std::views::iota(atomindex_t(0),
@@ -134,10 +134,15 @@ class MolHandle<Mol> {
              return BondHandle<Mol>(*m, bond);
            });
   }
-  AtomHandle<Mol> atom(unsigned int atomIdx) const { return {mol(), atomIdx}; }
-  BondHandle<Mol> bond(unsigned int bondIdx) const { return {mol(), bondIdx}; }
+  AtomHandle<Mol> getAtomWithIdx(unsigned int atomIdx) const {
+    return {mol(), atomIdx};
+  }
+  BondHandle<Mol> getBondWithIdx(unsigned int bondIdx) const {
+    return {mol(), bondIdx};
+  }
   //! The bond between two atoms, or a handle that tests false.
-  BondHandle<Mol> bondBetween(unsigned int atom1, unsigned int atom2) const {
+  BondHandle<Mol> getBondBetweenAtoms(unsigned int atom1,
+                                      unsigned int atom2) const {
     return {mol(), constMol().getBondIndexBetweenAtoms(atom1, atom2)};
   }
 
@@ -160,7 +165,7 @@ class MolHandle<Mol> {
 
   // Rings.
   //! The ring information, const for a const molecule.
-  auto *ringInfo() const { return &mol().getRingInfo(); }
+  auto *getRingInfo() const { return &mol().getRingInfo(); }
   //! Converts each ring from atom indices to bond indices.
   void convertToBonds(const VECT_INT_VECT &atomRings,
                       VECT_INT_VECT &bondRings) const {
@@ -286,10 +291,12 @@ class MolHandle<Mol> {
   }
 
   // Conformers.
-  unsigned int numConformers() const { return constMol().getNumConformers(); }
+  unsigned int getNumConformers() const {
+    return constMol().getNumConformers();
+  }
   //! The conformer with the ID, or the first for a negative ID. Throws
   //! ConformerException if there is no such conformer.
-  ConformerRef conformer(int confId) const {
+  ConformerRef getConformer(int confId) const {
     const auto &m = constMol();
     const double *positions = m.getConformerPositions(confId);
     const std::uint32_t id =
@@ -321,7 +328,7 @@ class MolHandle<Mol> {
   }
 
   // Substance groups.
-  auto &substanceGroups() const { return mol().getSubstanceGroups(); }
+  auto &getSubstanceGroups() const { return mol().getSubstanceGroups(); }
   //! A substance group of the type for the molecule, which addSubstanceGroup
   //! adds to it.
   v2::SubstanceGroup newSubstanceGroup(const std::string &type) const
@@ -342,7 +349,7 @@ class MolHandle<Mol> {
   }
   //! Reads the molecule's property into \c value, if it has it.
   template <class T>
-  bool propIfPresent(std::string_view key, T &value) const {
+  bool getPropIfPresent(std::string_view key, T &value) const {
     return constMol().getMolPropIfPresent(v2::PropToken(key), value);
   }
   template <class T>
@@ -374,13 +381,13 @@ class MolHandle<Mol> {
     setIsotopicHsOn(mol(), atomIdx, isotopes);
   }
   //! Updates every atom's cached valences, checking them when \c strict.
-  void updatePropertyCaches(bool strict) const
+  void updatePropertyCache(bool strict) const
     requires(!std::is_const_v<Mol>)
   {
     mol().updatePropertyCache(strict);
   }
   //! Whether any atom's cached valences are missing or stale.
-  bool needsUpdatePropertyCaches() const {
+  bool needsUpdatePropertyCache() const {
     return constMol().needsUpdatePropertyCache();
   }
 
@@ -610,12 +617,12 @@ class AtomHandle<Mol>
   using Base::descriptor;
   using Base::mol;
 
-  unsigned int index() const { return descriptor(); }
+  unsigned int getIdx() const { return descriptor(); }
 
   // Element, charge, and mass.
-  int atomicNum() const { return atomData().getAtomicNum(); }
+  int getAtomicNum() const { return atomData().getAtomicNum(); }
   //! The element symbol, or a dummy atom's label.
-  std::string symbol() const {
+  std::string getSymbol() const {
     const int atomicNum = atomData().getAtomicNum();
     std::string res;
     if (atomicNum != 0 ||
@@ -626,11 +633,11 @@ class AtomHandle<Mol>
     }
     return res;
   }
-  unsigned int isotope() const { return atomData().getIsotope(); }
+  unsigned int getIsotope() const { return atomData().getIsotope(); }
   //! The isotope's mass, or the element's atomic weight without an isotope.
-  double mass() const { return atomData().getMass(); }
-  int formalCharge() const { return atomData().getFormalCharge(); }
-  unsigned int numRadicalElectrons() const {
+  double getMass() const { return atomData().getMass(); }
+  int getFormalCharge() const { return atomData().getFormalCharge(); }
+  unsigned int getNumRadicalElectrons() const {
     return atomData().getNumRadicalElectrons();
   }
   int countAtomElec() const {
@@ -640,58 +647,55 @@ class AtomHandle<Mol>
   bool isMetal() const { return v2::QueryOps::isMetal(atomData()); }
   //! Whether the atom is a dummy: atomic number 0 without a query, or a query
   //! that matches any atom.
-  bool isDummy() const {
+  bool isAtomDummy() const {
     return v2::QueryOps::isAtomDummy(constMol(), descriptor());
   }
-  int mapNum() const { return constMol().getAtomMapNum(descriptor()); }
+  int getAtomMapNum() const { return constMol().getAtomMapNum(descriptor()); }
 
   // Degree, valence, and hydrogens.
   //! The number of bonds in the graph, without implicit hydrogens.
-  unsigned int degree() const {
+  unsigned int getDegree() const {
     return constMol().getAtomDegree(descriptor(),
                                     v2::AtomEnums::NeighborType::EXPLICIT);
   }
   //! The number of bonds, counting implicit hydrogens.
-  unsigned int totalDegree() const {
+  unsigned int getTotalDegree() const {
     return constMol().getAtomDegree(descriptor());
   }
-  //! The number of hydrogens on the atom that are not in the graph: its
-  //! implicit count.
-  unsigned int totalNumHs() const {
-    return constMol().getAtomNumHs(descriptor(),
-                                   v2::AtomEnums::NeighborType::IMPLICIT);
-  }
-  //! totalNumHs plus the hydrogen atoms bonded to the atom in the graph.
-  unsigned int totalNumHsWithNeighbors() const {
-    return constMol().getAtomNumHs(descriptor(),
-                                   v2::AtomEnums::NeighborType::ALL);
+  //! The number of hydrogens on the atom that are not in the graph, its
+  //! implicit count, plus, with \c includeNeighbors, the hydrogen atoms
+  //! bonded to it in the graph.
+  unsigned int getTotalNumHs(bool includeNeighbors = false) const {
+    return constMol().getAtomNumHs(
+        descriptor(), includeNeighbors ? v2::AtomEnums::NeighborType::ALL
+                                       : v2::AtomEnums::NeighborType::IMPLICIT);
   }
   //! v1's explicit-hydrogen count: the fixed hydrogen count, or 0 when the
   //! count is computed.
-  unsigned int numExplicitHs() const {
+  unsigned int getNumExplicitHs() const {
     const auto &atom = atomData();
     return atom.getImplicitHsFixed() ? atom.getNumImplicitHs() : 0;
   }
   //! Whether the hydrogen count is fixed rather than computed from the
   //! valence model: v1's noImplicit.
-  bool hydrogenCountFixed() const { return atomData().getImplicitHsFixed(); }
+  bool getNoImplicit() const { return atomData().getImplicitHsFixed(); }
   //! Whether the atom carries common_properties::isImplicit.
   bool isImplicitHydrogen() const {
     return constMol().hasAtomProp(
         v2::PropToken(RDKit::common_properties::isImplicit), descriptor());
   }
-  unsigned int totalValence() const {
+  unsigned int getTotalValence() const {
     return constMol().getAtomValence(descriptor());
   }
-  //! v1's explicit valence: the explicit valence plus numExplicitHs. Needs
-  //! the explicit valence computed.
-  unsigned int explicitValence() const {
-    return v2::MolOps::details::explicitValenceWithFixedHs(constMol(),
-                                                           descriptor());
-  }
-  //! v1's implicit valence: the computed hydrogen count, or 0 when the
-  //! count is fixed. Needs the cached valences.
-  unsigned int implicitValence() const {
+  //! v1's valences. The explicit valence is v2's plus getNumExplicitHs, and
+  //! needs the explicit valence computed. The implicit valence is the
+  //! computed hydrogen count, or 0 when the count is fixed, and needs the
+  //! cached valences.
+  unsigned int getValence(Atom::ValenceType which) const {
+    if (which == Atom::ValenceType::EXPLICIT) {
+      return v2::MolOps::details::explicitValenceWithFixedHs(constMol(),
+                                                             descriptor());
+    }
     const auto &atom = atomData();
     return atom.getImplicitHsFixed() ? 0 : atom.getNumImplicitHs();
   }
@@ -702,24 +706,24 @@ class AtomHandle<Mol>
 
   // Aromaticity and hybridization.
   //! The atom's own aromatic flag, which isAromaticAtom widens to its bonds.
-  bool isAromatic() const { return atomData().getIsAromatic(); }
+  bool getIsAromatic() const { return atomData().getIsAromatic(); }
   //! Whether the atom or one of its bonds is aromatic.
   bool isAromaticAtom() const {
     return constMol().isAromaticAtom(descriptor());
   }
-  Atom::HybridizationType hybridization() const {
+  Atom::HybridizationType getHybridization() const {
     return static_cast<Atom::HybridizationType>(atomData().getHybridization());
   }
 
   // Rings.
   //! Whether the atom is a bridgehead, as queryIsAtomBridgehead decides, in
   //! \c rings, which must hold the symmetrized SSSR.
-  bool isBridgehead(const RingInfo &rings) const {
+  bool queryIsAtomBridgehead(const RingInfo &rings) const {
     return v2::detail::isAtomBridgehead(constMol(), rings, descriptor());
   }
 
   // Stereo.
-  Atom::ChiralType chiralTag() const {
+  Atom::ChiralType getChiralTag() const {
     return static_cast<Atom::ChiralType>(atomData().getChiralTag());
   }
   //! Whether the atom has square-planar, trigonal-bipyramidal, or octahedral
@@ -754,11 +758,11 @@ class AtomHandle<Mol>
   //! the order of \c probe, as v1's Chirality::getChiralPermutation.
   unsigned int chiralPermutationForOrder(const INT_LIST &probe) const {
     return RDKit::Chirality::detail::chiralPermutationForOrder(
-        chiralTag(), chiralPermutation(), bondDescriptors(), probe);
+        getChiralTag(), chiralPermutation(), bondDescriptors(), probe);
   }
   //! The number of swaps that turn \c probe into the order of the atom's
   //! bonds.
-  int perturbationOrder(const INT_LIST &probe) const {
+  int getPerturbationOrder(const INT_LIST &probe) const {
     auto [begin, end] = constMol().getAtomBonds(descriptor());
     const INT_LIST ref(begin, end);
     return static_cast<int>(countSwapsToInterconvert(probe, ref));
@@ -786,7 +790,7 @@ class AtomHandle<Mol>
   }
   //! Reads the atom's property into \c value, if the atom has it.
   template <class T>
-  bool propIfPresent(std::string_view key, T &value) const {
+  bool getPropIfPresent(std::string_view key, T &value) const {
     return constMol().getAtomPropIfPresent(v2::PropToken(key), descriptor(),
                                            value);
   }
@@ -828,7 +832,7 @@ class AtomHandle<Mol>
     mol().getAtom(descriptor()).setNumRadicalElectrons(num);
   }
   //! Sets the atom's map number, clearing it for 0.
-  void setMapNum(int mapNum) const
+  void setAtomMapNum(int mapNum) const
     requires(!std::is_const_v<Mol>)
   {
     if (mapNum) {
@@ -884,7 +888,7 @@ class AtomHandle<Mol>
     mol().clearSingleAtomProp(v2::PropToken(key), descriptor());
   }
   //! Recomputes the explicit valence without checking it, and returns it as
-  //! explicitValence does.
+  //! getValence(Atom::ValenceType::EXPLICIT) does.
   unsigned int calcExplicitValence() const
     requires(!std::is_const_v<Mol>)
   {
@@ -951,26 +955,26 @@ class BondHandle<Mol>
   using Base::descriptor;
   using Base::mol;
 
-  //! False when bondBetween found no bond between its atoms.
+  //! False when getBondBetweenAtoms found no bond between its atoms.
   explicit operator bool() const {
     return descriptor() != std::numeric_limits<std::uint32_t>::max();
   }
 
-  unsigned int index() const { return descriptor(); }
+  unsigned int getIdx() const { return descriptor(); }
 
   // Atoms.
-  AtomHandle<Mol> beginAtom() const {
+  AtomHandle<Mol> getBeginAtom() const {
     return {mol(), bondData().getBeginAtomIdx()};
   }
-  AtomHandle<Mol> endAtom() const {
+  AtomHandle<Mol> getEndAtom() const {
     return {mol(), bondData().getEndAtomIdx()};
   }
-  AtomHandle<Mol> otherAtom(AtomHandle<Mol> atom) const {
+  AtomHandle<Mol> getOtherAtom(AtomHandle<Mol> atom) const {
     return {mol(), bondData().getOtherAtomIdx(atom.descriptor())};
   }
-  unsigned int beginAtomIndex() const { return bondData().getBeginAtomIdx(); }
-  unsigned int endAtomIndex() const { return bondData().getEndAtomIdx(); }
-  unsigned int otherAtomIndex(unsigned int atomIdx) const {
+  unsigned int getBeginAtomIdx() const { return bondData().getBeginAtomIdx(); }
+  unsigned int getEndAtomIdx() const { return bondData().getEndAtomIdx(); }
+  unsigned int getOtherAtomIdx(unsigned int atomIdx) const {
     return bondData().getOtherAtomIdx(atomIdx);
   }
   atomindex_t beginAtomDescriptor() const {
@@ -979,28 +983,28 @@ class BondHandle<Mol>
   atomindex_t endAtomDescriptor() const { return bondData().getEndAtomIdx(); }
 
   // Type, direction, aromaticity, and conjugation.
-  Bond::BondType bondType() const {
+  Bond::BondType getBondType() const {
     return static_cast<Bond::BondType>(bondData().getBondType());
   }
-  double bondTypeAsDouble() const {
+  double getBondTypeAsDouble() const {
     return 0.5 * v2::getTwiceBondType(bondData().getBondType());
   }
   //! The bond's contribution to the atom's valence.
-  double valenceContrib(AtomHandle<Mol> atom) const {
+  double getValenceContrib(AtomHandle<Mol> atom) const {
     return bondData().getValenceContrib(atom.descriptor());
   }
-  Bond::BondDir bondDir() const {
+  Bond::BondDir getBondDir() const {
     return static_cast<Bond::BondDir>(bondData().getBondDir());
   }
-  bool isAromatic() const { return bondData().getIsAromatic(); }
-  bool isConjugated() const { return bondData().getIsConjugated(); }
+  bool getIsAromatic() const { return bondData().getIsAromatic(); }
+  bool getIsConjugated() const { return bondData().getIsConjugated(); }
 
   // Stereo.
-  Bond::BondStereo bondStereo() const {
+  Bond::BondStereo getStereo() const {
     return static_cast<Bond::BondStereo>(bondData().getStereo());
   }
   //! The indices of the bond's stereo atoms, or none.
-  INT_VECT stereoAtoms() const {
+  INT_VECT getStereoAtoms() const {
     if (!constMol().hasBondStereoAtoms(descriptor())) {
       return {};
     }
@@ -1046,7 +1050,7 @@ class BondHandle<Mol>
   }
   //! Reads the bond's property into \c value, if the bond has it.
   template <class T>
-  bool propIfPresent(std::string_view key, T &value) const {
+  bool getPropIfPresent(std::string_view key, T &value) const {
     return constMol().getBondPropIfPresent(v2::PropToken(key), descriptor(),
                                            value);
   }
@@ -1076,7 +1080,7 @@ class BondHandle<Mol>
   {
     mol().getBond(descriptor()).setIsConjugated(conjugated);
   }
-  void setBondStereo(Bond::BondStereo stereo) const
+  void setStereo(Bond::BondStereo stereo) const
     requires(!std::is_const_v<Mol>)
   {
     mol()

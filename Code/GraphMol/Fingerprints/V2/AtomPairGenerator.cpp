@@ -31,17 +31,17 @@ std::vector<std::uint32_t> AtomPairAtomInvGenerator::getAtomInvariants(
   std::string cipCode;
   const RDKit::Shared::MolHandle molecule(mol);
   for (atomindex_t i = 0; i < mol.getNumAtoms(); ++i) {
-    const auto atom = molecule.atom(i);
+    const auto atom = molecule.getAtomWithIdx(i);
     if (df_includeChirality) {
       // v1 assigns the labels with CIPLabeler on reaching a chiral atom.
-      if (atom.chiralTag() != Atom::CHI_UNSPECIFIED) {
+      if (atom.getChiralTag() != Atom::CHI_UNSPECIFIED) {
         detail::requireCIPLabels(mol);
       }
       cipCode = detail::atomCIPCode(mol, i);
     }
     invariants[i] = RDKit::Shared::AtomPairFingerprint::atomCode(
-                        atom.degree(), numPiElectrons(mol, i),
-                        static_cast<unsigned int>(atom.atomicNum()), 0,
+                        atom.getDegree(), numPiElectrons(mol, i),
+                        static_cast<unsigned int>(atom.getAtomicNum()), 0,
                         df_includeChirality, cipCode) -
                     (df_topologicalTorsionCorrection ? 2 : 0);
   }

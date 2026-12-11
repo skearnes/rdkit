@@ -82,7 +82,7 @@ std::string BuildV2000STYLines(const Mol &mol) {
 
   unsigned int count = 0;
 
-  const auto &sgroups = molecule.substanceGroups();
+  const auto &sgroups = molecule.getSubstanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     temp << FormatV2000IntField(1 + (sg - sgroups.begin()))
          << FormatV2000StringField(sg->template getProp<std::string>("TYPE"), 3,
@@ -111,7 +111,7 @@ std::string BuildV2000StringPropLines(const unsigned int entriesPerLine,
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = molecule.substanceGroups();
+  const auto &sgroups = molecule.getSubstanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     std::string propValue;
     // Write field only if defined
@@ -141,7 +141,7 @@ std::string BuildV2000SLBLines(const Mol &mol) {
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = molecule.substanceGroups();
+  const auto &sgroups = molecule.getSubstanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     unsigned int id;
     // Write value if assigned, else 0
@@ -169,7 +169,7 @@ std::string BuildV2000SDSLines(const Mol &mol) {
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = molecule.substanceGroups();
+  const auto &sgroups = molecule.getSubstanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     // Write field only if defined
     std::string eState;
@@ -198,7 +198,7 @@ std::string BuildV2000SPLLines(const Mol &mol) {
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = molecule.substanceGroups();
+  const auto &sgroups = molecule.getSubstanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     // Write field only if a parent is defined
     unsigned int parentIdx = -1;
@@ -226,7 +226,7 @@ std::string BuildV2000SNCLines(const Mol &mol) {
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = molecule.substanceGroups();
+  const auto &sgroups = molecule.getSubstanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     unsigned int compno;
     // Write field only if compno is set
@@ -254,7 +254,7 @@ std::string BuildV2000SBTLines(const Mol &mol) {
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = molecule.substanceGroups();
+  const auto &sgroups = molecule.getSubstanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     std::string bracketType;
     if (sg->getPropIfPresent("BRKTYP", bracketType)) {
@@ -493,7 +493,7 @@ std::string GetMolFileSGroupInfo(const Mol &mol) {
 
   // single group per line properties
   unsigned int idx = 0;
-  for (const auto &sgroup : molecule.substanceGroups()) {
+  for (const auto &sgroup : molecule.getSubstanceGroups()) {
     ++idx;
     ret << BuildV2000IdxVectorDataLines(15, idx, "SAL", sgroup.getAtoms());
 

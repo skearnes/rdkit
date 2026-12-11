@@ -32,13 +32,14 @@ template <class Mol, class AtomRef>
 unsigned int numPiElectrons(const Mol &mol, AtomRef descriptor) {
   const AtomHandle<const Mol> atom(mol, descriptor);
   unsigned int res = 0;
-  if (atom.isAromatic()) {
+  if (atom.getIsAromatic()) {
     res = 1;
-  } else if (atom.hybridization() != Atom::SP3) {
-    auto val = static_cast<unsigned int>(atom.explicitValence());
-    unsigned int physical_bonds = atom.numExplicitHs();
+  } else if (atom.getHybridization() != Atom::SP3) {
+    auto val =
+        static_cast<unsigned int>(atom.getValence(Atom::ValenceType::EXPLICIT));
+    unsigned int physical_bonds = atom.getNumExplicitHs();
     for (const auto bond : atom.bonds()) {
-      if (bond.valenceContrib(atom) != 0.0) {
+      if (bond.getValenceContrib(atom) != 0.0) {
         ++physical_bonds;
       }
     }

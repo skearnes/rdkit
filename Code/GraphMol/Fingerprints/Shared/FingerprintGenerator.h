@@ -171,7 +171,7 @@ std::unique_ptr<SparseIntVect<OutputType>> countEnvironments(
     const BondInvariantsGenerator *bondInvariantsGenerator) {
   const MolHandle molecule(mol);
   if (args.additionalOutput) {
-    reinitAdditionalOutput(*args.additionalOutput, molecule.numAtoms());
+    reinitAdditionalOutput(*args.additionalOutput, molecule.getNumAtoms());
   }
 
   bool hashResults = false;

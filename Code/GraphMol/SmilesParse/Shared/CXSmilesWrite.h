@@ -116,7 +116,7 @@ std::string getJointRingAtoms(const Mol &mol,
   const MolHandle molecule(mol);
   std::vector<JointRingConstraint> jointRings = molecule.collectJRConstraints();
 
-  std::vector<unsigned int> revOrder(molecule.numAtoms(), atomOrder.size());
+  std::vector<unsigned int> revOrder(molecule.getNumAtoms(), atomOrder.size());
   for (unsigned int i = 0; i < atomOrder.size(); ++i) {
     revOrder[atomOrder[i]] = i;
   }
@@ -168,7 +168,7 @@ std::string getEnhancedStereoBlock(const Mol &mol,
   std::stringstream res;
   // we need a map from original atom idx to output idx:
   // TODO(skearnes/rdkit#101): an atom outside the output maps to 0.
-  std::vector<unsigned int> revOrder(molecule.numAtoms());
+  std::vector<unsigned int> revOrder(molecule.getNumAtoms());
   for (unsigned i = 0; i < atomOrder.size(); ++i) {
     revOrder[atomOrder[i]] = i;
   }
@@ -255,7 +255,7 @@ template <class Mol>
 std::string getSgroupHierarchyBlock(const Mol &mol,
                                     const SubstanceGroupNumbering &numbering) {
   const MolHandle molecule(mol);
-  const auto &sgs = molecule.substanceGroups();
+  const auto &sgs = molecule.getSubstanceGroups();
   if (sgs.empty()) {
     return "";
   }
@@ -314,7 +314,7 @@ std::string getSgroupPolymerBlock(const Mol &mol,
                                   const std::vector<unsigned int> &bondOrder,
                                   SubstanceGroupNumbering &numbering) {
   const MolHandle molecule(mol);
-  const auto &sgs = molecule.substanceGroups();
+  const auto &sgs = molecule.getSubstanceGroups();
   if (sgs.empty()) {
     return "";
   }
@@ -322,7 +322,7 @@ std::string getSgroupPolymerBlock(const Mol &mol,
   std::stringstream res;
   // we need a map from original atom idx to output idx:
   // TODO(skearnes/rdkit#101): an atom outside the output maps to 0.
-  std::vector<unsigned int> revAtomOrder(molecule.numAtoms());
+  std::vector<unsigned int> revAtomOrder(molecule.getNumAtoms());
   for (unsigned i = 0; i < atomOrder.size(); ++i) {
     revAtomOrder[atomOrder[i]] = i;
   }
@@ -412,7 +412,7 @@ std::string getSgroupDataBlock(const Mol &mol,
                                const std::vector<unsigned int> &atomOrder,
                                SubstanceGroupNumbering &numbering) {
   const MolHandle molecule(mol);
-  const auto &sgs = molecule.substanceGroups();
+  const auto &sgs = molecule.getSubstanceGroups();
   if (sgs.empty()) {
     return "";
   }
@@ -421,7 +421,7 @@ std::string getSgroupDataBlock(const Mol &mol,
   std::stringstream res;
   // we need a map from original atom idx to output idx:
   // TODO(skearnes/rdkit#101): an atom outside the output maps to 0.
-  std::vector<unsigned int> revOrder(molecule.numAtoms());
+  std::vector<unsigned int> revOrder(molecule.getNumAtoms());
   for (unsigned i = 0; i < atomOrder.size(); ++i) {
     revOrder[atomOrder[i]] = i;
   }
@@ -490,21 +490,22 @@ std::string getAtomLabelBlock(const Mol &mol,
     }
     std::string lbl;
     int val;
-    const auto atom = molecule.atom(idx);
-    if (atom.propIfPresent(common_properties::_QueryAtomGenericLabel, lbl)) {
+    const auto atom = molecule.getAtomWithIdx(idx);
+    if (atom.getPropIfPresent(common_properties::_QueryAtomGenericLabel, lbl)) {
       res += quoteString(lbl + "_p", labelAllowedSpecialChars);
-    } else if (!atom.atomicNum() &&
-               atom.propIfPresent(common_properties::dummyLabel, lbl) &&
+    } else if (!atom.getAtomicNum() &&
+               atom.getPropIfPresent(common_properties::dummyLabel, lbl) &&
                std::find(pseudoatoms.begin(), pseudoatoms.end(), lbl) !=
                    pseudoatoms.end()) {
       res += quoteString(lbl + "_p", labelAllowedSpecialChars);
-    } else if (!atom.atomicNum() &&
-               atom.propIfPresent(common_properties::_fromAttachPoint, val) &&
+    } else if (!atom.getAtomicNum() &&
+               atom.getPropIfPresent(common_properties::_fromAttachPoint,
+                                     val) &&
                (val == 1 || val == 2)) {
       res += quoteString(
           std::string(MolOps::attachmentPointLabelPrefix) + std::to_string(val),
           labelAllowedSpecialChars);
-    } else if (atom.propIfPresent(common_properties::atomLabel, lbl)) {
+    } else if (atom.getPropIfPresent(common_properties::atomLabel, lbl)) {
       res += quoteString(lbl, labelAllowedSpecialChars);
     }
   }
@@ -530,7 +531,7 @@ std::string getValueBlock(const Mol &mol,
       first = false;
     }
     std::string lbl;
-    if (molecule.atom(idx).propIfPresent(prop, lbl)) {
+    if (molecule.getAtomWithIdx(idx).getPropIfPresent(prop, lbl)) {
       res += quoteString(lbl, atomPropAllowedSpecialChars);
     }
   }
@@ -545,7 +546,7 @@ std::string getRadicalBlock(const Mol &mol,
   std::map<unsigned int, std::vector<unsigned int>> rads;
   for (unsigned int i = 0; i < atomOrder.size(); ++i) {
     auto idx = atomOrder[i];
-    auto nrad = molecule.atom(idx).numRadicalElectrons();
+    auto nrad = molecule.getAtomWithIdx(idx).getNumRadicalElectrons();
     if (nrad) {
       rads[nrad].push_back(i);
     }
@@ -620,9 +621,9 @@ std::string getAtomPropsBlock(const Mol &mol,
   std::string res = "";
   unsigned int which = 0;
   for (auto idx : atomOrder) {
-    const auto atom = molecule.atom(idx);
-    bool isAttachmentPoint =
-        !atom.atomicNum() && atom.hasProp(common_properties::_fromAttachPoint);
+    const auto atom = molecule.getAtomWithIdx(idx);
+    bool isAttachmentPoint = !atom.getAtomicNum() &&
+                             atom.hasProp(common_properties::_fromAttachPoint);
     for (const auto &pn : atom.propNames()) {
       if (std::find(skip.begin(), skip.end(), pn) == skip.end()) {
         std::string pv = atom.propString(pn);
@@ -663,14 +664,14 @@ std::string getBondConfigBlock(Mol &mol,
   std::map<std::string, std::vector<std::string>> wParts;
   for (unsigned int i = 0; i < bondOrder.size(); ++i) {
     auto idx = bondOrder[i];
-    const auto bond = molecule.bond(idx);
-    unsigned int wedgeStartAtomIdx = bond.beginAtomIndex();
+    const auto bond = molecule.getBondWithIdx(idx);
+    unsigned int wedgeStartAtomIdx = bond.getBeginAtomIdx();
 
     if (!Wedging::canHaveDirection(mol, bond.descriptor())) {
       continue;
     }
     // when figuring out what to output for the bond, favor the wedge state:
-    Bond::BondDir bd = bond.bondDir();
+    Bond::BondDir bd = bond.getBondDir();
     switch (bd) {
       case Bond::BondDir::BEGINDASH:
       case Bond::BondDir::BEGINWEDGE:
@@ -688,13 +689,13 @@ std::string getBondConfigBlock(Mol &mol,
 
     bool isAnAtropisomer = false;
 
-    const auto firstAtom = bond.beginAtom();
+    const auto firstAtom = bond.getBeginAtom();
     if (bd == Bond::BondDir::BEGINDASH || bd == Bond::BondDir::BEGINWEDGE) {
       for (const auto bondNbr : firstAtom.bonds()) {
-        if (bondNbr.index() == idx) {
+        if (bondNbr.getIdx() == idx) {
           continue;  // a bond is not its own neighbor
         }
-        const auto nbrStereo = bondNbr.bondStereo();
+        const auto nbrStereo = bondNbr.getStereo();
         if (nbrStereo == Bond::BondStereo::STEREOATROPCW ||
             nbrStereo == Bond::BondStereo::STEREOATROPCCW) {
           isAnAtropisomer = true;
@@ -711,9 +712,9 @@ std::string getBondConfigBlock(Mol &mol,
               unsigned int swaps = 0;
 
               unsigned int firstReorderedIdx =
-                  outputPosition(atomOrder, bondNbr.beginAtomIndex());
+                  outputPosition(atomOrder, bondNbr.getBeginAtomIdx());
               unsigned int secondReorderedIdx =
-                  outputPosition(atomOrder, bondNbr.endAtomIndex());
+                  outputPosition(atomOrder, bondNbr.getEndAtomIdx());
               if (firstReorderedIdx > secondReorderedIdx) {
                 ++swaps;
               }
@@ -727,13 +728,14 @@ std::string getBondConfigBlock(Mol &mol,
                              // is does NOT change the wedge bond
                 }
                 if (endBonds.size() == 2) {
-                  const auto endAtomIdx = AtomHandle<Mol>(mol, endAtom).index();
+                  const auto endAtomIdx =
+                      AtomHandle<Mol>(mol, endAtom).getIdx();
                   unsigned int firstOtherAtomIdx =
                       BondHandle<Mol>(mol, endBonds[0])
-                          .otherAtomIndex(endAtomIdx);
+                          .getOtherAtomIdx(endAtomIdx);
                   unsigned int secondOtherAtomIdx =
                       BondHandle<Mol>(mol, endBonds[1])
-                          .otherAtomIndex(endAtomIdx);
+                          .getOtherAtomIdx(endAtomIdx);
 
                   unsigned int firstReorderedAtomIdx =
                       outputPosition(atomOrder, firstOtherAtomIdx);
@@ -769,7 +771,7 @@ std::string getBondConfigBlock(Mol &mol,
               //  chiral atom
       unsigned int cfg = 0;
       if (bd == Bond::BondDir::NONE &&
-          bond.propIfPresent(common_properties::_MolFileBondCfg, cfg)) {
+          bond.getPropIfPresent(common_properties::_MolFileBondCfg, cfg)) {
         switch (cfg) {
           case 1:
             bd = Bond::BondDir::BEGINWEDGE;
@@ -797,7 +799,7 @@ std::string getBondConfigBlock(Mol &mol,
           bd = dir;
         }
         if (reverse) {
-          wedgeStartAtomIdx = bond.endAtomIndex();
+          wedgeStartAtomIdx = bond.getEndAtomIdx();
         }
       }
     }
@@ -842,11 +844,11 @@ std::string getCoordOrHydrogenBondsBlock(
   const MolHandle molecule(mol);
   std::string res = "";
   for (unsigned int i = 0; i < bondOrder.size(); ++i) {
-    const auto bond = molecule.bond(bondOrder[i]);
-    if (bond.bondType() != bondType) {
+    const auto bond = molecule.getBondWithIdx(bondOrder[i]);
+    if (bond.getBondType() != bondType) {
       continue;
     }
-    auto begAtomOrder = outputPosition(atomOrder, bond.beginAtomIndex());
+    auto begAtomOrder = outputPosition(atomOrder, bond.getBeginAtomIdx());
     if (!res.empty()) {
       res += ",";
     } else {
@@ -863,8 +865,8 @@ std::string getZeroBondsBlock(const Mol &mol,
   const MolHandle molecule(mol);
   std::string res = "";
   for (unsigned int i = 0; i < bondOrder.size(); ++i) {
-    const auto bond = molecule.bond(bondOrder[i]);
-    if (bond.bondType() != Bond::BondType::ZERO) {
+    const auto bond = molecule.getBondWithIdx(bondOrder[i]);
+    if (bond.getBondType() != Bond::BondType::ZERO) {
       continue;
     }
     if (!res.empty()) {
@@ -882,7 +884,7 @@ std::string getRingBondCisTransBlock(
     const Mol &mol, const std::vector<unsigned int> &atomOrder,
     const std::vector<unsigned int> &bondOrder) {
   const MolHandle molecule(mol);
-  const auto rinfo = molecule.ringInfo();
+  const auto rinfo = molecule.getRingInfo();
   if (!rinfo->isInitialized()) {
     return "";
   }
@@ -896,13 +898,13 @@ std::string getRingBondCisTransBlock(
       // we only do ring bonds of a minimum size
       continue;
     }
-    const auto bond = molecule.bond(idx);
-    const auto bondType = bond.bondType();
+    const auto bond = molecule.getBondWithIdx(idx);
+    const auto bondType = bond.getBondType();
     if (bondType != Bond::BondType::DOUBLE &&
         bondType != Bond::BondType::AROMATIC) {
       continue;
     }
-    Bond::BondStereo bstereo = bond.bondStereo();
+    Bond::BondStereo bstereo = bond.getStereo();
     if (bstereo != Bond::BondStereo::STEREOANY &&
         bstereo != Bond::BondStereo::STEREOCIS &&
         bstereo != Bond::BondStereo::STEREOTRANS) {
@@ -920,33 +922,33 @@ std::string getRingBondCisTransBlock(
       }
       ctu += label;
     } else {
-      const auto begAtom = bond.beginAtom();
-      const auto endAtom = bond.endAtom();
-      const auto &stereoAtoms = bond.stereoAtoms();
+      const auto begAtom = bond.getBeginAtom();
+      const auto endAtom = bond.getEndAtom();
+      const auto &stereoAtoms = bond.getStereoAtoms();
       bool needSwap = false;
       // TODO(skearnes/rdkit#106): atomOrder maps an output position to an
       // atom, and the swap test indexes it with a bool.
-      if (begAtom.degree() > 2) {
+      if (begAtom.getDegree() > 2) {
         unsigned int o1 = atomOrder[stereoAtoms[0]];
         for (const auto nbr : begAtom.neighbors()) {
           if (nbr == endAtom ||
-              nbr.index() == static_cast<unsigned>(stereoAtoms[0])) {
+              nbr.getIdx() == static_cast<unsigned>(stereoAtoms[0])) {
             continue;
           }
-          if (atomOrder[nbr.index() < o1]) {
+          if (atomOrder[nbr.getIdx() < o1]) {
             // this neighbor came first, we need to swap:
             needSwap = !needSwap;
           }
         }
       }
-      if (endAtom.degree() > 2) {
+      if (endAtom.getDegree() > 2) {
         unsigned int o1 = atomOrder[stereoAtoms[1]];
         for (const auto nbr : endAtom.neighbors()) {
           if (nbr == begAtom ||
-              nbr.index() == static_cast<unsigned>(stereoAtoms[1])) {
+              nbr.getIdx() == static_cast<unsigned>(stereoAtoms[1])) {
             continue;
           }
-          if (atomOrder[nbr.index() < o1]) {
+          if (atomOrder[nbr.getIdx() < o1]) {
             // this neighbor came first, we need to swap:
             needSwap = !needSwap;
           }
@@ -977,7 +979,7 @@ std::string getLinkNodesBlock(const Mol &mol,
                               const std::vector<unsigned int> &atomOrder) {
   const MolHandle molecule(mol);
   std::string pval;
-  if (!molecule.propIfPresent(common_properties::molFileLinkNodes, pval)) {
+  if (!molecule.getPropIfPresent(common_properties::molFileLinkNodes, pval)) {
     return "";
   }
   bool strict = false;
@@ -987,14 +989,14 @@ std::string getLinkNodesBlock(const Mol &mol,
         return number - 1;
       },
       [molecule](unsigned int atom1, unsigned int atom2) {
-        return static_cast<bool>(molecule.bondBetween(atom1, atom2));
+        return static_cast<bool>(molecule.getBondBetweenAtoms(atom1, atom2));
       });
   if (linkNodes.empty()) {
     return "";
   }
   // we need a map from original atom idx to output idx:
   // TODO(skearnes/rdkit#101): an atom outside the output maps to 0.
-  std::vector<unsigned int> revOrder(molecule.numAtoms());
+  std::vector<unsigned int> revOrder(molecule.getNumAtoms());
   for (unsigned i = 0; i < atomOrder.size(); ++i) {
     revOrder[atomOrder[i]] = i;
   }
@@ -1004,7 +1006,7 @@ std::string getLinkNodesBlock(const Mol &mol,
   for (const auto &ln : linkNodes) {
     unsigned int atomIdx = revOrder[ln.bondAtoms[0].first];
     res << atomIdx << ":" << ln.minRep << "." << ln.maxRep;
-    if (molecule.atom(ln.bondAtoms[0].first).degree() > 2) {
+    if (molecule.getAtomWithIdx(ln.bondAtoms[0].first).getDegree() > 2) {
       // include the outer atom indices
       res << "." << revOrder[ln.bondAtoms[0].second] << "."
           << revOrder[ln.bondAtoms[1].second];
@@ -1044,7 +1046,7 @@ std::string getCXExtensions(Mol &mol,
   bool needLabels = false;
   bool needValues = false;
   for (auto idx : atomOrder) {
-    const auto at = molecule.atom(idx);
+    const auto at = molecule.getAtomWithIdx(idx);
     if (at.hasProp(common_properties::atomLabel) ||
         at.hasProp(common_properties::_QueryAtomGenericLabel) ||
         at.hasProp(common_properties::dummyLabel) ||

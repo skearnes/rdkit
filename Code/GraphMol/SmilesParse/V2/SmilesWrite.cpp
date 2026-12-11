@@ -46,11 +46,11 @@ void clearBondDirs(RDMol &mol) {
     }
     const Shared::BondHandle<RDMol> bond(mol, bondIdx);
     unsigned int cfg = 0;
-    if (bond.propIfPresent(common_properties::_MolFileBondCfg, cfg) &&
+    if (bond.getPropIfPresent(common_properties::_MolFileBondCfg, cfg) &&
         cfg == 2) {
       bond.setBondDir(Bond::BondDir::UNKNOWN);
     } else {
-      if (bond.bondDir() != Bond::BondDir::NONE) {
+      if (bond.getBondDir() != Bond::BondDir::NONE) {
         bond.setBondDir(Bond::BondDir::NONE);
       }
       bond.clearProp(common_properties::_MolFileBondCfg);

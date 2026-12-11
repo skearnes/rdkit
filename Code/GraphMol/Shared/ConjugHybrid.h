@@ -40,13 +40,13 @@ struct ConjAtomInfo {
 template <class Mol, class AtomRef>
 bool isAtomConjugCand(const Mol &mol, AtomRef atomRef) {
   const AtomHandle<const Mol> at(mol, atomRef);
-  const auto atomicNumber = at.atomicNum();
+  const auto atomicNumber = at.getAtomicNum();
   // return false for neutral atoms where the current valence exceeds the
   // minimal valence for the atom. logic: if we're hypervalent we aren't
   // conjugated
   const auto &vals = PeriodicTable::getTable()->getValenceList(atomicNumber);
-  if (!at.formalCharge() && vals.front() >= 0 &&
-      at.totalValence() > static_cast<unsigned int>(vals.front())) {
+  if (!at.getFormalCharge() && vals.front() >= 0 &&
+      at.getTotalValence() > static_cast<unsigned int>(vals.front())) {
     return false;
   }
   // the second check here is for Issue211, where the c-P bonds in
@@ -57,7 +57,7 @@ bool isAtomConjugCand(const Mol &mol, AtomRef atomRef) {
   // has already been attended to, so this is safe.)
   int nouter = PeriodicTable::getTable()->getNouterElecs(atomicNumber);
   return ((atomicNumber <= 10) || (nouter != 5 && nouter != 6) ||
-          (nouter == 6 && at.totalDegree() < 2u)) &&
+          (nouter == 6 && at.getTotalDegree() < 2u)) &&
          at.countAtomElec() > 0;
 }
 
@@ -65,10 +65,10 @@ template <class Mol>
 std::vector<ConjAtomInfo> conjAtomInfo(const Mol &mol) {
   const MolHandle molecule(mol);
   std::vector<ConjAtomInfo> atomInfo;
-  atomInfo.reserve(molecule.numAtoms());
+  atomInfo.reserve(molecule.getNumAtoms());
   for (const auto atom : molecule.atoms()) {
     const auto isCandidate = isAtomConjugCand(mol, atom.descriptor());
-    atomInfo.push_back({isCandidate ? atom.totalDegree() : 0u, isCandidate});
+    atomInfo.push_back({isCandidate ? atom.getTotalDegree() : 0u, isCandidate});
   }
   return atomInfo;
 }
@@ -77,7 +77,7 @@ template <class Mol, class AtomRef>
 void markConjAtomBonds(Mol &mol, AtomRef atomRef,
                        const std::span<const ConjAtomInfo> atomInfo) {
   const AtomHandle<Mol> at(mol, atomRef);
-  const auto atx = at.index();
+  const auto atx = at.getIdx();
   const auto &info = atomInfo[atx];
   if (!info.isCandidate) {
     return;
@@ -89,15 +89,15 @@ void markConjAtomBonds(Mol &mol, AtomRef atomRef,
   }
 
   for (const auto bnd1 : at.bonds()) {
-    if (bnd1.valenceContrib(at) < 1.5 ||
-        !atomInfo[bnd1.otherAtomIndex(atx)].isCandidate) {
+    if (bnd1.getValenceContrib(at) < 1.5 ||
+        !atomInfo[bnd1.getOtherAtomIdx(atx)].isCandidate) {
       continue;
     }
     for (const auto bnd2 : at.bonds()) {
       if (bnd1 == bnd2) {
         continue;
       }
-      const auto &at2Info = atomInfo[bnd2.otherAtomIndex(atx)];
+      const auto &at2Info = atomInfo[bnd2.getOtherAtomIdx(atx)];
       if (at2Info.numSubstituents > 3) {
         continue;
       }
@@ -112,28 +112,28 @@ void markConjAtomBonds(Mol &mol, AtomRef atomRef,
 template <class Mol, class AtomRef>
 int numBondsPlusLonePairs(const Mol &mol, AtomRef atomRef) {
   const AtomHandle<const Mol> at(mol, atomRef);
-  int deg = at.totalDegree();
-  const auto atx = at.index();
+  int deg = at.getTotalDegree();
+  const auto atx = at.getIdx();
   for (const auto bond : at.bonds()) {
-    const auto bt = bond.bondType();
-    if (bt == BondType::ZERO || (isDative(bt) && atx != bond.endAtomIndex())) {
+    const auto bt = bond.getBondType();
+    if (bt == BondType::ZERO || (isDative(bt) && atx != bond.getEndAtomIdx())) {
       --deg;
     }
   }
 
-  const auto atomicNumber = at.atomicNum();
+  const auto atomicNumber = at.getAtomicNum();
   if (atomicNumber <= 1) {
     return deg;
   }
   int nouter = PeriodicTable::getTable()->getNouterElecs(atomicNumber);
-  int totalVal = at.totalValence();
-  int chg = at.formalCharge();
+  int totalVal = at.getTotalValence();
+  int chg = at.getFormalCharge();
 
   int numFreeElectrons = nouter - (totalVal + chg);
   if (totalVal + nouter - chg < 8) {
     // we're below an octet, so we need to think
     // about radicals:
-    int numRadicals = at.numRadicalElectrons();
+    int numRadicals = at.getNumRadicalElectrons();
     int numLonePairs = (numFreeElectrons - numRadicals) / 2;
     return deg + numLonePairs + numRadicals;
   } else {
@@ -146,7 +146,7 @@ template <class Mol, class AtomRef>
 bool atomHasConjugatedBond(const Mol &mol, AtomRef atomRef) {
   const AtomHandle<const Mol> at(mol, atomRef);
   for (const auto bnd : at.bonds()) {
-    if (bnd.isConjugated()) {
+    if (bnd.getIsConjugated()) {
       return true;
     }
   }
@@ -159,7 +159,7 @@ void setConjugation(Mol &mol) {
   // start with all bonds being marked unconjugated
   // except for aromatic bonds
   for (const auto bond : molecule.bonds()) {
-    bond.setIsConjugated(bond.isAromatic());
+    bond.setIsConjugated(bond.getIsAromatic());
   }
 
   const auto atomInfo = conjAtomInfo(mol);
@@ -175,33 +175,33 @@ template <class Mol>
 void setHybridization(Mol &mol) {
   const MolHandle molecule(mol);
   for (const auto atom : molecule.atoms()) {
-    if (atom.atomicNum() == 0) {
+    if (atom.getAtomicNum() == 0) {
       atom.setHybridization(HybridizationType::UNSPECIFIED);
     } else {
       // if the stereo spec matches the coordination number, this is easy
-      switch (atom.chiralTag()) {
+      switch (atom.getChiralTag()) {
         case ChiralType::CHI_TETRAHEDRAL:
         case ChiralType::CHI_TETRAHEDRAL_CW:
         case ChiralType::CHI_TETRAHEDRAL_CCW:
-          if (atom.totalDegree() == 4) {
+          if (atom.getTotalDegree() == 4) {
             atom.setHybridization(HybridizationType::SP3);
             continue;
           }
           break;
         case ChiralType::CHI_SQUAREPLANAR:
-          if (atom.totalDegree() <= 4 && atom.totalDegree() >= 2) {
+          if (atom.getTotalDegree() <= 4 && atom.getTotalDegree() >= 2) {
             atom.setHybridization(HybridizationType::SP2D);
             continue;
           }
           break;
         case ChiralType::CHI_TRIGONALBIPYRAMIDAL:
-          if (atom.totalDegree() <= 5 && atom.totalDegree() >= 2) {
+          if (atom.getTotalDegree() <= 5 && atom.getTotalDegree() >= 2) {
             atom.setHybridization(HybridizationType::SP3D);
             continue;
           }
           break;
         case ChiralType::CHI_OCTAHEDRAL:
-          if (atom.totalDegree() <= 6 && atom.totalDegree() >= 2) {
+          if (atom.getTotalDegree() <= 6 && atom.getTotalDegree() >= 2) {
             atom.setHybridization(HybridizationType::SP3D2);
             continue;
           }
@@ -214,10 +214,10 @@ void setHybridization(Mol &mol) {
       // try to be smart for early elements, but for later
       // ones just use the degree
       // FIX: we should probably also be using the degree for metals
-      if (atom.atomicNum() < 89) {
+      if (atom.getAtomicNum() < 89) {
         norbs = numBondsPlusLonePairs(mol, atom.descriptor());
       } else {
-        norbs = atom.totalDegree();
+        norbs = atom.getTotalDegree();
       }
       switch (norbs) {
         case 0:
@@ -243,7 +243,7 @@ void setHybridization(Mol &mol) {
           //   has norbs = 4, and a conjugated bond, but clearly should
           //   not be SP2)
           // This is Issue276
-          if (atom.totalDegree() > 3 ||
+          if (atom.getTotalDegree() > 3 ||
               !atomHasConjugatedBond(mol, atom.descriptor())) {
             atom.setHybridization(HybridizationType::SP3);
           } else {
