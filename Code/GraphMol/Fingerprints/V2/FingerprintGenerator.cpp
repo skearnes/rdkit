@@ -94,14 +94,14 @@ FingerprintGenerator<OutputType>::getFingerprintHelper(
 template <typename OutputType>
 std::unique_ptr<SparseIntVect<OutputType>>
 FingerprintGenerator<OutputType>::getSparseCountFingerprint(
-    const RDMol &mol, FingerprintFuncArguments &args) const {
+    const RDMol &mol, FingerprintFuncArguments args) const {
   return getFingerprintHelper(mol, args);
 }
 
 template <typename OutputType>
 std::unique_ptr<SparseBitVect>
 FingerprintGenerator<OutputType>::getSparseFingerprint(
-    const RDMol &mol, FingerprintFuncArguments &args) const {
+    const RDMol &mol, FingerprintFuncArguments args) const {
   return RDKit::Shared::FingerprintAssembly::sparseFingerprint<OutputType>(
       [&](FingerprintFuncArguments &helperArgs, std::uint64_t size) {
         return getFingerprintHelper(mol, helperArgs, size);
@@ -113,7 +113,7 @@ FingerprintGenerator<OutputType>::getSparseFingerprint(
 template <typename OutputType>
 std::unique_ptr<SparseIntVect<std::uint32_t>>
 FingerprintGenerator<OutputType>::getCountFingerprint(
-    const RDMol &mol, FingerprintFuncArguments &args) const {
+    const RDMol &mol, FingerprintFuncArguments args) const {
   return RDKit::Shared::FingerprintAssembly::countFingerprint(
       [&](FingerprintFuncArguments &helperArgs, std::uint64_t size) {
         return getFingerprintHelper(mol, helperArgs, size);
@@ -124,7 +124,7 @@ FingerprintGenerator<OutputType>::getCountFingerprint(
 template <typename OutputType>
 std::unique_ptr<ExplicitBitVect>
 FingerprintGenerator<OutputType>::getFingerprint(
-    const RDMol &mol, FingerprintFuncArguments &args) const {
+    const RDMol &mol, FingerprintFuncArguments args) const {
   return RDKit::Shared::FingerprintAssembly::bitFingerprint<OutputType>(
       [&](FingerprintFuncArguments &helperArgs, std::uint64_t size) {
         return getFingerprintHelper(mol, helperArgs, size);
@@ -262,14 +262,17 @@ std::unique_ptr<FingerprintGenerator<std::uint64_t>> defaultGenerator(
     FPType fpType, const char *function) {
   switch (fpType) {
     case FPType::AtomPairFP:
-      return AtomPair::getAtomPairGenerator<std::uint64_t>();
+      return AtomPair::getAtomPairGenerator<std::uint64_t>(
+          AtomPair::AtomPairArguments());
     case FPType::MorganFP:
-      return MorganFingerprint::getMorganGenerator<std::uint64_t>(2);
+      return MorganFingerprint::getMorganGenerator<std::uint64_t>(
+          MorganFingerprint::MorganArguments(2));
     case FPType::RDKitFP:
-      return RDKitFP::getRDKitFPGenerator<std::uint64_t>();
+      return RDKitFP::getRDKitFPGenerator<std::uint64_t>(
+          RDKitFP::RDKitFPArguments());
     case FPType::TopologicalTorsionFP:
-      return TopologicalTorsion::getTopologicalTorsionGenerator<
-          std::uint64_t>();
+      return TopologicalTorsion::getTopologicalTorsionGenerator<std::uint64_t>(
+          TopologicalTorsion::TopologicalTorsionArguments());
   }
   throw UnimplementedFPException(
       std::string("Fingerprint type not implemented for ") + function);

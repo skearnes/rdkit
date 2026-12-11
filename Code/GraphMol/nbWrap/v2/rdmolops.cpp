@@ -196,31 +196,21 @@ void defineRings(nb::module_ &m) {
 void defineHydrogens(nb::module_ &m) {
   m.def(
       "RemoveHs",
-      [](MolHolder &holder, bool implicitOnly, bool updateExplicitCount,
+      [](MolHolder &holder, const MolOps::RemoveHsParameters *params,
          bool sanitize) {
-        MolOps::RemoveHsParameters ps;
-        ps.removeNonimplicit = !implicitOnly;
-        ps.updateExplicitCount = updateExplicitCount;
+        // ps is a copy, which another Python thread cannot change while the
+        // GIL is released.
+        const MolOps::RemoveHsParameters ps =
+            params ? *params : MolOps::RemoveHsParameters();
         return changedCopy(holder, [&ps, sanitize](RDMol &mol) {
           MolOps::removeHs(mol, ps, sanitize);
         });
       },
-      "mol"_a, "implicitOnly"_a = false, "updateExplicitCount"_a = false,
-      "sanitize"_a = true, nb::rv_policy::take_ownership,
-      "Returns a copy of the molecule with hydrogen atoms removed, as "
-      "Chem.RemoveHs does.");
-  m.def(
-      "RemoveHs",
-      // ps is a copy, which another Python thread cannot change while the
-      // GIL is released.
-      [](MolHolder &holder, MolOps::RemoveHsParameters ps, bool sanitize) {
-        return changedCopy(holder, [&ps, sanitize](RDMol &mol) {
-          MolOps::removeHs(mol, ps, sanitize);
-        });
-      },
-      "mol"_a, "params"_a, "sanitize"_a = true, nb::rv_policy::take_ownership,
+      "mol"_a, "params"_a.none() = nb::none(), "sanitize"_a = true,
+      nb::rv_policy::take_ownership,
       "Returns a copy of the molecule with the hydrogen atoms that params "
-      "selects removed, as Chem.RemoveHs does.");
+      "selects removed, as Chem.RemoveHs does. Without params, it removes "
+      "those Chem.RemoveHsParameters selects by default.");
   m.def(
       "RemoveAllHs",
       [](MolHolder &holder, bool sanitize) {

@@ -427,11 +427,14 @@ void defineMorgan(nb::module_ &m) {
          bool includeRedundantEnvironments) {
         const MorganFingerprint::MorganAtomInvGenerator ringAtoms(
             includeRingMembership);
+        const MorganFingerprint::MorganArguments arguments(
+            radius, countSimulation, includeChirality, onlyNonzeroInvariants,
+            toCountBounds(countBounds), fpSize, includeRedundantEnvironments,
+            useBondTypes);
         return MorganFingerprint::getMorganGenerator<std::uint64_t>(
-            radius, countSimulation, includeChirality, useBondTypes,
-            onlyNonzeroInvariants, includeRedundantEnvironments,
+            arguments,
             atomInvariantsGenerator ? atomInvariantsGenerator : &ringAtoms,
-            bondInvariantsGenerator, fpSize, toCountBounds(countBounds));
+            bondInvariantsGenerator);
       },
       "radius"_a = 3, "countSimulation"_a = false,
       "includeChirality"_a = false, "useBondTypes"_a = true,
@@ -511,10 +514,12 @@ void defineRDKitFP(nb::module_ &m) {
          nb::handle countBounds, std::uint32_t fpSize,
          std::uint32_t numBitsPerFeature,
          const AtomInvariantsGenerator *atomInvariantsGenerator) {
-        return RDKitFP::getRDKitFPGenerator<std::uint64_t>(
+        const RDKitFP::RDKitFPArguments arguments(
             minPath, maxPath, useHs, branchedPaths, useBondOrder,
-            atomInvariantsGenerator, countSimulation,
-            toCountBounds(countBounds), fpSize, numBitsPerFeature);
+            countSimulation, toCountBounds(countBounds), fpSize,
+            numBitsPerFeature);
+        return RDKitFP::getRDKitFPGenerator<std::uint64_t>(
+            arguments, atomInvariantsGenerator);
       },
       "minPath"_a = 1, "maxPath"_a = 7, "useHs"_a = true,
       "branchedPaths"_a = true, "useBondOrder"_a = true,
@@ -558,13 +563,13 @@ void defineAtomPair(nb::module_ &m) {
          bool includeChirality, bool use2D, bool countSimulation,
          nb::handle countBounds, std::uint32_t fpSize,
          const AtomInvariantsGenerator *atomInvariantsGenerator) {
+        const AtomPair::AtomPairArguments arguments(
+            countSimulation, includeChirality, use2D, minDistance, maxDistance,
+            toCountBounds(countBounds), fpSize);
         return AtomPair::getAtomPairGenerator<std::uint64_t>(
-            minDistance, maxDistance, includeChirality, use2D,
-            atomInvariantsGenerator, countSimulation, fpSize,
-            toCountBounds(countBounds));
+            arguments, atomInvariantsGenerator);
       },
-      "minDistance"_a = 1,
-      "maxDistance"_a = RDKit::AtomPairs::maxPathLen - 1,
+      "minDistance"_a = 1, "maxDistance"_a = RDKit::AtomPairs::maxPathLen - 1,
       "includeChirality"_a = false, "use2D"_a = true,
       "countSimulation"_a = true, "countBounds"_a = nb::none(),
       "fpSize"_a = 2048, "atomInvariantsGenerator"_a = nb::none(),
@@ -607,10 +612,11 @@ void defineTopologicalTorsion(nb::module_ &m) {
       [](bool includeChirality, std::uint32_t torsionAtomCount,
          bool countSimulation, nb::handle countBounds, std::uint32_t fpSize,
          const AtomInvariantsGenerator *atomInvariantsGenerator) {
+        const TopologicalTorsion::TopologicalTorsionArguments arguments(
+            includeChirality, torsionAtomCount, countSimulation,
+            toCountBounds(countBounds), fpSize);
         return TopologicalTorsion::getTopologicalTorsionGenerator<
-            std::uint64_t>(includeChirality, torsionAtomCount,
-                           atomInvariantsGenerator, countSimulation, fpSize,
-                           toCountBounds(countBounds));
+            std::uint64_t>(arguments, atomInvariantsGenerator);
       },
       "includeChirality"_a = false, "torsionAtomCount"_a = 4,
       "countSimulation"_a = true, "countBounds"_a = nb::none(),

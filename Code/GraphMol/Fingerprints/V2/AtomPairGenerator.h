@@ -123,28 +123,6 @@ getAtomPairGenerator(
     const AtomPairArguments &args,
     const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr);
 
-//! \overload
-/*!
-  \param minDistance the shortest distance between the atoms of a pair
-  \param maxDistance the longest distance between the atoms of a pair
-  \param includeChirality whether bit IDs include chirality
-  \param use2D whether distances are topological, rather than from a
-      conformer
-  \param atomInvariantsGenerator if given, computes the atom invariants
-  \param useCountSimulation whether the bit fingerprints simulate counts
-  \param fpSize the size of the bit and count fingerprints
-  \param countBounds the counts at which simulated counts set each bit
-*/
-template <typename OutputType>
-RDKIT_FINGERPRINTSV2_EXPORT std::unique_ptr<FingerprintGenerator<OutputType>>
-getAtomPairGenerator(
-    unsigned int minDistance = 1,
-    unsigned int maxDistance = RDKit::AtomPairs::maxPathLen - 1,
-    bool includeChirality = false, bool use2D = true,
-    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
-    bool useCountSimulation = true, std::uint32_t fpSize = 2048,
-    std::vector<std::uint32_t> countBounds = {1, 2, 4, 8});
-
 }  // namespace RDKit::v2::AtomPair
 
 #endif

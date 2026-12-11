@@ -154,18 +154,6 @@ std::unique_ptr<FingerprintGenerator<OutputType>> getAtomPairGenerator(
       std::make_unique<AtomPairArguments>(args), std::move(atomInvariants));
 }
 
-template <typename OutputType>
-std::unique_ptr<FingerprintGenerator<OutputType>> getAtomPairGenerator(
-    unsigned int minDistance, unsigned int maxDistance, bool includeChirality,
-    bool use2D, const AtomInvariantsGenerator *atomInvariantsGenerator,
-    bool useCountSimulation, std::uint32_t fpSize,
-    std::vector<std::uint32_t> countBounds) {
-  AtomPairArguments arguments(useCountSimulation, includeChirality, use2D,
-                              minDistance, maxDistance, std::move(countBounds),
-                              fpSize);
-  return getAtomPairGenerator<OutputType>(arguments, atomInvariantsGenerator);
-}
-
 template class AtomPairAtomEnv<std::uint32_t>;
 template class AtomPairAtomEnv<std::uint64_t>;
 template class AtomPairEnvGenerator<std::uint32_t>;
@@ -179,15 +167,5 @@ template RDKIT_FINGERPRINTSV2_EXPORT
     std::unique_ptr<FingerprintGenerator<std::uint64_t>>
     getAtomPairGenerator(const AtomPairArguments &,
                          const AtomInvariantsGenerator *);
-template RDKIT_FINGERPRINTSV2_EXPORT
-    std::unique_ptr<FingerprintGenerator<std::uint32_t>>
-    getAtomPairGenerator(unsigned int, unsigned int, bool, bool,
-                         const AtomInvariantsGenerator *, bool, std::uint32_t,
-                         std::vector<std::uint32_t>);
-template RDKIT_FINGERPRINTSV2_EXPORT
-    std::unique_ptr<FingerprintGenerator<std::uint64_t>>
-    getAtomPairGenerator(unsigned int, unsigned int, bool, bool,
-                         const AtomInvariantsGenerator *, bool, std::uint32_t,
-                         std::vector<std::uint32_t>);
 
 }  // namespace RDKit::v2::AtomPair

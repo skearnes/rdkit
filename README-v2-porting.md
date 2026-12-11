@@ -5,7 +5,7 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 ## Checklist
 
 1. Parse with `v2.MolFromSmiles(smiles)`, or convert a v1 molecule with `v2.Mol(mol)`.
-2. Replace `Chem.F(mol, ...)` with `v2.F(mol, ...)` for each function v2 binds. Arguments, keywords, and defaults are unchanged.
+2. Replace `Chem.F(mol, ...)` with `v2.F(mol, ...)` for each function v2 binds. Arguments, keywords, and defaults are unchanged, except that a function with a parameter class takes only that object, not v1's keywords for its fields.
 3. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
 4. Convert back with `mol.ToV1()` for everything else, such as reading properties.
 
@@ -83,11 +83,13 @@ array([6, 6, 8], dtype=uint8)
 
 ## SMILES and canonical ranking
 
-The SMILES and CXSMILES writers and the canonical ranking functions take v1's arguments and give v1's results. They leave the molecule as it is, where v1 stores the output order on it.
+The SMILES and CXSMILES writers take a `Chem.SmilesWriteParams`, the canonical ranking functions take v1's arguments, and both give v1's results. They leave the molecule as it is, where v1 stores the output order on it.
 
 ```pycon
 >>> serine = v2.MolFromSmiles("N[C@@H](CO)C(=O)O")
->>> v2.MolToSmiles(serine, isomericSmiles=False)
+>>> params = Chem.SmilesWriteParams()
+>>> params.doIsomericSmiles = False
+>>> v2.MolToSmiles(serine, params)
 'NC(CO)C(=O)O'
 >>> v2.MolToCXSmiles(v2.MolFromSmiles("C[C@H](O)C(=O)O |&1:1|"))
 'C[C@H](O)C(=O)O |&1:1|'

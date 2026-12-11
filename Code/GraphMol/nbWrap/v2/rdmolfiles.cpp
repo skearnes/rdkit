@@ -83,34 +83,27 @@ SmilesParse::SmilesParserParams fromV1(
 const char *molFromSmilesDoc =
     R"DOC(Returns a v2.Mol parsed from a SMILES, or None on failure.
 
-Takes Chem.MolFromSmiles's arguments: sanitize and replacements, or a
-Chem.SmilesParserParams. The SMILES is parsed as Chem.MolFromSmiles parses it
-and converted, so the result is None wherever v1's is. A molecule with query
-atoms or bonds, such as one with a ~ bond, raises ValueErrorException, since
-v2.Mol cannot hold it.)DOC";
+Takes a Chem.SmilesParserParams, or None for its defaults, and replacements,
+which Chem.SmilesParserParams does not hold. The SMILES is parsed as
+Chem.MolFromSmiles parses it and converted, so the result is None wherever
+v1's is. A molecule with query atoms or bonds, such as one with a ~ bond,
+raises ValueError, since v2.Mol cannot hold it.)DOC";
 
 void defineSmiles(nb::module_ &m) {
   m.def(
       "MolFromSmiles",
-      [](const std::string &smiles,
-         const RDKit::v1::SmilesParserParams &params) {
-        return molFromSmiles(smiles, fromV1(params));
-      },
-      "SMILES"_a, "params"_a, nb::rv_policy::take_ownership,
-      molFromSmilesDoc);
-  m.def(
-      "MolFromSmiles",
-      [](const std::string &smiles, bool sanitize,
+      [](const std::string &smiles, const RDKit::v1::SmilesParserParams *params,
          const Replacements &replacements) {
-        // As for v1, sanitize also decides whether hydrogens are removed.
-        SmilesParse::SmilesParserParams params;
-        params.sanitize = sanitize;
-        params.removeHs = sanitize;
-        params.replacements = replacements;
-        return molFromSmiles(smiles, params);
+        auto parserParams =
+            fromV1(params ? *params : RDKit::v1::SmilesParserParams());
+        if (!replacements.empty()) {
+          parserParams.replacements = replacements;
+        }
+        return molFromSmiles(smiles, parserParams);
       },
-      "SMILES"_a, "sanitize"_a = true, "replacements"_a = Replacements(),
-      nb::rv_policy::take_ownership, molFromSmilesDoc);
+      "SMILES"_a, "params"_a.none() = nb::none(),
+      "replacements"_a = Replacements(), nb::rv_policy::take_ownership,
+      molFromSmilesDoc);
 }
 
 //! Returns the items of \c obj as indices, or none for None.
@@ -330,24 +323,10 @@ std::string molFragmentToCXSmiles(MolHolder &holder, SmilesWriteParams params,
       });
 }
 
-//! SmilesWriteParams from v1's keyword arguments to the SMILES writers.
-SmilesWriteParams writeParams(bool isomericSmiles, bool kekuleSmiles,
-                              int rootedAtAtom, bool canonical,
-                              bool allBondsExplicit, bool allHsExplicit) {
-  SmilesWriteParams params;
-  params.doIsomericSmiles = isomericSmiles;
-  params.doKekule = kekuleSmiles;
-  params.rootedAtAtom = rootedAtAtom;
-  params.canonical = canonical;
-  params.allBondsExplicit = allBondsExplicit;
-  params.allHsExplicit = allHsExplicit;
-  return params;
-}
-
 const char *molToSmilesDoc =
     R"DOC(Returns a v2.Mol's SMILES, as Chem.MolToSmiles does.
 
-Takes Chem.MolToSmiles's arguments, or a Chem.SmilesWriteParams. Other Python
+Takes a Chem.SmilesWriteParams, or None for its defaults. Other Python
 threads run while it writes, except while it writes random SMILES (doRandom):
 those draw from the generator that v1's writers share, so they are written
 with the GIL held.)DOC";
@@ -355,16 +334,16 @@ with the GIL held.)DOC";
 const char *molFragmentToSmilesDoc =
     R"DOC(Returns a fragment's SMILES, as Chem.MolFragmentToSmiles does.
 
-The fragment is the atoms in atomsToUse and the bonds in bondsToUse, or
-without it the bonds between those atoms. atomSymbols and bondSymbols hold a
-symbol for each of the molecule's atoms and bonds, written in place of its
-own. A negative index raises ValueError. Random SMILES are written with the
-GIL held, as for MolToSmiles.)DOC";
+Takes a Chem.SmilesWriteParams. The fragment is the atoms in atomsToUse and
+the bonds in bondsToUse, or without it the bonds between those atoms.
+atomSymbols and bondSymbols hold a symbol for each of the molecule's atoms and
+bonds, written in place of its own. A negative index raises ValueError. Random
+SMILES are written with the GIL held, as for MolToSmiles.)DOC";
 
 const char *molToCXSmilesDoc =
     R"DOC(Returns a v2.Mol's CXSMILES, as Chem.MolToCXSmiles does.
 
-Takes Chem.MolToCXSmiles's arguments, or a Chem.SmilesWriteParams with the
+Takes a Chem.SmilesWriteParams, or None for its defaults, with the
 extensions to write (Chem.CXSmilesFields) and whether to restore the bond
 directions from a mol block's wedging or clear them
 (Chem.RestoreBondDirOption). It writes from a copy and leaves the molecule as
@@ -373,94 +352,37 @@ it is. Random CXSMILES are written with the GIL held, as for MolToSmiles.)DOC";
 const char *molFragmentToCXSmilesDoc =
     R"DOC(Returns a fragment's CXSMILES, as Chem.MolFragmentToCXSmiles does.
 
-Takes Chem.MolFragmentToCXSmiles's arguments and writes every CXSMILES
-extension. It picks the wedges on a copy and leaves the molecule as it is,
-where v1 wedges the molecule's bonds. A negative index raises ValueError.
-Random CXSMILES are written with the GIL held, as for MolToSmiles.)DOC";
+Takes a Chem.SmilesWriteParams and writes every CXSMILES extension. It picks
+the wedges on a copy and leaves the molecule as it is, where v1 wedges the
+molecule's bonds. A negative index raises ValueError. Random CXSMILES are
+written with the GIL held, as for MolToSmiles.)DOC";
 
 void defineWriters(nb::module_ &m) {
-  m.def("MolToSmiles", molToSmiles, "mol"_a, "params"_a, molToSmilesDoc);
   m.def(
       "MolToSmiles",
-      [](MolHolder &holder, bool isomericSmiles, bool kekuleSmiles,
-         int rootedAtAtom, bool canonical, bool allBondsExplicit,
-         bool allHsExplicit, bool doRandom, bool ignoreAtomMapNumbers) {
-        auto params = writeParams(isomericSmiles, kekuleSmiles, rootedAtAtom,
-                                  canonical, allBondsExplicit, allHsExplicit);
-        params.doRandom = doRandom;
-        params.ignoreAtomMapNumbers = ignoreAtomMapNumbers;
-        return molToSmiles(holder, params);
+      [](MolHolder &holder, const SmilesWriteParams *params) {
+        return molToSmiles(holder, params ? *params : SmilesWriteParams());
       },
-      "mol"_a, "isomericSmiles"_a = true, "kekuleSmiles"_a = false,
-      "rootedAtAtom"_a = -1, "canonical"_a = true, "allBondsExplicit"_a = false,
-      "allHsExplicit"_a = false, "doRandom"_a = false,
-      "ignoreAtomMapNumbers"_a = false, molToSmilesDoc);
-
+      "mol"_a, "params"_a.none() = nb::none(), molToSmilesDoc);
   m.def("MolFragmentToSmiles", molFragmentToSmiles, "mol"_a, "params"_a,
         "atomsToUse"_a, "bondsToUse"_a = nb::none(),
         "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
         molFragmentToSmilesDoc);
   m.def(
-      "MolFragmentToSmiles",
-      [](MolHolder &holder, const nb::object &atomsToUse,
-         const nb::object &bondsToUse, const nb::object &atomSymbols,
-         const nb::object &bondSymbols, bool isomericSmiles, bool kekuleSmiles,
-         int rootedAtAtom, bool canonical, bool allBondsExplicit,
-         bool allHsExplicit) {
-        return molFragmentToSmiles(
-            holder,
-            writeParams(isomericSmiles, kekuleSmiles, rootedAtAtom, canonical,
-                        allBondsExplicit, allHsExplicit),
-            atomsToUse, bondsToUse, atomSymbols, bondSymbols);
-      },
-      "mol"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
-      "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
-      "isomericSmiles"_a = true, "kekuleSmiles"_a = false,
-      "rootedAtAtom"_a = -1, "canonical"_a = true, "allBondsExplicit"_a = false,
-      "allHsExplicit"_a = false, molFragmentToSmilesDoc);
-
-  m.def("MolToCXSmiles", molToCXSmiles, "mol"_a, "params"_a,
-        "flags"_a = SmilesWrite::CXSmilesFields::CX_ALL,
-        "restoreBondDirs"_a = RestoreBondDirOption::RestoreBondDirOptionClear,
-        molToCXSmilesDoc);
-  m.def(
       "MolToCXSmiles",
-      [](MolHolder &holder, bool isomericSmiles, bool kekuleSmiles,
-         int rootedAtAtom, bool canonical, bool allBondsExplicit,
-         bool allHsExplicit, bool doRandom) {
-        auto params = writeParams(isomericSmiles, kekuleSmiles, rootedAtAtom,
-                                  canonical, allBondsExplicit, allHsExplicit);
-        params.doRandom = doRandom;
-        return molToCXSmiles(holder, params,
-                             SmilesWrite::CXSmilesFields::CX_ALL,
-                             RestoreBondDirOption::RestoreBondDirOptionClear);
+      [](MolHolder &holder, const SmilesWriteParams *params,
+         std::uint32_t flags, RestoreBondDirOption restoreBondDirs) {
+        return molToCXSmiles(holder, params ? *params : SmilesWriteParams(),
+                             flags, restoreBondDirs);
       },
-      "mol"_a, "isomericSmiles"_a = true, "kekuleSmiles"_a = false,
-      "rootedAtAtom"_a = -1, "canonical"_a = true, "allBondsExplicit"_a = false,
-      "allHsExplicit"_a = false, "doRandom"_a = false, molToCXSmilesDoc);
-
+      "mol"_a, "params"_a.none() = nb::none(),
+      "flags"_a = SmilesWrite::CXSmilesFields::CX_ALL,
+      "restoreBondDirs"_a = RestoreBondDirOption::RestoreBondDirOptionClear,
+      molToCXSmilesDoc);
   m.def("MolFragmentToCXSmiles", molFragmentToCXSmiles, "mol"_a, "params"_a,
         "atomsToUse"_a, "bondsToUse"_a = nb::none(),
         "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
         molFragmentToCXSmilesDoc);
-  m.def(
-      "MolFragmentToCXSmiles",
-      [](MolHolder &holder, const nb::object &atomsToUse,
-         const nb::object &bondsToUse, const nb::object &atomSymbols,
-         const nb::object &bondSymbols, bool isomericSmiles, bool kekuleSmiles,
-         int rootedAtAtom, bool canonical, bool allBondsExplicit,
-         bool allHsExplicit) {
-        return molFragmentToCXSmiles(
-            holder,
-            writeParams(isomericSmiles, kekuleSmiles, rootedAtAtom, canonical,
-                        allBondsExplicit, allHsExplicit),
-            atomsToUse, bondsToUse, atomSymbols, bondSymbols);
-      },
-      "mol"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
-      "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
-      "isomericSmiles"_a = true, "kekuleSmiles"_a = false,
-      "rootedAtAtom"_a = -1, "canonical"_a = true, "allBondsExplicit"_a = false,
-      "allHsExplicit"_a = false, molFragmentToCXSmilesDoc);
 }
 
 }  // namespace
