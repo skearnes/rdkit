@@ -8,8 +8,8 @@
 //  of the RDKit source tree.
 //
 //! \file V2/MolAccess.h
-//! MolAccessor for v2::RDMol, through which a V2/ file builds an algorithm
-//! body from Shared/. Shared/MolAccessor.h describes the members.
+//! The handles of v2::RDMol, through which a V2/ file builds an algorithm
+//! body from Shared/. Shared/MolHandles.h describes the members.
 //!
 //! The members cast v2's AtomEnums and BondEnums to and from v1's enums,
 //! which RDMolConversion.cpp checks have the same values.
@@ -22,7 +22,6 @@
 #include <GraphMol/JointRing.h>
 #include <GraphMol/PeriodicTable.h>
 #include <GraphMol/RingInfo.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/V2/Canon.h>
 #include <GraphMol/V2/MolOps.h>
@@ -87,96 +86,130 @@ RDKIT_GRAPHMOLV2_EXPORT void wedgeBondsFromAtropisomers(
 //! The body of collectJRConstraints. V2/JointRing.cpp builds it.
 RDKIT_GRAPHMOLV2_EXPORT std::vector<JointRingConstraint> collectJRConstraints(
     const RDMol &mol);
+
+//! Whether the atom is a bridgehead, as queryIsAtomBridgehead decides, in
+//! \c rings, which must hold the symmetrized SSSR. Defined in
+//! V2/Chirality.cpp, which builds the shared bridgehead finder.
+bool isAtomBridgehead(const RDMol &mol, const RingInfo &rings,
+                      atomindex_t atomIdx);
 }  // namespace v2::detail
 
-template <>
-struct MolAccessor<v2::RDMol> {
+namespace Shared {
+//! v2's molecule, const or not.
+template <class Mol>
+  requires std::same_as<std::remove_const_t<Mol>, v2::RDMol>
+class MolHandle<Mol> {
+ public:
+  using AtomDescriptor = atomindex_t;
+  using BondDescriptor = std::uint32_t;
+  //! A conformer's positions, null for none.
+  using ConformerRef = v2::detail::ConformerView;
+  //! Stereo groups that newStereoGroups starts and setStereoGroups installs.
+  using StereoGroups = std::unique_ptr<v2::StereoGroups>;
+  //! The canonical traversal's stack.
+  using MolStack = std::vector<v2::detail::MolStackElem>;
+
   static constexpr bool hasLegacyModes = false;
 
-  // Topology
+  explicit MolHandle(Mol &mol) : d_mol(&mol) {}
 
-  static auto atoms(const v2::RDMol &mol) {
-    return std::views::iota(atomindex_t(0), atomindex_t(mol.getNumAtoms()));
+  Mol &mol() const { return *d_mol; }
+
+  // Atoms and bonds.
+  unsigned int numAtoms() const { return constMol().getNumAtoms(); }
+  unsigned int numBonds() const { return constMol().getNumBonds(); }
+  //! The atoms, as handles.
+  auto atoms() const {
+    return std::views::iota(atomindex_t(0),
+                            atomindex_t(constMol().getNumAtoms())) |
+           std::views::transform([m = d_mol](atomindex_t atom) {
+             return AtomHandle<Mol>(*m, atom);
+           });
+  }
+  //! The bonds, as handles.
+  auto bonds() const {
+    return std::views::iota(std::uint32_t(0), constMol().getNumBonds()) |
+           std::views::transform([m = d_mol](std::uint32_t bond) {
+             return BondHandle<Mol>(*m, bond);
+           });
+  }
+  AtomHandle<Mol> atom(unsigned int atomIdx) const { return {mol(), atomIdx}; }
+  BondHandle<Mol> bond(unsigned int bondIdx) const { return {mol(), bondIdx}; }
+  //! The bond between two atoms, or a handle that tests false.
+  BondHandle<Mol> bondBetween(unsigned int atom1, unsigned int atom2) const {
+    return {mol(), constMol().getBondIndexBetweenAtoms(atom1, atom2)};
   }
 
-  static auto bonds(const v2::RDMol &mol) {
-    return std::views::iota(std::uint32_t(0), mol.getNumBonds());
+  // Descriptors.
+  //! An atom descriptor for no atom, as for an implicit hydrogen.
+  static AtomDescriptor noAtom() {
+    return std::numeric_limits<atomindex_t>::max();
   }
-
-  static unsigned int numAtoms(const v2::RDMol &mol) {
-    return mol.getNumAtoms();
-  }
-
-  static unsigned int numBonds(const v2::RDMol &mol) {
-    return mol.getNumBonds();
-  }
-
-  static atomindex_t atomWithIndex(const v2::RDMol &, unsigned int atomIdx) {
-    return atomIdx;
-  }
-
-  static std::uint32_t bondWithIndex(const v2::RDMol &,
-                                     unsigned int bondIdx) {
-    return bondIdx;
-  }
-
-  //! The bond between two atoms, or a descriptor that hasBond rejects.
-  static std::uint32_t bondBetween(const v2::RDMol &mol, unsigned int atom1,
-                                   unsigned int atom2) {
-    return mol.getBondIndexBetweenAtoms(atom1, atom2);
+  //! A bond descriptor that hasBond rejects.
+  static BondDescriptor noBond() {
+    return std::numeric_limits<std::uint32_t>::max();
   }
   static bool hasBond(std::uint32_t bondIdx) {
     return bondIdx != std::numeric_limits<std::uint32_t>::max();
   }
+  //! Atoms always belong to a molecule in v2.
+  static bool atomHasOwningMol(atomindex_t) { return true; }
+  //! Bonds always belong to a molecule in v2.
+  static bool bondHasOwningMol(std::uint32_t) { return true; }
 
-  //! A bond descriptor that hasBond rejects.
-  static std::uint32_t noBond(const v2::RDMol &) {
-    return std::numeric_limits<std::uint32_t>::max();
+  // Rings.
+  //! The ring information, const for a const molecule.
+  auto *ringInfo() const { return &mol().getRingInfo(); }
+  //! Converts each ring from atom indices to bond indices.
+  void convertToBonds(const VECT_INT_VECT &atomRings,
+                      VECT_INT_VECT &bondRings) const {
+    RingUtils::convertToBonds(atomRings, bondRings, constMol());
   }
-
-  //! An atom descriptor for no atom, as for an implicit hydrogen.
-  static atomindex_t noAtom(const v2::RDMol &) {
-    return std::numeric_limits<atomindex_t>::max();
+  std::vector<JointRingConstraint> collectJRConstraints() const {
+    return v2::detail::collectJRConstraints(constMol());
   }
-
-  static RingInfo *ringInfo(v2::RDMol &mol) { return &mol.getRingInfo(); }
-  static const RingInfo *ringInfo(const v2::RDMol &mol) {
-    return &mol.getRingInfo();
+  int findSSSR() const
+    requires(!std::is_const_v<Mol>)
+  {
+    return v2::MolOps::findSSSR(mol());
   }
-
-  //! Whether the atom is a bridgehead, as queryIsAtomBridgehead decides, in
-  //! \c rings, which must hold the symmetrized SSSR. Defined in
-  //! V2/Chirality.cpp, which builds the shared bridgehead finder.
-  static bool isAtomBridgehead(const v2::RDMol &mol, const RingInfo &rings,
-                               atomindex_t atomIdx);
+  void fastFindRings() const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::MolOps::fastFindRings(mol());
+  }
+  int symmetrizeSSSR(VECT_INT_VECT &res,
+                     MolOps::SymmetrizeSSSRAlgorithm algorithm,
+                     bool recalcSSSR) const
+    requires(!std::is_const_v<Mol>)
+  {
+    return v2::MolOps::symmetrizeSSSR(mol(), res, algorithm, recalcSSSR);
+  }
+  int symmetrizeSSSR() const
+    requires(!std::is_const_v<Mol>)
+  {
+    return symmetrizeSSSROn(mol());
+  }
 
   // Stereo groups, by index. The atoms and bonds of a group are descriptors.
-
-  static unsigned int numStereoGroups(const v2::RDMol &mol) {
-    const auto *groups = mol.getStereoGroups();
+  unsigned int numStereoGroups() const {
+    const auto *groups = constMol().getStereoGroups();
     return groups ? groups->getNumGroups() : 0;
   }
-
-  static StereoGroupType stereoGroupType(const v2::RDMol &mol,
-                                         unsigned int groupIdx) {
-    return mol.getStereoGroups()->getGroupType(groupIdx);
+  StereoGroupType stereoGroupType(unsigned int groupIdx) const {
+    return constMol().getStereoGroups()->getGroupType(groupIdx);
   }
-
-  static unsigned int stereoGroupReadId(const v2::RDMol &mol,
-                                        unsigned int groupIdx) {
-    return mol.getStereoGroups()->getReadID(groupIdx);
+  unsigned int stereoGroupReadId(unsigned int groupIdx) const {
+    return constMol().getStereoGroups()->getReadID(groupIdx);
   }
-
-  static unsigned int stereoGroupWriteId(const v2::RDMol &mol,
-                                         unsigned int groupIdx) {
-    return mol.getStereoGroups()->getWriteID(groupIdx);
+  unsigned int stereoGroupWriteId(unsigned int groupIdx) const {
+    return constMol().getStereoGroups()->getWriteID(groupIdx);
   }
-
   //! Assigns write IDs, as StereoGroups::assignStereoGroupIds does, to groups
   //! of the given types whose write IDs are \c writeIds, in that order: a
   //! duplicate ID or a zero gets the next free one.
   static void assignStereoGroupWriteIds(
-      const v2::RDMol &, const std::vector<StereoGroupType> &types,
+      const std::vector<StereoGroupType> &types,
       std::vector<unsigned int> &writeIds) {
     v2::StereoGroups groups;
     for (unsigned int i = 0; i < types.size(); ++i) {
@@ -188,29 +221,22 @@ struct MolAccessor<v2::RDMol> {
       writeIds[i] = groups.getWriteID(i);
     }
   }
-
-  static std::span<const std::uint32_t> stereoGroupAtoms(
-      const v2::RDMol &mol, unsigned int groupIdx) {
-    auto [begin, end] = mol.getStereoGroups()->getAtoms(groupIdx);
+  std::span<const std::uint32_t> stereoGroupAtoms(unsigned int groupIdx) const {
+    auto [begin, end] = constMol().getStereoGroups()->getAtoms(groupIdx);
     return {begin, end};
   }
-
-  static std::span<const std::uint32_t> stereoGroupBonds(
-      const v2::RDMol &mol, unsigned int groupIdx) {
-    auto [begin, end] = mol.getStereoGroups()->getBonds(groupIdx);
+  std::span<const std::uint32_t> stereoGroupBonds(unsigned int groupIdx) const {
+    auto [begin, end] = constMol().getStereoGroups()->getBonds(groupIdx);
     return {begin, end};
   }
-
-  //! An empty set of stereo groups for the molecule, which copyStereoGroup
-  //! and addStereoGroup fill and setStereoGroups installs.
-  static std::unique_ptr<v2::StereoGroups> newStereoGroups(const v2::RDMol &) {
+  //! An empty set of stereo groups, which copyStereoGroup and addStereoGroup
+  //! fill and setStereoGroups installs.
+  static StereoGroups newStereoGroups() {
     return std::make_unique<v2::StereoGroups>();
   }
-
   //! Appends a copy of one of the molecule's stereo groups, IDs included.
-  static void copyStereoGroup(const v2::RDMol &mol, unsigned int groupIdx,
-                              std::unique_ptr<v2::StereoGroups> &groups) {
-    const auto &source = *mol.getStereoGroups();
+  void copyStereoGroup(unsigned int groupIdx, StereoGroups &groups) const {
+    const auto &source = *constMol().getStereoGroups();
     auto [atomBegin, atomEnd] = source.getAtoms(groupIdx);
     auto [bondBegin, bondEnd] = source.getBonds(groupIdx);
     groups->addGroup(source.getGroupType(groupIdx),
@@ -219,173 +245,141 @@ struct MolAccessor<v2::RDMol> {
                      source.getReadID(groupIdx));
     groups->setWriteID(groups->getNumGroups() - 1, source.getWriteID(groupIdx));
   }
-
   //! Appends a stereo group with the given read ID and no write ID.
-  static void addStereoGroup(std::unique_ptr<v2::StereoGroups> &groups,
-                             StereoGroupType type,
+  static void addStereoGroup(StereoGroups &groups, StereoGroupType type,
                              std::vector<std::uint32_t> &&atoms,
                              std::vector<std::uint32_t> &&bonds,
                              unsigned int readId = 0) {
     groups->addGroup(type, atoms, bonds, readId);
   }
-
   //! Replaces the molecule's stereo groups.
-  static void setStereoGroups(v2::RDMol &mol,
-                              std::unique_ptr<v2::StereoGroups> &&groups) {
-    mol.setStereoGroups(std::move(groups));
+  void setStereoGroups(StereoGroups &&groups) const
+    requires(!std::is_const_v<Mol>)
+  {
+    setStereoGroupsOn(mol(), std::move(groups));
+  }
+  //! Whether stereochemistry has been assigned.
+  bool isStereochemDone() const { return constMol().getIsStereochemDone(); }
+  //! Marks stereochemistry as assigned, so that assignStereochemistry skips
+  //! the molecule.
+  void setStereochemDone() const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().setIsStereochemDone(true);
+  }
+  void assignStereochemistry(bool cleanIt) const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::MolOps::assignStereochemistry(mol(), cleanIt);
+  }
+  void canonicalizeEnhancedStereo(
+      const std::vector<unsigned int> *atomRanks) const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::Canon::canonicalizeEnhancedStereo(mol(), atomRanks);
+  }
+  void cleanupAtropisomerStereoGroups() const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::Atropisomers::cleanupAtropisomerStereoGroups(mol());
   }
 
-  // The molecule
-
-  static auto &substanceGroups(v2::RDMol &mol) {
-    return mol.getSubstanceGroups();
-  }
-  static auto &substanceGroups(const v2::RDMol &mol) {
-    return mol.getSubstanceGroups();
-  }
-
-  //! Removes common_properties::_isotopicHs from every atom.
-  static void clearIsotopicHs(v2::RDMol &mol) {
-    mol.clearAtomPropIfPresent(v2::PropToken(common_properties::_isotopicHs));
-  }
-
-  static void setIsotopicHs(v2::RDMol &mol, unsigned int atomIdx,
-                            const std::vector<unsigned int> &isotopes) {
-    mol.setSingleAtomProp(v2::PropToken(common_properties::_isotopicHs),
-                          atomindex_t(atomIdx), isotopes);
-  }
-
-  static void clearComputedProps(v2::RDMol &mol, bool includeRings) {
-    mol.clearComputedProps(includeRings);
-  }
-
-  //! Whether the molecule as a whole has the property.
-  static bool hasMolProp(const v2::RDMol &mol, std::string_view key) {
-    return mol.hasProp(v2::PropToken(key));
-  }
-
-  //! Reads the molecule's property into \c value, if it has it.
-  template <class T>
-  static bool molPropIfPresent(const v2::RDMol &mol, std::string_view key,
-                               T &value) {
-    return mol.getMolPropIfPresent(v2::PropToken(key), value);
-  }
-
-  //! Sets a property of the molecule as a whole.
-  template <class T>
-  static void setMolProp(v2::RDMol &mol, std::string_view key, const T &value,
-                         bool computed) {
-    mol.setMolProp(v2::PropToken(key), value, computed);
-  }
-
-  static void clearMolProp(v2::RDMol &mol, std::string_view key) {
-    mol.clearMolPropIfPresent(v2::PropToken(key));
-  }
-
-  //! Updates every atom's cached valences, checking them when \c strict.
-  static void updatePropertyCaches(v2::RDMol &mol, bool strict) {
-    mol.updatePropertyCache(strict);
-  }
-
-  //! Whether any atom's cached valences are missing or stale.
-  static bool needsUpdatePropertyCaches(const v2::RDMol &mol) {
-    return mol.needsUpdatePropertyCache();
-  }
-
-  // Conformers. v2 names one by its positions, null for none.
-
-  static bool hasConformer(const v2::RDMol &, v2::detail::ConformerView conf) {
+  // Conformers.
+  static bool hasConformer(ConformerRef conf) {
     return conf.positions != nullptr;
   }
-
-  static bool conformerIs3D(const v2::RDMol &, v2::detail::ConformerView conf) {
-    return conf.is3D;
-  }
-
-  static RDGeom::Point3D conformerAtomPos(const v2::RDMol &,
-                                          v2::detail::ConformerView conf,
+  static bool conformerIs3D(ConformerRef conf) { return conf.is3D; }
+  static RDGeom::Point3D conformerAtomPos(ConformerRef conf,
                                           atomindex_t atomIdx) {
     const double *pos = conf.positions + std::size_t(3) * atomIdx;
     return {pos[0], pos[1], pos[2]};
   }
+  void wedgeBondsFromAtropisomers(
+      ConformerRef conf,
+      std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> &wedgeBonds)
+      const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::detail::wedgeBondsFromAtropisomers(mol(), conf, wedgeBonds);
+  }
+  std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> pickBondsToWedge(
+      ConformerRef conf) const
+    requires(!std::is_const_v<Mol>)
+  {
+    return v2::detail::pickBondsToWedge(mol(), conf);
+  }
 
+  // Properties and caches.
+  auto &substanceGroups() const { return mol().getSubstanceGroups(); }
+  //! Whether the molecule as a whole has the property.
+  bool hasProp(std::string_view key) const {
+    return constMol().hasProp(v2::PropToken(key));
+  }
+  //! Reads the molecule's property into \c value, if it has it.
+  template <class T>
+  bool propIfPresent(std::string_view key, T &value) const {
+    return constMol().getMolPropIfPresent(v2::PropToken(key), value);
+  }
+  template <class T>
+  void setProp(std::string_view key, const T &value, bool computed) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().setMolProp(v2::PropToken(key), value, computed);
+  }
+  void clearProp(std::string_view key) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().clearMolPropIfPresent(v2::PropToken(key));
+  }
+  void clearComputedProps(bool includeRings) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().clearComputedProps(includeRings);
+  }
+  //! Removes common_properties::_isotopicHs from every atom.
+  void clearIsotopicHs() const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().clearAtomPropIfPresent(v2::PropToken(common_properties::_isotopicHs));
+  }
+  void setIsotopicHs(unsigned int atomIdx,
+                     const std::vector<unsigned int> &isotopes) const
+    requires(!std::is_const_v<Mol>)
+  {
+    setIsotopicHsOn(mol(), atomIdx, isotopes);
+  }
+  //! Updates every atom's cached valences, checking them when \c strict.
+  void updatePropertyCaches(bool strict) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().updatePropertyCache(strict);
+  }
+  //! Whether any atom's cached valences are missing or stale.
+  bool needsUpdatePropertyCaches() const {
+    return constMol().needsUpdatePropertyCache();
+  }
+
+  // Copies and fragments.
   //! A copy of the molecule that can be edited.
-  static v2::RDMol editableCopy(const v2::RDMol &mol) {
-    return v2::RDMol(mol);
-  }
-
-  //! Removes the atom and its bonds, leaving computed properties for the
-  //! caller to clear.
-  static void removeAtom(v2::RDMol &mol, atomindex_t atomIdx) {
-    mol.removeAtom(atomIdx, false);
-  }
-
-  // SMILES writing
-
-  using MolStack = std::vector<v2::detail::MolStackElem>;
-
-  //! Whether stereochemistry has been assigned.
-  static bool isStereochemDone(const v2::RDMol &mol) {
-    return mol.getIsStereochemDone();
-  }
-
-  //! Marks stereochemistry as assigned, so that assignStereochemistry skips
-  //! the molecule.
-  static void setStereochemDone(v2::RDMol &mol) {
-    mol.setIsStereochemDone(true);
-  }
-
-  static void assignStereochemistry(v2::RDMol &mol, bool cleanIt) {
-    v2::MolOps::assignStereochemistry(mol, cleanIt);
-  }
-
-  //! The writer's working copy: the whole molecule without its conformers.
-  //! RDMol's quick copy, unlike v1's, drops the atoms' and bonds' properties.
-  static v2::RDMol quickCopy(const v2::RDMol &mol) {
-    v2::RDMol res(mol);
+  v2::RDMol editableCopy() const { return v2::RDMol(constMol()); }
+  //! The SMILES writer's working copy: the whole molecule without its
+  //! conformers. RDMol's quick copy, unlike v1's, drops the atoms' and bonds'
+  //! properties.
+  v2::RDMol quickCopy() const {
+    v2::RDMol res(constMol());
     res.clearConformers();
     return res;
   }
-
-  //! Fills \c fragmentOf with each atom's fragment, numbered in the order of
-  //! the fragments' first atoms, and returns the number of fragments.
-  static unsigned int fragmentIndices(const v2::RDMol &mol,
-                                      std::vector<int> &fragmentOf) {
-    fragmentOf.assign(mol.getNumAtoms(), -1);
-    int numFragments = 0;
-    std::vector<atomindex_t> toVisit;
-    for (atomindex_t start = 0; start < mol.getNumAtoms(); ++start) {
-      if (fragmentOf[start] >= 0) {
-        continue;
-      }
-      fragmentOf[start] = numFragments;
-      toVisit.push_back(start);
-      while (!toVisit.empty()) {
-        const atomindex_t atomIdx = toVisit.back();
-        toVisit.pop_back();
-        auto [bondsBegin, bondsEnd] = mol.getAtomBonds(atomIdx);
-        for (const auto bondIdx : std::span(bondsBegin, bondsEnd)) {
-          const auto nbrIdx = mol.getBond(bondIdx).getOtherAtomIdx(atomIdx);
-          if (fragmentOf[nbrIdx] < 0) {
-            fragmentOf[nbrIdx] = numFragments;
-            toVisit.push_back(nbrIdx);
-          }
-        }
-      }
-      ++numFragments;
-    }
-    return numFragments;
-  }
-
   //! A copy of each fragment, with \c atomMapping holding each fragment's
   //! atom indices in the molecule. The copies have no conformers. As v1's
   //! MolOps::getMolFrags does, a molecule with more than one fragment gives
   //! copies without computed properties, which RDMol::removeAtom clears, or
   //! the mark that stereochemistry is assigned.
-  static std::vector<std::unique_ptr<v2::RDMol>> fragmentCopies(
-      const v2::RDMol &mol, std::vector<std::vector<int>> &atomMapping) {
+  std::vector<std::unique_ptr<v2::RDMol>> fragmentCopies(
+      std::vector<std::vector<int>> &atomMapping) const {
+    const auto &mol = constMol();
     std::vector<int> fragmentOf;
-    const unsigned int numFragments = fragmentIndices(mol, fragmentOf);
+    const unsigned int numFragments = fragmentIndices(fragmentOf);
     atomMapping.assign(numFragments, {});
     for (atomindex_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
       atomMapping[fragmentOf[atomIdx]].push_back(atomIdx);
@@ -411,159 +405,174 @@ struct MolAccessor<v2::RDMol> {
     }
     return res;
   }
-
   //! The number of fragments.
-  static unsigned int numFragments(const v2::RDMol &mol) {
+  unsigned int numFragments() const {
     std::vector<int> fragmentOf;
-    return fragmentIndices(mol, fragmentOf);
+    return fragmentIndices(fragmentOf);
   }
 
-  //! Atoms always belong to a molecule in v2.
-  static bool atomHasOwningMol(const v2::RDMol &, atomindex_t) { return true; }
-
-  //! Bonds always belong to a molecule in v2.
-  static bool bondHasOwningMol(const v2::RDMol &, std::uint32_t) {
-    return true;
+  // Canonical ranks.
+  void rankMolAtoms(std::vector<unsigned int> &ranks) const {
+    v2::Canon::rankMolAtoms(constMol(), ranks);
   }
-
-  static void kekulizeForWriting(v2::RDMol &mol) { v2::MolOps::Kekulize(mol); }
-
-  static void kekulizeFragmentForWriting(
-      v2::RDMol &mol, const boost::dynamic_bitset<> &atomsInPlay,
-      const boost::dynamic_bitset<> &bondsInPlay) {
-    v2::MolOps::details::KekulizeFragment(mol, atomsInPlay, bondsInPlay);
-  }
-
-  static void canonicalizeEnhancedStereo(
-      v2::RDMol &mol, const std::vector<unsigned int> *atomRanks) {
-    v2::Canon::canonicalizeEnhancedStereo(mol, atomRanks);
-  }
-
-  // Other entry points
-
-  static int findSSSR(v2::RDMol &mol) { return v2::MolOps::findSSSR(mol); }
-
-  static std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>>
-  pickBondsToWedge(v2::RDMol &mol, v2::detail::ConformerView conf) {
-    return v2::detail::pickBondsToWedge(mol, conf);
-  }
-
-  static void wedgeBondsFromAtropisomers(
-      v2::RDMol &mol, v2::detail::ConformerView conf,
-      std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> &wedgeBonds) {
-    v2::detail::wedgeBondsFromAtropisomers(mol, conf, wedgeBonds);
-  }
-
-  static std::vector<JointRingConstraint> collectJRConstraints(
-      const v2::RDMol &mol) {
-    return v2::detail::collectJRConstraints(mol);
-  }
-
-  static void fastFindRings(v2::RDMol &mol) { v2::MolOps::fastFindRings(mol); }
-
-  static int symmetrizeSSSR(v2::RDMol &mol, VECT_INT_VECT &res,
-                            MolOps::SymmetrizeSSSRAlgorithm algorithm,
-                            bool recalcSSSR) {
-    return v2::MolOps::symmetrizeSSSR(mol, res, algorithm, recalcSSSR);
-  }
-
-  static int symmetrizeSSSR(v2::RDMol &mol) {
-    return v2::MolOps::symmetrizeSSSR(mol);
-  }
-
-  //! Ranks the atoms canonically.
-  static void rankMolAtoms(const v2::RDMol &mol,
-                           std::vector<unsigned int> &ranks) {
-    v2::Canon::rankMolAtoms(mol, ranks);
-  }
-
   //! Ranks the atoms canonically, with the invariants the options choose.
-  static void rankMolAtoms(const v2::RDMol &mol,
-                           std::vector<unsigned int> &ranks, bool breakTies,
-                           bool includeChirality, bool includeIsotopes,
-                           bool includeAtomMaps, bool includeChiralPresence,
-                           bool includeStereoGroups, bool useNonStereoRanks) {
-    v2::Canon::rankMolAtoms(mol, ranks, breakTies, includeChirality,
+  void rankMolAtoms(std::vector<unsigned int> &ranks, bool breakTies,
+                    bool includeChirality, bool includeIsotopes,
+                    bool includeAtomMaps, bool includeChiralPresence,
+                    bool includeStereoGroups, bool useNonStereoRanks) const {
+    v2::Canon::rankMolAtoms(constMol(), ranks, breakTies, includeChirality,
                             includeIsotopes, includeAtomMaps,
                             includeChiralPresence, includeStereoGroups,
                             useNonStereoRanks);
   }
-
-  //! Ranks the atoms of a fragment canonically.
-  static void rankFragmentAtoms(const v2::RDMol &mol,
-                                std::vector<unsigned int> &ranks,
-                                const boost::dynamic_bitset<> &atomsInPlay,
-                                const boost::dynamic_bitset<> &bondsInPlay) {
-    v2::Canon::rankFragmentAtoms(mol, ranks, atomsInPlay, bondsInPlay);
+  void rankFragmentAtoms(std::vector<unsigned int> &ranks,
+                         const boost::dynamic_bitset<> &atomsInPlay,
+                         const boost::dynamic_bitset<> &bondsInPlay) const {
+    v2::Canon::rankFragmentAtoms(constMol(), ranks, atomsInPlay, bondsInPlay);
   }
-
   //! Ranks the atoms of a fragment canonically, with the invariants the
   //! options choose.
-  static void rankFragmentAtoms(const v2::RDMol &mol,
-                                std::vector<unsigned int> &ranks,
-                                const boost::dynamic_bitset<> &atomsInPlay,
-                                const boost::dynamic_bitset<> &bondsInPlay,
-                                const std::vector<std::string> *atomSymbols,
-                                const std::vector<std::string> *bondSymbols,
-                                bool breakTies, bool includeChirality,
-                                bool includeIsotopes, bool includeAtomMaps,
-                                bool includeChiralPresence,
-                                bool includeRingStereo) {
+  void rankFragmentAtoms(std::vector<unsigned int> &ranks,
+                         const boost::dynamic_bitset<> &atomsInPlay,
+                         const boost::dynamic_bitset<> &bondsInPlay,
+                         const std::vector<std::string> *atomSymbols,
+                         const std::vector<std::string> *bondSymbols,
+                         bool breakTies, bool includeChirality,
+                         bool includeIsotopes, bool includeAtomMaps,
+                         bool includeChiralPresence,
+                         bool includeRingStereo) const {
     v2::Canon::rankFragmentAtoms(
-        mol, ranks, atomsInPlay, bondsInPlay, atomSymbols, bondSymbols,
+        constMol(), ranks, atomsInPlay, bondsInPlay, atomSymbols, bondSymbols,
         breakTies, includeChirality, includeIsotopes, includeAtomMaps,
         includeChiralPresence, includeRingStereo);
   }
 
-  //! Converts each ring from atom indices to bond indices.
-  static void convertToBonds(const v2::RDMol &mol,
-                             const VECT_INT_VECT &atomRings,
-                             VECT_INT_VECT &bondRings) {
-    RingUtils::convertToBonds(atomRings, bondRings, mol);
+  // Entry points.
+  void kekulizeForWriting() const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::MolOps::Kekulize(mol());
+  }
+  void kekulizeFragmentForWriting(
+      const boost::dynamic_bitset<> &atomsInPlay,
+      const boost::dynamic_bitset<> &bondsInPlay) const
+    requires(!std::is_const_v<Mol>)
+  {
+    kekulizeFragmentForWritingOn(mol(), atomsInPlay, bondsInPlay);
+  }
+  void setConjugation() const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::MolOps::setConjugation(mol());
+  }
+  void setHybridization() const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::MolOps::setHybridization(mol());
   }
 
-  static void setConjugation(v2::RDMol &mol) {
-    v2::MolOps::setConjugation(mol);
+  // Editing.
+  //! Removes the atom and its bonds, leaving computed properties for the
+  //! caller to clear.
+  void removeAtom(atomindex_t atomIdx) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().removeAtom(atomIdx, false);
+  }
+  void sanitizeMol() const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::MolOps::sanitizeMol(mol());
+  }
+  void sanitizeMol(unsigned int &operationThatFailed,
+                   unsigned int sanitizeOps) const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::MolOps::sanitizeMol(mol(), operationThatFailed, sanitizeOps);
+  }
+  void Kekulize(bool markAtomsBonds, bool canonical) const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::MolOps::Kekulize(mol(), markAtomsBonds, canonical);
+  }
+  bool KekulizeIfPossible(bool markAtomsBonds, bool canonical) const
+    requires(!std::is_const_v<Mol>)
+  {
+    return v2::MolOps::KekulizeIfPossible(mol(), markAtomsBonds, canonical);
+  }
+  void setAromaticity() const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::MolOps::setAromaticity(mol());
+  }
+  void cleanupChirality() const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::MolOps::cleanupChirality(mol());
+  }
+  void cleanupAtropisomers() const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::MolOps::cleanupAtropisomers(mol());
   }
 
-  static void setHybridization(v2::RDMol &mol) {
-    v2::MolOps::setHybridization(mol);
+ private:
+  //! The molecule, for members that only read it.
+  const v2::RDMol &constMol() const { return *d_mol; }
+
+  // The bodies of members the compiler may keep out of line. A static
+  // member takes the molecule in a register, where a member would take the
+  // handle by address and make each caller store it on the stack.
+  static int symmetrizeSSSROn(Mol &mol) {
+    return v2::MolOps::symmetrizeSSSR(mol);
+  }
+  static void setStereoGroupsOn(Mol &mol, StereoGroups &&groups) {
+    mol.setStereoGroups(std::move(groups));
+  }
+  static void setIsotopicHsOn(Mol &mol, unsigned int atomIdx,
+                              const std::vector<unsigned int> &isotopes) {
+    mol.setSingleAtomProp(v2::PropToken(common_properties::_isotopicHs),
+                          atomindex_t(atomIdx), isotopes);
+  }
+  static void kekulizeFragmentForWritingOn(
+      Mol &mol, const boost::dynamic_bitset<> &atomsInPlay,
+      const boost::dynamic_bitset<> &bondsInPlay) {
+    v2::MolOps::details::KekulizeFragment(mol, atomsInPlay, bondsInPlay);
   }
 
-  static void cleanupAtropisomerStereoGroups(v2::RDMol &mol) {
-    v2::Atropisomers::cleanupAtropisomerStereoGroups(mol);
+  //! Fills \c fragmentOf with each atom's fragment, numbered in the order of
+  //! the fragments' first atoms, and returns the number of fragments.
+  unsigned int fragmentIndices(std::vector<int> &fragmentOf) const {
+    const auto &mol = constMol();
+    fragmentOf.assign(mol.getNumAtoms(), -1);
+    int numFragments = 0;
+    std::vector<atomindex_t> toVisit;
+    for (atomindex_t start = 0; start < mol.getNumAtoms(); ++start) {
+      if (fragmentOf[start] >= 0) {
+        continue;
+      }
+      fragmentOf[start] = numFragments;
+      toVisit.push_back(start);
+      while (!toVisit.empty()) {
+        const atomindex_t atomIdx = toVisit.back();
+        toVisit.pop_back();
+        auto [begin, end] = mol.getAtomBonds(atomIdx);
+        for (auto bondIdx = begin; bondIdx != end; ++bondIdx) {
+          const auto nbrIdx = mol.getBond(*bondIdx).getOtherAtomIdx(atomIdx);
+          if (fragmentOf[nbrIdx] < 0) {
+            fragmentOf[nbrIdx] = numFragments;
+            toVisit.push_back(nbrIdx);
+          }
+        }
+      }
+      ++numFragments;
+    }
+    return numFragments;
   }
 
-  static void sanitizeMol(v2::RDMol &mol) { v2::MolOps::sanitizeMol(mol); }
-
-  static void sanitizeMol(v2::RDMol &mol, unsigned int &operationThatFailed,
-                          unsigned int sanitizeOps) {
-    v2::MolOps::sanitizeMol(mol, operationThatFailed, sanitizeOps);
-  }
-
-  static void Kekulize(v2::RDMol &mol, bool markAtomsBonds, bool canonical) {
-    v2::MolOps::Kekulize(mol, markAtomsBonds, canonical);
-  }
-
-  static bool KekulizeIfPossible(v2::RDMol &mol, bool markAtomsBonds,
-                                 bool canonical) {
-    return v2::MolOps::KekulizeIfPossible(mol, markAtomsBonds, canonical);
-  }
-
-  static void setAromaticity(v2::RDMol &mol) {
-    v2::MolOps::setAromaticity(mol);
-  }
-
-  static void cleanupChirality(v2::RDMol &mol) {
-    v2::MolOps::cleanupChirality(mol);
-  }
-
-  static void cleanupAtropisomers(v2::RDMol &mol) {
-    v2::MolOps::cleanupAtropisomers(mol);
-  }
+  Mol *d_mol;
 };
 
-namespace Shared {
 //! An atom of v2's molecule, const or not.
 template <class Mol>
   requires std::same_as<std::remove_const_t<Mol>, v2::RDMol>
@@ -675,6 +684,13 @@ class AtomHandle<Mol>
   }
   Atom::HybridizationType hybridization() const {
     return static_cast<Atom::HybridizationType>(atomData().getHybridization());
+  }
+
+  // Rings.
+  //! Whether the atom is a bridgehead, as queryIsAtomBridgehead decides, in
+  //! \c rings, which must hold the symmetrized SSSR.
+  bool isBridgehead(const RingInfo &rings) const {
+    return v2::detail::isAtomBridgehead(constMol(), rings, descriptor());
   }
 
   // Stereo.
@@ -1092,6 +1108,7 @@ class BondHandle<Mol>
 };
 
 static_assert(handlesComplete<v2::RDMol>);
+static_assert(EditableMolHandleApi<v2::RDMol>);
 }  // namespace Shared
 
 }  // namespace RDKit

@@ -13,7 +13,7 @@
 //! CIPMol is the only part of CIPLabeler that reads or writes the molecule:
 //! the digraph, the rules and the configurations call its members.
 //! CIPLabeler.cpp builds CIPLabeler for v1's molecules and
-//! V2/CIPLabeler.cpp for v2's; each includes its MolAccessor specialization
+//! V2/CIPLabeler.cpp for v2's; each includes its handle specializations
 //! first. The namespace is not Shared::CIPLabeler, which would hide
 //! RDKit::CIPLabeler from the other Shared namespaces.
 #ifndef RD_SHARED_CIPLABELER_CIPMOL_H
@@ -25,7 +25,6 @@
 #include <GraphMol/SanitException.h>
 #include <GraphMol/Shared/Atropisomers.h>
 #include <GraphMol/Shared/Chirality.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
@@ -44,23 +43,19 @@ namespace RDKit::Shared::CIPLabeling {
 namespace {
 //! The descriptors of an atom and a bond of a \c Mol that can be written.
 template <class Mol>
-using AtomRef =
-    decltype(MolAccessor<Mol>::atomWithIndex(std::declval<Mol &>(), 0u));
+using AtomRef = typename MolHandle<Mol>::AtomDescriptor;
 template <class Mol>
-using BondRef =
-    decltype(MolAccessor<Mol>::bondWithIndex(std::declval<Mol &>(), 0u));
+using BondRef = typename MolHandle<Mol>::BondDescriptor;
 
 template <class Mol>
 class CIPMol {
-  using A = MolAccessor<Mol>;
-
  public:
   CIPMol() = delete;
 
   explicit CIPMol(Mol &mol) : d_mol{mol} {
-    d_bonds.reserve(A::numBonds(mol));
-    for (const auto bond : A::bonds(mol)) {
-      d_bonds.push_back(bond);
+    d_bonds.reserve(molecule().numBonds());
+    for (const auto bond : molecule().bonds()) {
+      d_bonds.push_back(bond.descriptor());
     }
   }
 
@@ -74,15 +69,20 @@ class CIPMol {
     return d_atomnums[atomIndex(atom)];
   }
 
-  unsigned getNumAtoms() const { return A::numAtoms(d_mol); }
+  unsigned getNumAtoms() const { return molecule().numAtoms(); }
 
-  unsigned getNumBonds() const { return A::numBonds(d_mol); }
+  unsigned getNumBonds() const { return molecule().numBonds(); }
 
   AtomRef<Mol> getAtom(int idx) const {
-    return atomAt(d_mol, idx).descriptor();
+    return molecule().atom(idx).descriptor();
   }
 
-  auto atoms() const { return A::atoms(d_mol); }
+  //! The atoms, as descriptors.
+  auto atoms() const {
+    return molecule().atoms() | std::views::transform([](const auto atom) {
+             return atom.descriptor();
+           });
+  }
 
   BondRef<Mol> getBond(int idx) const { return d_bonds[idx]; }
 
@@ -99,10 +99,10 @@ class CIPMol {
   // Finds the rings first if the molecule has none.
   bool isInRing(BondRef<Mol> bond) {
     PRECONDITION(bond != noBond(), "bad bond")
-    const auto rings = A::ringInfo(d_mol);
+    const auto rings = molecule().ringInfo();
 
     if (!rings->isFindFastOrBetter()) {
-      A::fastFindRings(d_mol);
+      molecule().fastFindRings();
     }
 
     return rings->numBondRings(bondIndex(bond)) != 0u;
@@ -114,14 +114,14 @@ class CIPMol {
   int getBondOrder(BondRef<Mol> bond) {
     PRECONDITION(bond != noBond(), "bad bond")
     if (d_kekulized_bonds.empty()) {
-      auto tmp = A::editableCopy(d_mol);
-      using CopyAccessor = MolAccessor<decltype(tmp)>;
+      auto tmp = molecule().editableCopy();
+      const MolHandle copy(tmp);
       try {
-        CopyAccessor::Kekulize(tmp, true, true);
+        copy.Kekulize(true, true);
       } catch (const MolSanitizeException &) {
       }
-      d_kekulized_bonds.reserve(A::numBonds(d_mol));
-      for (const auto b : bondsOf(tmp)) {
+      d_kekulized_bonds.reserve(molecule().numBonds());
+      for (const auto b : copy.bonds()) {
         d_kekulized_bonds.push_back(b.bondType());
       }
     }
@@ -160,8 +160,8 @@ class CIPMol {
   }
 
   // The descriptors for no atom, as for an implicit hydrogen, and no bond.
-  AtomRef<Mol> noAtom() const { return A::noAtom(d_mol); }
-  BondRef<Mol> noBond() const { return A::noBond(d_mol); }
+  AtomRef<Mol> noAtom() const { return molecule().noAtom(); }
+  BondRef<Mol> noBond() const { return molecule().noBond(); }
 
   unsigned int atomIndex(AtomRef<Mol> atom) const {
     return AtomHandle<Mol>(d_mol, atom).index();
@@ -256,11 +256,13 @@ class CIPMol {
   }
   template <class T>
   void setMolProp(std::string_view key, const T &value, bool computed) {
-    A::setMolProp(d_mol, key, value, computed);
+    molecule().setProp(key, value, computed);
   }
-  void clearMolProp(std::string_view key) { A::clearMolProp(d_mol, key); }
+  void clearMolProp(std::string_view key) { molecule().clearProp(key); }
 
  private:
+  MolHandle<Mol> molecule() const { return MolHandle<Mol>(d_mol); }
+
   Mol &d_mol;
   std::vector<Bond::BondType> d_kekulized_bonds;
   std::vector<FractionalAtomicNum> d_atomnums;

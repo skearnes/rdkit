@@ -13,7 +13,7 @@
 //! many molecules on threads. These are templates over the molecule and
 //! generator types. FingerprintGenerator.cpp builds them for v1's generators
 //! and V2/FingerprintGenerator.cpp for v2's, each after including its
-//! MolAccessor specialization. The namespace is not
+//! handle specializations. The namespace is not
 //! Shared::FingerprintGenerator, which would hide RDKit::FingerprintGenerator
 //! from the other Shared namespaces.
 #ifndef RD_SHARED_FINGERPRINTGENERATOR_H
@@ -23,7 +23,7 @@
 #include <DataStructs/SparseBitVect.h>
 #include <DataStructs/SparseIntVect.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
-#include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDThreads.h>
@@ -169,9 +169,9 @@ std::unique_ptr<SparseIntVect<OutputType>> countEnvironments(
     const EnvironmentGenerator &atomEnvironmentGenerator,
     const AtomInvariantsGenerator *atomInvariantsGenerator,
     const BondInvariantsGenerator *bondInvariantsGenerator) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   if (args.additionalOutput) {
-    reinitAdditionalOutput(*args.additionalOutput, A::numAtoms(mol));
+    reinitAdditionalOutput(*args.additionalOutput, molecule.numAtoms());
   }
 
   bool hashResults = false;

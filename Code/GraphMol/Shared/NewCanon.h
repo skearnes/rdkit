@@ -12,7 +12,7 @@
 //! The parts of canonical atom ranking that read the molecule, as templates
 //! over the molecule type: setting up the canon atoms, comparing atoms, and
 //! the bodies of rankMolAtoms and rankFragmentAtoms. new_canon.cpp builds them
-//! for v1's molecules; it includes its MolAccessor specialization first. The
+//! for v1's molecules; it includes its handle specializations first. The
 //! parts that read no molecule, such as partition refinement, are in
 //! new_canon.h and new_canon.cpp.
 //!
@@ -25,7 +25,6 @@
 
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/Atropisomers.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/new_canon.h>
 #include <RDGeneral/Invariant.h>
@@ -59,10 +58,11 @@ constexpr bool hasAtomPointers = std::is_pointer_v<AtomDescriptor<const Mol>>;
 template <class Mol>
 auto atomOf([[maybe_unused]] const Mol &mol, const canon_atom &atom,
             unsigned int idx) {
+  const MolHandle molecule(mol);
   if constexpr (hasAtomPointers<Mol>) {
     return atom.atom;
   } else {
-    return atomAt(mol, idx).descriptor();
+    return molecule.atom(idx).descriptor();
   }
 }
 
@@ -123,7 +123,6 @@ unsigned int getChiralRank(const Functor &ftor, unsigned int i) {
 template <class Functor>
 int compareAtomInvariants(const Functor &ftor, int i, int j) {
   using Mol = MolOf<Functor>;
-  using A = MolAccessor<Mol>;
   const auto &mol = *ftor.dp_mol;
   const canon_atom *dp_atoms = ftor.dp_atoms;
   const auto atomi = AtomHandle<const Mol>(mol, atomOf(mol, dp_atoms[i], i));
@@ -249,14 +248,15 @@ int compareAtomInvariants(const Functor &ftor, int i, int j) {
           return 1;
         }
         if (ivi != ivj) {
+          const MolHandle molecule(mol);
           // now check the current classes of the other members of the SG
           std::set<unsigned int> sgi;
-          for (const auto sgat : A::stereoGroupAtoms(mol, ivi - 1)) {
+          for (const auto sgat : molecule.stereoGroupAtoms(ivi - 1)) {
             sgi.insert(
                 dp_atoms[AtomHandle<const Mol>(mol, sgat).index()].index);
           }
           std::set<unsigned int> sgj;
-          for (const auto sgat : A::stereoGroupAtoms(mol, ivj - 1)) {
+          for (const auto sgat : molecule.stereoGroupAtoms(ivj - 1)) {
             sgj.insert(
                 dp_atoms[AtomHandle<const Mol>(mol, sgat).index()].index);
           }
@@ -759,7 +759,7 @@ void rankWithFunctor(Functor &ftor, const RingInfo &rings, bool breakTies,
   PRECONDITION(!order.empty(), "order should not be empty");
   const Mol &mol = *ftor.dp_mol;
   canon_atom *atoms = ftor.dp_atoms;
-  const unsigned int nAts = MolAccessor<Mol>::numAtoms(mol);
+  const unsigned int nAts = MolHandle(mol).numAtoms();
 
   std::vector<int> count(nAts);
   std::vector<int> next(nAts);
@@ -894,7 +894,7 @@ bondholder makeBondHolder(
     bool includeChirality, const std::vector<canon_atom> &atoms,
     const boost::dynamic_bitset<> *atomsInPlay = nullptr,
     const boost::dynamic_bitset<> *bondsInPlay = nullptr) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   const BondHandle<const Mol> bond(mol, bondDescriptor);
   Bond::BondStereo stereo = Bond::STEREONONE;
   if (includeChirality) {
@@ -909,8 +909,8 @@ bondholder makeBondHolder(
       const auto &stereoAtoms = bond.stereoAtoms();
       const auto beginIdx = bond.beginAtomIndex();
       const auto endIdx = bond.endAtomIndex();
-      const auto beginAtom = atomAt(mol, beginIdx);
-      const auto endAtom = atomAt(mol, endIdx);
+      const auto beginAtom = molecule.atom(beginIdx);
+      const auto endAtom = molecule.atom(endIdx);
       // Use the same value for cis and trans so neither sorts first here.
       // Either value works: both are above STEREONONE.
       res.bondStereo = Bond::STEREOCIS;
@@ -940,9 +940,9 @@ bondholder makeBondHolder(
           for (auto &ref : std::span(res.controllingAtoms).subspan(i, 2)) {
             if (ref) {
               const auto refIdx = static_cast<unsigned int>(ref - atoms.data());
-              const auto refBond = bondBetween(mol, bondEndIdx, refIdx);
+              const auto refBond = molecule.bondBetween(bondEndIdx, refIdx);
               if (!(*atomsInPlay)[refIdx] ||
-                  refBond.descriptor() == A::noBond(mol) ||
+                  refBond.descriptor() == molecule.noBond() ||
                   !(*bondsInPlay)[refBond.index()]) {
                 ref = nullptr;
               }
@@ -1003,7 +1003,8 @@ void getBonds(AtomHandle<Mol> at, BondholderVector &nbrs, bool includeChirality,
 template <class Mol>
 void basicInitCanonAtom(const Mol &mol, canon_atom &atom, const int &idx,
                         const std::span<int> neighborIds) {
-  const auto at = atomAt(mol, idx);
+  const MolHandle molecule(mol);
+  const auto at = molecule.atom(idx);
   if constexpr (hasAtomPointers<Mol>) {
     atom.atom = at.descriptor();
   }
@@ -1030,10 +1031,10 @@ template <class Mol>
 void initCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
                     std::span<int> neighborIds, bool includeChirality,
                     bool includeStereoGroups) {
-  using A = MolAccessor<Mol>;
-  PRECONDITION(neighborIds.size() >= 2 * A::numBonds(mol),
+  const MolHandle molecule(mol);
+  PRECONDITION(neighborIds.size() >= 2 * molecule.numBonds(),
                "neighbor ID storage is too small");
-  for (unsigned int i = 0; i < A::numAtoms(mol); ++i) {
+  for (unsigned int i = 0; i < molecule.numAtoms(); ++i) {
     basicInitCanonAtom(mol, atoms[i], i, neighborIds);
     neighborIds = neighborIds.subspan(atoms[i].degree);
     advancedInitCanonAtom(mol, atoms[i], i);
@@ -1042,10 +1043,10 @@ void initCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
              atoms[i].bonds, includeChirality, atoms);
   }
   if (includeChirality && includeStereoGroups) {
-    for (unsigned int groupIdx = 0; groupIdx < A::numStereoGroups(mol);
+    for (unsigned int groupIdx = 0; groupIdx < molecule.numStereoGroups();
          ++groupIdx) {
-      const auto groupType = A::stereoGroupType(mol, groupIdx);
-      for (const auto atom : A::stereoGroupAtoms(mol, groupIdx)) {
+      const auto groupType = molecule.stereoGroupType(groupIdx);
+      for (const auto atom : molecule.stereoGroupAtoms(groupIdx)) {
         auto &canonAtom = atoms[AtomHandle<const Mol>(mol, atom).index()];
         canonAtom.whichStereoGroup = groupIdx + 1;
         canonAtom.typeOfStereoGroup = groupType;
@@ -1063,16 +1064,16 @@ void initFragmentCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
                             const boost::dynamic_bitset<> &atomsInPlay,
                             const boost::dynamic_bitset<> &bondsInPlay,
                             std::span<int> neighborIds, bool needsInit) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   needsInit = true;
-  PRECONDITION(!atomSymbols || atomSymbols->size() == A::numAtoms(mol),
+  PRECONDITION(!atomSymbols || atomSymbols->size() == molecule.numAtoms(),
                "bad atom symbols");
-  PRECONDITION(!bondSymbols || bondSymbols->size() == A::numBonds(mol),
+  PRECONDITION(!bondSymbols || bondSymbols->size() == molecule.numBonds(),
                "bad bond symbols");
-  PRECONDITION(neighborIds.size() >= 2 * A::numBonds(mol),
+  PRECONDITION(neighborIds.size() >= 2 * molecule.numBonds(),
                "neighbor ID storage is too small");
   // start by initializing the atoms
-  for (const auto atom : atomsOf(mol)) {
+  for (const auto atom : molecule.atoms()) {
     auto i = atom.index();
     auto &atomsi = atoms[i];
     if constexpr (hasAtomPointers<Mol>) {
@@ -1100,7 +1101,7 @@ void initFragmentCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
   // now deal with the bonds in the fragment.
   // these set the atomic degrees and update the neighbor lists
   if (needsInit) {
-    for (const auto bond : bondsOf(mol)) {
+    for (const auto bond : molecule.bonds()) {
       const auto beginIdx = bond.beginAtomIndex();
       const auto endIdx = bond.endAtomIndex();
       if (!bondsInPlay[bond.index()] || !atomsInPlay[beginIdx] ||
@@ -1133,7 +1134,7 @@ void initFragmentCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
   }
 
   // and now we can do the last bit for each atom
-  for (size_t i = 0; i < A::numAtoms(mol); ++i) {
+  for (size_t i = 0; i < molecule.numAtoms(); ++i) {
     if (!atomsInPlay[i]) {
       continue;
     }
@@ -1141,7 +1142,7 @@ void initFragmentCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
     if (needsInit) {
       // this is the fix for github #1567: we let the atom's degree
       // in the original molecule influence its degree in the fragment
-      atomsi.totalNumHs += (atomAt(mol, i).degree() - atomsi.degree);
+      atomsi.totalNumHs += (molecule.atom(i).degree() - atomsi.degree);
     }
 
     // and sort our list of neighboring bonds
@@ -1158,12 +1159,12 @@ void rankMolAtoms(const Mol &mol, const RingInfo &rings,
                   bool includeAtomMaps, bool includeChiralPresence,
                   bool includeStereoGroups, bool useNonStereoRanks,
                   bool includeRingStereo) {
-  using A = MolAccessor<Mol>;
-  const auto nAtoms = A::numAtoms(mol);
+  const MolHandle molecule(mol);
+  const auto nAtoms = molecule.numAtoms();
   res.resize(nAtoms);
 
   std::vector<canon_atom> atoms(nAtoms);
-  std::vector<int> neighborIds(2 * A::numBonds(mol));
+  std::vector<int> neighborIds(2 * molecule.numBonds());
   initCanonAtoms(mol, atoms, neighborIds, includeChirality,
                  includeStereoGroups);
   AtomCompareFunctor<Mol> ftor(&atoms.front(), mol);
@@ -1190,12 +1191,14 @@ void checkFragmentArguments(const Mol &mol,
                             const boost::dynamic_bitset<> &bondsInPlay,
                             const std::vector<std::string> *atomSymbols,
                             const std::vector<std::string> *bondSymbols) {
-  using A = MolAccessor<Mol>;
-  PRECONDITION(atomsInPlay.size() == A::numAtoms(mol), "bad atomsInPlay size");
-  PRECONDITION(bondsInPlay.size() == A::numBonds(mol), "bad bondsInPlay size");
-  PRECONDITION(!atomSymbols || atomSymbols->size() == A::numAtoms(mol),
+  const MolHandle molecule(mol);
+  PRECONDITION(atomsInPlay.size() == molecule.numAtoms(),
+               "bad atomsInPlay size");
+  PRECONDITION(bondsInPlay.size() == molecule.numBonds(),
+               "bad bondsInPlay size");
+  PRECONDITION(!atomSymbols || atomSymbols->size() == molecule.numAtoms(),
                "bad atomSymbols size");
-  PRECONDITION(!bondSymbols || bondSymbols->size() == A::numBonds(mol),
+  PRECONDITION(!bondSymbols || bondSymbols->size() == molecule.numBonds(),
                "bad bondSymbols size");
 }
 
@@ -1211,12 +1214,12 @@ void rankFragmentAtoms(const Mol &mol, const RingInfo &rings,
                        bool breakTies, bool includeChirality,
                        bool includeIsotopes, bool includeAtomMaps,
                        bool includeChiralPresence, bool includeRingStereo) {
-  using A = MolAccessor<Mol>;
-  const auto nAtoms = A::numAtoms(mol);
+  const MolHandle molecule(mol);
+  const auto nAtoms = molecule.numAtoms();
   res.resize(nAtoms);
 
   std::vector<canon_atom> atoms(nAtoms);
-  std::vector<int> neighborIds(2 * A::numBonds(mol));
+  std::vector<int> neighborIds(2 * molecule.numBonds());
   initFragmentCanonAtoms(mol, atoms, includeChirality, atomSymbols, bondSymbols,
                          atomsInPlay, bondsInPlay, neighborIds, true);
 

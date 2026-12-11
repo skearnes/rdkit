@@ -12,7 +12,7 @@
 //! IDs, and additional output, templates over the molecule type where they
 //! read one. FingerprintUtil.cpp and AtomPairGenerator.cpp build them for
 //! ROMol and V2/AtomPairGenerator.cpp for v2's molecule, each after including
-//! its MolAccessor specialization. atomCode takes the atom's fields, which
+//! its handle specializations. atomCode takes the atom's fields, which
 //! each caller reads, so v1's getAtomCode also serves an atom outside a
 //! molecule.
 #ifndef RD_SHARED_ATOMPAIRGENERATOR_H
@@ -21,7 +21,7 @@
 #include <GraphMol/Fingerprints/AtomPairGenerator.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
-#include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/hash/hash.hpp>
 
@@ -103,8 +103,8 @@ std::vector<Environment> getEnvironments(
     const std::vector<std::uint32_t> *ignoreAtoms,
     const AdditionalOutput *additionalOutput, GetDistances getDistances,
     MakeEnvironment makeEnvironment) {
-  using A = MolAccessor<Mol>;
-  const unsigned int atomCount = A::numAtoms(mol);
+  const MolHandle molecule(mol);
+  const unsigned int atomCount = molecule.numAtoms();
   PRECONDITION(!additionalOutput || !additionalOutput->atomToBits ||
                    additionalOutput->atomToBits->size() == atomCount,
                "bad atomToBits size in AdditionalOutput");

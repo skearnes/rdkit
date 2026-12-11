@@ -12,7 +12,7 @@
 //! additional output, templates over the molecule type where they read one.
 //! TopologicalTorsionGenerator.cpp builds them for ROMol and
 //! V2/TopologicalTorsionGenerator.cpp for v2's molecule, each after including
-//! its MolAccessor specialization.
+//! its handle specializations.
 /*!
   getEnvironments calls findAllPathsOfLengthN unqualified: ordinary lookup
   finds v1's for an ROMol, and argument-dependent lookup finds v2's for v2's
@@ -24,7 +24,7 @@
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
 #include <GraphMol/Fingerprints/TopologicalTorsionGenerator.h>
-#include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/Subgraphs/Subgraphs.h>
 #include <RDGeneral/Invariant.h>
 
@@ -58,7 +58,7 @@ std::vector<Environment> getEnvironments(
     const std::vector<std::uint32_t> *ignoreAtoms,
     const std::vector<std::uint32_t> *atomInvariants, bool hashResults,
     MakeEnvironment makeEnvironment) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   using namespace AtomPairs;
   auto *topologicalTorsionArguments =
       dynamic_cast<TopologicalTorsion::TopologicalTorsionArguments *>(
@@ -67,7 +67,7 @@ std::vector<Environment> getEnvironments(
 
   std::vector<Environment> result;
 
-  const unsigned int atomCount = A::numAtoms(mol);
+  const unsigned int atomCount = molecule.numAtoms();
   std::unique_ptr<boost::dynamic_bitset<>> fromAtomsBV;
   if (fromAtoms) {
     fromAtomsBV = std::make_unique<boost::dynamic_bitset<>>(atomCount);

@@ -20,9 +20,8 @@
 #include <vector>
 
 namespace RDKit {
-bool MolAccessor<v2::RDMol>::isAtomBridgehead(const v2::RDMol &mol,
-                                              const RingInfo &rings,
-                                              atomindex_t atomIdx) {
+bool v2::detail::isAtomBridgehead(const v2::RDMol &mol, const RingInfo &rings,
+                                  atomindex_t atomIdx) {
   const Shared::AtomHandle<const v2::RDMol> atom(mol, atomIdx);
   if (atom.degree() < 3) {
     return false;

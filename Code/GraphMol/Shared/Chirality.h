@@ -12,7 +12,7 @@
 //! setBondStereoFromDirections, and the non-legacy stereo perception of
 //! assignStereochemistry, as templates over the molecule type. Chirality.cpp
 //! builds them for v1's molecules and V2/Chirality.cpp for v2's; each includes
-//! its MolAccessor specialization first. The namespace is not
+//! its handle specializations first. The namespace is not
 //! Shared::Chirality, which would hide RDKit::Chirality from the other Shared
 //! namespaces.
 #ifndef RD_SHARED_CHIRALITY_H
@@ -24,7 +24,6 @@
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/Atropisomers.h>
 #include <GraphMol/Shared/FindStereo.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
@@ -46,21 +45,21 @@ using HybridizationType = Atom::HybridizationType;
 namespace {
 template <class Mol>
 void cleanupStereoGroups(Mol &mol) {
-  using A = MolAccessor<Mol>;
-  const auto numGroups = A::numStereoGroups(mol);
+  const MolHandle molecule(mol);
+  const auto numGroups = molecule.numStereoGroups();
   if (!numGroups) {
     return;
   }
   using AtomRef =
-      std::ranges::range_value_t<decltype(A::stereoGroupAtoms(mol, 0))>;
+      std::ranges::range_value_t<decltype(molecule.stereoGroupAtoms(0))>;
   using BondRef =
-      std::ranges::range_value_t<decltype(A::stereoGroupBonds(mol, 0))>;
-  auto newGroups = A::newStereoGroups(mol);
+      std::ranges::range_value_t<decltype(molecule.stereoGroupBonds(0))>;
+  auto newGroups = molecule.newStereoGroups();
   for (unsigned int groupIdx = 0; groupIdx < numGroups; ++groupIdx) {
     std::vector<AtomRef> okatoms;
     std::vector<BondRef> okbonds;
     bool keep = true;
-    for (const auto atom : A::stereoGroupAtoms(mol, groupIdx)) {
+    for (const auto atom : molecule.stereoGroupAtoms(groupIdx)) {
       if (AtomHandle<Mol>(mol, atom).chiralTag() ==
           ChiralType::CHI_UNSPECIFIED) {
         keep = false;
@@ -68,7 +67,7 @@ void cleanupStereoGroups(Mol &mol) {
         okatoms.push_back(atom);
       }
     }
-    for (const auto bondRef : A::stereoGroupBonds(mol, groupIdx)) {
+    for (const auto bondRef : molecule.stereoGroupBonds(groupIdx)) {
       const BondHandle<Mol> bond(mol, bondRef);
       if (bond.bondStereo() != BondStereo::STEREOATROPCCW &&
           bond.bondStereo() != BondStereo::STEREOATROPCW) {
@@ -79,21 +78,22 @@ void cleanupStereoGroups(Mol &mol) {
     }
 
     if (keep) {
-      A::copyStereoGroup(mol, groupIdx, newGroups);
+      molecule.copyStereoGroup(groupIdx, newGroups);
     } else if (!okatoms.empty()) {
-      A::addStereoGroup(newGroups, A::stereoGroupType(mol, groupIdx),
-                        std::move(okatoms), std::move(okbonds),
-                        A::stereoGroupReadId(mol, groupIdx));
+      MolHandle<Mol>::addStereoGroup(
+          newGroups, molecule.stereoGroupType(groupIdx), std::move(okatoms),
+          std::move(okbonds), molecule.stereoGroupReadId(groupIdx));
     }
   }
-  A::setStereoGroups(mol, std::move(newGroups));
+  molecule.setStereoGroups(std::move(newGroups));
 }
 
 // removes chirality markers from sp and sp2 hybridized centers:
 template <class Mol>
 void cleanupChirality(Mol &mol) {
+  const MolHandle molecule(mol);
   bool needCleanupStereoGroups = false;
-  for (const auto atom : atomsOf(mol)) {
+  for (const auto atom : molecule.atoms()) {
     switch (atom.chiralTag()) {
       case ChiralType::CHI_TETRAHEDRAL_CW:
       case ChiralType::CHI_TETRAHEDRAL_CCW:
@@ -161,9 +161,9 @@ namespace {
 //! neighbor after a tie takes its place, whatever its rank.
 template <class Mol, class AtomRef>
 auto findHighestCIPNeighbor(const Mol &mol, AtomRef atom, AtomRef skipAtom) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   unsigned bestCipRank = 0;
-  auto bestCipRankedAtom = A::noAtom(mol);
+  auto bestCipRankedAtom = molecule.noAtom();
 
   for (const auto neighbor : AtomHandle<const Mol>(mol, atom).neighbors()) {
     if (neighbor.descriptor() == skipAtom) {
@@ -173,8 +173,8 @@ auto findHighestCIPNeighbor(const Mol &mol, AtomRef atom, AtomRef skipAtom) {
     if (!neighbor.propIfPresent(common_properties::_CIPRank, cip)) {
       // If at least one of the atoms doesn't have a CIP rank, the highest rank
       // does not make sense, so return no atom.
-      return A::noAtom(mol);
-    } else if (cip > bestCipRank || bestCipRankedAtom == A::noAtom(mol)) {
+      return molecule.noAtom();
+    } else if (cip > bestCipRank || bestCipRankedAtom == molecule.noAtom()) {
       bestCipRank = cip;
       bestCipRankedAtom = neighbor.descriptor();
     } else if (cip == bestCipRank) {
@@ -184,7 +184,7 @@ auto findHighestCIPNeighbor(const Mol &mol, AtomRef atom, AtomRef skipAtom) {
       BOOST_LOG(rdWarningLog)
           << "Warning: duplicate CIP ranks found in findHighestCIPNeighbor()"
           << std::endl;
-      bestCipRankedAtom = A::noAtom(mol);
+      bestCipRankedAtom = molecule.noAtom();
     }
   }
   return bestCipRankedAtom;
@@ -194,7 +194,7 @@ auto findHighestCIPNeighbor(const Mol &mol, AtomRef atom, AtomRef skipAtom) {
 //! or for an E or Z bond without them, each end's highest-ranked neighbor.
 template <class Mol, class BondRef>
 INT_VECT findStereoAtoms(const Mol &mol, BondRef bondRef) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   const BondHandle<const Mol> bond(mol, bondRef);
   const auto &stereoAtoms = bond.stereoAtoms();
   if (!stereoAtoms.empty()) {
@@ -209,7 +209,8 @@ INT_VECT findStereoAtoms(const Mol &mol, BondRef bondRef) {
         findHighestCIPNeighbor(mol, beginAtom, endAtom);
     const auto endStereoAtom = findHighestCIPNeighbor(mol, endAtom, beginAtom);
 
-    if (startStereoAtom == A::noAtom(mol) || endStereoAtom == A::noAtom(mol)) {
+    if (startStereoAtom == molecule.noAtom() ||
+        endStereoAtom == molecule.noAtom()) {
       return {};
     }
 
@@ -254,26 +255,26 @@ inline BondDir oppositeBondDir(BondDir dir) {
 }
 
 //! The body of Chirality::getNeighboringDirectedBond: the first bond of
-//! \c atom that is not double and has a stereo direction, or A::noBond.
+//! \c atom that is not double and has a stereo direction, or noBond().
 template <class Mol, class AtomRef>
-auto getNeighboringDirectedBond(const Mol &mol, AtomRef atom)
-    -> decltype(MolAccessor<Mol>::noBond(mol)) {
-  using A = MolAccessor<Mol>;
+auto getNeighboringDirectedBond(const Mol &mol, AtomRef atom) ->
+    typename MolHandle<const Mol>::BondDescriptor {
+  const MolHandle molecule(mol);
   for (const auto bond : AtomHandle<const Mol>(mol, atom).bonds()) {
     if (bond.bondType() != Bond::BondType::DOUBLE &&
         isStereoBondDir(bond.bondDir())) {
       return bond.descriptor();
     }
   }
-  return A::noBond(mol);
+  return molecule.noBond();
 }
 
 //! The body of MolOps::setBondStereoFromDirections.
 template <class Mol>
 void setBondStereoFromDirections(Mol &mol) {
-  using A = MolAccessor<Mol>;
-  A::clearMolProp(mol, "_needsDetectBondStereo");
-  for (const auto bond : bondsOf(mol)) {
+  const MolHandle molecule(mol);
+  molecule.clearProp("_needsDetectBondStereo");
+  for (const auto bond : molecule.bonds()) {
     if (bond.bondType() != Bond::DOUBLE ||
         bond.bondStereo() == BondStereo::STEREOANY) {
       continue;
@@ -312,6 +313,7 @@ void setBondStereoFromDirections(Mol &mol) {
 //! the directions of the bonds to its controlling atoms, if each end has one.
 template <class Mol>
 void assignBondCisTrans(Mol &mol, const StereoInfo &sinfo) {
+  const MolHandle molecule(mol);
   if (sinfo.type != StereoType::Bond_Double ||
       sinfo.specified != StereoSpecified::Unspecified ||
       sinfo.controllingAtoms.size() != 4 ||
@@ -322,18 +324,18 @@ void assignBondCisTrans(Mol &mol, const StereoInfo &sinfo) {
     return;
   }
 
-  const auto dblBond = bondAt(mol, sinfo.centeredOn);
+  const auto dblBond = molecule.bond(sinfo.centeredOn);
   const auto dblBeginIdx = dblBond.beginAtomIndex();
   const auto dblEndIdx = dblBond.endAtomIndex();
 
   bool begFirstNeighbor = true;
-  auto begBond = bondBetween(mol, dblBeginIdx, sinfo.controllingAtoms[0]);
+  auto begBond = molecule.bondBetween(dblBeginIdx, sinfo.controllingAtoms[0]);
   CHECK_INVARIANT(begBond, "no initial bond found");
   auto begDir = begBond.bondDir();
   if (!isStereoBondDir(begDir)) {
     begFirstNeighbor = false;
     if (sinfo.controllingAtoms[1] != Atom::NOATOM) {
-      begBond = bondBetween(mol, dblBeginIdx, sinfo.controllingAtoms[1]);
+      begBond = molecule.bondBetween(dblBeginIdx, sinfo.controllingAtoms[1]);
       CHECK_INVARIANT(begBond, "no initial bond found");
       begDir = begBond.bondDir();
     }
@@ -347,13 +349,13 @@ void assignBondCisTrans(Mol &mol, const StereoInfo &sinfo) {
   }
 
   bool endFirstNeighbor = true;
-  auto endBond = bondBetween(mol, dblEndIdx, sinfo.controllingAtoms[2]);
+  auto endBond = molecule.bondBetween(dblEndIdx, sinfo.controllingAtoms[2]);
   CHECK_INVARIANT(endBond, "no final bond found");
   auto endDir = endBond.bondDir();
   if (!isStereoBondDir(endDir)) {
     endFirstNeighbor = false;
     if (sinfo.controllingAtoms[3] != Atom::NOATOM) {
-      endBond = bondBetween(mol, dblEndIdx, sinfo.controllingAtoms[3]);
+      endBond = molecule.bondBetween(dblEndIdx, sinfo.controllingAtoms[3]);
       CHECK_INVARIANT(endBond, "no final bond found");
       endDir = endBond.bondDir();
     }
@@ -391,13 +393,13 @@ void assignBondCisTrans(Mol &mol, const StereoInfo &sinfo) {
 template <class Mol>
 void updateDoubleBondStereo(Mol &mol, const std::vector<StereoInfo> &sinfo,
                             bool cleanIt) {
-  using A = MolAccessor<Mol>;
-  boost::dynamic_bitset<> bondsTouched(A::numBonds(mol), 0);
+  const MolHandle molecule(mol);
+  boost::dynamic_bitset<> bondsTouched(molecule.numBonds(), 0);
   for (const auto &si : sinfo) {
     if (si.type != StereoType::Bond_Double) {
       continue;
     }
-    const auto bond = bondAt(mol, si.centeredOn);
+    const auto bond = molecule.bond(si.centeredOn);
     bondsTouched.set(si.centeredOn);
     bond.setBondStereo(BondStereo::STEREONONE);
     if (si.specified == StereoSpecified::Specified) {
@@ -432,7 +434,7 @@ void updateDoubleBondStereo(Mol &mol, const std::vector<StereoInfo> &sinfo,
     }
   }
   if (cleanIt) {
-    for (const auto bond : bondsOf(mol)) {
+    for (const auto bond : molecule.bonds()) {
       if (bondsTouched[bond.index()] ||
           bond.bondType() != Bond::BondType::DOUBLE) {
         continue;
@@ -453,12 +455,13 @@ void updateDoubleBondStereo(Mol &mol, const std::vector<StereoInfo> &sinfo,
 template <class Mol, class ConfRef>
 void detectAtropisomersPostSanitization(Mol &mol, const RingInfo &rings,
                                         ConfRef conf, bool cleanIt) {
+  const MolHandle molecule(mol);
   AtropisomerDetection::detectAtropisomerChirality(mol, conf, cleanIt);
   if (!cleanIt || !rings.isSssrOrBetter()) {
     return;
   }
   bool removedAny = false;
-  for (const auto bond : bondsOf(mol)) {
+  for (const auto bond : molecule.bonds()) {
     const auto bondIdx = bond.index();
     if (AtropisomerDetection::isAtropisomerStereo(bond.bondStereo()) &&
         rings.numBondRings(bondIdx) > 0 &&
@@ -481,12 +484,13 @@ template <class Mol, class ConfRef>
 std::vector<StereoInfo> stereoPerception(Mol &mol, const RingInfo &rings,
                                          ConfRef conf, bool cleanIt,
                                          bool flagPossibleStereoCenters) {
+  const MolHandle molecule(mol);
   if (cleanIt) {
-    for (const auto atom : atomsOf(mol)) {
+    for (const auto atom : molecule.atoms()) {
       atom.clearProp(common_properties::_CIPCode);
       atom.clearProp(common_properties::_ChiralityPossible);
     }
-    for (const auto bond : bondsOf(mol)) {
+    for (const auto bond : molecule.bonds()) {
       bond.clearProp(common_properties::_CIPCode);
       if (bond.bondDir() == BondDir::EITHERDOUBLE) {
         bond.setBondStereo(BondStereo::STEREOANY);
@@ -508,7 +512,7 @@ std::vector<StereoInfo> stereoPerception(Mol &mol, const RingInfo &rings,
           si.type == StereoType::Atom_SquarePlanar ||
           si.type == StereoType::Atom_TrigonalBipyramidal ||
           si.type == StereoType::Atom_Octahedral) {
-        atomAt(mol, si.centeredOn)
+        molecule.atom(si.centeredOn)
             .setProp(common_properties::_ChiralityPossible, 1, false);
       }
     }

@@ -10,13 +10,12 @@
 //! \file Shared/Atom.h
 //! The body of numPiElectrons, a template over the molecule type. Atom.cpp
 //! builds it for ROMol and V2/Atom.cpp for v2's molecule, each after
-//! including its MolAccessor specialization. The namespace is Atoms because
+//! including its handle specializations. The namespace is Atoms because
 //! one named Atom would hide RDKit::Atom from the other shared bodies.
 #ifndef RD_SHARED_ATOM_H
 #define RD_SHARED_ATOM_H
 
 #include <GraphMol/Atom.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 

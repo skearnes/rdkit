@@ -8,57 +8,75 @@
 //  of the RDKit source tree.
 //
 //! \file Shared/MolHandles.h
-//! AtomHandle<Mol> and BondHandle<Mol>: how a body in Shared/ reads and edits
-//! an atom or a bond. A handle binds a MolAccessor descriptor to its molecule,
-//! so a body reads atom.atomicNum() and sets bond.setBondType(type).
+//! MolHandle<Mol>, AtomHandle<Mol>, and BondHandle<Mol>: how an algorithm body
+//! in Shared/ reads and edits a molecule of type Mol, so one body builds for
+//! v1's and v2's molecules. A body makes a handle of its molecule,
+//! `const MolHandle molecule(mol);`, and calls molecule.numAtoms(),
+//! molecule.atom(i).atomicNum(), and bond.setBondType(type).
 //!
-//! GraphMol/MolAccess.h specializes both for ROMol and RWMol, and
-//! GraphMol/V2/MolAccess.h for v2's molecule, each for the const type too.
-//! AtomHandleApi and BondHandleApi below list the members every
-//! specialization has, with every type but the descriptors', and each
-//! MolAccess.h checks its specializations against them. The specializations
-//! document what a member means for their molecule type where the name leaves
-//! it open.
+//! GraphMol/MolAccess.h specializes the handles for ROMol and RWMol, and
+//! GraphMol/V2/MolAccess.h for v2's molecule, each for the const type too. A
+//! file that builds a body includes the specializations for the type it
+//! builds it for. Nothing in Shared/ names v2's types, since v1's files
+//! include it. The concepts below list the members every specialization has,
+//! with every type but the descriptors', and each MolAccess.h checks its
+//! specializations against them. The specializations document what a member
+//! means for their molecule type where the name leaves it open.
 //!
-//! A handle holds a pointer to the molecule and the descriptor. A container
-//! that outlives a loop holds descriptors, from descriptor(), or indices.
+//! Atoms and bonds are descriptors: Atom* and Bond* for ROMol, indices for
+//! v2's molecule. An atom or bond handle holds a pointer to the molecule and a
+//! descriptor; a container that outlives a loop holds descriptors, from
+//! descriptor(), or indices. ROMol finds a bond by index in linear time, so a
+//! body walks molecule.bonds() and atom.bonds() rather than indices.
+//!
 //! Handles of a const molecule have no mutators. Mutators are const members,
-//! since they change the molecule and not the handle.
-//!
-//! atomsOf, bondsOf, atomAt, bondAt, and bondBetween make handles from a
-//! molecule. Members of the molecule as a whole, and the descriptor members
-//! that need no molecule (hasBond, noBond, noAtom, atomHasOwningMol,
-//! bondHasOwningMol), belong to MolAccessor, as does removeAtom, which
+//! since they change the molecule and not the handle. MolHandle's removeAtom
 //! invalidates the atom's handles.
+//!
+//! Enumerations are v1's: Atom::ChiralType, Atom::HybridizationType,
+//! Bond::BondType, Bond::BondDir, and Bond::BondStereo.
+//!
+//! MolHandle's members named for an entry point, such as findSSSR, Kekulize,
+//! and sanitizeMol, call that entry point for the molecule type, so a body can
+//! run another algorithm on the molecule. Its hasLegacyModes says whether the
+//! type follows v1's legacy switches, such as
+//! MolOps::getUseLegacyRingFinding(). A body tests it with if constexpr, so
+//! v2's molecule, which has no legacy modes, builds no legacy code.
 #ifndef RD_SHARED_MOLHANDLES_H
 #define RD_SHARED_MOLHANDLES_H
 
+#include <Geometry/point.h>
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
-#include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Chirality.h>
+#include <GraphMol/MolOps.h>
+#include <GraphMol/StereoGroup.h>
 #include <RDGeneral/types.h>
 
+#include <boost/dynamic_bitset.hpp>
+
 #include <concepts>
+#include <map>
+#include <memory>
 #include <ranges>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace RDKit::Shared {
-//! The accessor of a Mol, const or not.
 template <class Mol>
-using AccessorOf = MolAccessor<std::remove_const_t<Mol>>;
-
+class MolHandle;
 //! The atom and bond descriptors of a Mol, which point to const for a const
 //! ROMol.
 template <class Mol>
-using AtomDescriptor =
-    decltype(AccessorOf<Mol>::atomWithIndex(std::declval<Mol &>(), 0u));
+using AtomDescriptor = typename MolHandle<Mol>::AtomDescriptor;
 template <class Mol>
-using BondDescriptor =
-    decltype(AccessorOf<Mol>::bondWithIndex(std::declval<Mol &>(), 0u));
-
+using BondDescriptor = typename MolHandle<Mol>::BondDescriptor;
+//! MolHandle molecule(mol) makes the handle of \c mol's type, const or not.
+template <class Mol>
+MolHandle(Mol &) -> MolHandle<Mol>;
 template <class Mol>
 class AtomHandle;
 template <class Mol>
@@ -89,7 +107,8 @@ class HandleBase {
 template <class H>
 concept AtomHandleApi =
     requires(const H atom, const INT_LIST &probe, int &value,
-             std::string_view key, const std::string &name) {
+             std::string_view key, const std::string &name,
+             const RingInfo &rings) {
       { atom.descriptor() };
       { atom.index() } -> std::same_as<unsigned int>;
       // Element, charge, and mass.
@@ -119,6 +138,8 @@ concept AtomHandleApi =
       { atom.isAromatic() } -> std::same_as<bool>;
       { atom.isAromaticAtom() } -> std::same_as<bool>;
       { atom.hybridization() } -> std::same_as<Atom::HybridizationType>;
+      // Rings.
+      { atom.isBridgehead(rings) } -> std::same_as<bool>;
       // Stereo.
       { atom.chiralTag() } -> std::same_as<Atom::ChiralType>;
       { atom.hasNonTetrahedralStereo() } -> std::same_as<bool>;
@@ -223,51 +244,167 @@ concept WritableBondHandleApi =
       { bond.clearProp(key) } -> std::same_as<void>;
     };
 
+//! The members of every molecule handle, for a \c Mol that may be const.
+//! atoms, bonds, atom, bond, and bondBetween make atom and bond handles;
+//! noAtom, noBond, and the members for stereo groups and conformers deal in
+//! descriptors and indices. \c propIfPresent is a template over the value
+//! type, checked here for int.
+template <class Mol>
+concept MolHandleApi = requires(
+    const MolHandle<Mol> molecule, typename MolHandle<Mol>::AtomDescriptor atom,
+    typename MolHandle<Mol>::BondDescriptor bond,
+    typename MolHandle<Mol>::ConformerRef conf,
+    typename MolHandle<Mol>::StereoGroups &groups, int &value,
+    std::string_view key, const std::vector<StereoGroupType> &types,
+    std::vector<unsigned int> &ids, std::vector<std::vector<int>> &mapping,
+    const boost::dynamic_bitset<> &bits,
+    const std::vector<std::string> *symbols, const VECT_INT_VECT &atomRings,
+    VECT_INT_VECT &bondRings) {
+  typename std::bool_constant<MolHandle<Mol>::hasLegacyModes>;
+  typename MolHandle<Mol>::MolStack;
+  { molecule.mol() } -> std::same_as<Mol &>;
+  // Atoms and bonds, as handles.
+  { molecule.numAtoms() } -> std::same_as<unsigned int>;
+  { molecule.numBonds() } -> std::same_as<unsigned int>;
+  { molecule.atoms() } -> std::ranges::input_range;
+  { molecule.bonds() } -> std::ranges::input_range;
+  { molecule.atom(0u) } -> std::same_as<AtomHandle<Mol>>;
+  { molecule.bond(0u) } -> std::same_as<BondHandle<Mol>>;
+  { molecule.bondBetween(0u, 0u) } -> std::same_as<BondHandle<Mol>>;
+  // Descriptors.
+  {
+    molecule.noAtom()
+  } -> std::same_as<typename MolHandle<Mol>::AtomDescriptor>;
+  {
+    molecule.noBond()
+  } -> std::same_as<typename MolHandle<Mol>::BondDescriptor>;
+  { molecule.hasBond(bond) } -> std::same_as<bool>;
+  { molecule.atomHasOwningMol(atom) } -> std::same_as<bool>;
+  { molecule.bondHasOwningMol(bond) } -> std::same_as<bool>;
+  // Rings.
+  { molecule.ringInfo() } -> std::convertible_to<const RingInfo *>;
+  { molecule.convertToBonds(atomRings, bondRings) } -> std::same_as<void>;
+  { molecule.collectJRConstraints() };
+  // Stereo groups, by index.
+  { molecule.numStereoGroups() } -> std::same_as<unsigned int>;
+  { molecule.stereoGroupType(0u) } -> std::same_as<StereoGroupType>;
+  { molecule.stereoGroupReadId(0u) } -> std::same_as<unsigned int>;
+  { molecule.stereoGroupWriteId(0u) } -> std::same_as<unsigned int>;
+  { molecule.stereoGroupAtoms(0u) } -> std::ranges::input_range;
+  { molecule.stereoGroupBonds(0u) } -> std::ranges::input_range;
+  { molecule.assignStereoGroupWriteIds(types, ids) } -> std::same_as<void>;
+  {
+    molecule.newStereoGroups()
+  } -> std::same_as<typename MolHandle<Mol>::StereoGroups>;
+  { molecule.copyStereoGroup(0u, groups) } -> std::same_as<void>;
+  { molecule.isStereochemDone() } -> std::same_as<bool>;
+  // Conformers.
+  { molecule.hasConformer(conf) } -> std::same_as<bool>;
+  { molecule.conformerIs3D(conf) } -> std::same_as<bool>;
+  {
+    molecule.conformerAtomPos(conf, 0u)
+  } -> std::convertible_to<RDGeom::Point3D>;
+  // Properties and caches.
+  { molecule.substanceGroups() };
+  { molecule.hasProp(key) } -> std::same_as<bool>;
+  { molecule.propIfPresent(key, value) } -> std::same_as<bool>;
+  { molecule.needsUpdatePropertyCaches() } -> std::same_as<bool>;
+  // Copies and fragments.
+  { molecule.editableCopy() };
+  { molecule.quickCopy() };
+  { molecule.fragmentCopies(mapping) };
+  { molecule.numFragments() } -> std::same_as<unsigned int>;
+  // Canonical ranks.
+  { molecule.rankMolAtoms(ids) } -> std::same_as<void>;
+  {
+    molecule.rankMolAtoms(ids, true, true, true, true, true, true, true)
+  } -> std::same_as<void>;
+  { molecule.rankFragmentAtoms(ids, bits, bits) } -> std::same_as<void>;
+  {
+    molecule.rankFragmentAtoms(ids, bits, bits, symbols, symbols, true, true,
+                               true, true, true, true)
+  } -> std::same_as<void>;
+};
+
+//! The mutators of a molecule handle, for a \c Mol that is not const.
+template <class Mol>
+concept WritableMolHandleApi =
+    MolHandleApi<Mol> &&
+    requires(const MolHandle<Mol> molecule,
+             typename MolHandle<Mol>::ConformerRef conf,
+             typename MolHandle<Mol>::StereoGroups &groups,
+             std::vector<typename MolHandle<Mol>::AtomDescriptor> &&atoms,
+             std::vector<typename MolHandle<Mol>::BondDescriptor> &&bonds,
+             StereoGroupType type, std::string_view key,
+             const std::vector<unsigned int> &isotopes,
+             const std::vector<unsigned int> *ranks,
+             const boost::dynamic_bitset<> &bits, VECT_INT_VECT &rings,
+             MolOps::SymmetrizeSSSRAlgorithm algorithm,
+             std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> &wedges) {
+      // Stereo.
+      {
+        molecule.addStereoGroup(groups, type, std::move(atoms),
+                                std::move(bonds), 0u)
+      } -> std::same_as<void>;
+      { molecule.setStereoGroups(std::move(groups)) } -> std::same_as<void>;
+      { molecule.setStereochemDone() } -> std::same_as<void>;
+      { molecule.assignStereochemistry(true) } -> std::same_as<void>;
+      { molecule.canonicalizeEnhancedStereo(ranks) } -> std::same_as<void>;
+      { molecule.cleanupAtropisomerStereoGroups() } -> std::same_as<void>;
+      {
+        molecule.wedgeBondsFromAtropisomers(conf, wedges)
+      } -> std::same_as<void>;
+      { molecule.pickBondsToWedge(conf) };
+      // Properties and caches.
+      { molecule.clearIsotopicHs() } -> std::same_as<void>;
+      { molecule.setIsotopicHs(0u, isotopes) } -> std::same_as<void>;
+      { molecule.clearComputedProps(true) } -> std::same_as<void>;
+      { molecule.setProp(key, 0, true) } -> std::same_as<void>;
+      { molecule.clearProp(key) } -> std::same_as<void>;
+      { molecule.updatePropertyCaches(true) } -> std::same_as<void>;
+      // Entry points.
+      { molecule.kekulizeForWriting() } -> std::same_as<void>;
+      { molecule.kekulizeFragmentForWriting(bits, bits) } -> std::same_as<void>;
+      { molecule.findSSSR() } -> std::same_as<int>;
+      { molecule.fastFindRings() } -> std::same_as<void>;
+      { molecule.symmetrizeSSSR(rings, algorithm, true) } -> std::same_as<int>;
+      { molecule.symmetrizeSSSR() } -> std::same_as<int>;
+      { molecule.setConjugation() } -> std::same_as<void>;
+      { molecule.setHybridization() } -> std::same_as<void>;
+    };
+
+//! The members of a molecule handle that edit the molecule's graph or run
+//! the entry points that need an editable molecule: v1's RWMol and v2's
+//! molecule, not const.
+template <class Mol>
+concept EditableMolHandleApi =
+    WritableMolHandleApi<Mol> &&
+    requires(const MolHandle<Mol> molecule,
+             typename MolHandle<Mol>::AtomDescriptor atom,
+             unsigned int &operationThatFailed) {
+      { molecule.removeAtom(atom) } -> std::same_as<void>;
+      { molecule.sanitizeMol() } -> std::same_as<void>;
+      { molecule.sanitizeMol(operationThatFailed, 0u) } -> std::same_as<void>;
+      { molecule.Kekulize(true, true) } -> std::same_as<void>;
+      { molecule.KekulizeIfPossible(true, true) } -> std::same_as<bool>;
+      { molecule.setAromaticity() } -> std::same_as<void>;
+      { molecule.cleanupChirality() } -> std::same_as<void>;
+      { molecule.cleanupAtropisomers() } -> std::same_as<void>;
+    };
+
 //! Whether the handles of \c Mol have every member, and the handles of a
 //! const \c Mol no mutators. Each MolAccess.h asserts it.
 template <class Mol>
 constexpr bool handlesComplete =
-    WritableAtomHandleApi<AtomHandle<Mol>> &&
+    WritableMolHandleApi<Mol> && MolHandleApi<const Mol> &&
+    !requires(const MolHandle<const Mol> molecule) {
+      molecule.setStereochemDone();
+    } && WritableAtomHandleApi<AtomHandle<Mol>> &&
     WritableBondHandleApi<BondHandle<Mol>, AtomHandle<Mol>> &&
     AtomHandleApi<AtomHandle<const Mol>> &&
     BondHandleApi<BondHandle<const Mol>, AtomHandle<const Mol>> &&
     !requires(const AtomHandle<const Mol> atom) { atom.setIsAromatic(true); } &&
     !requires(const BondHandle<const Mol> bond) { bond.setIsAromatic(true); };
-
-//! The molecule's atoms, as handles.
-template <class Mol>
-auto atomsOf(Mol &mol) {
-  return AccessorOf<Mol>::atoms(mol) |
-         std::views::transform([m = &mol](AtomDescriptor<Mol> atom) {
-           return AtomHandle<Mol>(*m, atom);
-         });
-}
-
-//! The molecule's bonds, as handles.
-template <class Mol>
-auto bondsOf(Mol &mol) {
-  return AccessorOf<Mol>::bonds(mol) |
-         std::views::transform([m = &mol](BondDescriptor<Mol> bond) {
-           return BondHandle<Mol>(*m, bond);
-         });
-}
-
-template <class Mol>
-AtomHandle<Mol> atomAt(Mol &mol, unsigned int atomIdx) {
-  return {mol, AccessorOf<Mol>::atomWithIndex(mol, atomIdx)};
-}
-
-//! The bond with index \c bondIdx, which an ROMol finds in linear time.
-template <class Mol>
-BondHandle<Mol> bondAt(Mol &mol, unsigned int bondIdx) {
-  return {mol, AccessorOf<Mol>::bondWithIndex(mol, bondIdx)};
-}
-
-//! The bond between two atoms, or a handle that tests false.
-template <class Mol>
-BondHandle<Mol> bondBetween(Mol &mol, unsigned int atom1, unsigned int atom2) {
-  return {mol, AccessorOf<Mol>::bondBetween(mol, atom1, atom2)};
-}
 }  // namespace RDKit::Shared
 
 #endif

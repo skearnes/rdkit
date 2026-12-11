@@ -10,15 +10,14 @@
 //! \file Shared/Bridgeheads.h
 //! The bodies of MolOps::details::findRingPairs and MolOps::findBridgeheads,
 //! as templates over the molecule type. Bridgeheads.cpp builds them for v1's
-//! molecules and V2/Chirality.cpp for v2's; each includes its MolAccessor
-//! specialization first. Rings come from the RingInfo the caller passes, which
+//! molecules and V2/Chirality.cpp for v2's; each includes its handle
+//! specializations first. Rings come from the RingInfo the caller passes, which
 //! must hold the symmetrized SSSR for findBridgeheads to find every pair.
 #ifndef RD_SHARED_BRIDGEHEADS_H
 #define RD_SHARED_BRIDGEHEADS_H
 
 #include <GraphMol/Bridgeheads.h>
 #include <GraphMol/RingInfo.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 
@@ -43,7 +42,7 @@ template <class Mol>
 RingPairs findRingPairs(const Mol &mol, const RingInfo &ringInfo,
                         unsigned int minCommonBonds,
                         const std::vector<unsigned int> &onlyWithAtoms) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   PRECONDITION(ringInfo.isInitialized(), "RingInfo must be initialized");
   const auto &rings = ringInfo.bondRings();
 
@@ -61,7 +60,7 @@ RingPairs findRingPairs(const Mol &mol, const RingInfo &ringInfo,
   std::vector<boost::dynamic_bitset<>> ringMasks(rings.size());
   for (auto i = ringsToUse.find_first(); i != boost::dynamic_bitset<>::npos;
        i = ringsToUse.find_next(i)) {
-    ringMasks[i].resize(A::numBonds(mol));
+    ringMasks[i].resize(molecule.numBonds());
     for (auto b : rings[i]) {
       ringMasks[i].set(b);
     }
@@ -92,12 +91,12 @@ template <class Mol>
 std::vector<MolOps::Bridgehead> findBridgeheads(
     const Mol &mol, const RingInfo &ringInfo,
     const std::vector<unsigned int> &onlyWithAtoms) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   // find pairs of rings that share at least two bonds:
   const auto ringPairs = findRingPairs(mol, ringInfo, 2, onlyWithAtoms);
 
   // mark all bonds that are part of the shared rings
-  boost::dynamic_bitset<> bondsAreInSharedRings(A::numBonds(mol));
+  boost::dynamic_bitset<> bondsAreInSharedRings(molecule.numBonds());
   const auto &bondRings = ringInfo.bondRings();
   for (const auto &[pr, sharedBonds] : ringPairs) {
     for (const auto pri : {pr.first, pr.second}) {
@@ -108,13 +107,13 @@ std::vector<MolOps::Bridgehead> findBridgeheads(
   }
 
   // lambda to count the number of shared ring bonds for at atom
-  auto getAtomSharedRingBondCount = [&bondsAreInSharedRings, &bondRings, &mol](
-                                        unsigned int ai, unsigned int i,
-                                        unsigned int j) {
+  auto getAtomSharedRingBondCount = [&bondsAreInSharedRings, &bondRings,
+                                     molecule](unsigned int ai, unsigned int i,
+                                               unsigned int j) {
     const auto &ringi = bondRings[i];
     const auto &ringj = bondRings[j];
     unsigned int ringBondCount = 0;
-    for (const auto bnd : atomAt(mol, ai).bonds()) {
+    for (const auto bnd : molecule.atom(ai).bonds()) {
       const auto bi = bnd.index();
       if (bondsAreInSharedRings.test(bi) &&
           (std::ranges::find(ringi, bi) != ringi.end() ||
@@ -136,7 +135,7 @@ std::vector<MolOps::Bridgehead> findBridgeheads(
     // limit the atoms we consider to the atoms involved in those bonds.
     std::set<unsigned int> commonAtoms;
     for (const auto bi : sharedBonds) {
-      const auto bondi = bondAt(mol, bi);
+      const auto bondi = molecule.bond(bi);
       for (const auto ai : {bondi.beginAtomIndex(), bondi.endAtomIndex()}) {
         if (getAtomSharedRingBondCount(ai, i, j) < 3) {
           continue;
