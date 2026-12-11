@@ -543,6 +543,15 @@ def describe_stereo(mol):
   return atoms, bonds, mol.HasProp("_StereochemDone")
 
 
+def atom_props(mol):
+  """Returns each atom's properties, private and computed, and the set of computed names."""
+  result = []
+  for atom in mol.GetAtoms():
+    props = atom.GetPropsAsDict(True, True)
+    result.append((props, set(props.pop("__computedProps", []))))
+  return result
+
+
 def describe_stereo_info(infos):
   """Returns the fields of each StereoInfo that FindPotentialStereo returns."""
   return [(info.type, info.specified, info.centeredOn, info.descriptor, info.permutation,
@@ -765,10 +774,27 @@ class TestParsing(unittest.TestCase):
         with self.subTest(smiles=smi, args=args):
           mol = v2.MolFromSmiles(smi, *args)
           self.assertIsInstance(mol, v2.Mol)
-          expected = Chem.MolFromSmiles(smi, *args)
+          with legacy_stereo(False):
+            expected = Chem.MolFromSmiles(smi, *args)
           self.assertEqual(Chem.MolToCXSmiles(mol.ToV1()), Chem.MolToCXSmiles(expected))
           if args != (unsanitized, ):  # unsanitized atoms have no hydrogen counts
             self.assertEqual(describe(mol), describe(expected))
+
+  def test_stereo_has_no_legacy_mode(self):
+    """v2 perceives stereo as v1 does without legacy mode, whatever v1's switch says."""
+    without_hs = Chem.SmilesParserParams()
+    without_hs.removeHs = False
+    for smi in STEREO_SMILES + SMILES + self.CXSMILES + ["C[C@H](N)C(=O)O"]:
+      for args in ((), (without_hs, )):
+        with self.subTest(smiles=smi, args=args):
+          with legacy_stereo(False):
+            expected = Chem.MolFromSmiles(smi, *args)
+          for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+              with legacy_stereo(legacy):
+                mol = v2.MolFromSmiles(smi, *args).ToV1()
+              self.assertEqual(describe_stereo(mol), describe_stereo(expected))
+              self.assertEqual(atom_props(mol), atom_props(expected))
 
   def test_params_match_v1(self):
     cases = [

@@ -73,6 +73,14 @@ RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::RWMol> MolFromSmarts(
     const std::string &sma,
     const SmartsParserParams &params = SmartsParserParams());
 
+namespace detail {
+//! MolFromSmiles without the stereo perception it runs when \c params sets
+//! sanitize or removeHs, so the molecule has no _StereochemDone.
+RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::RWMol>
+MolFromSmilesWithoutStereoPerception(const std::string &smi,
+                                     const SmilesParserParams &params);
+}  // namespace detail
+
 RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::Atom> AtomFromSmiles(
     const std::string &smi);
 RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::Bond> BondFromSmiles(

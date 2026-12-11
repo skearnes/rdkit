@@ -23,6 +23,9 @@ namespace RDKit::v2::SmilesParse {
 
 //! Parses a SMILES into an RDMol, with MolFromSmiles and then toRDMol.
 /*!
+  Parses as v1's MolFromSmiles does, but perceives stereo with v2's
+  assignStereochemistry, which has no legacy mode.
+
   Returns null for a SMILES syntax error. A CXSMILES error or a failed
   sanitization throws as it does for MolFromSmiles.
 
@@ -32,6 +35,13 @@ namespace RDKit::v2::SmilesParse {
 RDKIT_SMILESPARSEV2_EXPORT std::unique_ptr<RDMol> RDMolFromSmiles(
     const std::string &smi,
     const SmilesParserParams &params = SmilesParserParams());
+
+namespace detail {
+//! Converts a molecule from v1's MolFromSmilesWithoutStereoPerception,
+//! parsed with \c params, and perceives its stereo as RDMolFromSmiles does.
+RDKIT_SMILESPARSEV2_EXPORT RDMol
+rdmolFromParsedSmiles(const RWMol &mol, const SmilesParserParams &params);
+}  // namespace detail
 
 }  // namespace RDKit::v2::SmilesParse
 #endif

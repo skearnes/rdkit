@@ -10,6 +10,7 @@
 #include "SmilesParse.h"
 
 #include <GraphMol/SmilesParse/SmilesParse.h>
+#include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/RWMol.h>
@@ -21,11 +22,23 @@ namespace RDKit::v2::SmilesParse {
 
 std::unique_ptr<RDMol> RDMolFromSmiles(const std::string &smi,
                                        const SmilesParserParams &params) {
-  const auto mol = MolFromSmiles(smi, params);
+  const auto mol = detail::MolFromSmilesWithoutStereoPerception(smi, params);
   if (!mol) {
     return nullptr;
   }
-  return std::make_unique<RDMol>(toRDMol(*mol));
+  return std::make_unique<RDMol>(detail::rdmolFromParsedSmiles(*mol, params));
 }
+
+namespace detail {
+RDMol rdmolFromParsedSmiles(const RWMol &mol,
+                            const SmilesParserParams &params) {
+  RDMol result = toRDMol(mol);
+  // MolFromSmiles perceives stereo after sanitizing or removing hydrogens.
+  if (params.sanitize || params.removeHs) {
+    MolOps::assignStereochemistry(result, true, true, true);
+  }
+  return result;
+}
+}  // namespace detail
 
 }  // namespace RDKit::v2::SmilesParse
