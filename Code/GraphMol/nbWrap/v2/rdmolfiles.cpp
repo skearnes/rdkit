@@ -86,9 +86,8 @@ const char *molFromSmilesDoc =
 Takes a Chem.SmilesParserParams, or None for its defaults, and replacements,
 which Chem.SmilesParserParams does not hold. The SMILES is parsed as
 Chem.MolFromSmiles parses it and converted, so the result is None wherever
-v1's is. A molecule with query
-atoms or bonds, such as one with a ~ bond, raises ValueErrorException, since
-v2.Mol cannot hold it.)DOC";
+v1's is. A molecule with query atoms or bonds, such as one with a ~ bond,
+raises ValueError, since v2.Mol cannot hold it.)DOC";
 
 void defineSmiles(nb::module_ &m) {
   m.def(
@@ -335,11 +334,11 @@ with the GIL held.)DOC";
 const char *molFragmentToSmilesDoc =
     R"DOC(Returns a fragment's SMILES, as Chem.MolFragmentToSmiles does.
 
-Takes a Chem.SmilesWriteParams. The fragment is the atoms in atomsToUse and the bonds in bondsToUse, or
-without it the bonds between those atoms. atomSymbols and bondSymbols hold a
-symbol for each of the molecule's atoms and bonds, written in place of its
-own. A negative index raises ValueError. Random SMILES are written with the
-GIL held, as for MolToSmiles.)DOC";
+Takes a Chem.SmilesWriteParams. The fragment is the atoms in atomsToUse and
+the bonds in bondsToUse, or without it the bonds between those atoms.
+atomSymbols and bondSymbols hold a symbol for each of the molecule's atoms and
+bonds, written in place of its own. A negative index raises ValueError. Random
+SMILES are written with the GIL held, as for MolToSmiles.)DOC";
 
 const char *molToCXSmilesDoc =
     R"DOC(Returns a v2.Mol's CXSMILES, as Chem.MolToCXSmiles does.
@@ -353,9 +352,10 @@ it is. Random CXSMILES are written with the GIL held, as for MolToSmiles.)DOC";
 const char *molFragmentToCXSmilesDoc =
     R"DOC(Returns a fragment's CXSMILES, as Chem.MolFragmentToCXSmiles does.
 
-Takes a Chem.SmilesWriteParams and writes every CXSMILES extension. It picks the wedges on a copy and leaves the molecule as it is,
-where v1 wedges the molecule's bonds. A negative index raises ValueError.
-Random CXSMILES are written with the GIL held, as for MolToSmiles.)DOC";
+Takes a Chem.SmilesWriteParams and writes every CXSMILES extension. It picks
+the wedges on a copy and leaves the molecule as it is, where v1 wedges the
+molecule's bonds. A negative index raises ValueError. Random CXSMILES are
+written with the GIL held, as for MolToSmiles.)DOC";
 
 void defineWriters(nb::module_ &m) {
   m.def(

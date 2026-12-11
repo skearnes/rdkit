@@ -83,7 +83,7 @@ array([6, 6, 8], dtype=uint8)
 
 ## SMILES and canonical ranking
 
-The SMILES and CXSMILES writers take a `Chem.SmilesWriteParams` and give v1's results, as do the canonical ranking functions. They leave the molecule as it is, where v1 stores the output order on it.
+The SMILES and CXSMILES writers take a `Chem.SmilesWriteParams`, the canonical ranking functions take v1's arguments, and both give v1's results. They leave the molecule as it is, where v1 stores the output order on it.
 
 ```pycon
 >>> serine = v2.MolFromSmiles("N[C@@H](CO)C(=O)O")
