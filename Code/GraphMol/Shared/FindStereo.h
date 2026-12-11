@@ -1355,8 +1355,9 @@ void findChiralAtomSpecialCases(Mol &mol, const RingInfo &rings,
           CHECK_INVARIANT(olringatoms.size() > 0, "no other ring atoms found.");
           olringatoms.push_back(theseDifferent ? -(ringAtomIdx + 1)
                                                : (ringAtomIdx + 1));
-          // Computed, as the BFS stored it: RDMol keeps one computed flag for
-          // each atom property, so a write that is not computed clears it.
+          // Computed, as the BFS stored it: v2's molecule keeps one computed
+          // flag for each atom property, so a write that is not computed
+          // clears it.
           oringAtom.setProp(common_properties::_ringStereoAtoms, olringatoms,
                             true);
         }
