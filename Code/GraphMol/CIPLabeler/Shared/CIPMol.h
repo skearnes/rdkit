@@ -12,8 +12,8 @@
 //! The molecule CIPLabeler labels, as a template over the molecule type.
 //! CIPMol binds the molecule. The digraph, the rules and the configurations
 //! read and label its atoms and bonds through the handles that atom() and
-//! bond() return, and ask CIPMol for what a handle has no member for: the
-//! kekulized bond orders, ring membership, and fractional atomic numbers.
+//! bond() return, and call CIPMol's other members for what a handle lacks,
+//! such as the kekulized bond orders and ring membership.
 //! CIPLabeler.cpp builds CIPLabeler for v1's molecules and
 //! V2/CIPLabeler.cpp for v2's; each includes its handle specializations
 //! first. The namespace is not Shared::CIPLabeler, which would hide
@@ -166,8 +166,7 @@ class CIPMol {
   AtomRef<Mol> noAtom() const { return molecule().noAtom(); }
   BondRef<Mol> noBond() const { return molecule().noBond(); }
 
-  //! The handles of an atom and a bond, through which the digraph, the rules,
-  //! and the configurations read and label them.
+  //! The handle of an atom or a bond.
   AtomHandle<Mol> atom(AtomRef<Mol> atom) const { return {d_mol, atom}; }
   BondHandle<Mol> bond(BondRef<Mol> bond) const { return {d_mol, bond}; }
 
