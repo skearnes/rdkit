@@ -512,7 +512,7 @@ class SGroupHChecker {
         return;
       }
 
-      // The H atoms is an attach point. This would be weird, but is possible.
+      // The H atom is an attach point. This would be weird, but is possible.
       // (if it is a 'leaving atom' we don't care, though)
       for (const auto &sap : sg.getAttachPoints()) {
         setRole(sap.aIdx);

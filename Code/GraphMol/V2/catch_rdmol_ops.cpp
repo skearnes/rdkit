@@ -2863,8 +2863,8 @@ const std::vector<std::pair<std::string, RWMol>> &removeHsMolecules() {
     }
     res.emplace_back("two conformers", conformerMol);
 
-    // Hydrogens among the heavy atoms, where addHs puts them at the end, so
-    // that removed hydrogens and kept atoms alternate.
+    // Hydrogens interleaved with the heavy atoms (addHs puts them at the end),
+    // so that removed hydrogens and kept atoms alternate.
     const auto stereo = parse("C/C=C/[C@H](N)[C@@H](O)C(=O)N[C@@H](C)C(=O)O");
     REQUIRE(stereo);
     RDKit::MolOps::addHs(*stereo);
