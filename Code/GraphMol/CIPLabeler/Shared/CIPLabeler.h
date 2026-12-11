@@ -93,7 +93,7 @@ ConfigList<Mol> findConfigs(CIPMol<Mol> &mol,
   // provide auxiliary descriptors needed to label a selected configuration.
   for (unsigned int index = 0; index < mol.getNumAtoms(); ++index) {
     auto atom = mol.getAtom(index);
-    auto chiraltag = mol.chiralTag(atom);
+    auto chiraltag = mol.atom(atom).getChiralTag();
     if (chiraltag == Atom::CHI_TETRAHEDRAL_CW ||
         chiraltag == Atom::CHI_TETRAHEDRAL_CCW) {
       auto cfg = std::make_unique<Tetrahedral<Mol>>(mol, atom);
@@ -105,7 +105,7 @@ ConfigList<Mol> findConfigs(CIPMol<Mol> &mol,
 
   for (unsigned int index = 0; index < mol.getNumBonds(); ++index) {
     auto bond = mol.getBond(index);
-    auto bond_cfg = mol.bondStereo(bond);
+    auto bond_cfg = mol.bond(bond).getStereo();
     switch (bond_cfg) {
       case Bond::STEREOE:
         bond_cfg = Bond::STEREOTRANS;
@@ -119,22 +119,24 @@ ConfigList<Mol> findConfigs(CIPMol<Mol> &mol,
     switch (bond_cfg) {
       case Bond::STEREOTRANS:
       case Bond::STEREOCIS: {
-        if (mol.bondType(bond) != Bond::DOUBLE) {
+        if (mol.bond(bond).getBondType() != Bond::DOUBLE) {
           break;
         }
         auto cfg = std::make_unique<Sp2Bond<Mol>>(
-            mol, bond, mol.beginAtom(bond), mol.endAtom(bond), bond_cfg);
+            mol, bond, mol.bond(bond).getBeginAtom().descriptor(),
+            mol.bond(bond).getEndAtom().descriptor(), bond_cfg);
         if (cfg->getCarriers().size() == 2) {
           configs.push_back({std::move(cfg), isSelected(bonds, index)});
         }
       } break;
       case Bond::STEREOATROPCCW:
       case Bond::STEREOATROPCW: {
-        if (mol.bondType(bond) != Bond::SINGLE) {
+        if (mol.bond(bond).getBondType() != Bond::SINGLE) {
           break;
         }
         auto cfg = std::make_unique<AtropisomerBond<Mol>>(
-            mol, bond, mol.beginAtom(bond), mol.endAtom(bond), bond_cfg);
+            mol, bond, mol.bond(bond).getBeginAtom().descriptor(),
+            mol.bond(bond).getEndAtom().descriptor(), bond_cfg);
         if (cfg->getCarriers().size() == 2) {
           configs.push_back({std::move(cfg), isSelected(bonds, index)});
         }
@@ -292,14 +294,14 @@ void label(ConfigList<Mol> &configs, unsigned int maxRecursiveIterations) {
 
 template <class Mol>
 void clearAtomCIPProperties(CIPMol<Mol> &mol, AtomRef<Mol> atom) {
-  mol.clearAtomProp(atom, common_properties::_CIPCode);
-  mol.clearAtomProp(atom, common_properties::_CIPNeighborOrder);
+  mol.atom(atom).clearProp(common_properties::_CIPCode);
+  mol.atom(atom).clearProp(common_properties::_CIPNeighborOrder);
 }
 
 template <class Mol>
 void clearBondCIPProperties(CIPMol<Mol> &mol, BondRef<Mol> bond) {
-  mol.clearBondProp(bond, common_properties::_CIPCode);
-  mol.clearBondProp(bond, common_properties::_CIPNeighborOrder);
+  mol.bond(bond).clearProp(common_properties::_CIPCode);
+  mol.bond(bond).clearProp(common_properties::_CIPNeighborOrder);
 }
 
 template <class Mol>

@@ -61,10 +61,10 @@ class AtropisomerBond : public Configuration<Mol> {
       case Descriptor::m:
       case Descriptor::p: {
         auto &mol = this->getMol();
-        mol.setBondProp(dp_bond, common_properties::_CIPCode, to_string(desc),
-                        false);
-        mol.setBondProp(dp_bond, common_properties::_CIPNeighborOrder,
-                        d_ranked_anchors, true);
+        mol.bond(dp_bond).setProp(common_properties::_CIPCode, to_string(desc),
+                                  false);
+        mol.bond(dp_bond).setProp(common_properties::_CIPNeighborOrder,
+                                  d_ranked_anchors, true);
         return;
       }
       case Descriptor::R:
@@ -86,7 +86,7 @@ class AtropisomerBond : public Configuration<Mol> {
   }
 
   bool hasPrimaryLabel() const override {
-    return this->getMol().hasBondProp(dp_bond, common_properties::_CIPCode);
+    return this->getMol().bond(dp_bond).hasProp(common_properties::_CIPCode);
   }
 
   Descriptor label(const Rules<Mol> &comp) override {

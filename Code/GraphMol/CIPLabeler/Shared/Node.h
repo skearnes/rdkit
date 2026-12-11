@@ -115,7 +115,7 @@ class Node {
     if (isSet(IMPL_HYDROGEN)) {
       return Atom::NOATOM;
     }
-    return dp_g->getMol().atomIndex(dp_atom);
+    return dp_g->getMol().atom(dp_atom).getIdx();
   }
 
   int getDistance() const { return d_dist; }
@@ -127,7 +127,7 @@ class Node {
     if (dp_atom == mol.noAtom()) {
       return 1;
     }
-    return mol.atomicNum(dp_atom);
+    return mol.atom(dp_atom).getAtomicNum();
   }
 
   unsigned getMassNum() const {
@@ -135,7 +135,7 @@ class Node {
     if (dp_atom == mol.noAtom() || isDuplicate()) {
       return 0u;
     }
-    return mol.isotope(dp_atom);
+    return mol.atom(dp_atom).getIsotope();
   }
 
   double getAtomicMass() const { return d_atomic_mass; }
@@ -160,7 +160,7 @@ class Node {
     const auto &mol = dp_g->getMol();
     auto new_visit = d_visit;
     new_visit[idx] = d_dist + 1;
-    auto atomic_num = atom != mol.noAtom() ? mol.atomicNum(atom) : 1;
+    auto atomic_num = atom != mol.noAtom() ? mol.atom(atom).getAtomicNum() : 1;
     return &dp_g->addNode(std::move(new_visit), atom, atomic_num, d_dist + 1,
                           0);
   }
@@ -236,7 +236,7 @@ class Node {
                               new_dist, flags);
       }
     }
-    auto atomic_num = atom != mol.noAtom() ? mol.atomicNum(atom) : 1;
+    auto atomic_num = atom != mol.noAtom() ? mol.atom(atom).getAtomicNum() : 1;
     return &dp_g->addNode(std::move(new_visit), atom, atomic_num, new_dist,
                           flags);
   }

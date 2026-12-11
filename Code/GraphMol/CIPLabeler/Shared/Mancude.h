@@ -72,10 +72,10 @@ template <class Mol>
 bool SeedTypes(std::vector<Type> &types, CIPMol<Mol> &mol) {
   bool result = false;
   for (const auto atom : mol.atoms()) {
-    const int aidx = mol.atomIndex(atom);
+    const int aidx = mol.atom(atom).getIdx();
 
     // check ring
-    int btypes = mol.totalNumHs(atom);
+    int btypes = mol.atom(atom).getTotalNumHs();
     bool ring = false;
     for (const auto bond : mol.getBonds(atom)) {
       // Given the possible types we have, we only care
@@ -96,8 +96,8 @@ bool SeedTypes(std::vector<Type> &types, CIPMol<Mol> &mol) {
       }
     }
     if (ring) {
-      int q = mol.formalCharge(atom);
-      switch (mol.atomicNum(atom)) {
+      int q = mol.atom(atom).getFormalCharge();
+      switch (mol.atom(atom).getAtomicNum()) {
         case 6:   // C
         case 14:  // Si
         case 32:  // Ge
@@ -142,7 +142,7 @@ void RelaxTypes(std::vector<Type> &types, CIPMol<Mol> &mol) {
   std::list<decltype(mol.getAtom(0))> queue;
   std::vector<int> counts(mol.getNumAtoms(), 0);
   for (auto atom : mol.atoms()) {
-    const auto aidx = mol.atomIndex(atom);
+    const auto aidx = mol.atom(atom).getIdx();
     if (types[aidx] == Type::Other) {
       // This is already Type::Other, no need to reset it!
       continue;
@@ -152,8 +152,8 @@ void RelaxTypes(std::vector<Type> &types, CIPMol<Mol> &mol) {
         // No non-ring bonds are Type::Other already
         continue;
       }
-      const auto nbr = mol.otherAtom(bond, atom);
-      if (types[mol.atomIndex(nbr)] != Type::Other) {
+      const auto nbr = mol.bond(bond).getOtherAtom(mol.atom(atom));
+      if (types[nbr.getIdx()] != Type::Other) {
         ++counts[aidx];
       }
     }
@@ -169,7 +169,7 @@ void RelaxTypes(std::vector<Type> &types, CIPMol<Mol> &mol) {
     const auto atom = queue.front();
     queue.pop_front();
 
-    const auto aidx = mol.atomIndex(atom);
+    const auto aidx = mol.atom(atom).getIdx();
     if (types[aidx] == Type::Other) {
       // shouldn't happen, we only enqueue
       // typed atoms
@@ -185,15 +185,15 @@ void RelaxTypes(std::vector<Type> &types, CIPMol<Mol> &mol) {
       if (!mol.isInRing(bond)) {
         continue;
       }
-      const auto nbr = mol.otherAtom(bond, atom);
-      const auto nbridx = mol.atomIndex(nbr);
+      const auto nbr = mol.bond(bond).getOtherAtom(mol.atom(atom));
+      const auto nbridx = nbr.getIdx();
       if (types[nbridx] == Type::Other) {
         continue;
       }
 
       --counts[nbridx];
       if (counts[nbridx] == 1) {
-        queue.push_back(nbr);
+        queue.push_back(nbr.descriptor());
       }
     }
   }
@@ -211,8 +211,8 @@ void VisitPart(std::vector<int> &parts, const std::vector<Type> &types,
         continue;
       }
 
-      auto nbr = mol.otherAtom(bond, atom);
-      int aidx = mol.atomIndex(nbr);
+      auto nbr = mol.bond(bond).getOtherAtom(mol.atom(atom)).descriptor();
+      int aidx = mol.atom(nbr).getIdx();
 
       if (parts[aidx] == 0 && types[aidx] != Type::Other) {
         parts[aidx] = part;
@@ -233,7 +233,7 @@ int VisitParts(std::vector<int> &parts, const std::vector<Type> &types,
                CIPMol<Mol> &mol) {
   int numparts = 0;
   for (auto atom : mol.atoms()) {
-    int aidx = mol.atomIndex(atom);
+    int aidx = mol.atom(atom).getIdx();
     if (parts[aidx] == 0 && types[aidx] != Type::Other) {
       parts[aidx] = ++numparts;
       VisitPart(parts, types, parts[aidx], atom, mol);
@@ -255,7 +255,7 @@ std::vector<FractionalAtomicNum> calcFracAtomNums(CIPMol<Mol> &mol) {
   std::vector<FractionalAtomicNum> fractions;
   fractions.reserve(num_atoms);
   for (const auto atom : mol.atoms()) {
-    fractions.emplace_back(mol.atomicNum(atom), 1);
+    fractions.emplace_back(mol.atom(atom).getAtomicNum(), 1);
   }
 
   // Mark all atoms which are potentially part of a resonance system.
@@ -300,8 +300,8 @@ std::vector<FractionalAtomicNum> calcFracAtomNums(CIPMol<Mol> &mol) {
     int numerator = 0;
     int denominator = 0;
     for (const auto nbr : mol.getNeighbors(atom)) {
-      if (parts[mol.atomIndex(nbr)] == parts[i]) {
-        numerator += mol.atomicNum(nbr);
+      if (parts[mol.atom(nbr).getIdx()] == parts[i]) {
+        numerator += mol.atom(nbr).getAtomicNum();
         ++denominator;
       }
     }
@@ -327,10 +327,10 @@ std::vector<FractionalAtomicNum> calcFracAtomNums(CIPMol<Mol> &mol) {
     ++denominators[part];
     const auto atom = mol.getAtom(i);
     for (const auto bond : mol.getBonds(atom)) {
-      const auto nbr = mol.otherAtom(bond, atom);
+      const auto nbr = mol.bond(bond).getOtherAtom(mol.atom(atom));
       const auto bord = mol.getBondOrder(bond);
-      if (bord > 1 && parts[mol.atomIndex(nbr)] == part) {
-        numerators[part] += (bord - 1) * mol.atomicNum(nbr);
+      if (bord > 1 && parts[nbr.getIdx()] == part) {
+        numerators[part] += (bord - 1) * nbr.getAtomicNum();
       }
     }
   }

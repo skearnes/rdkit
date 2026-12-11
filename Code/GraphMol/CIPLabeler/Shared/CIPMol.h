@@ -10,8 +10,10 @@
 //
 //! \file CIPLabeler/Shared/CIPMol.h
 //! The molecule CIPLabeler labels, as a template over the molecule type.
-//! CIPMol is the only part of CIPLabeler that reads or writes the molecule:
-//! the digraph, the rules and the configurations call its members.
+//! CIPMol binds the molecule. The digraph, the rules and the configurations
+//! read and label its atoms and bonds through the handles that atom() and
+//! bond() return, and ask CIPMol for what a handle has no member for: the
+//! kekulized bond orders, ring membership, and fractional atomic numbers.
 //! CIPLabeler.cpp builds CIPLabeler for v1's molecules and
 //! V2/CIPLabeler.cpp for v2's; each includes its handle specializations
 //! first. The namespace is not Shared::CIPLabeler, which would hide
@@ -66,7 +68,7 @@ class CIPMol {
     if (d_atomnums.empty()) {
       d_atomnums = calcFracAtomNums(*this);
     }
-    return d_atomnums[atomIndex(atom)];
+    return d_atomnums[AtomHandle<Mol>(d_mol, atom).getIdx()];
   }
 
   unsigned getNumAtoms() const { return molecule().getNumAtoms(); }
@@ -105,7 +107,7 @@ class CIPMol {
       molecule().fastFindRings();
     }
 
-    return rings->numBondRings(bondIndex(bond)) != 0u;
+    return rings->numBondRings(BondHandle<Mol>(d_mol, bond).getIdx()) != 0u;
   }
 
   // Integer bond order of a kekulized molecule
@@ -126,7 +128,8 @@ class CIPMol {
       }
     }
 
-    const auto bond_type = d_kekulized_bonds.at(bondIndex(bond));
+    const auto bond_type =
+        d_kekulized_bonds.at(BondHandle<Mol>(d_mol, bond).getIdx());
 
     // Dative bonds might need to be considered with a different bond order
     // for the end atom at the end of the bond.
@@ -163,45 +166,10 @@ class CIPMol {
   AtomRef<Mol> noAtom() const { return molecule().noAtom(); }
   BondRef<Mol> noBond() const { return molecule().noBond(); }
 
-  unsigned int atomIndex(AtomRef<Mol> atom) const {
-    return AtomHandle<Mol>(d_mol, atom).getIdx();
-  }
-  unsigned int bondIndex(BondRef<Mol> bond) const {
-    return BondHandle<Mol>(d_mol, bond).getIdx();
-  }
-  AtomRef<Mol> otherAtom(BondRef<Mol> bond, AtomRef<Mol> atom) const {
-    return BondHandle<Mol>(d_mol, bond)
-        .getOtherAtom(AtomHandle<Mol>(d_mol, atom))
-        .descriptor();
-  }
-  AtomRef<Mol> beginAtom(BondRef<Mol> bond) const {
-    return BondHandle<Mol>(d_mol, bond).getBeginAtom().descriptor();
-  }
-  AtomRef<Mol> endAtom(BondRef<Mol> bond) const {
-    return BondHandle<Mol>(d_mol, bond).getEndAtom().descriptor();
-  }
-
-  int atomicNum(AtomRef<Mol> atom) const {
-    return AtomHandle<Mol>(d_mol, atom).getAtomicNum();
-  }
-  int formalCharge(AtomRef<Mol> atom) const {
-    return AtomHandle<Mol>(d_mol, atom).getFormalCharge();
-  }
-  unsigned int isotope(AtomRef<Mol> atom) const {
-    return AtomHandle<Mol>(d_mol, atom).getIsotope();
-  }
-  unsigned int totalNumHs(AtomRef<Mol> atom) const {
-    return AtomHandle<Mol>(d_mol, atom).getTotalNumHs();
-  }
-  Atom::ChiralType chiralTag(AtomRef<Mol> atom) const {
-    return AtomHandle<Mol>(d_mol, atom).getChiralTag();
-  }
-  Bond::BondType bondType(BondRef<Mol> bond) const {
-    return BondHandle<Mol>(d_mol, bond).getBondType();
-  }
-  Bond::BondStereo bondStereo(BondRef<Mol> bond) const {
-    return BondHandle<Mol>(d_mol, bond).getStereo();
-  }
+  //! The handles of an atom and a bond, through which the digraph, the rules,
+  //! and the configurations read and label them.
+  AtomHandle<Mol> atom(AtomRef<Mol> atom) const { return {d_mol, atom}; }
+  BondHandle<Mol> bond(BondRef<Mol> bond) const { return {d_mol, bond}; }
 
   //! The double bond's stereo atoms, as Chirality::findStereoAtoms finds them.
   INT_VECT findStereoAtoms(BondRef<Mol> bond) const {
@@ -219,41 +187,17 @@ class CIPMol {
         atomAndBondVecs[1].second.empty()) {
       return false;
     }
-    anchor1 = otherAtom(atomAndBondVecs[0].second[0], atomAndBondVecs[0].first);
-    anchor2 = otherAtom(atomAndBondVecs[1].second[0], atomAndBondVecs[1].first);
+    anchor1 =
+        BondHandle<Mol>(d_mol, atomAndBondVecs[0].second[0])
+            .getOtherAtom(AtomHandle<Mol>(d_mol, atomAndBondVecs[0].first))
+            .descriptor();
+    anchor2 =
+        BondHandle<Mol>(d_mol, atomAndBondVecs[1].second[0])
+            .getOtherAtom(AtomHandle<Mol>(d_mol, atomAndBondVecs[1].first))
+            .descriptor();
     return true;
   }
 
-  void setBondStereo(BondRef<Mol> bond, Bond::BondStereo stereo) {
-    BondHandle<Mol>(d_mol, bond).setStereo(stereo);
-  }
-  void setStereoAtoms(BondRef<Mol> bond, unsigned int beginAtomIdx,
-                      unsigned int endAtomIdx) {
-    BondHandle<Mol>(d_mol, bond).setStereoAtoms(beginAtomIdx, endAtomIdx);
-  }
-
-  bool hasAtomProp(AtomRef<Mol> atom, std::string_view key) const {
-    return AtomHandle<Mol>(d_mol, atom).hasProp(key);
-  }
-  bool hasBondProp(BondRef<Mol> bond, std::string_view key) const {
-    return BondHandle<Mol>(d_mol, bond).hasProp(key);
-  }
-  template <class T>
-  void setAtomProp(AtomRef<Mol> atom, std::string_view key, const T &value,
-                   bool computed) {
-    AtomHandle<Mol>(d_mol, atom).setProp(key, value, computed);
-  }
-  template <class T>
-  void setBondProp(BondRef<Mol> bond, std::string_view key, const T &value,
-                   bool computed) {
-    BondHandle<Mol>(d_mol, bond).setProp(key, value, computed);
-  }
-  void clearAtomProp(AtomRef<Mol> atom, std::string_view key) {
-    AtomHandle<Mol>(d_mol, atom).clearProp(key);
-  }
-  void clearBondProp(BondRef<Mol> bond, std::string_view key) {
-    BondHandle<Mol>(d_mol, bond).clearProp(key);
-  }
   template <class T>
   void setMolProp(std::string_view key, const T &value, bool computed) {
     molecule().setProp(key, value, computed);

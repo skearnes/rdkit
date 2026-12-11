@@ -53,12 +53,12 @@ class Digraph {
       : d_mol{mol}, dp_rule6Ref{mol.noAtom()} {
     PRECONDITION(atom != mol.noAtom(), "cannot init digraph on no atom")
     auto visit = std::vector<std::uint32_t>(d_mol.getNumAtoms());
-    visit[d_mol.atomIndex(atom)] = 1;
+    visit[d_mol.atom(atom).getIdx()] = 1;
 
     auto dist = 1;
     auto flags = 0x0;
 
-    auto atomic_num = d_mol.atomicNum(atom);
+    auto atomic_num = d_mol.atom(atom).getAtomicNum();
     dp_root = &addNode(std::move(visit), atom, atomic_num, dist, flags);
     dp_origin = dp_root;
     d_atropisomerMode = atropisomerMode;
@@ -148,8 +148,9 @@ class Digraph {
 
     // create 'explicit' nodes
     for (const auto bond : d_mol.getBonds(atom)) {
-      const auto nbr = d_mol.otherAtom(bond, atom);
-      const int nbrIdx = d_mol.atomIndex(nbr);
+      const auto nbr =
+          d_mol.bond(bond).getOtherAtom(d_mol.atom(atom)).descriptor();
+      const int nbrIdx = d_mol.atom(nbr).getIdx();
       const int bord = d_mol.getBondOrder(bond);
       const int virtual_nodes = bord - 1;
 
@@ -160,7 +161,7 @@ class Digraph {
         // duplicate nodes for bond orders (except for root atoms...)
         // for example >S=O
         if (dp_origin != beg || d_atropisomerMode) {
-          if (d_mol.formalCharge(atom) < 0 &&
+          if (d_mol.atom(atom).getFormalCharge() < 0 &&
               d_mol.getFractionalAtomicNum(atom).isAveraged()) {
             end = beg->newBondDuplicateChild(nbrIdx, nbr);
             addEdge(beg, bond, end);
@@ -182,7 +183,7 @@ class Digraph {
         auto end = beg->newRingDuplicateChild(nbrIdx, nbr);
         addEdge(beg, bond, end);
 
-        if (d_mol.formalCharge(atom) < 0 &&
+        if (d_mol.atom(atom).getFormalCharge() < 0 &&
             d_mol.getFractionalAtomicNum(atom).isAveraged()) {
           end = beg->newBondDuplicateChild(nbrIdx, nbr);
           addEdge(beg, bond, end);
@@ -196,7 +197,7 @@ class Digraph {
     }
 
     // Create implicit hydrogen nodes
-    const int hcnt = d_mol.totalNumHs(atom);
+    const int hcnt = d_mol.atom(atom).getTotalNumHs();
     for (int i = 0; i < hcnt; ++i) {
       auto end = beg->newImplicitHydrogenChild();
       addEdge(beg, d_mol.noBond(), end);

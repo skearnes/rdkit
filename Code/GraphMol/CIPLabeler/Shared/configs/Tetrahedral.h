@@ -35,9 +35,10 @@ class Tetrahedral : public Configuration<Mol> {
   Tetrahedral(CIPMol<Mol> &mol, AtomRef<Mol> focus)
       : Configuration<Mol>(mol, focus) {
     CHECK_INVARIANT(focus != mol.noAtom(), "bad atom")
-    CHECK_INVARIANT(mol.chiralTag(focus) == Atom::CHI_TETRAHEDRAL_CCW ||
-                        mol.chiralTag(focus) == Atom::CHI_TETRAHEDRAL_CW,
-                    "bad config")
+    CHECK_INVARIANT(
+        mol.atom(focus).getChiralTag() == Atom::CHI_TETRAHEDRAL_CCW ||
+            mol.atom(focus).getChiralTag() == Atom::CHI_TETRAHEDRAL_CW,
+        "bad config")
 
     std::vector<AtomRef<Mol>> carriers;
     carriers.reserve(4);
@@ -70,10 +71,11 @@ class Tetrahedral : public Configuration<Mol> {
       case Descriptor::s: {
         auto &mol = this->getMol();
         auto chiralAtom = this->getFocus();
-        mol.setAtomProp(chiralAtom, common_properties::_CIPCode,
-                        to_string(desc), false);
-        mol.setAtomProp(chiralAtom, common_properties::_CIPNeighborOrder,
-                        d_ranked_anchors, true);
+        mol.atom(chiralAtom)
+            .setProp(common_properties::_CIPCode, to_string(desc), false);
+        mol.atom(chiralAtom)
+            .setProp(common_properties::_CIPNeighborOrder, d_ranked_anchors,
+                     true);
         return;
       }
       case Descriptor::seqTrans:
@@ -95,8 +97,9 @@ class Tetrahedral : public Configuration<Mol> {
   }
 
   bool hasPrimaryLabel() const override {
-    return this->getMol().hasAtomProp(this->getFocus(),
-                                      common_properties::_CIPCode);
+    return this->getMol()
+        .atom(this->getFocus())
+        .hasProp(common_properties::_CIPCode);
   }
 
   Descriptor label(const Rules<Mol> &comp) override {
@@ -186,7 +189,7 @@ class Tetrahedral : public Configuration<Mol> {
       // know where the implicit H may be ("before" or "after" a
       // potential 1H with lower priority?), so we just ignore it
       // in the ranked neighbors list
-      d_ranked_anchors.push_back(mol.atomIndex(atom));
+      d_ranked_anchors.push_back(mol.atom(atom).getIdx());
 
       ++idx;
     }
@@ -205,7 +208,7 @@ class Tetrahedral : public Configuration<Mol> {
       throw std::runtime_error("Could not calculate parity! Carrier mismatch");
     }
 
-    auto config = mol.chiralTag(focus);
+    auto config = mol.atom(focus).getChiralTag();
     if (parity == 1) {
       if (config == Atom::CHI_TETRAHEDRAL_CCW) {
         config = Atom::CHI_TETRAHEDRAL_CW;
