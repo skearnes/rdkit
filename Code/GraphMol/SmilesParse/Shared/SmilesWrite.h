@@ -417,9 +417,9 @@ std::string fragmentSmilesConstruct(
   if (params.canonical && params.doIsomericSmiles) {
     molecule.canonicalizeEnhancedStereo(&ranks);
   }
-  CanonTraversal::canonicalizeFragment(
-      mol, atomIdx, colors, ranks, molStack, atomsInPlay, bondsInPlay,
-      bondSymbols, params.doIsomericSmiles, params.doRandom, true);
+  molecule.canonicalizeFragment(atomIdx, colors, ranks, molStack, atomsInPlay,
+                                bondsInPlay, bondSymbols,
+                                params.doIsomericSmiles, params.doRandom, true);
   std::string res;
   for (auto &mSE : molStack) {
     switch (mSE.type) {

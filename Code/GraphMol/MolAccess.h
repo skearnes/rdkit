@@ -262,6 +262,13 @@ class MolHandle<Mol> {
   {
     Canon::canonicalizeEnhancedStereo(mol(), atomRanks);
   }
+  //! Chirality::findPotentialStereo, which reads the molecule's own rings.
+  std::vector<Chirality::StereoInfo> findPotentialStereo(
+      bool cleanIt, bool flagPossible) const
+    requires(!std::is_const_v<Mol>)
+  {
+    return Chirality::findPotentialStereo(mol(), cleanIt, flagPossible);
+  }
   void cleanupAtropisomerStereoGroups() const
     requires(!std::is_const_v<Mol>)
   {
@@ -417,6 +424,21 @@ class MolHandle<Mol> {
   }
 
   // Entry points.
+  //! Canon::canonicalizeFragment over the atoms in \c atomsInPlay.
+  void canonicalizeFragment(int atomIdx, std::vector<Canon::AtomColors> &colors,
+                            const std::vector<unsigned int> &ranks,
+                            MolStack &molStack,
+                            const boost::dynamic_bitset<> *atomsInPlay,
+                            const boost::dynamic_bitset<> *bondsInPlay,
+                            const std::vector<std::string> *bondSymbols,
+                            bool doIsomericSmiles, bool doRandom,
+                            bool doChiralInversions) const
+    requires(!std::is_const_v<Mol>)
+  {
+    Canon::canonicalizeFragment(mol(), atomIdx, colors, ranks, molStack,
+                                atomsInPlay, bondsInPlay, bondSymbols,
+                                doIsomericSmiles, doRandom, doChiralInversions);
+  }
   //! Kekulizes a writer's copy, which is an RWMol: the mol block writer's
   //! copy, or a fragment that the SMILES writer copied with getMolFrags.
   void kekulizeForWriting() const

@@ -28,4 +28,18 @@ void canonicalizeEnhancedStereo(RDMol &mol,
   }
   Shared::CanonTraversal::canonicalizeEnhancedStereo(mol, *atomRanks);
 }
+
+void canonicalizeFragment(RDMol &mol, int atomIdx,
+                          std::vector<RDKit::Canon::AtomColors> &colors,
+                          const std::vector<unsigned int> &ranks,
+                          std::vector<detail::MolStackElem> &molStack,
+                          const boost::dynamic_bitset<> *atomsInPlay,
+                          const boost::dynamic_bitset<> *bondsInPlay,
+                          const std::vector<std::string> *bondSymbols,
+                          bool doIsomericSmiles, bool doRandom,
+                          bool doChiralInversions) {
+  Shared::CanonTraversal::canonicalizeFragment(
+      mol, atomIdx, colors, ranks, molStack, atomsInPlay, bondsInPlay,
+      bondSymbols, doIsomericSmiles, doRandom, doChiralInversions);
+}
 }  // namespace RDKit::v2::Canon

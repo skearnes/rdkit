@@ -19,7 +19,10 @@
 #include <RDGeneral/export.h>
 #include <RDGeneral/types.h>
 
+#include <boost/dynamic_bitset.hpp>
+
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace RDKit {
@@ -45,6 +48,18 @@ namespace Canon {
 //! counterclockwise. Ranks the atoms when \c atomRanks is null.
 RDKIT_GRAPHMOLV2_EXPORT void canonicalizeEnhancedStereo(
     RDMol &mol, const std::vector<unsigned int> *atomRanks = nullptr);
+
+//! Constructs the canonical traversal of the fragment that contains
+//! \c atomIdx into \c molStack, as v1's Canon::canonicalizeFragment does.
+//! Sets bond directions and chiral tags to fit the traversal order.
+RDKIT_GRAPHMOLV2_EXPORT void canonicalizeFragment(
+    RDMol &mol, int atomIdx, std::vector<RDKit::Canon::AtomColors> &colors,
+    const std::vector<unsigned int> &ranks,
+    std::vector<detail::MolStackElem> &molStack,
+    const boost::dynamic_bitset<> *atomsInPlay,
+    const boost::dynamic_bitset<> *bondsInPlay,
+    const std::vector<std::string> *bondSymbols, bool doIsomericSmiles,
+    bool doRandom, bool doChiralInversions);
 }  // namespace Canon
 }  // namespace v2
 

@@ -197,7 +197,7 @@ Sharing pays while the types differ at a few call sites of a long body, as in Ke
 
 - **Upstream merges conflict by design.** An upstream fix to a v1 file whose body moved to `Shared/` conflicts on the next `master` merge, and resolving it means applying the fix to the shared body.
 - **The handles grow with each port**, and a member added for one body must be added for each type.
-- **Each file that calls a body compiles its own copy**, trading code size for inlining.
+- **Internal linkage gives each file that uses a body its own copy.** A body that runs another algorithm calls that algorithm's entry point through `MolHandle`, so each algorithm is built once per type, in its entry point's file. Only small helpers, such as FindStereo's center tests, are built into each file that calls them.
 - **Templates are harder to read and debug** than plain functions.
 - **A port keeps v1's structure** to keep v1's speed, so a shared body can't be restructured around `RDMol`'s flat arrays.
 
@@ -208,4 +208,3 @@ Sharing pays while the types differ at a few call sites of a long body, as in Ke
 - **If upstream wants legacy modes in v2**, `hasLegacyModes` becomes `true` for `RDMol` and its switch members read v1's switches, and the shared bodies build v1's legacy paths for v2 as they are.
 - **If an algorithm's speed matters more for v2 than for v1**, it can move out of `Shared/` into a v2-only implementation, with the v1-versus-v2 comparisons kept as the guard.
 
-Open question for review: is internal linkage worth the code size, or should a body get one explicit instantiation per type?
