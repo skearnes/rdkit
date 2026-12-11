@@ -31,7 +31,7 @@ rdkit_library(FileParsers
     CDXMLParser.cpp
     Mol2FileParser.cpp MolFileParser.cpp
     SCSRMolFileParser.cpp
-    MolSGroupParsing.cpp MolSGroupWriting.cpp
+    MolSGroupParsing.cpp
     MolFileStereochem.cpp MolFileWriter.cpp
     ForwardSDMolSupplier.cpp SDMolSupplier.cpp SDWriter.cpp
     SmilesMolSupplier.cpp

@@ -28,6 +28,7 @@
 #include <GraphMol/V2/PropToken.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/Rings.h>
+#include <GraphMol/V2/SubstanceGroup.h>
 #include <GraphMol/V2/new_canon.h>
 #include <GraphMol/details.h>
 #include <Geometry/point.h>
@@ -285,6 +286,16 @@ class MolHandle<Mol> {
   }
 
   // Conformers.
+  unsigned int numConformers() const { return constMol().getNumConformers(); }
+  //! The conformer with the ID, or the first for a negative ID. Throws
+  //! ConformerException if there is no such conformer.
+  ConformerRef conformer(int confId) const {
+    const auto &m = constMol();
+    const double *positions = m.getConformerPositions(confId);
+    const std::uint32_t id =
+        confId < 0 ? m.getConformerId(0) : static_cast<std::uint32_t>(confId);
+    return {positions, m.is3DConformer(id)};
+  }
   static bool hasConformer(ConformerRef conf) {
     return conf.positions != nullptr;
   }
@@ -309,8 +320,22 @@ class MolHandle<Mol> {
     return v2::detail::pickBondsToWedge(mol(), conf);
   }
 
-  // Properties and caches.
+  // Substance groups.
   auto &substanceGroups() const { return mol().getSubstanceGroups(); }
+  //! A substance group of the type for the molecule, which addSubstanceGroup
+  //! adds to it.
+  v2::SubstanceGroup newSubstanceGroup(const std::string &type) const
+    requires(!std::is_const_v<Mol>)
+  {
+    return v2::SubstanceGroup(&mol(), type);
+  }
+  void addSubstanceGroup(v2::SubstanceGroup &&sgroup) const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::addSubstanceGroup(mol(), std::move(sgroup));
+  }
+
+  // Properties and caches.
   //! Whether the molecule as a whole has the property.
   bool hasProp(std::string_view key) const {
     return constMol().hasProp(v2::PropToken(key));

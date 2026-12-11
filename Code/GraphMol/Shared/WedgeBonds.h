@@ -639,6 +639,24 @@ inline int BondGetDirCode(const BondDir dir) {
   return res;
 }
 
+//! The body of Chirality::GetMolFileBondStereoInfo for a bond of \c mol, with
+//! the molecule's rings: the V2000 stereo code for \c bond, and whether its
+//! line names the end atom first.
+template <class Mol, class BondRef, class ConfRef>
+void getMolFileBondStereoInfo(const Mol &mol, const RingInfo &rings,
+                              BondRef bond, const WedgeInfoMap &wedgeBonds,
+                              ConfRef conf, int &dirCode, bool &reverse) {
+  reverse = false;
+  BondDir dir = BondDir::NONE;
+  if (canHaveDirection(mol, bond)) {
+    getWedgeBondStereoInfo(mol, bond, wedgeBonds, conf, dir, reverse);
+  } else if (BondHandle<const Mol>(mol, bond).bondType() == Bond::DOUBLE &&
+             shouldBeACrossedBond(mol, rings, bond)) {
+    dir = BondDir::EITHERDOUBLE;
+  }
+  dirCode = BondGetDirCode(dir);
+}
+
 //! The body of Chirality::detail::pickBondToWedge: the index of the bond to
 //! wedge for \c atom, or -1 if there is none. With a 2D conformer, the bonds
 //! of a bridged ring system rank by their distance from its center.

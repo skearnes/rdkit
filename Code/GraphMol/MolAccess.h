@@ -261,6 +261,12 @@ class MolHandle<Mol> {
   }
 
   // Conformers.
+  unsigned int numConformers() const { return constMol().getNumConformers(); }
+  //! The conformer with the ID, or the first for a negative ID. Throws
+  //! ConformerException if there is no such conformer.
+  ConformerRef conformer(int confId) const {
+    return &constMol().getConformer(confId);
+  }
   static bool hasConformer(ConformerRef conf) { return conf != nullptr; }
   static bool conformerIs3D(ConformerRef conf) { return conf->is3D(); }
   static const RDGeom::Point3D &conformerAtomPos(ConformerRef conf,
@@ -282,8 +288,22 @@ class MolHandle<Mol> {
     return Chirality::pickBondsToWedge(mol(), nullptr, conf);
   }
 
-  // Properties and caches.
+  // Substance groups.
   auto &substanceGroups() const { return getSubstanceGroups(mol()); }
+  //! A substance group of the type for the molecule, which addSubstanceGroup
+  //! adds to it.
+  SubstanceGroup newSubstanceGroup(const std::string &type) const
+    requires(!std::is_const_v<Mol>)
+  {
+    return SubstanceGroup(&mol(), type);
+  }
+  void addSubstanceGroup(SubstanceGroup &&sgroup) const
+    requires(!std::is_const_v<Mol>)
+  {
+    RDKit::addSubstanceGroup(mol(), std::move(sgroup));
+  }
+
+  // Properties and caches.
   //! Whether the molecule as a whole has the property.
   bool hasProp(std::string_view key) const { return constMol().hasProp(key); }
   //! Reads the molecule's property into \c value, if it has it.

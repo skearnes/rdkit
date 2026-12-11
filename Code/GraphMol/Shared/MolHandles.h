@@ -299,6 +299,10 @@ concept MolHandleApi = requires(
   { molecule.copyStereoGroup(0u, groups) } -> std::same_as<void>;
   { molecule.isStereochemDone() } -> std::same_as<bool>;
   // Conformers.
+  { molecule.numConformers() } -> std::same_as<unsigned int>;
+  {
+    molecule.conformer(0)
+  } -> std::same_as<typename MolHandle<Mol>::ConformerRef>;
   { molecule.hasConformer(conf) } -> std::same_as<bool>;
   { molecule.conformerIs3D(conf) } -> std::same_as<bool>;
   {
@@ -336,6 +340,7 @@ concept WritableMolHandleApi =
              std::vector<typename MolHandle<Mol>::AtomDescriptor> &&atoms,
              std::vector<typename MolHandle<Mol>::BondDescriptor> &&bonds,
              StereoGroupType type, std::string_view key,
+             const std::string &sgroupType,
              const std::vector<unsigned int> &isotopes,
              const std::vector<unsigned int> *ranks,
              const boost::dynamic_bitset<> &bits, VECT_INT_VECT &rings,
@@ -355,6 +360,10 @@ concept WritableMolHandleApi =
         molecule.wedgeBondsFromAtropisomers(conf, wedges)
       } -> std::same_as<void>;
       { molecule.pickBondsToWedge(conf) };
+      // Substance groups.
+      {
+        molecule.addSubstanceGroup(molecule.newSubstanceGroup(sgroupType))
+      } -> std::same_as<void>;
       // Properties and caches.
       { molecule.clearIsotopicHs() } -> std::same_as<void>;
       { molecule.setIsotopicHs(0u, isotopes) } -> std::same_as<void>;

@@ -26,7 +26,6 @@
 #include <GraphMol/Atropisomers.h>
 
 #include <GraphMol/FileParsers/FileParsers.h>
-#include <GraphMol/FileParsers/MolSGroupWriting.h>
 #include <GraphMol/FileParsers/MolFileStereochem.h>
 #include "MarvinParser.h"
 #include "MarvinDefs.h"
@@ -41,8 +40,6 @@
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/algorithm/string.hpp>
 #include <RDGeneral/BoostEndInclude.h>
-
-using namespace RDKit::SGroupWriting;
 
 #define ARROW_MIN_LENGTH 1.0
 #define ARROW_SPACE 0.5

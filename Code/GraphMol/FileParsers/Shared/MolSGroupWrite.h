@@ -10,8 +10,7 @@
 //! \file FileParsers/Shared/MolSGroupWrite.h
 //! The V2000 and V3000 substance-group writers of the mol block writer, as
 //! templates over the molecule type and its substance-group type.
-//! MolSGroupWriting.cpp builds them for v1's molecules; it includes its
-//! handle specializations first.
+//! FileParsers/Shared/MolFileWrite.h calls them.
 #ifndef RD_SHARED_MOLSGROUPWRITE_H
 #define RD_SHARED_MOLSGROUPWRITE_H
 
