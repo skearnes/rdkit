@@ -419,8 +419,6 @@ class MolHandle<Mol> {
     std::vector<std::unique_ptr<v2::RDMol>> res;
     res.reserve(numFragments);
     for (unsigned int fragIdx = 0; fragIdx < numFragments; ++fragIdx) {
-      // TODO(skearnes/rdkit#98): each copy removes the other fragments'
-      // atoms one at a time, which is quadratic in the number of atoms.
       auto &frag = *res.emplace_back(std::make_unique<v2::RDMol>(mol));
       frag.clearConformers();
       if (numFragments == 1) {

@@ -28,6 +28,8 @@
 #include <future>
 #include <map>
 #include <memory>
+#include <random>
+#include <set>
 #include <span>
 #include <sstream>
 #include <string>
@@ -666,6 +668,266 @@ TEST_CASE("Converting a molecule RDMol cannot hold throws") {
     CHECK_THROWS_WITH(toRWMol(converted),
                       ContainsSubstring("bonds to be in index order"));
   }
+}
+
+namespace {
+
+using Removal = std::pair<std::vector<uint32_t>, std::vector<uint32_t>>;
+
+//! Removes \c atoms, their bonds, and \c bonds from \c mol one call at a time:
+//! the bonds, then the atoms, each in decreasing index order.
+void removeOneAtATime(RDMol &mol, const Removal &removal) {
+  const auto &[atoms, bonds] = removal;
+  std::set<uint32_t> allBonds(bonds.begin(), bonds.end());
+  for (uint32_t atom : atoms) {
+    const auto [begin, end] = mol.getAtomBonds(atom);
+    allBonds.insert(begin, end);
+  }
+  for (auto it = allBonds.rbegin(); it != allBonds.rend(); ++it) {
+    mol.removeBond(*it);
+  }
+  const std::set<uint32_t> atomSet(atoms.begin(), atoms.end());
+  for (auto it = atomSet.rbegin(); it != atomSet.rend(); ++it) {
+    mol.removeAtom(*it);
+  }
+}
+
+//! Removes \c atoms and \c bonds from \c mol in one batch edit.
+void removeInBatch(RDMol &mol, const Removal &removal) {
+  mol.beginBatchEdit();
+  for (uint32_t atom : removal.first) {
+    mol.removeAtom(atom);
+  }
+  for (uint32_t bond : removal.second) {
+    mol.removeBond(bond);
+  }
+  mol.commitBatchEdit();
+}
+
+//! Drops \c mol's empty bookmarks, which an ROMol cannot hold.
+void dropEmptyBookmarks(RDMol &mol) {
+  std::vector<int> atomMarks;
+  for (const auto &[mark, atoms] : mol.getAtomBookmarks()) {
+    if (atoms.empty()) {
+      atomMarks.push_back(mark);
+    }
+  }
+  for (int mark : atomMarks) {
+    mol.clearAtomBookmark(mark);
+  }
+  std::vector<int> bondMarks;
+  for (const auto &[mark, bonds] : mol.getBondBookmarks()) {
+    if (bonds.empty()) {
+      bondMarks.push_back(mark);
+    }
+  }
+  for (int mark : bondMarks) {
+    mol.clearBondBookmark(mark);
+  }
+}
+
+//! Every \c step'th index below \c count, from \c offset.
+std::vector<uint32_t> every(uint32_t count, uint32_t step, uint32_t offset) {
+  std::vector<uint32_t> result;
+  for (uint32_t i = offset; i < count; i += step) {
+    result.push_back(i);
+  }
+  return result;
+}
+
+//! Removals from \c mol: none, every atom, every bond, regular subsets, a
+//! removal that marks atoms and bonds twice, and random subsets.
+std::vector<Removal> removalsFor(const RDMol &mol, std::mt19937 &rng) {
+  const uint32_t numAtoms = mol.getNumAtoms();
+  const uint32_t numBonds = mol.getNumBonds();
+  std::vector<Removal> result{
+      {{}, {}},
+      {every(numAtoms, 1, 0), {}},
+      {{}, every(numBonds, 1, 0)},
+      {every(numAtoms, 3, 0), {}},
+      {{}, every(numBonds, 2, 1)},
+      {every(numAtoms, 4, 1), every(numBonds, 3, 2)},
+  };
+  if (numAtoms > 1 && numBonds > 0) {
+    result.push_back({{numAtoms - 1, 0, numAtoms - 1}, {0, 0}});
+  }
+  for (int trial = 0; trial < 6; ++trial) {
+    Removal removal;
+    for (uint32_t atom = 0; atom < numAtoms; ++atom) {
+      if (rng() % 100 < 30) {
+        removal.first.push_back(atom);
+      }
+    }
+    for (uint32_t bond = 0; bond < numBonds; ++bond) {
+      if (rng() % 100 < 25) {
+        removal.second.push_back(bond);
+      }
+    }
+    result.push_back(std::move(removal));
+  }
+  return result;
+}
+
+//! Molecules carrying the state that removing atoms and bonds updates.
+std::vector<std::unique_ptr<RWMol>> batchEditInputs() {
+  std::vector<std::string> smiles = corpus();
+  smiles.insert(smiles.end(),
+                {"CCC(C)C(C)CC |Sg:n:2,3::ht,Sg:n:4,5::hh|",
+                 "CCOCC |SgD:2:PieceName:val::::,SgD:0,1:other:x::::|",
+                 "CCO |atomProp:0.p1.5:2.p2.x|",
+                 "C[C@H](F)C[C@@H](Cl)C[C@H](Br)C |o1:1,&1:4,&2:7|",
+                 "C/C=C/C=C/C", "C1CC2CCC1CC2", "c1ccccc1.C[Fe]"});
+  std::vector<std::unique_ptr<RWMol>> mols;
+  for (const auto &text : smiles) {
+    std::unique_ptr<RWMol> mol(SmilesToMol(text));
+    REQUIRE(mol);
+    mols.push_back(std::move(mol));
+  }
+
+  // Hydrogens, conformers, and computed properties.
+  auto withHs = std::make_unique<RWMol>(*mols[5]);
+  MolOps::addHs(*withHs);
+  auto *conformer = new Conformer(withHs->getNumAtoms());
+  for (uint32_t i = 0; i < withHs->getNumAtoms(); ++i) {
+    conformer->setAtomPos(i, RDGeom::Point3D(i, 2.0 * i, -1.0 * i));
+  }
+  withHs->addConformer(conformer, true);
+  auto *second = new Conformer(*conformer);
+  second->setId(9);
+  second->set3D(false);
+  withHs->addConformer(second, false);
+  withHs->getAtomWithIdx(1)->setProp("rank", 2, true);
+  withHs->getAtomWithIdx(4)->setProp("rank", 5, true);
+  withHs->getBondWithIdx(2)->setProp("weight", 0.5, true);
+  withHs->getBondWithIdx(3)->setProp("label", std::string("kept"));
+  mols.push_back(std::move(withHs));
+
+  // Nested substance groups, a superatom, and a polymer's crossing state.
+  std::unique_ptr<RWMol> grouped(SmilesToMol("CC(C)COCC"));
+  REQUIRE(grouped);
+  SubstanceGroup polymer(grouped.get(), "SRU");
+  polymer.setProp("index", 1u);
+  polymer.addAtomWithIdx(1);
+  polymer.addAtomWithIdx(2);
+  polymer.addBondWithIdx(0);
+  polymer.addBondWithIdx(2);
+  polymer.addCState(0, RDGeom::Point3D(0.5, 0.5, 0));
+  addSubstanceGroup(*grouped, polymer);
+  SubstanceGroup child(grouped.get(), "DAT");
+  child.setProp("index", 2u);
+  child.setProp("PARENT", 1u);
+  child.addAtomWithIdx(5);
+  addSubstanceGroup(*grouped, child);
+  SubstanceGroup grandchild(grouped.get(), "DAT");
+  grandchild.setProp("index", 3u);
+  grandchild.setProp("PARENT", 2u);
+  grandchild.addAtomWithIdx(6);
+  addSubstanceGroup(*grouped, grandchild);
+  SubstanceGroup superatom(grouped.get(), "SUP");
+  superatom.addAtomWithIdx(4);
+  superatom.addBondWithIdx(3);
+  superatom.addAttachPoint(4, 3, "1");
+  addSubstanceGroup(*grouped, superatom);
+  mols.push_back(std::move(grouped));
+
+  // Stereo groups with bonds, as atropisomers have.
+  std::unique_ptr<RWMol> axial(SmilesToMol("C[C@H](F)CC(C)CC(Br)CC"));
+  REQUIRE(axial);
+  std::vector<StereoGroup> stereoGroups;
+  stereoGroups.emplace_back(
+      StereoGroupType::STEREO_OR, std::vector<Atom *>{axial->getAtomWithIdx(1)},
+      std::vector<Bond *>{axial->getBondWithIdx(3), axial->getBondWithIdx(7)},
+      1);
+  stereoGroups.emplace_back(
+      StereoGroupType::STEREO_AND, std::vector<Atom *>{},
+      std::vector<Bond *>{axial->getBondWithIdx(5), axial->getBondWithIdx(8)},
+      1);
+  axial->setStereoGroups(std::move(stereoGroups));
+  mols.push_back(std::move(axial));
+
+  // Monomer information and bookmarks.
+  std::unique_ptr<RWMol> residue(SmilesToMol("NCC(=O)OCC"));
+  REQUIRE(residue);
+  residue->getAtomWithIdx(0)->setMonomerInfo(
+      new AtomPDBResidueInfo(" N  ", 1, "", "GLY", 7, "A"));
+  residue->getAtomWithIdx(3)->setMonomerInfo(
+      new AtomMonomerInfo(AtomMonomerInfo::AtomMonomerType::OTHER, "oxygen"));
+  residue->getAtomWithIdx(6)->setMonomerInfo(
+      new AtomPDBResidueInfo(" C  ", 7, "", "ETH", 8, "B"));
+  residue->setAtomBookmark(residue->getAtomWithIdx(1), 3);
+  residue->setAtomBookmark(residue->getAtomWithIdx(0), 3);
+  residue->setAtomBookmark(residue->getAtomWithIdx(5), 3);
+  residue->setAtomBookmark(residue->getAtomWithIdx(4), 11);
+  residue->setBondBookmark(residue->getBondWithIdx(2), 2);
+  residue->setBondBookmark(residue->getBondWithIdx(5), 2);
+  residue->setBondBookmark(residue->getBondWithIdx(0), 4);
+  mols.push_back(std::move(residue));
+
+  // A mol file bond to several of a ring's atoms.
+  auto &haptic = *mols[corpus().size() + 6];
+  haptic.getBondWithIdx(6)->setProp(common_properties::_MolFileBondEndPts,
+                                    std::string("(4 1 3 4 6)"));
+  haptic.getBondWithIdx(6)->setProp(common_properties::_MolFileBondAttach,
+                                    std::string("ALL"));
+  return mols;
+}
+
+}  // namespace
+
+TEST_CASE("A batch edit matches removing atoms and bonds one at a time") {
+  std::mt19937 rng(42);
+  for (const auto &mol : batchEditInputs()) {
+    const RDMol original = toRDMol(*mol);
+    for (const auto &removal : removalsFor(original, rng)) {
+      CAPTURE(MolToCXSmiles(*mol), removal.first, removal.second);
+      RDMol expected(original);
+      removeOneAtATime(expected, removal);
+      RDMol actual(original);
+      removeInBatch(actual, removal);
+      CHECK(sorted(actual.getAtomBookmarks()) ==
+            sorted(expected.getAtomBookmarks()));
+      CHECK(sorted(actual.getBondBookmarks()) ==
+            sorted(expected.getBondBookmarks()));
+      dropEmptyBookmarks(actual);
+      checkSame(toRWMol(expected), actual);
+    }
+  }
+}
+
+TEST_CASE("A batch edit keeps the remaining atoms' and bonds' queries") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("CCOCCN"));
+  REQUIRE(mol);
+  const auto describe = [](const RDMol &rdmol) {
+    std::vector<std::string> result;
+    for (uint32_t atom = 0; atom < rdmol.getNumAtoms(); ++atom) {
+      const auto *query = rdmol.getAtomQuery(atom);
+      result.push_back(query ? query->getDescription() : "");
+    }
+    for (uint32_t bond = 0; bond < rdmol.getNumBonds(); ++bond) {
+      const auto *query = rdmol.getBondQuery(bond);
+      result.push_back(query ? query->getDescription() : "");
+    }
+    return result;
+  };
+  RDMol original = toRDMol(*mol);
+  for (uint32_t atom : {0u, 2u, 3u, 5u}) {
+    auto query = std::make_unique<RDMol::QUERYATOM_QUERY>();
+    query->setDescription("atom " + std::to_string(atom));
+    original.setAtomQuery(atom, std::move(query));
+  }
+  for (uint32_t bond : {1u, 2u, 4u}) {
+    auto query = std::make_unique<RDMol::QUERYBOND_QUERY>();
+    query->setDescription("bond " + std::to_string(bond));
+    original.setBondQuery(bond, std::move(query));
+  }
+  const Removal removal{{2}, {4}};
+  RDMol expected(original);
+  removeOneAtATime(expected, removal);
+  RDMol actual(original);
+  removeInBatch(actual, removal);
+  CHECK(describe(actual) == describe(expected));
+  CHECK(describe(actual) ==
+        std::vector<std::string>{"atom 0", "", "atom 3", "", "atom 5", "", ""});
 }
 
 #ifdef RDK_BUILD_THREADSAFE_SSS

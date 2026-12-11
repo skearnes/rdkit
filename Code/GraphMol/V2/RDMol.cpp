@@ -440,6 +440,56 @@ void RDProperties::PropArray::removeElement(uint32_t index) {
 }
 
 namespace {
+//! Moves the values not set in \c removed to the front, in order, with
+//! their set flags, and returns how many there are. RDValues own heap data,
+//! so removed ones are cleaned up and moved ones leave empty values behind.
+template <typename T>
+uint32_t keepUnremoved(T *values, bool *isSetMask, uint32_t &numSet,
+                       const boost::dynamic_bitset<> &removed) {
+  uint32_t kept = 0;
+  for (uint32_t i = 0; i < removed.size(); ++i) {
+    if (removed[i]) {
+      if (isSetMask[i]) {
+        --numSet;
+      }
+      if constexpr (std::is_same_v<T, RDValue>) {
+        RDValue::cleanup_rdvalue(values[i]);
+        values[i] = RDValue();
+      }
+      continue;
+    }
+    if (kept != i) {
+      values[kept] = values[i];
+      isSetMask[kept] = isSetMask[i];
+      if constexpr (std::is_same_v<T, RDValue>) {
+        values[i] = RDValue();
+      }
+    }
+    ++kept;
+  }
+  return kept;
+}
+}  // namespace
+
+void RDProperties::PropArray::removeElements(
+    const boost::dynamic_bitset<> &removed) {
+  PRECONDITION(removed.size() == size, "removal mask size mismatch");
+  if (is8BitType(family)) {
+    size = keepUnremoved(static_cast<char *>(data), isSetMask.get(), numSet,
+                         removed);
+  } else if (is32BitType(family)) {
+    size = keepUnremoved(static_cast<int32_t *>(data), isSetMask.get(), numSet,
+                         removed);
+  } else if (is64BitType(family)) {
+    size = keepUnremoved(static_cast<int64_t *>(data), isSetMask.get(), numSet,
+                         removed);
+  } else {
+    size = keepUnremoved(static_cast<RDValue *>(data), isSetMask.get(), numSet,
+                         removed);
+  }
+}
+
+namespace {
 template <typename T>
 RDValue *convertToRDValueHelper(const T *data, bool *isSetMask, uint32_t size) {
   RDValue *output = new RDValue[size];
@@ -576,6 +626,22 @@ void StereoGroups::removeGroup(uint32_t groupIndex) {
 }
 
 namespace {
+//! Whether \c index is in \c sortedIndices, sorted in increasing order.
+bool isRemovedIndex(const std::vector<uint32_t> &sortedIndices,
+                    uint32_t index) {
+  return std::binary_search(sortedIndices.begin(), sortedIndices.end(), index);
+}
+
+//! The index that \c index becomes once the indices in \c sortedIndices,
+//! sorted in increasing order, are removed.
+uint32_t indexAfterRemoving(const std::vector<uint32_t> &sortedIndices,
+                            uint32_t index) {
+  const auto numBefore =
+      std::lower_bound(sortedIndices.begin(), sortedIndices.end(), index) -
+      sortedIndices.begin();
+  return index - static_cast<uint32_t>(numBefore);
+}
+
 template <typename T>
 void removeGroups(StereoGroups &groups, const T &keepPredicate) {
   // Do a single pass to remove any groups, to avoid n^2 time
@@ -692,6 +758,52 @@ void StereoGroups::removeBondFromGroups(uint32_t bondIndex,
 
   // Remove groups that have both no atoms and no bonds
   // Equivalently, keep groups that have at least one atom or bond
+  removeGroups(*this, [](const StereoGroups &groups, uint32_t i) {
+    return groups.atomBegins[i] != groups.atomBegins[i + 1] ||
+           groups.bondBegins[i] != groups.bondBegins[i + 1];
+  });
+}
+
+void StereoGroups::removeAtomsFromGroups(
+    const std::vector<uint32_t> &atomIndices) {
+  const uint32_t numGroups = stereoTypes.size();
+  uint32_t runningNumAtoms = 0;
+  for (uint32_t i = 0; i < numGroups; i++) {
+    const uint32_t atomBegin = atomBegins[i];
+    const uint32_t atomEnd = atomBegins[i + 1];
+    atomBegins[i] = runningNumAtoms;
+    for (uint32_t j = atomBegin; j < atomEnd; ++j) {
+      if (!isRemovedIndex(atomIndices, atoms[j])) {
+        atoms[runningNumAtoms++] = indexAfterRemoving(atomIndices, atoms[j]);
+      }
+    }
+  }
+  atomBegins[numGroups] = runningNumAtoms;
+  atoms.resize(runningNumAtoms);
+
+  removeGroups(*this, [](const StereoGroups &groups, uint32_t i) {
+    return groups.atomBegins[i] != groups.atomBegins[i + 1] ||
+           groups.bondBegins[i] != groups.bondBegins[i + 1];
+  });
+}
+
+void StereoGroups::removeBondsFromGroups(
+    const std::vector<uint32_t> &bondIndices) {
+  const uint32_t numGroups = stereoTypes.size();
+  uint32_t runningNumBonds = 0;
+  for (uint32_t i = 0; i < numGroups; i++) {
+    const uint32_t bondBegin = bondBegins[i];
+    const uint32_t bondEnd = bondBegins[i + 1];
+    bondBegins[i] = runningNumBonds;
+    for (uint32_t j = bondBegin; j < bondEnd; ++j) {
+      if (!isRemovedIndex(bondIndices, bonds[j])) {
+        bonds[runningNumBonds++] = indexAfterRemoving(bondIndices, bonds[j]);
+      }
+    }
+  }
+  bondBegins[numGroups] = runningNumBonds;
+  bonds.resize(runningNumBonds);
+
   removeGroups(*this, [](const StereoGroups &groups, uint32_t i) {
     return groups.atomBegins[i] != groups.atomBegins[i + 1] ||
            groups.bondBegins[i] != groups.bondBegins[i + 1];
@@ -1870,6 +1982,97 @@ void removeIndexAndDecrementBookmarks(
   }
 }
 
+//! Removes the indices in \c sortedIndices, sorted in increasing order, from
+//! the bookmarks and renumbers the others, as removeIndexAndDecrementBookmarks
+//! does for each index in decreasing order.
+void removeIndicesFromBookmarks(
+    std::unordered_map<int, std::vector<int>> &bookmarks,
+    const std::vector<uint32_t> &sortedIndices) {
+  for (auto &[mark, indices] : bookmarks) {
+    size_t kept = 0;
+    for (int index : indices) {
+      if (index >= 0 &&
+          isRemovedIndex(sortedIndices, static_cast<uint32_t>(index))) {
+        continue;
+      }
+      indices[kept++] = index < 0
+                            ? index
+                            : static_cast<int>(indexAfterRemoving(
+                                  sortedIndices, static_cast<uint32_t>(index)));
+    }
+    indices.resize(kept);
+  }
+}
+
+//! Erases the elements of \c values set in \c removed, keeping the order of
+//! the others.
+template <typename T>
+void eraseMarked(std::vector<T> &values,
+                 const boost::dynamic_bitset<> &removed) {
+  size_t kept = 0;
+  for (size_t i = 0; i < values.size(); ++i) {
+    if (i < removed.size() && removed[i]) {
+      continue;
+    }
+    if (kept != i) {
+      values[kept] = std::move(values[i]);
+    }
+    ++kept;
+  }
+  values.resize(kept);
+}
+
+//! Updates bond \c bondIndex's _MolFileBondEndPts, a V3000 list of 1-based
+//! atom indices, for the removal of atom \c atomIndex: drops the atom,
+//! renumbers the atoms after it, and clears the list and _MolFileBondAttach
+//! once no atoms remain.
+void adjustMolFileBondEndPts(RDMol &mol, uint32_t bondIndex,
+                             uint32_t atomIndex) {
+  std::string sprop;
+  if (!mol.getBondPropIfPresent(common_properties::_MolFileBondEndPtsToken,
+                                bondIndex, sprop)) {
+    return;
+  }
+  if (sprop.empty() || sprop.front() != '(' || sprop.back() != ')') {
+    return;
+  }
+
+  // This code could be optimized to avoid separate strings
+  // or even avoid a vector of ints, if it becomes a bottleneck.
+  sprop = sprop.substr(1, sprop.length() - 2);
+  boost::char_separator<char> sep(" ");
+  boost::tokenizer<boost::char_separator<char>> tokens(sprop, sep);
+  unsigned int num_ats = std::stod(*tokens.begin());
+  std::vector<unsigned int> oats;
+  auto beg = tokens.begin();
+  ++beg;
+  std::transform(beg, tokens.end(), std::back_inserter(oats),
+                 [](const std::string &a) { return std::stod(a); });
+
+  auto idx_pos = std::find(oats.begin(), oats.end(), atomIndex + 1);
+  if (idx_pos != oats.end()) {
+    oats.erase(idx_pos);
+    --num_ats;
+  }
+  if (!num_ats) {
+    mol.clearSingleBondProp(common_properties::_MolFileBondEndPtsToken,
+                            bondIndex);
+    mol.clearSingleBondProp(common_properties::_MolFileBondAttachToken,
+                            bondIndex);
+  } else {
+    sprop = "(" + std::to_string(num_ats) + " ";
+    for (auto &i : oats) {
+      if (i > atomIndex + 1) {
+        --i;
+      }
+      sprop += std::to_string(i) + " ";
+    }
+    sprop[sprop.length() - 1] = ')';
+    mol.setSingleBondProp(common_properties::_MolFileBondEndPtsToken, bondIndex,
+                          sprop);
+  }
+}
+
 void removeIndexAndDecrementMonomerInfo(
     std::unordered_map<int, std::unique_ptr<AtomMonomerInfo>> &monomerInfo,
     int index, uint32_t numAtoms) {
@@ -2013,56 +2216,10 @@ void RDMol::removeAtom(atomindex_t atomIndex, bool clearProps) {
   // _ringStereoGroup properties are all "computed", so should be removed above.
   // TODO: Do they need to be removed in case !clearProps?
 
-  const RDProperties::Property *molFileBondEndPts =
-      findProp(common_properties::_MolFileBondEndPtsToken,
-               RDProperties::Scope::BOND);
-  if (molFileBondEndPts != nullptr) {
-    // Bond end indices may need to be decremented and their
-    // indices will need to be handled and if they have an
-    // ENDPTS prop that includes idx, it will need updating.
-    std::string sprop;
-    for (size_t i = 0, n = getNumBonds(); i < n; ++i) {
-      if (!getBondPropIfPresent(
-              common_properties::_MolFileBondEndPtsToken, i, sprop)) {
-        continue;
-      }
-      if (sprop.empty() || sprop.front() != '(' || sprop.back() != ')') {
-        continue;
-      }
-
-      // This code could be optimized to avoid separate strings
-      // or even avoid a vector of ints, if it becomes a bottleneck.
-      sprop = sprop.substr(1, sprop.length() - 2);
-      boost::char_separator<char> sep(" ");
-      boost::tokenizer<boost::char_separator<char>> tokens(sprop, sep);
-      unsigned int num_ats = std::stod(*tokens.begin());
-      std::vector<unsigned int> oats;
-      auto beg = tokens.begin();
-      ++beg;
-      std::transform(beg, tokens.end(), std::back_inserter(oats),
-                     [](const std::string &a) { return std::stod(a); });
-
-      auto idx_pos = std::find(oats.begin(), oats.end(), atomIndex + 1);
-      if (idx_pos != oats.end()) {
-        oats.erase(idx_pos);
-        --num_ats;
-      }
-      if (!num_ats) {
-        clearSingleBondProp(common_properties::_MolFileBondEndPtsToken,
-                            i);
-        clearSingleBondProp(common_properties::_MolFileBondAttachToken, i);
-      } else {
-        sprop = "(" + std::to_string(num_ats) + " ";
-        for (auto &i : oats) {
-          if (i > atomIndex + 1) {
-            --i;
-          }
-          sprop += std::to_string(i) + " ";
-        }
-        sprop[sprop.length() - 1] = ')';
-        setSingleBondProp(common_properties::_MolFileBondEndPtsToken, i,
-                          sprop);
-      }
+  if (findProp(common_properties::_MolFileBondEndPtsToken,
+               RDProperties::Scope::BOND) != nullptr) {
+    for (uint32_t i = 0, n = getNumBonds(); i < n; ++i) {
+      adjustMolFileBondEndPts(*this, i, atomIndex);
     }
   }
 
@@ -2218,39 +2375,215 @@ void RDMol::commitBatchEdit() {
   if (dp_delAtoms == nullptr) {
     return;
   }
+  const auto removedAtoms = std::move(dp_delAtoms);
+  const auto removedBonds = std::move(dp_delBonds);
+  removedAtoms->resize(getNumAtoms(), false);
+  removedBonds->resize(getNumBonds(), false);
 
-  // Find all bonds that would be removed by their atom being removed.
-  for (uint32_t i = 0; i < dp_delAtoms->size(); i++) {
-    if (!dp_delAtoms->test(i)) {
+  // A removed atom's bonds go with it.
+  for (size_t atom = removedAtoms->find_first();
+       atom != boost::dynamic_bitset<>::npos;
+       atom = removedAtoms->find_next(atom)) {
+    auto [begin, end] = getAtomBonds(atom);
+    for (auto bondIterator = begin; bondIterator != end; ++bondIterator) {
+      removedBonds->set(*bondIterator);
+    }
+  }
+
+  if (removedBonds->any()) {
+    batchRemoveBonds(*removedBonds);
+  }
+  if (removedAtoms->any()) {
+    batchRemoveAtoms(*removedAtoms);
+  }
+}
+
+void RDMol::batchRemoveBonds(const boost::dynamic_bitset<> &removed) {
+  const uint32_t numBondsOrig = getNumBonds();
+  PRECONDITION(removed.size() == numBondsOrig, "removal mask size mismatch");
+  std::vector<uint32_t> removedIndices;
+  std::vector<uint32_t> newIndices(numBondsOrig);
+  for (uint32_t bond = 0, next = 0; bond < numBondsOrig; ++bond) {
+    if (removed[bond]) {
+      removedIndices.push_back(bond);
+    } else {
+      newIndices[bond] = next++;
+    }
+  }
+
+  // A remaining bond loses its stereo atoms, and the cis or trans stereo that
+  // needs them, when one of them is the far end of a removed bond.
+  for (uint32_t bondIndex : removedIndices) {
+    const uint32_t startAtom = getBond(bondIndex).beginAtomIdx;
+    const uint32_t endAtom = getBond(bondIndex).endAtomIdx;
+    for (const auto &[atom, otherAtom] :
+         {std::pair{startAtom, endAtom}, std::pair{endAtom, startAtom}}) {
+      auto [begin, end] = getAtomBonds(atom);
+      for (auto bondIterator = begin; bondIterator != end; ++bondIterator) {
+        if (removed[*bondIterator]) {
+          continue;
+        }
+        auto stereoAtoms = getBondStereoAtoms(*bondIterator);
+        if (stereoAtoms[0] == otherAtom || stereoAtoms[1] == otherAtom) {
+          clearBondStereoAtoms(*bondIterator);
+          BondData &oBondData = getBond(*bondIterator);
+          const BondEnums::BondStereo stereo = oBondData.getStereo();
+          if (stereo == BondEnums::BondStereo::STEREOCIS ||
+              stereo == BondEnums::BondStereo::STEREOTRANS) {
+            oBondData.setStereo(BondEnums::BondStereo::STEREONONE);
+          }
+        }
+      }
+    }
+  }
+
+  for (RDProperties::Property &property : properties) {
+    if (property.scope() == RDProperties::Scope::BOND) {
+      property.d_arrayData.removeElements(removed);
+    }
+  }
+  if (!bondQueries.empty()) {
+    eraseMarked(bondQueries, removed);
+  }
+  removeIndicesFromBookmarks(bondBookmarks, removedIndices);
+  ringInfo.reset();
+  removeSubstanceGroupsReferencingBonds(*this, removedIndices);
+  if (stereoGroups != nullptr) {
+    stereoGroups->removeBondsFromGroups(removedIndices);
+  }
+  eraseMarked(bondData, removed);
+
+  // Drop the removed bonds from each atom's list, keeping the order of the
+  // others, which chiral tags refer to.
+  uint32_t kept = 0;
+  for (uint32_t atom = 0, numAtoms = getNumAtoms(); atom < numAtoms; ++atom) {
+    const uint32_t begin = atomBondStarts[atom];
+    const uint32_t end = atomBondStarts[atom + 1];
+    atomBondStarts[atom] = kept;
+    for (uint32_t i = begin; i < end; ++i) {
+      if (!removed[bondDataIndices[i]]) {
+        bondDataIndices[kept] = newIndices[bondDataIndices[i]];
+        otherAtomIndices[kept] = otherAtomIndices[i];
+        ++kept;
+      }
+    }
+  }
+  atomBondStarts[getNumAtoms()] = kept;
+  bondDataIndices.resize(kept);
+  otherAtomIndices.resize(kept);
+}
+
+void RDMol::batchRemoveAtoms(const boost::dynamic_bitset<> &removed) {
+  const uint32_t numAtomsOrig = getNumAtoms();
+  PRECONDITION(removed.size() == numAtomsOrig, "removal mask size mismatch");
+  std::vector<uint32_t> removedIndices;
+  std::vector<uint32_t> newIndices(numAtomsOrig);
+  for (uint32_t atom = 0, next = 0; atom < numAtomsOrig; ++atom) {
+    if (removed[atom]) {
+      PRECONDITION(atomBondStarts[atom] == atomBondStarts[atom + 1],
+                   "a removed atom still has bonds");
+      removedIndices.push_back(atom);
+    } else {
+      newIndices[atom] = next++;
+    }
+  }
+
+  for (uint32_t &atom : otherAtomIndices) {
+    atom = newIndices[atom];
+  }
+  for (BondData &bond : bondData) {
+    bond.beginAtomIdx = newIndices[bond.beginAtomIdx];
+    bond.endAtomIdx = newIndices[bond.endAtomIdx];
+  }
+  if (!atomQueries.empty()) {
+    eraseMarked(atomQueries, removed);
+  }
+
+  const size_t conformerStride = conformerAtomCapacity * 3;
+  for (size_t conformer = 0; conformer < numConformers; ++conformer) {
+    double *positions = &conformerPositionData[conformer * conformerStride];
+    uint32_t kept = 0;
+    for (uint32_t atom = 0; atom < numAtomsOrig; ++atom) {
+      if (removed[atom]) {
+        continue;
+      }
+      if (kept != atom) {
+        std::copy_n(positions + 3 * atom, 3, positions + 3 * kept);
+      }
+      ++kept;
+    }
+  }
+
+  removeIndicesFromBookmarks(atomBookmarks, removedIndices);
+
+  if (!monomerInfo.empty()) {
+    // Information on an index past the last atom keeps its index, as
+    // removeAtom leaves it.
+    std::unordered_map<int, std::unique_ptr<AtomMonomerInfo>> remaining;
+    for (auto &[index, info] : monomerInfo) {
+      if (index < 0 || static_cast<uint32_t>(index) >= numAtomsOrig) {
+        remaining[index] = std::move(info);
+      } else if (!removed[index]) {
+        remaining[newIndices[index]] = std::move(info);
+      }
+    }
+    monomerInfo = std::move(remaining);
+  }
+
+  for (uint32_t bond = 0, numBonds = getNumBonds(); bond < numBonds; ++bond) {
+    if (!hasBondStereoAtoms(bond)) {
       continue;
     }
-    auto [begin, end] = getAtomBonds(i);
-    for (auto bondIterator = begin; bondIterator != end; ++bondIterator) {
-      dp_delBonds->set(*bondIterator);
+    const atomindex_t *stereoAtoms = getBondStereoAtoms(bond);
+    if (isRemovedIndex(removedIndices, stereoAtoms[0]) ||
+        isRemovedIndex(removedIndices, stereoAtoms[1])) {
+      clearBondStereoAtoms(bond);
+    } else {
+      setBondStereoAtoms(bond,
+                         indexAfterRemoving(removedIndices, stereoAtoms[0]),
+                         indexAfterRemoving(removedIndices, stereoAtoms[1]));
     }
   }
 
-  auto movedDelAtoms = std::move(dp_delAtoms);
-  auto movedDelBonds = std::move(dp_delBonds);
-  dp_delAtoms.reset();
-  dp_delBonds.reset();
-
-  // Now delete bonds in reverse order
-  for (int i = movedDelBonds->size() - 1; i >= 0; i--) {
-    if (movedDelBonds->test(i)) {
-      removeBond(i);
+  removeSubstanceGroupsReferencingAtoms(*this, removedIndices);
+  if (stereoGroups != nullptr) {
+    stereoGroups->removeAtomsFromGroups(removedIndices);
+  }
+  clearComputedProps(true);
+  for (RDProperties::Property &property : properties) {
+    if (property.scope() == RDProperties::Scope::ATOM) {
+      property.d_arrayData.removeElements(removed);
     }
   }
 
-  // Delete atoms in reverse order
-  for (int i = movedDelAtoms->size() - 1; i >= 0; i--) {
-    if (movedDelAtoms->test(i)) {
-      removeAtom(i);
+  // Each removed atom visits only the bonds that have end points.
+  if (findProp(common_properties::_MolFileBondEndPtsToken,
+               RDProperties::Scope::BOND) != nullptr) {
+    std::vector<uint32_t> endPtsBonds;
+    for (uint32_t bond = 0, numBonds = getNumBonds(); bond < numBonds; ++bond) {
+      if (hasBondProp(common_properties::_MolFileBondEndPtsToken, bond)) {
+        endPtsBonds.push_back(bond);
+      }
+    }
+    for (auto atom = removedIndices.rbegin(); atom != removedIndices.rend();
+         ++atom) {
+      for (uint32_t bond : endPtsBonds) {
+        adjustMolFileBondEndPts(*this, bond, *atom);
+      }
     }
   }
 
-  dp_delAtoms.reset();
-  dp_delBonds.reset();
+  eraseMarked(atomData, removed);
+  // The removed atoms have no bonds, so the others' starts stay as they are.
+  uint32_t kept = 0;
+  for (uint32_t atom = 0; atom < numAtomsOrig; ++atom) {
+    if (!removed[atom]) {
+      atomBondStarts[kept++] = atomBondStarts[atom];
+    }
+  }
+  atomBondStarts[kept] = atomBondStarts[numAtomsOrig];
+  atomBondStarts.resize(kept + 1);
+  ringInfo.reset();
 }
 
 void RDMol::rollbackBatchEdit() {
