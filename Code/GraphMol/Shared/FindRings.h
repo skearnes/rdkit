@@ -1139,15 +1139,9 @@ int symmetrizeSSSR(Mol &mol, VECT_INT_VECT &res,
                    bool includeDativeBonds, bool includeHydrogenBonds) {
   const MolHandle molecule(mol);
   using MolOps::SymmetrizeSSSRAlgorithm;
-  if constexpr (!MolHandle<Mol>::hasLegacyModes) {
-    if (algorithm == SymmetrizeSSSRAlgorithm::LEGACY) {
-      throw ValueErrorException(
-          "v2 has no legacy ring finding: use the RDL or DEFAULT algorithm");
-    }
-  }
   if constexpr (MolHandle<Mol>::hasLegacyModes) {
     if (algorithm == SymmetrizeSSSRAlgorithm::DEFAULT) {
-      algorithm = MolOps::getUseLegacyRingFinding()
+      algorithm = MolHandle<Mol>::useLegacyRingFinding()
                       ? SymmetrizeSSSRAlgorithm::LEGACY
                       : SymmetrizeSSSRAlgorithm::RDL;
     }

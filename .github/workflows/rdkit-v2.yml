@@ -74,6 +74,14 @@ jobs:
             echo "::error::v1 files that name v2: $found"
             exit 1
           fi
+      # A shared body reads v1's legacy switches through MolHandle's statics,
+      # which are false for v2's molecule.
+      - name: Check that shared bodies read legacy switches through handles
+        run: |
+          if git grep -nw -E 'getUseLegacy[A-Za-z]*' -- 'Code/*Shared/*.h'; then
+            echo "::error::a shared body reads a legacy switch directly"
+            exit 1
+          fi
       # Runners hosted on AWS list an EC2 package mirror first, and it can
       # stall for minutes, so apt starts from archive.ubuntu.com, the next
       # mirror in the list. The step fails after 10 minutes rather than

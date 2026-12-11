@@ -25,7 +25,7 @@ flowchart LR
 
 ## Conventions
 
-- **Handles with v1's names.** A body makes a handle of its molecule, `const MolHandle molecule(mol);`, and calls `molecule.getAtomWithIdx(i).getAtomicNum()` where v1 calls `mol.getAtomWithIdx(i)->getAtomicNum()`. A member has the name of the v1 method or function of the same meaning. The one exception is `propString(key)`, for v1's `getProp<std::string>(key)`, which a template would have to call as `atom.template getProp<std::string>(key)`. The concepts in `MolHandles.h` list the members, and a `static_assert` checks each type's specializations against them.
+- **Handles with v1's names.** A body makes a handle of its molecule, `const MolHandle molecule(mol);`, and calls `molecule.getAtomWithIdx(i).getAtomicNum()` where v1 calls `mol.getAtomWithIdx(i)->getAtomicNum()`. A member has the name of the v1 method or function of the same meaning. Where v1 has none, the name says what the member does, such as `noBond()`; `propString(key)` stands for v1's `getProp<std::string>(key)`, which a template would have to call as `atom.template getProp<std::string>(key)`. The concepts in `MolHandles.h` list the members, with those that exist only for v1's model in `V1ModelAtomHandleApi` and `V1ModelMolHandleApi`, and a `static_assert` checks each type's specializations against them.
 - **Descriptors.** A handle holds the molecule and a descriptor: an `Atom*` or `Bond*` for `ROMol`, an index for `RDMol`. `ROMol` finds a bond by index in linear time, so bodies walk `atom.bonds()` and `molecule.atoms()` rather than indices, and containers that outlive a loop hold descriptors.
 - **v1's enums**, such as `Bond::BondType`, in both instantiations.
 - **An unnamed namespace** around each body lets the compiler inline it into each entry point.
@@ -111,7 +111,7 @@ The explicit valence is where the types differ: v1's includes the explicit-hydro
 
 ## Example 2: legacy modes
 
-v2 has no legacy modes. `MolHandle<Mol>::hasLegacyModes` is `true` for `ROMol` and `false` for `RDMol`, and a body tests it with `if constexpr`, so v2 builds no legacy code:
+v2 has no legacy modes. A body reads each legacy switch through a static member of `MolHandle<Mol>`, such as `useLegacyRingFinding()`, which reads v1's switch for `ROMol` and is `constexpr` `false` for `RDMol`. Where the legacy code must not build for v2, the body also tests `MolHandle<Mol>::hasLegacyModes`, `true` for `ROMol` and `false` for `RDMol`, with `if constexpr`. One trait is enough, since a molecule type has all of v1's legacy modes or none. v2's entry point raises when asked for a legacy algorithm:
 
 ```cpp
 // Code/GraphMol/Shared/FindRings.h
@@ -121,17 +121,31 @@ int symmetrizeSSSR(Mol &mol, VECT_INT_VECT &res,
                    bool includeDativeBonds, bool includeHydrogenBonds) {
   const MolHandle molecule(mol);
   using MolOps::SymmetrizeSSSRAlgorithm;
-  if constexpr (!MolHandle<Mol>::hasLegacyModes) {
-    if (algorithm == SymmetrizeSSSRAlgorithm::LEGACY) {
-      throw ValueErrorException(
-          "v2 has no legacy ring finding: use the RDL or DEFAULT algorithm");
-    }
-  }
   if constexpr (MolHandle<Mol>::hasLegacyModes) {
-    // v1's legacy switch and legacy path
+    if (algorithm == SymmetrizeSSSRAlgorithm::DEFAULT) {
+      algorithm = MolHandle<Mol>::useLegacyRingFinding()
+                      ? SymmetrizeSSSRAlgorithm::LEGACY
+                      : SymmetrizeSSSRAlgorithm::RDL;
+    }
+    if (algorithm == SymmetrizeSSSRAlgorithm::LEGACY) {
+      // v1's legacy path
+    }
   }
   return symmetrizeSSSR(mol, *molecule.getRingInfo(), res, recalcSSSR,
                         includeDativeBonds, includeHydrogenBonds);
+}
+
+// Code/GraphMol/V2/FindRings.cpp
+int symmetrizeSSSR(RDMol &mol, VECT_INT_VECT &res,
+                   SymmetrizeSSSRAlgorithm algorithm, bool recalcSSSR,
+                   bool includeDativeBonds, bool includeHydrogenBonds) {
+  if (algorithm == SymmetrizeSSSRAlgorithm::LEGACY) {
+    throw ValueErrorException(
+        "v2 has no legacy ring finding: use the RDL or DEFAULT algorithm");
+  }
+  return RDKit::Shared::FindRings::symmetrizeSSSR(
+      mol, res, algorithm, recalcSSSR, includeDativeBonds,
+      includeHydrogenBonds);
 }
 ```
 
@@ -166,6 +180,8 @@ The ways a port handles a difference, from lightest to heaviest:
 4. **A per-type class template** that the body calls, such as `MorganChirality`.
 5. **Separate code under `V2/`** that calls shared pieces, such as v2's fingerprint generator classes.
 
+Sharing pays while the types differ at a few call sites of a long body, as in Kekulize, Sanitize, and Aromaticity. It stops paying where each type would keep more of its own code than it shares, which is level 5.
+
 ## Rules, and what checks them
 
 | Rule | Check |
@@ -174,7 +190,7 @@ The ways a port handles a difference, from lightest to heaviest:
 | No writes behind `const` in v2 or `Shared/` | The `rdmol` CI job's "Check for writes behind const" step; the `rdmol-tsan` job runs the test cases tagged `[threads]` under ThreadSanitizer |
 | v1's behavior is unchanged | v1's own tests; the v1-versus-v2 comparisons |
 | v1's speed is unchanged | The object code of each v1 function, compared before and after a port; the benchmarks in `Code/Bench` |
-| v2 has no legacy modes | `hasLegacyModes`; comparisons against v1 with each legacy switch off |
+| v2 has no legacy modes | `hasLegacyModes`; the `rdmol` CI job's "Check that shared bodies read legacy switches through handles" step; comparisons against v1 with each legacy switch off, and of v2 with each switch on and off |
 | Where v2 lacks a port, it raises rather than guessing | Tests that v2 raises wherever v1 would run the missing code |
 
 ## Costs
@@ -187,13 +203,9 @@ The ways a port handles a difference, from lightest to heaviest:
 
 ## What would change the design
 
-- **Once v1's functions take `RDMol` and `ROMol` is retired**, the bodies need only `RDMol` and can be rewritten for flat arrays (README-v2.md's "Temporary code").
+- **Once v1's functions take `RDMol` and `ROMol` is retired**, the bodies need only `RDMol` and can be rewritten for flat arrays (README-v2.md's "Temporary code"). Retiring it removes the members in `V1ModelAtomHandleApi` and `V1ModelMolHandleApi`, and the body code that calls them.
 - **If upstream won't carry `Shared/` in v1's tree**, the fallback is a v2 copy of each body, with a CI check that flags upstream changes to the v1 files that have copies.
-- **If upstream wants legacy modes in v2**, `hasLegacyModes` becomes `true` for `RDMol`, and the shared bodies build v1's legacy paths for v2 as they are.
+- **If upstream wants legacy modes in v2**, `hasLegacyModes` becomes `true` for `RDMol` and its switch members read v1's switches, and the shared bodies build v1's legacy paths for v2 as they are.
 - **If an algorithm's speed matters more for v2 than for v1**, it can move out of `Shared/` into a v2-only implementation, with the v1-versus-v2 comparisons kept as the guard.
 
-Open questions for review:
-
-- Should `hasLegacyModes` stay one trait, or become one per switch?
-- Should a body that differs between the types by more than a member or a trait be shared at all?
-- Is internal linkage worth the code size, or should a body get one explicit instantiation per type?
+Open question for review: is internal linkage worth the code size, or should a body get one explicit instantiation per type?

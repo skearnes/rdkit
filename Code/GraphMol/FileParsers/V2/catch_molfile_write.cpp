@@ -517,6 +517,29 @@ TEST_CASE("A molecule without a conformer needs includeStereo false") {
   CHECK(v2::MolToMolBlock(rdmol, params) == MolToMolBlock(*mol, params));
 }
 
+TEST_CASE("Mol blocks ignore legacy stereo perception") {
+  // Each double bond can be written crossed; the first has two neighbors of
+  // equal rank at one end, so it is not.
+  for (const char *smiles : {"CC(C)=CC", "CC=CC", "CC(F)=C(Cl)C"}) {
+    CAPTURE(smiles);
+    std::unique_ptr<RWMol> mol;
+    {
+      UseLegacyStereoPerceptionFixture stereo(false);
+      mol.reset(SmilesToMol(smiles));
+    }
+    REQUIRE(mol);
+    RDDepict::compute2DCoords(*mol);
+    const v2::RDMol rdmol = v2::toRDMol(*mol);
+    std::string expected;
+    {
+      UseLegacyStereoPerceptionFixture stereo(false);
+      expected = MolToMolBlock(*mol);
+    }
+    UseLegacyStereoPerceptionFixture stereo(true);
+    CHECK(v2::MolToMolBlock(rdmol) == expected);
+  }
+}
+
 TEST_CASE("Query atoms and bonds raise in the mol block writer") {
   using Catch::Matchers::Message;
   std::unique_ptr<RWMol> input(SmilesToMol("CCO"));
