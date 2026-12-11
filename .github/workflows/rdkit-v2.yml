@@ -41,7 +41,8 @@ jobs:
         testAtropisomers atropisomersCatch testSubgraphs1 testSubgraphs2
         subgraphsCatch testFingerprints testFingerprintGenerators fpTestCatch
         fpGenTestCatch testCIPLabeler testEnumerateStereoisomers
-        molfileStereoCatchTest
+        molfileStereoCatchTest fileParsersTest1 testMolWriter
+        fileParsersCatchTest testSquiggleDoubleBonds
     steps:
       - uses: actions/checkout@v7
       # Const RDMol methods stay safe to call from several threads at once
@@ -118,7 +119,7 @@ jobs:
         id: build
         run: |
           read -ra v1_tests <<< "$V1_TESTS"
-          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch rdmolCanonCatch rdmolStereoCatch subgraphsV2Catch fingerprintsV2Catch cipLabelerV2Catch v2SmilesWriteCatch v2CXSmilesWriteCatch "${v1_tests[@]}"
+          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch rdmolCanonCatch rdmolStereoCatch subgraphsV2Catch fingerprintsV2Catch cipLabelerV2Catch v2SmilesWriteCatch v2CXSmilesWriteCatch v2MolFileWriteCatch "${v1_tests[@]}"
       # Keep only the entries this build used, so the cache does not grow
       # with every change. A failed build still stores what it compiled.
       - name: Trim ccache
@@ -138,7 +139,7 @@ jobs:
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|rdmolStereoCatch|subgraphsV2Catch|fingerprintsV2Catch|cipLabelerV2Catch|v2SmilesWriteCatch-shard-[0-9]+/[0-9]+|v2CXSmilesWriteCatch-shard-[0-9]+/[0-9]+|${V1_TESTS// /|})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|rdmolStereoCatch|subgraphsV2Catch|fingerprintsV2Catch|cipLabelerV2Catch|v2SmilesWriteCatch-shard-[0-9]+/[0-9]+|v2CXSmilesWriteCatch-shard-[0-9]+/[0-9]+|v2MolFileWriteCatch|${V1_TESTS// /|})$"
 
   # Runs the v2 test cases that start threads under ThreadSanitizer, which
   # reports any write that races with their reads. A case that stays on one
@@ -159,6 +160,7 @@ jobs:
       THREADED_TESTS: >-
         rdmolConversionCatch subgraphsV2Catch fingerprintsV2Catch
         cipLabelerV2Catch rdmolCanonCatch rdmolStereoCatch v2SmilesWriteCatch
+        v2MolFileWriteCatch
     steps:
       - uses: actions/checkout@v7
       - name: Check that THREADED_TESTS lists every suite with [threads] cases

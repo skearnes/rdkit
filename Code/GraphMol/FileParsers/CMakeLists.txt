@@ -139,3 +139,4 @@ rdkit_catch_test(multithreadedSupplierCatchTest multithreaded_supplier_catch.cpp
     LINK_LIBRARIES FileParsers)
 endif()
 
+add_subdirectory(V2)

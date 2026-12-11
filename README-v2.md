@@ -18,8 +18,9 @@ v2's code is in the `RDKit::v2` namespace, in `V2/` directories beside v1's (`Co
 - `RDMol` (`Code/GraphMol/V2/RDMol.h`): atoms and bonds as records addressed by index, with compressed adjacency lists, conformers in one buffer, and properties stored per property.
 - Handles (`Code/GraphMol/Shared/MolHandles.h`): how a shared body reads and edits a molecule of either type.
 - `toRDMol` and `toRWMol` (`Code/GraphMol/V2/RDMolConversion.h`): copies between the types that keep atom and bond order.
-- Ports of v1's ring finding, sanitization, Kekulization, aromaticity, stereo cleanup and perception, hydrogen removal, distance matrices, subgraph enumeration, canonical ranking, CIP labeling, fingerprint generators, and SMILES and CXSMILES writers. Each takes v1's arguments and gives v1's results, except that:
+- Ports of v1's ring finding, sanitization, Kekulization, aromaticity, stereo cleanup and perception, hydrogen removal, distance matrices, subgraph enumeration, canonical ranking, CIP labeling, fingerprint generators, and SMILES, CXSMILES, and mol block writers. Each takes v1's arguments and gives v1's results, except that:
   - A v2 function never writes to a `const` molecule. What v1 stores on its input, such as the SMILES writers' output order, v2 returns. Where v1 would compute something on its input first, such as the CIP labels that the fingerprints' chirality options read, v2 raises `ValueErrorException`.
+  - v2 has no depictor. v1's mol block writers compute 2D coordinates for a molecule without a conformer when `includeStereo` is set; v2's raise `ValueErrorException` instead.
   - v2 cannot build query atoms or bonds yet, so converting or parsing a molecule with them raises.
 - `rdkit.Chem.v2`: Python bindings ([Python](#python)).
 - `Code/Bench/data`: NVIDIA's curated SMILES sets, on which the v2 tests compare each port with v1.
