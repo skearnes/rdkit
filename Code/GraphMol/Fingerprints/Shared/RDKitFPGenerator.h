@@ -23,6 +23,7 @@
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/RDKitFPGenerator.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/Subgraphs/Subgraphs.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/hash/hash.hpp>
@@ -50,10 +51,9 @@ void defaultAtomInvariants(const Mol &mol,
   invariants.clear();
   invariants.reserve(A::numAtoms(mol));
   for (unsigned int i = 0; i < A::numAtoms(mol); ++i) {
-    const auto atom = A::atomWithIndex(mol, i);
-    unsigned int aHash =
-        (A::atomicNum(mol, atom) % 128) << 1 |
-        static_cast<unsigned int>(A::atomIsAromatic(mol, atom));
+    const auto atom = atomAt(mol, i);
+    unsigned int aHash = (atom.atomicNum() % 128) << 1 |
+                         static_cast<unsigned int>(atom.isAromatic());
     invariants.push_back(aHash);
   }
 }
@@ -104,7 +104,7 @@ void enumerateAllPaths(const Mol &mol, INT_PATH_LIST_MAP &allPaths,
 }
 
 //! The body of RDKitFPUtils::identifyQueryBonds. Fills \c bondCache with
-//! the accessor's handle for each bond, by index, and sets bits of
+//! the accessor's descriptor for each bond, by index, and sets bits of
 //! \c isQueryBond for each bond with a complex query (1) or a complex query
 //! on its begin (2) or end (4) atom. \c isQueryBond holds an entry per bond.
 template <class Mol, class BondCache>
@@ -113,26 +113,24 @@ void identifyQueryBonds(const Mol &mol, BondCache &bondCache,
   using A = MolAccessor<Mol>;
   bondCache.resize(A::numBonds(mol));
   for (unsigned int i = 0; i < A::numBonds(mol); ++i) {
-    const auto bond = A::bondWithIndex(mol, i);
+    const auto bond = bondAt(mol, i);
     isQueryBond[i] = 0x0;
-    bondCache[i] = bond;
-    if (A::isComplexBondQuery(mol, bond)) {
+    bondCache[i] = bond.descriptor();
+    if (bond.isComplexQuery()) {
       isQueryBond[i] = 0x1;
     }
-    if (A::isComplexAtomQuery(
-            mol, A::atomWithIndex(mol, A::beginAtomIndex(mol, bond)))) {
+    if (atomAt(mol, bond.beginAtomIndex()).isComplexQuery()) {
       isQueryBond[i] |= 0x2;
     }
-    if (A::isComplexAtomQuery(
-            mol, A::atomWithIndex(mol, A::endAtomIndex(mol, bond)))) {
+    if (atomAt(mol, bond.endAtomIndex()).isComplexQuery()) {
       isQueryBond[i] |= 0x4;
     }
   }
 }
 
 //! The body of RDKitFPUtils::generateBondHashes. \c bondCache holds the
-//! accessor's handle for each bond, by index, and \c isQueryBond is nonzero
-//! for each bond whose paths are skipped.
+//! accessor's descriptor for each bond, by index, and \c isQueryBond is
+//! nonzero for each bond whose paths are skipped.
 template <class Mol, class BondCache>
 std::vector<unsigned int> generateBondHashes(
     const Mol &mol, boost::dynamic_bitset<> &atomsInPath,
@@ -148,12 +146,12 @@ std::vector<unsigned int> generateBondHashes(
   bool queryInPath = false;
   std::vector<unsigned int> atomDegrees(A::numAtoms(mol), 0);
   for (unsigned int i = 0; i < path.size() && !queryInPath; ++i) {
-    const auto bi = bondCache[path[i]];
-    CHECK_INVARIANT(A::hasBond(bi), "bond not in cache");
-    atomDegrees[A::beginAtomIndex(mol, bi)]++;
-    atomDegrees[A::endAtomIndex(mol, bi)]++;
-    atomsInPath.set(A::beginAtomIndex(mol, bi));
-    atomsInPath.set(A::endAtomIndex(mol, bi));
+    const BondHandle<const Mol> bi(mol, bondCache[path[i]]);
+    CHECK_INVARIANT(bi, "bond not in cache");
+    atomDegrees[bi.beginAtomIndex()]++;
+    atomDegrees[bi.endAtomIndex()]++;
+    atomsInPath.set(bi.beginAtomIndex());
+    atomsInPath.set(bi.endAtomIndex());
     if (isQueryBond[path[i]]) {
       queryInPath = true;
     }
@@ -167,13 +165,13 @@ std::vector<unsigned int> generateBondHashes(
   bondHashes.reserve(path.size() + 1);
 
   for (unsigned int i = 0; i < path.size(); ++i) {
-    const auto bi = bondCache[path[i]];
-    const unsigned int biBegin = A::beginAtomIndex(mol, bi);
-    const unsigned int biEnd = A::endAtomIndex(mol, bi);
+    const BondHandle<const Mol> bi(mol, bondCache[path[i]]);
+    const unsigned int biBegin = bi.beginAtomIndex();
+    const unsigned int biEnd = bi.endAtomIndex();
     for (unsigned int j = i + 1; j < path.size(); ++j) {
-      const auto bj = bondCache[path[j]];
-      const unsigned int bjBegin = A::beginAtomIndex(mol, bj);
-      const unsigned int bjEnd = A::endAtomIndex(mol, bj);
+      const BondHandle<const Mol> bj(mol, bondCache[path[j]]);
+      const unsigned int bjBegin = bj.beginAtomIndex();
+      const unsigned int bjEnd = bj.endAtomIndex();
       if (biBegin == bjBegin || biBegin == bjEnd || biEnd == bjBegin ||
           biEnd == bjEnd) {
         ++bondNbrs[i];
@@ -193,12 +191,11 @@ std::vector<unsigned int> generateBondHashes(
     }
     unsigned int bondHash = 1;
     if (useBondOrder) {
-      if (A::bondIsAromatic(mol, bi) ||
-          A::bondType(mol, bi) == Bond::AROMATIC) {
+      if (bi.isAromatic() || bi.bondType() == Bond::AROMATIC) {
         // makes sure aromatic bonds always hash as aromatic
         bondHash = Bond::AROMATIC;
       } else {
-        bondHash = A::bondType(mol, bi);
+        bondHash = bi.bondType();
       }
     }
     std::uint32_t ourHash = bondNbrs[i];
@@ -260,7 +257,6 @@ std::vector<Environment> getEnvironments(
     const std::vector<std::uint32_t> *atomInvariants,
     MakeEnvironment makeEnvironment) {
   using A = MolAccessor<Mol>;
-  using BondHandle = decltype(A::bondWithIndex(mol, 0u));
   PRECONDITION(!atomInvariants || atomInvariants->size() >= A::numAtoms(mol),
                "bad atomInvariants size");
 
@@ -284,7 +280,7 @@ std::vector<Environment> getEnvironments(
                     ignoreAtoms ? &ignoreAtomsBitset : nullptr);
 
   std::vector<short> isQueryBond(A::numBonds(mol), 0);
-  std::vector<BondHandle> bondCache;
+  std::vector<BondDescriptor<const Mol>> bondCache;
   identifyQueryBonds(mol, bondCache, isQueryBond);
 
   boost::dynamic_bitset<> atomsInPath(A::numAtoms(mol));

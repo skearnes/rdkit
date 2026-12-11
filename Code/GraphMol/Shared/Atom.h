@@ -17,6 +17,7 @@
 
 #include <GraphMol/Atom.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 
 namespace RDKit::Shared::Atoms {
@@ -29,16 +30,16 @@ namespace {
 //! otherwise the explicit valence less the atom's explicit hydrogens and the
 //! bonds that contribute to its valence.
 template <class Mol, class AtomRef>
-unsigned int numPiElectrons(const Mol &mol, AtomRef atom) {
-  using A = MolAccessor<Mol>;
+unsigned int numPiElectrons(const Mol &mol, AtomRef descriptor) {
+  const AtomHandle<const Mol> atom(mol, descriptor);
   unsigned int res = 0;
-  if (A::atomIsAromatic(mol, atom)) {
+  if (atom.isAromatic()) {
     res = 1;
-  } else if (A::hybridization(mol, atom) != Atom::SP3) {
-    auto val = static_cast<unsigned int>(A::explicitValence(mol, atom));
-    unsigned int physical_bonds = A::numExplicitHs(mol, atom);
-    for (const auto bond : A::atomBonds(mol, atom)) {
-      if (A::valenceContrib(mol, bond, atom) != 0.0) {
+  } else if (atom.hybridization() != Atom::SP3) {
+    auto val = static_cast<unsigned int>(atom.explicitValence());
+    unsigned int physical_bonds = atom.numExplicitHs();
+    for (const auto bond : atom.bonds()) {
+      if (bond.valenceContrib(atom) != 0.0) {
         ++physical_bonds;
       }
     }

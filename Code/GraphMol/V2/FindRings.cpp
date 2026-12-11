@@ -12,6 +12,7 @@
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/Rings.h>
 #include <GraphMol/Shared/FindRings.h>
+#include <GraphMol/Shared/MolHandles.h>
 
 #include <vector>
 
@@ -32,10 +33,10 @@ VECT_INT_VECT molFrags(const v2::RDMol &mol) {
     while (!stack.empty()) {
       const auto curr = stack.back();
       stack.pop_back();
-      for (const auto nbr : MolAccessor<v2::RDMol>::atomNeighbors(mol, curr)) {
-        if (mapping[nbr] < 0) {
-          mapping[nbr] = numFrags;
-          stack.push_back(nbr);
+      for (const auto nbr : atomAt(mol, curr).neighbors()) {
+        if (mapping[nbr.index()] < 0) {
+          mapping[nbr.index()] = numFrags;
+          stack.push_back(nbr.index());
         }
       }
     }

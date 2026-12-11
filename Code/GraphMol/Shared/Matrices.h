@@ -16,6 +16,7 @@
 #define RD_SHARED_MATRICES_H
 
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 
 #include <cstring>
 
@@ -120,13 +121,13 @@ void getDistanceMat(const Mol &mol, bool useBO, bool useAtomWts, double *dMat,
     dMat[i * nAts + i] = 0.0;
   }
 
-  for (const auto bond : A::bonds(mol)) {
-    i = A::beginAtomIndex(mol, bond);
-    j = A::endAtomIndex(mol, bond);
+  for (const auto bond : bondsOf(mol)) {
+    i = bond.beginAtomIndex();
+    j = bond.endAtomIndex();
     double contrib;
     if (useBO) {
-      if (!A::bondIsAromatic(mol, bond)) {
-        contrib = 1. / A::bondTypeAsDouble(mol, bond);
+      if (!bond.isAromatic()) {
+        contrib = 1. / bond.bondTypeAsDouble();
       } else {
         contrib = 2. / 3.;
       }
@@ -142,7 +143,7 @@ void getDistanceMat(const Mol &mol, bool useBO, bool useAtomWts, double *dMat,
 
   if (useAtomWts) {
     for (i = 0; i < nAts; i++) {
-      int anum = A::atomicNum(mol, A::atomWithIndex(mol, i));
+      int anum = atomAt(mol, i).atomicNum();
       dMat[i * nAts + i] = 6.0 / anum;
     }
   }
@@ -158,7 +159,7 @@ void get3DDistanceMat(const Mol &mol, PositionOf positionOf, bool useAtomWts,
   unsigned int nAts = A::numAtoms(mol);
   for (unsigned int i = 0; i < nAts; ++i) {
     if (useAtomWts) {
-      dMat[i * nAts + i] = 6.0 / A::atomicNum(mol, A::atomWithIndex(mol, i));
+      dMat[i * nAts + i] = 6.0 / atomAt(mol, i).atomicNum();
     } else {
       dMat[i * nAts + i] = 0.0;
     }
