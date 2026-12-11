@@ -339,12 +339,19 @@ class TestMolOps(unittest.TestCase):
     # AddHs marks the hydrogens it adds as implicit; the SMILES hydrogens are not.
     molecules = (Chem.AddHs(Chem.MolFromSmiles("CO")),
                  Chem.MolFromSmiles("[H]C([H])([H])O", params))
+    implicit_only = Chem.RemoveHsParameters()
+    implicit_only.removeNonimplicit = False
+    update_count = Chem.RemoveHsParameters()
+    update_count.updateExplicitCount = True
+    options = (("defaults", Chem.RemoveHsParameters()), ("implicitOnly", implicit_only),
+               ("updateExplicitCount", update_count))
     for v1 in molecules:
-      options = ({}, {"implicitOnly": True}, {"updateExplicitCount": True}, {"sanitize": False})
-      for kwargs in options:
-        with self.subTest(smiles=Chem.MolToSmiles(v1), kwargs=kwargs):
-          self.assertEqual(Chem.MolToSmiles(v2.RemoveHs(v2.Mol(v1), **kwargs).ToV1()),
-                           Chem.MolToSmiles(Chem.RemoveHs(v1, **kwargs)))
+      for name, remove_params in options:
+        for sanitize in (True, False):
+          with self.subTest(smiles=Chem.MolToSmiles(v1), params=name, sanitize=sanitize):
+            self.assertEqual(
+              Chem.MolToSmiles(v2.RemoveHs(v2.Mol(v1), remove_params, sanitize).ToV1()),
+              Chem.MolToSmiles(Chem.RemoveHs(v1, remove_params, sanitize)))
       self.assertEqual(Chem.MolToSmiles(v2.RemoveAllHs(v2.Mol(v1)).ToV1()),
                        Chem.MolToSmiles(Chem.RemoveAllHs(v1)))
 
@@ -353,6 +360,8 @@ class TestMolOps(unittest.TestCase):
     stripped = v2.RemoveHs(mol)
     self.assertEqual((mol.GetNumAtoms(), stripped.GetNumAtoms()), (6, 2))
     self.assertEqual(v2.RemoveHs(mol, Chem.RemoveHsParameters()).GetNumAtoms(), 2)
+    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+      v2.RemoveHs(mol, implicitOnly=True)
 
   def test_failures_raise_v1_exceptions(self):
     bad_ring = v2.Mol(Chem.MolFromSmiles("c1cccc1", sanitize=False))
@@ -679,14 +688,17 @@ class TestParsing(unittest.TestCase):
   def test_matches_v1(self):
     without_hs = Chem.SmilesParserParams()
     without_hs.removeHs = False
+    unsanitized = Chem.SmilesParserParams()
+    unsanitized.sanitize = False
+    unsanitized.removeHs = False
     for smi in SMILES + self.CXSMILES + ["[H]C([H])C"]:
-      for args in ((), (False, ), (without_hs, )):
+      for args in ((), (unsanitized, ), (without_hs, )):
         with self.subTest(smiles=smi, args=args):
           mol = v2.MolFromSmiles(smi, *args)
           self.assertIsInstance(mol, v2.Mol)
           expected = Chem.MolFromSmiles(smi, *args)
           self.assertEqual(Chem.MolToCXSmiles(mol.ToV1()), Chem.MolToCXSmiles(expected))
-          if args != (False, ):  # unsanitized atoms have no hydrogen counts
+          if args != (unsanitized, ):  # unsanitized atoms have no hydrogen counts
             self.assertEqual(describe(mol), describe(expected))
 
   def test_params_match_v1(self):
@@ -717,6 +729,14 @@ class TestParsing(unittest.TestCase):
     self.assertEqual(v2.MolFromSmiles("CCO ethanol").ToV1().GetProp("_Name"), "ethanol")
     mol = v2.MolFromSmiles("CC{Q}C", replacements={"{Q}": "OCCO"})
     self.assertEqual(Chem.MolToSmiles(mol.ToV1()), "CCOCCOC")
+    mol = v2.MolFromSmiles("CC{Q}C", Chem.SmilesParserParams(), {"{Q}": "OCCO"})
+    self.assertEqual(Chem.MolToSmiles(mol.ToV1()), "CCOCCOC")
+
+  def test_takes_params_not_keywords(self):
+    for args, kwargs in (((False, ), {}), ((), {"sanitize": False})):
+      with self.subTest(args=args, kwargs=kwargs):
+        with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+          v2.MolFromSmiles("CCO", *args, **kwargs)
 
   def test_failures_return_none(self):
     params = Chem.SmilesParserParams()
@@ -760,6 +780,29 @@ def writing_mols():
   hydrogens = "C[C@H](F)/C=C/C with explicit hydrogens"
   labeled.append((hydrogens, Chem.AddHs(Chem.MolFromSmiles("C[C@H](F)/C=C/C"))))
   return [(label, v1, v2.Mol(v1)) for label, v1 in labeled]
+
+
+# Chem.MolToSmiles's keywords that name a SmilesWriteParams field differently.
+PARAMS_FIELDS = {"isomericSmiles": "doIsomericSmiles", "kekuleSmiles": "doKekule"}
+# The fragment writers' arguments that are not SmilesWriteParams fields.
+FRAGMENT_ARGUMENTS = ("atomsToUse", "bondsToUse", "atomSymbols", "bondSymbols")
+
+
+def write_params(**kwargs):
+  """Returns a SmilesWriteParams with the fields that Chem.MolToSmiles's keywords set."""
+  params = Chem.SmilesWriteParams()
+  for keyword, value in kwargs.items():
+    setattr(params, PARAMS_FIELDS.get(keyword, keyword), value)
+  return params
+
+
+def written_with_params(write, mol, **kwargs):
+  """Returns written for a v2 writer, with v1's keywords other than a fragment's as params."""
+  fragment = {key: value for key, value in kwargs.items() if key in FRAGMENT_ARGUMENTS}
+  params = write_params(
+    **{key: value
+       for key, value in kwargs.items() if key not in FRAGMENT_ARGUMENTS})
+  return written(write, mol, params, **fragment)
 
 
 def written(write, *args, **kwargs):
@@ -845,7 +888,8 @@ class TestWriting(unittest.TestCase):
         for values in itertools.product((False, True), repeat=len(self.KEYWORDS)):
           kwargs = dict(zip(self.KEYWORDS, values), rootedAtAtom=rootedAtAtom)
           with self.subTest(smiles=label, kwargs=kwargs):
-            self.assertEqual(v2.MolToSmiles(mol, **kwargs), Chem.MolToSmiles(v1, **kwargs))
+            self.assertEqual(v2.MolToSmiles(mol, write_params(**kwargs)),
+                             Chem.MolToSmiles(v1, **kwargs))
 
   def test_params_match_v1(self):
     for label, v1, mol in writing_mols():
@@ -858,13 +902,20 @@ class TestWriting(unittest.TestCase):
           self.assertEqual(written(v2.MolFragmentToSmiles, mol, params, atoms),
                            written(Chem.MolFragmentToSmiles, v1, params, atoms))
 
-  def test_positional_arguments_match_v1(self):
-    v1 = Chem.MolFromSmiles("[CH3:1]/C=C/c1ccccc1")
-    mol = v2.Mol(v1)
-    args = (False, True, 2, False, True, True, False, True)
-    self.assertEqual(v2.MolToSmiles(mol, *args), Chem.MolToSmiles(v1, *args))
-    args = ([0, 1, 2, 3], [0, 1, 2], None, None, False, True, 2, False, True, True)
-    self.assertEqual(v2.MolFragmentToSmiles(mol, *args), Chem.MolFragmentToSmiles(v1, *args))
+  def test_takes_params_not_keywords(self):
+    mol = v2.Mol(Chem.MolFromSmiles("CCO"))
+    calls = {
+      "MolToSmiles": lambda: v2.MolToSmiles(mol, kekuleSmiles=True),
+      "MolToSmiles, positional": lambda: v2.MolToSmiles(mol, False),
+      "MolFragmentToSmiles": lambda: v2.MolFragmentToSmiles(mol, atomsToUse=[0, 1]),
+      "MolFragmentToSmiles, positional": lambda: v2.MolFragmentToSmiles(mol, [0, 1]),
+      "MolToCXSmiles": lambda: v2.MolToCXSmiles(mol, kekuleSmiles=True),
+      "MolFragmentToCXSmiles": lambda: v2.MolFragmentToCXSmiles(mol, [0, 1]),
+    }
+    for name, call in calls.items():
+      with self.subTest(call=name):
+        with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+          call()
 
   def test_random_smiles_match_v1(self):
     params = Chem.SmilesWriteParams()
@@ -876,7 +927,7 @@ class TestWriting(unittest.TestCase):
         expected = [Chem.MolToSmiles(v1, doRandom=True) for _ in range(5)]
         expected += [Chem.MolFragmentToSmiles(v1, params, atoms) for _ in range(5)]
         seed_random_smiles(v1)
-        actual = [v2.MolToSmiles(mol, doRandom=True) for _ in range(5)]
+        actual = [v2.MolToSmiles(mol, params) for _ in range(5)]
         actual += [v2.MolFragmentToSmiles(mol, params, atoms) for _ in range(5)]
         self.assertEqual(actual, expected)
 
@@ -901,7 +952,7 @@ class TestWriting(unittest.TestCase):
         for values in itertools.product((False, True), repeat=len(self.FRAGMENT_KEYWORDS)):
           kwargs = dict(fragment, **dict(zip(self.FRAGMENT_KEYWORDS, values)))
           with self.subTest(smiles=label, kwargs=kwargs):
-            self.assertEqual(written(v2.MolFragmentToSmiles, mol, **kwargs),
+            self.assertEqual(written_with_params(v2.MolFragmentToSmiles, mol, **kwargs),
                              written(Chem.MolFragmentToSmiles, v1, **kwargs))
 
   def test_mol_fragment_to_smiles_errors_match_v1(self):
@@ -919,14 +970,15 @@ class TestWriting(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, re.escape(message)):
           Chem.MolFragmentToSmiles(v1, **kwargs)
         with self.assertRaisesRegex(ValueError, re.escape(message)):
-          v2.MolFragmentToSmiles(mol, **kwargs)
+          v2.MolFragmentToSmiles(mol, Chem.SmilesWriteParams(), **kwargs)
 
   def test_mol_fragment_to_smiles_rejects_negative_indices(self):
     mol = v2.Mol(Chem.MolFromSmiles("CCO"))
+    params = Chem.SmilesWriteParams()
     with self.assertRaisesRegex(ValueError, "list element is negative"):
-      v2.MolFragmentToSmiles(mol, atomsToUse=[0, -1])
+      v2.MolFragmentToSmiles(mol, params, atomsToUse=[0, -1])
     with self.assertRaisesRegex(ValueError, "list element is negative"):
-      v2.MolFragmentToSmiles(mol, atomsToUse=[0, 1], bondsToUse=[-1])
+      v2.MolFragmentToSmiles(mol, params, atomsToUse=[0, 1], bondsToUse=[-1])
 
   def test_rooted_errors_match_v1(self):
     v1 = Chem.MolFromSmiles("CC.O")
@@ -944,7 +996,7 @@ class TestWriting(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, re.escape(message)):
           getattr(Chem, name)(v1, *args, rootedAtAtom=rootedAtAtom)
         with self.assertRaisesRegex(RuntimeError, re.escape(message)):
-          getattr(v2, name)(mol, *args, rootedAtAtom=rootedAtAtom)
+          getattr(v2, name)(mol, write_params(rootedAtAtom=rootedAtAtom), *args)
 
 
 class TestCXSmilesWriting(unittest.TestCase):
@@ -974,7 +1026,7 @@ class TestCXSmilesWriting(unittest.TestCase):
         for values in itertools.product((False, True), repeat=len(self.KEYWORDS)):
           kwargs = dict(zip(self.KEYWORDS, values), rootedAtAtom=rootedAtAtom)
           with self.subTest(smiles=label, kwargs=kwargs):
-            self.assertEqual(written(v2.MolToCXSmiles, mol, **kwargs),
+            self.assertEqual(written_with_params(v2.MolToCXSmiles, mol, **kwargs),
                              written(Chem.MolToCXSmiles, v1, **kwargs))
 
   def test_params_match_v1(self):
@@ -989,14 +1041,6 @@ class TestCXSmilesWriting(unittest.TestCase):
           self.assertEqual(written(v2.MolFragmentToCXSmiles, mol, params, atoms),
                            written(Chem.MolFragmentToCXSmiles, Chem.Mol(v1), params, atoms))
 
-  def test_positional_arguments_match_v1(self):
-    v1 = Chem.MolFromSmiles("C[C@H](F)/C=C/c1ccccc1 |a:1|")
-    mol = v2.Mol(v1)
-    args = (False, True, 2, False, True, True, False)
-    self.assertEqual(v2.MolToCXSmiles(mol, *args), Chem.MolToCXSmiles(v1, *args))
-    args = ([0, 1, 2, 3], [0, 1, 2], None, None, False, True, 2, False, True, True)
-    self.assertEqual(v2.MolFragmentToCXSmiles(mol, *args), Chem.MolFragmentToCXSmiles(v1, *args))
-
   def test_random_cx_smiles_match_v1(self):
     params = Chem.SmilesWriteParams()
     params.doRandom = True
@@ -1007,7 +1051,7 @@ class TestCXSmilesWriting(unittest.TestCase):
         expected = [Chem.MolToCXSmiles(v1, doRandom=True) for _ in range(5)]
         expected += [Chem.MolFragmentToCXSmiles(Chem.Mol(v1), params, atoms) for _ in range(5)]
         seed_random_smiles(v1)
-        actual = [v2.MolToCXSmiles(mol, doRandom=True) for _ in range(5)]
+        actual = [v2.MolToCXSmiles(mol, params) for _ in range(5)]
         actual += [v2.MolFragmentToCXSmiles(mol, params, atoms) for _ in range(5)]
         self.assertEqual(actual, expected)
 
@@ -1030,7 +1074,7 @@ class TestCXSmilesWriting(unittest.TestCase):
         for values in itertools.product((False, True), repeat=len(self.KEYWORDS)):
           kwargs = dict(fragment, **dict(zip(self.KEYWORDS, values)))
           with self.subTest(smiles=label, kwargs=kwargs):
-            self.assertEqual(written(v2.MolFragmentToCXSmiles, mol, **kwargs),
+            self.assertEqual(written_with_params(v2.MolFragmentToCXSmiles, mol, **kwargs),
                              written(Chem.MolFragmentToCXSmiles, Chem.Mol(v1), **kwargs))
 
   def test_mol_fragment_to_cx_smiles_errors_match_v1(self):
@@ -1048,9 +1092,9 @@ class TestCXSmilesWriting(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, re.escape(message)):
           Chem.MolFragmentToCXSmiles(v1, **kwargs)
         with self.assertRaisesRegex(ValueError, re.escape(message)):
-          v2.MolFragmentToCXSmiles(mol, **kwargs)
+          v2.MolFragmentToCXSmiles(mol, Chem.SmilesWriteParams(), **kwargs)
     with self.assertRaisesRegex(ValueError, "list element is negative"):
-      v2.MolFragmentToCXSmiles(mol, atomsToUse=[0, -1])
+      v2.MolFragmentToCXSmiles(mol, Chem.SmilesWriteParams(), atomsToUse=[0, -1])
 
   def test_writing_leaves_the_molecule_unchanged(self):
     # v1's MolFragmentToCXSmiles wedges an atropisomer on its input
@@ -1066,7 +1110,8 @@ class TestCXSmilesWriting(unittest.TestCase):
     v2.MolToCXSmiles(mol)
     v2.MolToCXSmiles(mol, Chem.SmilesWriteParams(),
                      restoreBondDirs=Chem.RestoreBondDirOption.RestoreBondDirOptionTrue)
-    self.assertEqual(v2.MolFragmentToCXSmiles(mol, atoms), Chem.MolFragmentToCXSmiles(v1, atoms))
+    self.assertEqual(v2.MolFragmentToCXSmiles(mol, Chem.SmilesWriteParams(), atoms),
+                     Chem.MolFragmentToCXSmiles(v1, atoms))
     self.assertEqual(Chem.MolToMolBlock(mol.ToV1()), before)
     self.assertNotEqual(Chem.MolToMolBlock(v1), before)
 
@@ -1102,10 +1147,11 @@ class TestThreads(unittest.TestCase):
     mol = v2.Mol(v1)
     params = Chem.SmilesWriteParams()
     params.doKekule = True
+    defaults = Chem.SmilesWriteParams()
 
     def write():
       return [(v2.MolToSmiles(mol), v2.MolToSmiles(mol, params),
-               v2.MolFragmentToSmiles(mol, [0, 1, 2, 3])) for _ in range(100)]
+               v2.MolFragmentToSmiles(mol, defaults, [0, 1, 2, 3])) for _ in range(100)]
 
     expected = [(Chem.MolToSmiles(v1), Chem.MolToSmiles(v1, params),
                  Chem.MolFragmentToSmiles(v1, [0, 1, 2, 3]))] * 100
@@ -1121,7 +1167,7 @@ class TestThreads(unittest.TestCase):
 
     def write():
       return [(v2.MolToCXSmiles(mol), v2.MolToCXSmiles(mol, params, restoreBondDirs=restore),
-               v2.MolFragmentToCXSmiles(mol, [0, 1, 2, 3])) for _ in range(100)]
+               v2.MolFragmentToCXSmiles(mol, params, [0, 1, 2, 3])) for _ in range(100)]
 
     expected = [(Chem.MolToCXSmiles(v1), Chem.MolToCXSmiles(v1, params, restoreBondDirs=restore),
                  Chem.MolFragmentToCXSmiles(Chem.Mol(v1), [0, 1, 2, 3]))] * 100
@@ -1130,9 +1176,11 @@ class TestThreads(unittest.TestCase):
 
   def test_concurrent_random_writing(self):
     mol = v2.Mol(Chem.MolFromSmiles("C[C@H](N)C(=O)O.c1ccc2ccccc2c1"))
+    params = Chem.SmilesWriteParams()
+    params.doRandom = True
 
     def write():
-      return {Chem.CanonSmiles(v2.MolToSmiles(mol, doRandom=True)) for _ in range(100)}
+      return {Chem.CanonSmiles(v2.MolToSmiles(mol, params)) for _ in range(100)}
 
     results = self.run_threads(*[write] * 8)
     self.assertEqual(set().union(*results), {v2.MolToSmiles(mol)})

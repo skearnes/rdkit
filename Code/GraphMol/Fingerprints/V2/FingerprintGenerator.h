@@ -163,14 +163,19 @@ class RDKIT_FINGERPRINTSV2_EXPORT FingerprintGenerator {
     return dp_fingerprintArguments.get();
   }
 
+  //! Fingerprints the molecule. \c args selects the atoms, the conformer,
+  //! the additional output, and custom invariants, as for v1's generators.
   std::unique_ptr<SparseIntVect<OutputType>> getSparseCountFingerprint(
-      const RDMol &mol, FingerprintFuncArguments &args) const;
+      const RDMol &mol, FingerprintFuncArguments args = {}) const;
+  //! \copydoc getSparseCountFingerprint
   std::unique_ptr<SparseBitVect> getSparseFingerprint(
-      const RDMol &mol, FingerprintFuncArguments &args) const;
+      const RDMol &mol, FingerprintFuncArguments args = {}) const;
+  //! \copydoc getSparseCountFingerprint
   std::unique_ptr<SparseIntVect<std::uint32_t>> getCountFingerprint(
-      const RDMol &mol, FingerprintFuncArguments &args) const;
+      const RDMol &mol, FingerprintFuncArguments args = {}) const;
+  //! \copydoc getSparseCountFingerprint
   std::unique_ptr<ExplicitBitVect> getFingerprint(
-      const RDMol &mol, FingerprintFuncArguments &args) const;
+      const RDMol &mol, FingerprintFuncArguments args = {}) const;
 
   //! Fingerprints each molecule on \c numThreads threads, as
   //! getNumThreadsToUse counts them; a null molecule gets a null
@@ -188,51 +193,6 @@ class RDKIT_FINGERPRINTSV2_EXPORT FingerprintGenerator {
   std::vector<std::unique_ptr<SparseIntVect<OutputType>>>
   getSparseCountFingerprints(const std::vector<const RDMol *> &mols,
                              int numThreads = 1) const;
-
-  std::unique_ptr<SparseIntVect<OutputType>> getSparseCountFingerprint(
-      const RDMol &mol, const std::vector<std::uint32_t> *fromAtoms = nullptr,
-      const std::vector<std::uint32_t> *ignoreAtoms = nullptr, int confId = -1,
-      AdditionalOutput *additionalOutput = nullptr,
-      const std::vector<std::uint32_t> *customAtomInvariants = nullptr,
-      const std::vector<std::uint32_t> *customBondInvariants = nullptr) const {
-    FingerprintFuncArguments ffa(fromAtoms, ignoreAtoms, confId,
-                                 additionalOutput, customAtomInvariants,
-                                 customBondInvariants);
-    return getSparseCountFingerprint(mol, ffa);
-  }
-  std::unique_ptr<SparseBitVect> getSparseFingerprint(
-      const RDMol &mol, const std::vector<std::uint32_t> *fromAtoms = nullptr,
-      const std::vector<std::uint32_t> *ignoreAtoms = nullptr, int confId = -1,
-      AdditionalOutput *additionalOutput = nullptr,
-      const std::vector<std::uint32_t> *customAtomInvariants = nullptr,
-      const std::vector<std::uint32_t> *customBondInvariants = nullptr) const {
-    FingerprintFuncArguments ffa(fromAtoms, ignoreAtoms, confId,
-                                 additionalOutput, customAtomInvariants,
-                                 customBondInvariants);
-    return getSparseFingerprint(mol, ffa);
-  }
-  std::unique_ptr<SparseIntVect<std::uint32_t>> getCountFingerprint(
-      const RDMol &mol, const std::vector<std::uint32_t> *fromAtoms = nullptr,
-      const std::vector<std::uint32_t> *ignoreAtoms = nullptr, int confId = -1,
-      AdditionalOutput *additionalOutput = nullptr,
-      const std::vector<std::uint32_t> *customAtomInvariants = nullptr,
-      const std::vector<std::uint32_t> *customBondInvariants = nullptr) const {
-    FingerprintFuncArguments ffa(fromAtoms, ignoreAtoms, confId,
-                                 additionalOutput, customAtomInvariants,
-                                 customBondInvariants);
-    return getCountFingerprint(mol, ffa);
-  }
-  std::unique_ptr<ExplicitBitVect> getFingerprint(
-      const RDMol &mol, const std::vector<std::uint32_t> *fromAtoms = nullptr,
-      const std::vector<std::uint32_t> *ignoreAtoms = nullptr, int confId = -1,
-      AdditionalOutput *additionalOutput = nullptr,
-      const std::vector<std::uint32_t> *customAtomInvariants = nullptr,
-      const std::vector<std::uint32_t> *customBondInvariants = nullptr) const {
-    FingerprintFuncArguments ffa(fromAtoms, ignoreAtoms, confId,
-                                 additionalOutput, customAtomInvariants,
-                                 customBondInvariants);
-    return getFingerprint(mol, ffa);
-  }
 
   //! Describes the generator, its arguments, and its invariant generators.
   std::string infoString() const;
