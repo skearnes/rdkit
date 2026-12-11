@@ -489,9 +489,10 @@ void getWedgeBondStereoInfo(const Mol &mol, BondRef bondRef,
 //! its atoms has a single bond with a cis/trans direction, a wavy single bond
 //! starting at it, or two single-bonded neighbors of equal rank.
 template <class Mol, class BondRef>
-bool canBeStereoBond(const Mol &mol, BondRef bond) {
+bool canBeStereoBond(const Mol &mol, BondRef descriptor) {
   using A = MolAccessor<Mol>;
-  const auto bondType = A::bondType(mol, bond);
+  const BondHandle<const Mol> bond(mol, descriptor);
+  const auto bondType = bond.bondType();
   if (bondType != Bond::BondType::DOUBLE &&
       bondType != Bond::BondType::AROMATIC) {
     return false;
@@ -503,17 +504,17 @@ bool canBeStereoBond(const Mol &mol, BondRef bond) {
   }
   const auto &rankProp = useCIPRank ? common_properties::_CIPRank
                                     : common_properties::_ChiralAtomRank;
-  const auto bondIdx = A::bondIndex(mol, bond);
-  for (const auto atom : {A::beginAtom(mol, bond), A::endAtom(mol, bond)}) {
-    const auto atomIdx = A::atomIndex(mol, atom);
+  const auto bondIdx = bond.index();
+  for (const auto atom : {bond.beginAtom(), bond.endAtom()}) {
+    const auto atomIdx = atom.index();
     std::vector<int> nbrRanks;
-    for (const auto nbrBond : A::atomBonds(mol, atom)) {
-      if (A::bondIndex(mol, nbrBond) == bondIdx) {
+    for (const auto nbrBond : atom.bonds()) {
+      if (nbrBond.index() == bondIdx) {
         continue;  // a bond is NOT its own neighbor
       }
 
-      if (A::bondType(mol, nbrBond) == Bond::SINGLE) {
-        const auto nbrDir = A::bondDir(mol, nbrBond);
+      if (nbrBond.bondType() == Bond::SINGLE) {
+        const auto nbrDir = nbrBond.bondDir();
         // if a neighbor bond has a cis/trans direction, do NOT mark it as
         // double crossed
         if (nbrDir == BondDir::ENDUPRIGHT || nbrDir == BondDir::ENDDOWNRIGHT) {
@@ -522,15 +523,14 @@ bool canBeStereoBond(const Mol &mol, BondRef bond) {
 
         // if a neighbor has a wiggle bond, do NOT mark it as crossed (although
         // it is unknown
-        if (nbrDir == BondDir::UNKNOWN &&
-            A::beginAtomIndex(mol, nbrBond) == atomIdx) {
+        if (nbrDir == BondDir::UNKNOWN && nbrBond.beginAtomIndex() == atomIdx) {
           return false;
         }
 
         // if two neighbors have the same rank, this is not stereo
-        const auto otherAtom = A::otherAtom(mol, nbrBond, atom);
+        const auto otherAtom = nbrBond.otherAtom(atom);
         int rank;
-        if (!A::atomPropIfPresent(mol, otherAtom, rankProp, rank)) {
+        if (!otherAtom.propIfPresent(rankProp, rank)) {
           rank = -1;
         }
         if (rank >= 0) {
@@ -549,8 +549,9 @@ bool canBeStereoBond(const Mol &mol, BondRef bond) {
 
 //! The body of Chirality::shouldBeACrossedBond, with the molecule's rings.
 template <class Mol, class BondRef>
-bool shouldBeACrossedBond(const Mol &mol, const RingInfo &rings, BondRef bond) {
-  using A = MolAccessor<Mol>;
+bool shouldBeACrossedBond(const Mol &mol, const RingInfo &rings,
+                          BondRef descriptor) {
+  const BondHandle<const Mol> bond(mol, descriptor);
 
   // double bond stereochemistry -
   // if the bond isn't specified, then it should go in the mol block
@@ -564,15 +565,15 @@ bool shouldBeACrossedBond(const Mol &mol, const RingInfo &rings, BondRef bond) {
   //    stereochemistry anyway), we also skip the any.
   //    this was sf.net issue 3009756
 
-  const auto stereo = A::bondStereo(mol, bond);
+  const auto stereo = bond.bondStereo();
   if (stereo == Bond::STEREOANY) {
     // see if any of the neighbors have a wiggle bond - if so, do NOT make this
     // one a cross bond
-    for (const auto atom : {A::beginAtom(mol, bond), A::endAtom(mol, bond)}) {
-      const auto atomIdx = A::atomIndex(mol, atom);
-      for (const auto nbrBond : A::atomBonds(mol, atom)) {
-        if (A::bondDir(mol, nbrBond) == BondDir::UNKNOWN &&
-            A::beginAtomIndex(mol, nbrBond) == atomIdx) {
+    for (const auto atom : {bond.beginAtom(), bond.endAtom()}) {
+      const auto atomIdx = atom.index();
+      for (const auto nbrBond : atom.bonds()) {
+        if (nbrBond.bondDir() == BondDir::UNKNOWN &&
+            nbrBond.beginAtomIndex() == atomIdx) {
           return false;
         }
       }
@@ -587,26 +588,26 @@ bool shouldBeACrossedBond(const Mol &mol, const RingInfo &rings, BondRef bond) {
   // if it is in a ring it is not marked as stereo.
   // If either end is terminal, it is not stereo
 
-  if (!FindStereo::isBondPotentialStereoBond(mol, rings, bond)) {
+  if (!FindStereo::isBondPotentialStereoBond(mol, rings, descriptor)) {
     return false;
   }
   // we don't know that it's explicitly unspecified (covered above with
   // the ==STEREOANY check)
 
-  if (A::bondDir(mol, bond) == BondDir::EITHERDOUBLE) {
+  if (bond.bondDir() == BondDir::EITHERDOUBLE) {
     return true;  // crossed double bond
   }
 
-  const auto beginAtom = A::beginAtom(mol, bond);
-  const auto endAtom = A::endAtom(mol, bond);
-  if (A::degree(mol, beginAtom) > 1 && A::degree(mol, endAtom) > 1 &&
-      (A::totalValence(mol, beginAtom) - A::totalDegree(mol, beginAtom)) == 1 &&
-      (A::totalValence(mol, endAtom) - A::totalDegree(mol, endAtom)) == 1) {
+  const auto beginAtom = bond.beginAtom();
+  const auto endAtom = bond.endAtom();
+  if (beginAtom.degree() > 1 && endAtom.degree() > 1 &&
+      (beginAtom.totalValence() - beginAtom.totalDegree()) == 1 &&
+      (endAtom.totalValence() - endAtom.totalDegree()) == 1) {
     // we only do this if each atom only has one unsaturation
     // FIX: this is the fix for github #2649, but we will need to
     // change it once we start handling allenes properly
 
-    if (canBeStereoBond(mol, bond)) {
+    if (canBeStereoBond(mol, descriptor)) {
       return true;  // crossed double bond
     }
   }

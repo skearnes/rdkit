@@ -541,7 +541,7 @@ The loop bounds stay on the accessor, as members of the molecule as a whole.
 
 ### What the handles change
 
-- **Calls.** Across the 50 headers under `Shared/` directories, the bodies made 1474 accessor calls for single atoms and bonds and 646 for the molecule as a whole. With handles they make none of the first and 403 of the second, in 25 headers, and `MolAccessor` keeps only the molecule's members. `Shared/Kekulize.h` makes 29 where it made 129 (counted 2026-12-10).
+- **Calls.** Across the 50 headers under `Shared/` directories, the bodies made 1486 accessor calls for single atoms and bonds and 671 for the molecule as a whole. With handles they make none of the first and 412 of the second, in 26 headers, and `MolAccessor` keeps only the molecule's members. `Shared/Kekulize.h` makes 29 where it made 129 (counted 2026-12-10).
 - **Indices and missing bonds.** `bond.index()` replaces `A::bondIndex(mol, bond)`, and a `BondHandle` tests false where `A::hasBond` would.
 - **`const`.** A mutator called through a handle of a `const` molecule fails at the call, naming the member and its unmet constraint.
 - **v1's writable pointers.** v1's graph gives writable `Atom *` and `Bond *` even from a `const` molecule, and some v1 callers fill containers of them, such as the pairs `Atropisomers::getAtropisomerAtomsAndBonds` returns. `bondDescriptors()`, `neighborDescriptors()`, `beginAtomDescriptor()`, and `endAtomDescriptor()` return descriptors as each type's graph gives them, so those bodies need no `const_cast`.
