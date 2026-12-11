@@ -15,13 +15,14 @@ import itertools
 import logging
 import os
 import re
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
 from rdkit import Chem, RDConfig, rdBase
-from rdkit.Chem import v2
+from rdkit.Chem import rdDepictor, v2
 
 SMILES = [
   "c1ccccc1O",
@@ -806,7 +807,7 @@ def written_with_params(write, mol, **kwargs):
 
 
 def written(write, *args, **kwargs):
-  """Returns write's SMILES, or its exception's type and the first two lines of its message.
+  """Returns write's output, or its exception's type and the first two lines of its message.
 
   An invariant violation's message goes on to give the check's file and line, which differ between
   v1 and v2.
@@ -1116,6 +1117,166 @@ class TestCXSmilesWriting(unittest.TestCase):
     self.assertNotEqual(Chem.MolToMolBlock(v1), before)
 
 
+def mol_block_writing_mols():
+  """Returns (label, v1 molecule, v2 copy) for each input of the mol block writers' tests.
+
+  Each molecule has a conformer, since v2's writers do not compute coordinates. The CXSMILES and
+  mol files add substance groups, enhanced stereo, and wedged bonds; one molecule is 3D.
+  """
+  labeled = [(label, v1) for label, v1, _ in writing_mols() + cx_writing_mols()]
+  for _, v1 in labeled:
+    if not v1.GetNumConformers():
+      rdDepictor.Compute2DCoords(v1)
+  labeled.append(("alanine with a 3D conformer", with_conformers("C[C@H](N)C(=O)O", [0])))
+  return [(label, v1, v2.Mol(v1)) for label, v1 in labeled]
+
+
+def mol_writer_params(mask):
+  """Returns a MolWriterParams with each field whose bit is set in mask changed from its default."""
+  params = Chem.MolWriterParams()
+  params.includeStereo = not mask & 1
+  params.kekulize = not mask & 2
+  params.forceV3000 = bool(mask & 4)
+  params.precision = 3 if mask & 8 else 6
+  return params
+
+
+class TestMolBlockWriting(unittest.TestCase):
+
+  WRITERS = ("MolToMolBlock", "MolToV2KMolBlock", "MolToV3KMolBlock")
+  FILE_WRITERS = ("MolToMolFile", "MolToV3KMolFile")
+  NO_COORDINATES = ("v2's mol block writer cannot compute coordinates: the molecule needs a "
+                    "conformer, or includeStereo false")
+
+  def setUp(self):
+    # v2's writers read the atom ranks of the new stereo perception, not legacy
+    # perception's _CIPRank, to tell whether a double bond is crossed.
+    previous = Chem.GetUseLegacyStereoPerception()
+    Chem.SetUseLegacyStereoPerception(False)
+    self.addCleanup(Chem.SetUseLegacyStereoPerception, previous)
+
+  def test_writers_match_v1(self):
+    for label, v1, mol in mol_block_writing_mols():
+      for mask in range(16):
+        params = mol_writer_params(mask)
+        for name in self.WRITERS:
+          with self.subTest(mol=label, mask=mask, writer=name):
+            self.assertEqual(written(getattr(v2, name), mol, params),
+                             written(getattr(Chem, name), v1, params))
+
+  def test_defaults_match_v1(self):
+    for label, v1, mol in mol_block_writing_mols():
+      for name in self.WRITERS:
+        with self.subTest(mol=label, writer=name):
+          expected = getattr(Chem, name)(v1)
+          self.assertEqual(getattr(v2, name)(mol), expected)
+          self.assertEqual(getattr(v2, name)(mol, None), expected)
+
+  def test_conformers_match_v1(self):
+    v1 = with_conformers("C[C@H](N)C(=O)O", [0, 5])
+    mol = v2.Mol(v1)
+    for conf_id in (-1, 0, 5):
+      for name in self.WRITERS:
+        with self.subTest(confId=conf_id, writer=name):
+          self.assertEqual(getattr(v2, name)(mol, None, conf_id),
+                           getattr(Chem, name)(v1, Chem.MolWriterParams(), conf_id))
+
+  def test_missing_conformer_raises(self):
+    v1 = with_conformers("CCO", [0])
+    mol = v2.Mol(v1)
+    for name in self.WRITERS:
+      with self.subTest(writer=name):
+        # TODO(skearnes/rdkit#125): v1's message ends with the ID as a char.
+        with self.assertRaisesRegex(Chem.ConformerException, "^Can't find conformation with ID: "):
+          getattr(Chem, name)(v1, Chem.MolWriterParams(), 7)
+        with self.assertRaisesRegex(Chem.ConformerException,
+                                    "^Can't find conformation with ID: 7$"):
+          getattr(v2, name)(mol, None, 7)
+
+  def test_without_a_conformer(self):
+    # v1 computes 2D coordinates to write stereo; v2 has no depictor.
+    v1 = Chem.MolFromSmiles("C[C@H](N)C(=O)O")
+    mol = v2.Mol(v1)
+    params = Chem.MolWriterParams()
+    params.includeStereo = False
+    for name in self.WRITERS:
+      with self.subTest(writer=name):
+        with self.assertRaisesRegex(ValueError, re.escape(self.NO_COORDINATES)):
+          getattr(v2, name)(mol)
+        self.assertEqual(getattr(v2, name)(mol, params), getattr(Chem, name)(v1, params))
+
+  def test_more_than_999_atoms(self):
+    v1 = Chem.MolFromSmiles("C" * 1000)
+    mol = v2.Mol(v1)
+    params = Chem.MolWriterParams()
+    params.includeStereo = False
+    for name in self.WRITERS:
+      with self.subTest(writer=name):
+        self.assertEqual(written(getattr(v2, name), mol, params),
+                         written(getattr(Chem, name), v1, params))
+    with self.assertRaisesRegex(ValueError, "V2000 format does not support more than 999 atoms"):
+      v2.MolToV2KMolBlock(mol, params)
+
+  def test_takes_params_not_keywords(self):
+    mol = v2.Mol(with_conformers("CCO", [0]))
+    calls = {
+      "MolToMolBlock": lambda: v2.MolToMolBlock(mol, includeStereo=False),
+      "MolToMolBlock, positional": lambda: v2.MolToMolBlock(mol, False),
+      "MolToV2KMolBlock": lambda: v2.MolToV2KMolBlock(mol, kekulize=False),
+      "MolToV3KMolBlock": lambda: v2.MolToV3KMolBlock(mol, includeStereo=False),
+      "MolToMolFile": lambda: v2.MolToMolFile(mol, os.devnull, forceV3000=True),
+      "MolToV3KMolFile": lambda: v2.MolToV3KMolFile(mol, os.devnull, kekulize=False),
+    }
+    for name, call in calls.items():
+      with self.subTest(call=name):
+        with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+          call()
+
+  def test_files_match_v1(self):
+    with tempfile.TemporaryDirectory() as directory:
+      expected_path = os.path.join(directory, "v1.mol")
+      actual_path = os.path.join(directory, "v2.mol")
+      for label, v1, mol in mol_block_writing_mols():
+        for mask in (0, 5, 10):
+          params = mol_writer_params(mask)
+          for name in self.FILE_WRITERS:
+            with self.subTest(mol=label, mask=mask, writer=name):
+              getattr(Chem, name)(v1, expected_path, params)
+              getattr(v2, name)(mol, actual_path, params)
+              with open(expected_path) as expected, open(actual_path) as actual:
+                self.assertEqual(actual.read(), expected.read())
+
+  def test_file_errors(self):
+    v1 = with_conformers("CCO", [0])
+    mol = v2.Mol(v1)
+    with tempfile.TemporaryDirectory() as directory:
+      missing = os.path.join(directory, "missing", "out.mol")
+      for name in self.FILE_WRITERS:
+        with self.subTest(writer=name):
+          for module, molecule in ((Chem, v1), (v2, mol)):
+            with self.assertRaisesRegex(Chem.BadFileException,
+                                        re.escape(f"Bad output file {missing}")):
+              getattr(module, name)(molecule, missing)
+          # v2 writes the block before it opens the file; v1 opens the file first.
+          path = os.path.join(directory, f"{name}.mol")
+          with self.assertRaisesRegex(Chem.ConformerException, "Can't find conformation"):
+            getattr(v2, name)(mol, path, None, 7)
+          self.assertFalse(os.path.exists(path))
+          with self.assertRaisesRegex(Chem.ConformerException, "Can't find conformation"):
+            getattr(Chem, name)(v1, path, Chem.MolWriterParams(), 7)
+          self.assertEqual(os.path.getsize(path), 0)
+
+  def test_writing_leaves_the_molecule_unchanged(self):
+    v1 = Chem.MolFromSmiles("c1ccccc1C[C@H](F)/C=C/C")
+    rdDepictor.Compute2DCoords(v1)
+    mol = v2.Mol(v1)
+    before = describe(mol)
+    for name in self.WRITERS:
+      getattr(v2, name)(mol)
+    self.assertEqual(describe(mol), before)
+    self.assertTrue(mol.GetAtomWithIdx(0).GetIsAromatic())
+
+
 class TestThreads(unittest.TestCase):
 
   def run_threads(self, *workers):
@@ -1171,6 +1332,23 @@ class TestThreads(unittest.TestCase):
 
     expected = [(Chem.MolToCXSmiles(v1), Chem.MolToCXSmiles(v1, params, restoreBondDirs=restore),
                  Chem.MolFragmentToCXSmiles(Chem.Mol(v1), [0, 1, 2, 3]))] * 100
+    for result in self.run_threads(*[write] * 8):
+      self.assertEqual(result, expected)
+
+  def test_concurrent_mol_block_writing(self):
+    params = Chem.MolWriterParams()
+    params.kekulize = False
+    with legacy_stereo(False):
+      v1 = Chem.MolFromSmiles("C[C@H](N)C(=O)O.c1ccc2ccccc2c1")
+      rdDepictor.Compute2DCoords(v1)
+      expected = [(Chem.MolToMolBlock(v1), Chem.MolToV2KMolBlock(v1, params),
+                   Chem.MolToV3KMolBlock(v1))] * 100
+    mol = v2.Mol(v1)
+
+    def write():
+      return [(v2.MolToMolBlock(mol), v2.MolToV2KMolBlock(mol, params), v2.MolToV3KMolBlock(mol))
+              for _ in range(100)]
+
     for result in self.run_threads(*[write] * 8):
       self.assertEqual(result, expected)
 

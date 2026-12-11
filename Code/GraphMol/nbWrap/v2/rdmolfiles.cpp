@@ -16,6 +16,7 @@
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/V2/new_canon.h>
+#include <GraphMol/FileParsers/V2/MolFileWrite.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/V2/SmilesWrite.h>
@@ -385,17 +386,85 @@ void defineWriters(nb::module_ &m) {
         molFragmentToCXSmilesDoc);
 }
 
+// The mol block writers copy params with the GIL held, so another Python
+// thread cannot change them while they write with the GIL released.
+template <std::string (*write)(const RDMol &, const MolWriterParams &, int)>
+std::string molBlock(MolHolder &holder, const MolWriterParams *params,
+                     int confId) {
+  const MolWriterParams values = params ? *params : MolWriterParams();
+  return readMol(holder,
+                 [&](const RDMol &mol) { return write(mol, values, confId); });
+}
+
+template <void (*write)(const RDMol &, const std::string &,
+                        const MolWriterParams &, int)>
+void molFile(MolHolder &holder, const std::string &filename,
+             const MolWriterParams *params, int confId) {
+  const MolWriterParams values = params ? *params : MolWriterParams();
+  readMol(holder, [&](const RDMol &mol) {
+    return write(mol, filename, values, confId);
+  });
+}
+
+const char *molToMolBlockDoc =
+    R"DOC(Returns a v2.Mol's mol block, as Chem.MolToMolBlock does.
+
+Takes a Chem.MolWriterParams, or None for its defaults, and the ID of the
+conformer to write, or -1 for the first. With includeStereo set, a molecule
+without a conformer raises ValueError, where v1 computes 2D coordinates. A
+missing conformer raises Chem.ConformerException. Other Python threads run
+while it writes.)DOC";
+
+const char *molToV2KMolBlockDoc =
+    R"DOC(Returns a v2.Mol's V2000 mol block, as Chem.MolToV2KMolBlock does.
+
+Takes the arguments MolToMolBlock does. More than 999 atoms, bonds, or
+substance groups raise ValueError.)DOC";
+
+const char *molToV3KMolBlockDoc =
+    R"DOC(Returns a v2.Mol's V3000 mol block, as Chem.MolToV3KMolBlock does.
+
+Takes the arguments MolToMolBlock does.)DOC";
+
+const char *molToMolFileDoc =
+    R"DOC(Writes a v2.Mol's mol block to a file, as Chem.MolToMolFile does.
+
+Takes the arguments MolToMolBlock does, after the file's name. A file that
+cannot be opened raises Chem.BadFileException. The block is written before
+the file is opened, so a molecule that cannot be written leaves no file,
+where v1 leaves an empty one.)DOC";
+
+const char *molToV3KMolFileDoc =
+    R"DOC(Writes a V3000 mol block to a file, as Chem.MolToV3KMolFile does.
+
+Takes the arguments MolToMolFile does.)DOC";
+
+void defineMolBlockWriters(nb::module_ &m) {
+  m.def("MolToMolBlock", molBlock<v2::MolToMolBlock>, "mol"_a,
+        "params"_a.none() = nb::none(), "confId"_a = -1, molToMolBlockDoc);
+  m.def("MolToV2KMolBlock", molBlock<v2::MolToV2KMolBlock>, "mol"_a,
+        "params"_a.none() = nb::none(), "confId"_a = -1, molToV2KMolBlockDoc);
+  m.def("MolToV3KMolBlock", molBlock<v2::MolToV3KMolBlock>, "mol"_a,
+        "params"_a.none() = nb::none(), "confId"_a = -1, molToV3KMolBlockDoc);
+  m.def("MolToMolFile", molFile<v2::MolToMolFile>, "mol"_a, "filename"_a,
+        "params"_a.none() = nb::none(), "confId"_a = -1, molToMolFileDoc);
+  m.def("MolToV3KMolFile", molFile<v2::MolToV3KMolFile>, "mol"_a, "filename"_a,
+        "params"_a.none() = nb::none(), "confId"_a = -1, molToV3KMolFileDoc);
+}
+
 }  // namespace
 }  // namespace RDKit::v2::python
 
 NB_MODULE(rdmolfiles, m) {
   m.doc() =
-      "RDKit v2's molecule parsers, SMILES writers, and canonical ranking, "
-      "with v1's Python names.";
-  // v2.Mol, and v1's SmilesParserParams and SmilesWriteParams.
+      "RDKit v2's molecule parsers, SMILES and mol block writers, and "
+      "canonical ranking, with v1's Python names.";
+  // v2.Mol, and v1's SmilesParserParams, SmilesWriteParams, and
+  // MolWriterParams.
   nb::module_::import_("rdkit.Chem.v2.rdchem");
   nb::module_::import_("rdkit.Chem.rdmolfiles");
   RDKit::v2::python::defineSmiles(m);
   RDKit::v2::python::defineRanking(m);
   RDKit::v2::python::defineWriters(m);
+  RDKit::v2::python::defineMolBlockWriters(m);
 }

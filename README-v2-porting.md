@@ -97,6 +97,27 @@ The SMILES and CXSMILES writers take a `Chem.SmilesWriteParams`, the canonical r
 [0, 2, 3, 1]
 ```
 
+## Mol blocks
+
+`MolToMolBlock`, `MolToV2KMolBlock`, `MolToV3KMolBlock`, `MolToMolFile`, and `MolToV3KMolFile` take a `Chem.MolWriterParams`, or None for its defaults, and a conformer ID. v2 has no depictor: where v1 computes 2D coordinates to write stereo, v2 raises `ValueError`, so add coordinates to the v1 molecule before converting it.
+
+```pycon
+>>> from rdkit.Chem import rdDepictor
+>>> ethanol = Chem.MolFromSmiles("CCO")
+>>> v2.MolToMolBlock(v2.Mol(ethanol))
+Traceback (most recent call last):
+    ...
+rdkit.rdBase.ValueErrorException: v2's mol block writer cannot compute coordinates: the molecule needs a conformer, or includeStereo false
+>>> rdDepictor.Compute2DCoords(ethanol)
+0
+>>> params = Chem.MolWriterParams()
+>>> params.forceV3000 = True
+>>> v2.MolToMolBlock(v2.Mol(ethanol), params) == Chem.MolToMolBlock(ethanol, params)
+True
+```
+
+v2 tells whether an unspecified double bond is crossed from the atom ranks of v1's stereo perception without legacy mode. A molecule parsed with legacy perception on, v1's default, lacks those ranks, so v2 may cross a double bond that v1 does not; turn it off with `Chem.SetUseLegacyStereoPerception(False)` before parsing to match v1.
+
 ## Stereo and CIP labels
 
 `AssignStereochemistry`, `SetBondStereoFromDirections`, and `FindPotentialStereo` run v1's perception without legacy stereo perception, whatever `Chem.SetUseLegacyStereoPerception` says. `rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels` stores v1's CIP labels. A `v2.Mol` has no `GetProp` yet, so read them from `ToV1()`:
