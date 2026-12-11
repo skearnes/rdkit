@@ -118,7 +118,7 @@ jobs:
         id: build
         run: |
           read -ra v1_tests <<< "$V1_TESTS"
-          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch rdmolCanonCatch rdmolStereoCatch subgraphsV2Catch fingerprintsV2Catch cipLabelerV2Catch v2SmilesWriteCatch v2CXSmilesWriteCatch v2SmilesWriteThreadsCatch "${v1_tests[@]}"
+          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch rdmolCanonCatch rdmolStereoCatch subgraphsV2Catch fingerprintsV2Catch cipLabelerV2Catch v2SmilesWriteCatch v2CXSmilesWriteCatch "${v1_tests[@]}"
       # Keep only the entries this build used, so the cache does not grow
       # with every change. A failed build still stores what it compiled.
       - name: Trim ccache
@@ -138,7 +138,7 @@ jobs:
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|rdmolStereoCatch|subgraphsV2Catch|fingerprintsV2Catch|cipLabelerV2Catch|v2SmilesWriteCatch-shard-[0-9]+/[0-9]+|v2CXSmilesWriteCatch-shard-[0-9]+/[0-9]+|v2SmilesWriteThreadsCatch|${V1_TESTS// /|})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|rdmolStereoCatch|subgraphsV2Catch|fingerprintsV2Catch|cipLabelerV2Catch|v2SmilesWriteCatch-shard-[0-9]+/[0-9]+|v2CXSmilesWriteCatch-shard-[0-9]+/[0-9]+|${V1_TESTS// /|})$"
 
   # Runs the v2 test cases that start threads under ThreadSanitizer, which
   # reports any write that races with their reads. A case that stays on one
@@ -158,8 +158,7 @@ jobs:
       # runs.
       THREADED_TESTS: >-
         rdmolConversionCatch subgraphsV2Catch fingerprintsV2Catch
-        cipLabelerV2Catch rdmolCanonCatch rdmolStereoCatch
-        v2SmilesWriteThreadsCatch
+        cipLabelerV2Catch rdmolCanonCatch rdmolStereoCatch v2SmilesWriteCatch
     steps:
       - uses: actions/checkout@v7
       - name: Check that THREADED_TESTS lists every suite with [threads] cases
@@ -239,8 +238,10 @@ jobs:
       - name: Show ccache stats
         run: ccache -s
       # ctest cannot pass Catch2 a test spec, so each suite runs directly, from
-      # the directory ctest would run it in, with only its [threads] cases.
-      # Catch2 fails a suite that has none.
+      # the directory ctest would run it in, with only its [threads] cases, and
+      # Catch2 fails a suite that has none. A sharded suite's binary comes from
+      # its shards' entries, named like v2SmilesWriteCatch-shard-2/3, and runs
+      # unsharded.
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
@@ -251,7 +252,9 @@ jobs:
           failed=""
           for test in "${threaded_tests[@]}"; do
             command=$(jq -er --arg name "$test" \
-              '.tests[] | select(.name == $name) | .command[0]' <<< "$tests")
+              'first(.tests[] | select(.name == $name or
+                (.name | startswith($name + "-shard-"))) | .command[0])' \
+              <<< "$tests")
             echo "$test:"
             (cd "$(dirname "$command")" &&
               "$command" '[threads]' --durations yes) || failed+=" $test"
