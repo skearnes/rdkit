@@ -11,6 +11,7 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
 #include <GraphMol/V2/RDMol.h>
@@ -29,6 +30,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 #include "MolHolder.h"
@@ -239,11 +242,20 @@ std::string writeSmiles(MolHolder &holder, bool doRandom, F &&write) {
   return write(copy);
 }
 
+//! A SMILES, and the atom and bond indices in the order it writes them.
+using SmilesWithOrder = std::tuple<std::string, std::vector<unsigned int>,
+                                   std::vector<unsigned int>>;
+
+SmilesWithOrder withOrder(std::string smiles, SmilesOutputOrder &order) {
+  return {std::move(smiles), std::move(order.atoms), std::move(order.bonds)};
+}
+
 // The writers take params by value: the copy is made with the GIL held, so
 // another Python thread cannot change it while they write.
-std::string molToSmiles(MolHolder &holder, SmilesWriteParams params) {
+std::string molToSmiles(MolHolder &holder, SmilesWriteParams params,
+                        SmilesOutputOrder *order = nullptr) {
   return writeSmiles(holder, params.doRandom, [&](const RDMol &mol) {
-    return v2::MolToSmiles(mol, params);
+    return v2::MolToSmiles(mol, params, order);
   });
 }
 
@@ -255,14 +267,24 @@ std::string molToCXSmiles(MolHolder &holder, SmilesWriteParams params,
   });
 }
 
-//! Returns \c write's result for a fragment of the molecule in \c holder,
+//! v2's MolFragmentToSmiles or MolFragmentToCXSmiles.
+using FragmentWriter = std::string (*)(const RDMol &, const SmilesWriteParams &,
+                                       const std::vector<int> &,
+                                       const std::vector<int> *,
+                                       const std::vector<std::string> *,
+                                       const std::vector<std::string> *,
+                                       SmilesOutputOrder *);
+
+//! Returns \c write's SMILES for a fragment of the molecule in \c holder,
 //! after v1's checks of the fragment's indices and symbols, in v1's order.
-template <class F>
+//! \c order, if not null, receives the output order.
+template <FragmentWriter write>
 std::string writeFragment(MolHolder &holder, const SmilesWriteParams &params,
                           const nb::object &atomsToUse,
                           const nb::object &bondsToUse,
                           const nb::object &atomSymbols,
-                          const nb::object &bondSymbols, F &&write) {
+                          const nb::object &bondSymbols,
+                          SmilesOutputOrder *order) {
   const std::vector<int> atoms = readIndices(atomsToUse);
   std::optional<std::vector<int>> bonds;
   if (!bondsToUse.is_none()) {
@@ -286,42 +308,33 @@ std::string writeFragment(MolHolder &holder, const SmilesWriteParams &params,
       throw ValueErrorException(
           "length of bond symbol list != number of bonds");
     }
-    return write(mol, atoms, bonds ? &*bonds : nullptr,
+    return write(mol, params, atoms, bonds ? &*bonds : nullptr,
                  atomStrings ? &*atomStrings : nullptr,
-                 bondStrings ? &*bondStrings : nullptr);
+                 bondStrings ? &*bondStrings : nullptr, order);
   });
 }
 
+template <FragmentWriter write>
 std::string molFragmentToSmiles(MolHolder &holder, SmilesWriteParams params,
                                 const nb::object &atomsToUse,
                                 const nb::object &bondsToUse,
                                 const nb::object &atomSymbols,
                                 const nb::object &bondSymbols) {
-  return writeFragment(
-      holder, params, atomsToUse, bondsToUse, atomSymbols, bondSymbols,
-      [&params](const RDMol &mol, const std::vector<int> &atoms,
-                const std::vector<int> *bonds,
-                const std::vector<std::string> *atomStrings,
-                const std::vector<std::string> *bondStrings) {
-        return v2::MolFragmentToSmiles(mol, params, atoms, bonds, atomStrings,
-                                       bondStrings);
-      });
+  return writeFragment<write>(holder, params, atomsToUse, bondsToUse,
+                              atomSymbols, bondSymbols, nullptr);
 }
 
-std::string molFragmentToCXSmiles(MolHolder &holder, SmilesWriteParams params,
-                                  const nb::object &atomsToUse,
-                                  const nb::object &bondsToUse,
-                                  const nb::object &atomSymbols,
-                                  const nb::object &bondSymbols) {
-  return writeFragment(
-      holder, params, atomsToUse, bondsToUse, atomSymbols, bondSymbols,
-      [&params](const RDMol &mol, const std::vector<int> &atoms,
-                const std::vector<int> *bonds,
-                const std::vector<std::string> *atomStrings,
-                const std::vector<std::string> *bondStrings) {
-        return v2::MolFragmentToCXSmiles(mol, params, atoms, bonds, atomStrings,
-                                         bondStrings);
-      });
+template <FragmentWriter write>
+SmilesWithOrder molFragmentToSmilesWithOrder(MolHolder &holder,
+                                             SmilesWriteParams params,
+                                             const nb::object &atomsToUse,
+                                             const nb::object &bondsToUse,
+                                             const nb::object &atomSymbols,
+                                             const nb::object &bondSymbols) {
+  SmilesOutputOrder order;
+  auto smiles = writeFragment<write>(holder, params, atomsToUse, bondsToUse,
+                                     atomSymbols, bondSymbols, &order);
+  return withOrder(std::move(smiles), order);
 }
 
 const char *molToSmilesDoc =
@@ -358,6 +371,28 @@ the wedges on a copy and leaves the molecule as it is, where v1 wedges the
 molecule's bonds. A negative index raises ValueError. Random CXSMILES are
 written with the GIL held, as for MolToSmiles.)DOC";
 
+const char *molToSmilesWithOrderDoc =
+    R"DOC(Returns a v2.Mol's SMILES and the order it writes atoms and bonds in.
+
+Returns (smiles, atomOrder, bondOrder): the SMILES that MolToSmiles writes,
+and the atom and bond indices in the order the SMILES writes them, which v1's
+MolToSmiles stores in the molecule's _smilesAtomOutputOrder and
+_smilesBondOutputOrder properties. Takes what MolToSmiles takes.)DOC";
+
+const char *molFragmentToSmilesWithOrderDoc =
+    R"DOC(Returns a fragment's SMILES and the order it writes atoms and bonds in.
+
+Returns (smiles, atomOrder, bondOrder), as MolToSmilesWithOrder does, for the
+SMILES that MolFragmentToSmiles writes. Takes what MolFragmentToSmiles
+takes.)DOC";
+
+const char *molFragmentToCXSmilesWithOrderDoc =
+    R"DOC(Returns a fragment's CXSMILES and the order it writes atoms and bonds in.
+
+Returns (smiles, atomOrder, bondOrder), as MolToSmilesWithOrder does, for the
+CXSMILES that MolFragmentToCXSmiles writes. Takes what MolFragmentToCXSmiles
+takes.)DOC";
+
 void defineWriters(nb::module_ &m) {
   m.def(
       "MolToSmiles",
@@ -365,10 +400,24 @@ void defineWriters(nb::module_ &m) {
         return molToSmiles(holder, params ? *params : SmilesWriteParams());
       },
       "mol"_a, "params"_a.none() = nb::none(), molToSmilesDoc);
-  m.def("MolFragmentToSmiles", molFragmentToSmiles, "mol"_a, "params"_a,
-        "atomsToUse"_a, "bondsToUse"_a = nb::none(),
+  m.def(
+      "MolToSmilesWithOrder",
+      [](MolHolder &holder, const SmilesWriteParams *params) {
+        SmilesOutputOrder order;
+        auto smiles =
+            molToSmiles(holder, params ? *params : SmilesWriteParams(), &order);
+        return withOrder(std::move(smiles), order);
+      },
+      "mol"_a, "params"_a.none() = nb::none(), molToSmilesWithOrderDoc);
+  m.def("MolFragmentToSmiles", molFragmentToSmiles<v2::MolFragmentToSmiles>,
+        "mol"_a, "params"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
         "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
         molFragmentToSmilesDoc);
+  m.def("MolFragmentToSmilesWithOrder",
+        molFragmentToSmilesWithOrder<v2::MolFragmentToSmiles>, "mol"_a,
+        "params"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
+        "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
+        molFragmentToSmilesWithOrderDoc);
   m.def(
       "MolToCXSmiles",
       [](MolHolder &holder, const SmilesWriteParams *params,
@@ -380,10 +429,15 @@ void defineWriters(nb::module_ &m) {
       "flags"_a = SmilesWrite::CXSmilesFields::CX_ALL,
       "restoreBondDirs"_a = RestoreBondDirOption::RestoreBondDirOptionClear,
       molToCXSmilesDoc);
-  m.def("MolFragmentToCXSmiles", molFragmentToCXSmiles, "mol"_a, "params"_a,
-        "atomsToUse"_a, "bondsToUse"_a = nb::none(),
+  m.def("MolFragmentToCXSmiles", molFragmentToSmiles<v2::MolFragmentToCXSmiles>,
+        "mol"_a, "params"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
         "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
         molFragmentToCXSmilesDoc);
+  m.def("MolFragmentToCXSmilesWithOrder",
+        molFragmentToSmilesWithOrder<v2::MolFragmentToCXSmiles>, "mol"_a,
+        "params"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
+        "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
+        molFragmentToCXSmilesWithOrderDoc);
 }
 
 // The mol block writers copy params with the GIL held, so another Python

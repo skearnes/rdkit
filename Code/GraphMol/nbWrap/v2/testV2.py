@@ -866,6 +866,12 @@ def seed_random_smiles(mol):
   Chem.MolToRandomSmilesVect(mol, 1, randomSeed=42)
 
 
+def v1_output_order(mol):
+  """Returns the atom and bond output order that v1's last SMILES writer stored on mol."""
+  props = mol.GetPropsAsDict(includePrivate=True, includeComputed=True)
+  return list(props["_smilesAtomOutputOrder"]), list(props["_smilesBondOutputOrder"])
+
+
 class TestWriting(unittest.TestCase):
 
   KEYWORDS = ("isomericSmiles", "kekuleSmiles", "canonical", "allBondsExplicit", "allHsExplicit",
@@ -912,6 +918,9 @@ class TestWriting(unittest.TestCase):
       "MolFragmentToSmiles, positional": lambda: v2.MolFragmentToSmiles(mol, [0, 1]),
       "MolToCXSmiles": lambda: v2.MolToCXSmiles(mol, kekuleSmiles=True),
       "MolFragmentToCXSmiles": lambda: v2.MolFragmentToCXSmiles(mol, [0, 1]),
+      "MolToSmilesWithOrder": lambda: v2.MolToSmilesWithOrder(mol, kekuleSmiles=True),
+      "MolFragmentToSmilesWithOrder": lambda: v2.MolFragmentToSmilesWithOrder(mol, [0, 1]),
+      "MolFragmentToCXSmilesWithOrder": lambda: v2.MolFragmentToCXSmilesWithOrder(mol, [0, 1]),
     }
     for name, call in calls.items():
       with self.subTest(call=name):
@@ -930,6 +939,38 @@ class TestWriting(unittest.TestCase):
         seed_random_smiles(v1)
         actual = [v2.MolToSmiles(mol, params) for _ in range(5)]
         actual += [v2.MolFragmentToSmiles(mol, params, atoms) for _ in range(5)]
+        self.assertEqual(actual, expected)
+
+  def test_output_order_matches_v1(self):
+    params = Chem.SmilesWriteParams()
+    for label, v1, mol in writing_mols():
+      even = list(range(0, v1.GetNumAtoms(), 2))
+      with self.subTest(smiles=label):
+        smiles = Chem.MolToSmiles(v1, params)
+        self.assertEqual(v2.MolToSmilesWithOrder(mol, params), (smiles, *v1_output_order(v1)))
+        smiles = Chem.MolFragmentToSmiles(v1, params, even)
+        self.assertEqual(v2.MolFragmentToSmilesWithOrder(mol, params, even),
+                         (smiles, *v1_output_order(v1)))
+    self.assertEqual(v2.MolToSmilesWithOrder(v2.Mol(Chem.MolFromSmiles("OCC"))),
+                     ("CCO", [2, 1, 0], [1, 0]))
+    self.assertEqual(v2.MolToSmilesWithOrder(v2.Mol(Chem.Mol())), ("", [], []))
+
+  def test_random_output_order_matches_v1(self):
+    params = Chem.SmilesWriteParams()
+    params.doRandom = True
+    for label, v1, mol in writing_mols():
+      atoms = list(range(v1.GetNumAtoms()))
+      with self.subTest(smiles=label):
+        seed_random_smiles(v1)
+        expected = []
+        for _ in range(3):
+          expected.append((Chem.MolToSmiles(v1, params), *v1_output_order(v1)))
+          expected.append((Chem.MolFragmentToSmiles(v1, params, atoms), *v1_output_order(v1)))
+        seed_random_smiles(v1)
+        actual = []
+        for _ in range(3):
+          actual.append(v2.MolToSmilesWithOrder(mol, params))
+          actual.append(v2.MolFragmentToSmilesWithOrder(mol, params, atoms))
         self.assertEqual(actual, expected)
 
   def test_mol_fragment_to_smiles_matches_v1(self):
@@ -1055,6 +1096,16 @@ class TestCXSmilesWriting(unittest.TestCase):
         actual = [v2.MolToCXSmiles(mol, params) for _ in range(5)]
         actual += [v2.MolFragmentToCXSmiles(mol, params, atoms) for _ in range(5)]
         self.assertEqual(actual, expected)
+
+  def test_fragment_output_order_matches_v1(self):
+    params = Chem.SmilesWriteParams()
+    for label, v1, mol in cx_writing_mols():
+      for atoms in (list(range(v1.GetNumAtoms())), list(range(0, v1.GetNumAtoms(), 2))):
+        with self.subTest(smiles=label, atoms=atoms):
+          written_on = Chem.Mol(v1)
+          smiles = Chem.MolFragmentToCXSmiles(written_on, params, atoms)
+          self.assertEqual(v2.MolFragmentToCXSmilesWithOrder(mol, params, atoms),
+                           (smiles, *v1_output_order(written_on)))
 
   def test_mol_fragment_to_cx_smiles_matches_v1(self):
     for label, v1, mol in cx_writing_mols():

@@ -78,7 +78,7 @@ Compared with v1's `rdkit.Chem`:
 - **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types.
 - **Parameter objects only.** A function with a parameter class, such as `MolToSmiles` with `Chem.SmilesWriteParams`, takes that object and not v1's keywords for its fields. The same holds in C++.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them.
-- **Inputs stay unchanged.** Where v1 stores results on a molecule it only reads, such as the SMILES writers' output order, v2 leaves the molecule as it is.
+- **Inputs stay unchanged.** Where v1 stores results on a molecule it only reads, v2 leaves the molecule as it is. The SMILES writers' output order comes from `MolToSmilesWithOrder` and its fragment versions.
 - **Arrays.** A `v2.Mol` returns its adjacency lists and conformer positions as read-only numpy views, and per-atom and per-bond fields as arrays.
 - **Not bound yet:** properties, conformer objects, stereo and substance groups, editing, pickling, and everything outside the ported functions. Use `ToV1()` for these.
 
