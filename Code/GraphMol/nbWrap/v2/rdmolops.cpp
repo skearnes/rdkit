@@ -88,12 +88,12 @@ void defineSanitization(nb::module_ &m) {
       "catchErrors is True.");
   m.def(
       "Kekulize",
-      [](MolHolder &holder, bool clearAromaticFlags) {
-        writeMol(holder, [clearAromaticFlags](RDMol &mol) {
-          MolOps::Kekulize(mol, clearAromaticFlags);
+      [](MolHolder &holder, bool clearAromaticFlags, bool canonical) {
+        writeMol(holder, [clearAromaticFlags, canonical](RDMol &mol) {
+          MolOps::Kekulize(mol, clearAromaticFlags, canonical);
         });
       },
-      "mol"_a, "clearAromaticFlags"_a = false,
+      "mol"_a, "clearAromaticFlags"_a = false, "canonical"_a = true,
       "Kekulizes the molecule in place, as Chem.Kekulize does, raising "
       "Chem.KekulizeException if it cannot.");
   m.def(
@@ -198,21 +198,31 @@ void defineRings(nb::module_ &m) {
 void defineHydrogens(nb::module_ &m) {
   m.def(
       "RemoveHs",
-      [](MolHolder &holder, const MolOps::RemoveHsParameters *params,
+      [](MolHolder &holder, bool implicitOnly, bool updateExplicitCount,
          bool sanitize) {
-        // ps is a copy, which another Python thread cannot change while the
-        // GIL is released.
-        const MolOps::RemoveHsParameters ps =
-            params ? *params : MolOps::RemoveHsParameters();
+        MolOps::RemoveHsParameters ps;
+        ps.removeNonimplicit = !implicitOnly;
+        ps.updateExplicitCount = updateExplicitCount;
         return changedCopy(holder, [&ps, sanitize](RDMol &mol) {
           MolOps::removeHs(mol, ps, sanitize);
         });
       },
-      "mol"_a, "params"_a.none() = nb::none(), "sanitize"_a = true,
-      nb::rv_policy::take_ownership,
+      "mol"_a, "implicitOnly"_a = false, "updateExplicitCount"_a = false,
+      "sanitize"_a = true, nb::rv_policy::take_ownership,
+      "Returns a copy of the molecule with hydrogen atoms removed, as "
+      "Chem.RemoveHs does.");
+  m.def(
+      "RemoveHs",
+      // ps is a copy, which another Python thread cannot change while the
+      // GIL is released.
+      [](MolHolder &holder, MolOps::RemoveHsParameters ps, bool sanitize) {
+        return changedCopy(holder, [&ps, sanitize](RDMol &mol) {
+          MolOps::removeHs(mol, ps, sanitize);
+        });
+      },
+      "mol"_a, "params"_a, "sanitize"_a = true, nb::rv_policy::take_ownership,
       "Returns a copy of the molecule with the hydrogen atoms that params "
-      "selects removed, as Chem.RemoveHs does. Without params, it removes "
-      "those Chem.RemoveHsParameters selects by default.");
+      "selects removed, as Chem.RemoveHs does.");
   m.def(
       "RemoveAllHs",
       [](MolHolder &holder, bool sanitize) {

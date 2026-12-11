@@ -8,6 +8,7 @@ The `rdkit-v2` branch of [skearnes/rdkit](https://github.com/skearnes/rdkit) mov
 > - **The `RDKit::v2` namespace is taken.** v1 already declares a newer parser API in it, `RDKit::v2::SmilesParse` and `RDKit::v2::FileParsers` (`SmilesParse.h`, `FileParsers.h`), whose functions return `RWMol`. This branch puts `RDMol` and its functions in the same namespace, which is why v2's SMILES parser is `RDMolFromSmiles`. Before going upstream, either this branch's namespace gets a new name or v1's `v2` parsers come to return `RDMol`.
 > - **Raw pointers.** skearnes/rdkit#2 says to "only return unique or shared pointers". Some `RDMol` getters return raw pointers that own nothing, such as `getStereoGroups`, `getAtomMonomerInfo`, `getAtomQuery`, and `getConformerPositions`. Does the rule cover access that owns nothing?
 > - **Legacy modes.** v2 has none (below). Upstream may want them.
+> - **Parameter objects.** v2 takes v1's arguments in C++ and Python, so `MolToSmiles` takes either a `SmilesWriteParams` or v1's separate arguments for its fields, such as `kekuleSmiles=True`. Should v2 take only the object? If not, most Python arguments could become keyword-only, so that `MolToSmiles(mol, False, True)` cannot set flags by position. Either choice is separate from moving to `RDMol`.
 
 ## Overview
 
@@ -64,9 +65,7 @@ Bugs found in v1 along the way are filed as issues on the fork.
 >>> mol.GetNumAtoms(), mol.GetNumBonds()
 (7, 7)
 >>> v2.Kekulize(mol, clearAromaticFlags=True)
->>> params = Chem.SmilesWriteParams()
->>> params.doKekule = True
->>> v2.MolToSmiles(mol, params)
+>>> v2.MolToSmiles(mol, kekuleSmiles=True)
 'OC1=CC=CC=C1'
 ```
 
@@ -76,7 +75,6 @@ Compared with v1's `rdkit.Chem`:
 - **One hydrogen count.** `GetNumImplicitHs()` counts every hydrogen outside the graph, and `GetNumExplicitHs` and `GetNoImplicit` are gone.
 - **Atoms and bonds are handles.** A `v2.Atom` or `v2.Bond` holds its molecule and an index, so it keeps the molecule alive, and two handles to the same atom or bond compare equal. `IsInRing` raises until the rings are found, where v1 finds them, and `GetRingInfo()` returns a copy that later ring finding leaves as it was.
 - **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types.
-- **Parameter objects only.** A function with a parameter class, such as `MolToSmiles` with `Chem.SmilesWriteParams`, takes that object and not v1's keywords for its fields. The same holds in C++.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them.
 - **Inputs stay unchanged.** Where v1 stores results on a molecule it only reads, v2 leaves the molecule as it is. The SMILES writers' output order comes from `MolToSmilesWithOrder` and its fragment versions.
 - **Arrays.** A `v2.Mol` returns its adjacency lists and conformer positions as read-only numpy views, and per-atom and per-bond fields as arrays.

@@ -36,7 +36,16 @@ namespace RDKit::v2 {
   \throws ConformerException if there is no conformer with \c confId.
 */
 RDKIT_FILEPARSERSV2_EXPORT std::string MolToMolBlock(
-    const RDMol &mol, const MolWriterParams &params = {}, int confId = -1);
+    const RDMol &mol, const MolWriterParams &params, int confId = -1);
+
+//! \overload
+//! Takes v1's free arguments, the MolWriterParams fields they set.
+inline std::string MolToMolBlock(const RDMol &mol, bool includeStereo = true,
+                                 int confId = -1, bool kekulize = true,
+                                 bool forceV3000 = false) {
+  return MolToMolBlock(
+      mol, MolWriterParams{includeStereo, kekulize, forceV3000}, confId);
+}
 
 //! Returns the molecule's V2000 mol block, as v1's MolToV2KMolBlock.
 /*!
@@ -51,7 +60,15 @@ RDKIT_FILEPARSERSV2_EXPORT std::string MolToV2KMolBlock(
 //! Returns the molecule's V3000 mol block, as v1's MolToV3KMolBlock: as
 //! MolToMolBlock does with \c params.forceV3000 set.
 RDKIT_FILEPARSERSV2_EXPORT std::string MolToV3KMolBlock(
-    const RDMol &mol, const MolWriterParams &params = {}, int confId = -1);
+    const RDMol &mol, const MolWriterParams &params, int confId = -1);
+
+//! \overload
+//! Takes v1's free arguments, the MolWriterParams fields they set.
+inline std::string MolToV3KMolBlock(const RDMol &mol, bool includeStereo = true,
+                                    int confId = -1, bool kekulize = true) {
+  return MolToV3KMolBlock(mol, MolWriterParams{includeStereo, kekulize, true},
+                          confId);
+}
 
 //! Writes the molecule's mol block to the file \c fName, as v1's
 //! MolToMolFile.
@@ -62,14 +79,33 @@ RDKIT_FILEPARSERSV2_EXPORT std::string MolToV3KMolBlock(
 */
 RDKIT_FILEPARSERSV2_EXPORT void MolToMolFile(const RDMol &mol,
                                              const std::string &fName,
-                                             const MolWriterParams &params = {},
+                                             const MolWriterParams &params,
                                              int confId = -1);
+
+//! \overload
+//! Takes v1's free arguments, the MolWriterParams fields they set.
+inline void MolToMolFile(const RDMol &mol, const std::string &fName,
+                         bool includeStereo = true, int confId = -1,
+                         bool kekulize = true, bool forceV3000 = false) {
+  MolToMolFile(mol, fName, MolWriterParams{includeStereo, kekulize, forceV3000},
+               confId);
+}
 
 //! Writes the molecule's V3000 mol block to the file \c fName, as v1's
 //! MolToV3KMolFile: as MolToMolFile does with \c params.forceV3000 set.
-RDKIT_FILEPARSERSV2_EXPORT void MolToV3KMolFile(
-    const RDMol &mol, const std::string &fName,
-    const MolWriterParams &params = {}, int confId = -1);
+RDKIT_FILEPARSERSV2_EXPORT void MolToV3KMolFile(const RDMol &mol,
+                                                const std::string &fName,
+                                                const MolWriterParams &params,
+                                                int confId = -1);
+
+//! \overload
+//! Takes v1's free arguments, the MolWriterParams fields they set.
+inline void MolToV3KMolFile(const RDMol &mol, const std::string &fName,
+                            bool includeStereo = true, int confId = -1,
+                            bool kekulize = true) {
+  MolToV3KMolFile(mol, fName, MolWriterParams{includeStereo, kekulize, true},
+                  confId);
+}
 
 }  // namespace RDKit::v2
 #endif

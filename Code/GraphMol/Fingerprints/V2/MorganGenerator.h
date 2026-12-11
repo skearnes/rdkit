@@ -145,6 +145,52 @@ getMorganGenerator(
     const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
     const BondInvariantsGenerator *bondInvariantsGenerator = nullptr);
 
+//! \overload
+/*!
+  \param radius the number of times environments grow
+  \param countSimulation whether the bit fingerprints simulate counts
+  \param includeChirality whether bit IDs include chirality
+  \param useBondTypes whether the default bond invariants are bond types
+  \param onlyNonzeroInvariants whether only atoms with nonzero invariants set
+      bits
+  \param includeRedundantEnvironments whether environments that cover the
+      same bonds as an earlier one set bits
+  \param atomInvariantsGenerator if given, computes the atom invariants
+  \param bondInvariantsGenerator if given, computes the bond invariants
+  \param fpSize the size of the bit and count fingerprints
+  \param countBounds the counts at which simulated counts set each bit
+*/
+template <typename OutputType>
+RDKIT_FINGERPRINTSV2_EXPORT std::unique_ptr<FingerprintGenerator<OutputType>>
+getMorganGenerator(
+    unsigned int radius, bool countSimulation, bool includeChirality,
+    bool useBondTypes, bool onlyNonzeroInvariants,
+    bool includeRedundantEnvironments,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
+    const BondInvariantsGenerator *bondInvariantsGenerator = nullptr,
+    std::uint32_t fpSize = 2048,
+    std::vector<std::uint32_t> countBounds = {1, 2, 4, 8});
+
+//! \overload
+/*!
+  As v1's, this overload has no \c includeRedundantEnvironments, so an
+  invariants generator in sixth place is the atom invariants generator.
+*/
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>> getMorganGenerator(
+    unsigned int radius, bool countSimulation = false,
+    bool includeChirality = false, bool useBondTypes = true,
+    bool onlyNonzeroInvariants = false,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
+    const BondInvariantsGenerator *bondInvariantsGenerator = nullptr,
+    std::uint32_t fpSize = 2048,
+    std::vector<std::uint32_t> countBounds = {1, 2, 4, 8}) {
+  return getMorganGenerator<OutputType>(
+      radius, countSimulation, includeChirality, useBondTypes,
+      onlyNonzeroInvariants, false, atomInvariantsGenerator,
+      bondInvariantsGenerator, fpSize, std::move(countBounds));
+}
+
 }  // namespace RDKit::v2::MorganFingerprint
 
 #endif

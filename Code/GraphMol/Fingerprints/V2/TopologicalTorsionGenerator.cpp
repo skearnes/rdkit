@@ -99,6 +99,20 @@ getTopologicalTorsionGenerator(
       std::move(atomInvariants));
 }
 
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>>
+getTopologicalTorsionGenerator(
+    bool includeChirality, std::uint32_t torsionAtomCount,
+    const AtomInvariantsGenerator *atomInvariantsGenerator,
+    bool countSimulation, std::uint32_t fpSize,
+    std::vector<std::uint32_t> countBounds) {
+  TopologicalTorsionArguments arguments(includeChirality, torsionAtomCount,
+                                        countSimulation, std::move(countBounds),
+                                        fpSize);
+  return getTopologicalTorsionGenerator<OutputType>(arguments,
+                                                    atomInvariantsGenerator);
+}
+
 template class TopologicalTorsionAtomEnv<std::uint64_t>;
 template class TopologicalTorsionEnvGenerator<std::uint64_t>;
 
@@ -106,5 +120,10 @@ template RDKIT_FINGERPRINTSV2_EXPORT
     std::unique_ptr<FingerprintGenerator<std::uint64_t>>
     getTopologicalTorsionGenerator(const TopologicalTorsionArguments &,
                                    const AtomInvariantsGenerator *);
+template RDKIT_FINGERPRINTSV2_EXPORT
+    std::unique_ptr<FingerprintGenerator<std::uint64_t>>
+    getTopologicalTorsionGenerator(bool, std::uint32_t,
+                                   const AtomInvariantsGenerator *, bool,
+                                   std::uint32_t, std::vector<std::uint32_t>);
 
 }  // namespace RDKit::v2::TopologicalTorsion

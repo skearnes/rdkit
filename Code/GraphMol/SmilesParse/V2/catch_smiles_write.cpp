@@ -268,6 +268,65 @@ TEST_CASE("MolFragmentToSmiles matches v1") {
   }
 }
 
+TEST_CASE("The SMILES writers take v1's free arguments") {
+  UseLegacyStereoPerceptionFixture stereo(false);
+  for (size_t molIdx = 0; molIdx < inputs().size(); molIdx += 20) {
+    const auto &input = *inputs()[molIdx];
+    if (!input.getNumAtoms()) {
+      continue;
+    }
+    const v2::RDMol rdmol = v2::toRDMol(input);
+    CHECK(v2::MolToSmiles(rdmol) == MolToSmiles(RWMol(input)));
+    CHECK(v2::MolToCXSmiles(rdmol) == MolToCXSmiles(RWMol(input)));
+    std::vector<int> evenAtoms;
+    for (unsigned int idx = 0; idx < input.getNumAtoms(); idx += 2) {
+      evenAtoms.push_back(idx);
+    }
+    for (unsigned int mask = 0; mask < 128; ++mask) {
+      const bool isomeric = !(mask & 1);
+      const bool kekule = mask & 2;
+      const int root = (mask & 4) ? evenAtoms.back() : -1;
+      const bool canonical = !(mask & 8);
+      const bool allBonds = mask & 16;
+      const bool allHs = mask & 32;
+      const bool ignoreMaps = mask & 64;
+      CAPTURE(MolToCXSmiles(input), mask);
+      CHECK(resultOrError([&] {
+              return v2::MolToSmiles(rdmol, isomeric, kekule, root, canonical,
+                                     allBonds, allHs, false, ignoreMaps);
+            }) == resultOrError([&] {
+              return MolToSmiles(RWMol(input), isomeric, kekule, root,
+                                 canonical, allBonds, allHs, false, ignoreMaps);
+            }));
+      CHECK(resultOrError([&] {
+              return v2::MolToCXSmiles(rdmol, isomeric, kekule, root, canonical,
+                                       allBonds, allHs);
+            }) == resultOrError([&] {
+              return MolToCXSmiles(RWMol(input), isomeric, kekule, root,
+                                   canonical, allBonds, allHs);
+            }));
+      CHECK(resultOrError([&] {
+              return v2::MolFragmentToSmiles(rdmol, evenAtoms, nullptr, nullptr,
+                                             nullptr, isomeric, kekule, root,
+                                             canonical, allBonds, allHs);
+            }) == resultOrError([&] {
+              return MolFragmentToSmiles(RWMol(input), evenAtoms, nullptr,
+                                         nullptr, nullptr, isomeric, kekule,
+                                         root, canonical, allBonds, allHs);
+            }));
+      CHECK(resultOrError([&] {
+              return v2::MolFragmentToCXSmiles(
+                  rdmol, evenAtoms, nullptr, nullptr, nullptr, isomeric, kekule,
+                  root, canonical, allBonds, allHs);
+            }) == resultOrError([&] {
+              return MolFragmentToCXSmiles(RWMol(input), evenAtoms, nullptr,
+                                           nullptr, nullptr, isomeric, kekule,
+                                           root, canonical, allBonds, allHs);
+            }));
+    }
+  }
+}
+
 TEST_CASE("MolToRandomSmilesVect matches v1") {
   UseLegacyStereoPerceptionFixture stereo(false);
   for (size_t molIdx = 0; molIdx < inputs().size(); ++molIdx) {
