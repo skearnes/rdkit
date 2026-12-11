@@ -239,15 +239,35 @@ void checkJSON(const V1Generator<OutputType> &v1,
   }
 }
 
+//! Whether any atom has a chiral tag or any bond has stereo.
+bool hasStereo(const ROMol &mol) {
+  for (const auto atom : mol.atoms()) {
+    if (atom->getChiralTag() != Atom::CHI_UNSPECIFIED) {
+      return true;
+    }
+  }
+  for (const auto bond : mol.bonds()) {
+    if (bond->getStereo() != Bond::STEREONONE) {
+      return true;
+    }
+  }
+  return false;
+}
+
 //! Checks a generator with chirality options against v1's without legacy
 //! stereo perception, which v2 matches whatever that setting. For each test
-//! molecule, as parsed and with its stereochemistry unassigned, v2 raises
-//! where v1 labels the caller's molecule with CIPLabeler, and otherwise
-//! matches v1 and leaves the molecule as it was. With the labels assigned, v2
-//! matches v1, whether or not the stereochemistry is.
+//! molecule, as parsed and with its stereochemistry unassigned, v2 leaves the
+//! molecule as it was, and matches v1 except where it reads a label that v1
+//! assigns to the caller's molecule with CIPLabeler: there it raises. With
+//! \c readsEveryLabel, as for atom pairs and torsions, v1 labels a molecule
+//! only to read its labels, so v2 raises wherever v1 labels. Morgan's v1
+//! labels every molecule, and v2 reads labels only in one with stereo, where
+//! it raises or matches v1. With the labels assigned, v2 matches v1, whether
+//! or not the stereochemistry is.
 template <typename OutputType>
 void checkChirality(const V1Generator<OutputType> &v1,
-                    const V2Generator<OutputType> &v2) {
+                    const V2Generator<OutputType> &v2,
+                    bool readsEveryLabel = true) {
   CHECK(v2.infoString() == v1.infoString());
   checkSameJSON(v1, v2);
   for (const auto &mol : chiralityTestMolecules()) {
@@ -266,11 +286,23 @@ void checkChirality(const V1Generator<OutputType> &v1,
     for (const bool legacy : {false, true}) {
       INFO("legacy stereo perception " << legacy);
       UseLegacyStereoPerceptionFixture stereo(legacy);
-      if (v1Labeled) {
+      if (!v1Labeled || (!readsEveryLabel && !hasStereo(*mol))) {
+        CHECK(*v2.getSparseCountFingerprint(rdmol) == *v1Counts);
+      } else if (readsEveryLabel) {
         CHECK_THROWS_WITH(v2.getSparseCountFingerprint(rdmol),
                           ContainsSubstring("CIPLabeler's labels"));
       } else {
-        CHECK(*v2.getSparseCountFingerprint(rdmol) == *v1Counts);
+        // Morgan reads a center's label only where the center's environment
+        // looks chiral.
+        std::unique_ptr<SparseIntVect<OutputType>> v2Counts;
+        try {
+          v2Counts = v2.getSparseCountFingerprint(rdmol);
+        } catch (const ValueErrorException &error) {
+          CHECK_THAT(error.what(), ContainsSubstring("CIPLabeler's labels"));
+        }
+        if (v2Counts) {
+          CHECK(*v2Counts == *v1Counts);
+        }
       }
     }
     CHECK(rdmol.getIsStereochemDone() ==
@@ -644,14 +676,14 @@ TEST_CASE("Morgan's chirality options match v1", "[threads]") {
         v1Morgan::getMorganGenerator<std::uint32_t>(2, false, true));
     auto v2 = v2Morgan::getMorganGenerator<std::uint32_t>(
         v2Morgan::MorganArguments(2, false, true));
-    checkChirality(*v1, *v2);
+    checkChirality(*v1, *v2, false);
   }
   SECTION("includeChirality, 64-bit") {
     std::unique_ptr<V1Generator<std::uint64_t>> v1(
         v1Morgan::getMorganGenerator<std::uint64_t>(3, true, true));
     auto v2 = v2Morgan::getMorganGenerator<std::uint64_t>(
         v2Morgan::MorganArguments(3, true, true));
-    checkChirality(*v1, *v2);
+    checkChirality(*v1, *v2, false);
   }
   SECTION("the bond invariants' useChirality") {
     v1Morgan::MorganBondInvGenerator v1Bonds(true, true);
@@ -659,8 +691,10 @@ TEST_CASE("Morgan's chirality options match v1", "[threads]") {
     std::unique_ptr<V1Generator<std::uint32_t>> v1(
         v1Morgan::getMorganGenerator<std::uint32_t>(
             2, false, false, true, false, false, nullptr, &v1Bonds));
-    checkChirality(*v1, *v2Morgan::getMorganGenerator<std::uint32_t>(
-                            v2Morgan::MorganArguments(2), nullptr, &v2Bonds));
+    checkChirality(*v1,
+                   *v2Morgan::getMorganGenerator<std::uint32_t>(
+                       v2Morgan::MorganArguments(2), nullptr, &v2Bonds),
+                   false);
   }
   SECTION("includeChirality set through getOptions") {
     std::unique_ptr<V1Generator<std::uint32_t>> v1(
@@ -669,7 +703,40 @@ TEST_CASE("Morgan's chirality options match v1", "[threads]") {
         v2Morgan::MorganArguments(2));
     v1->getOptions()->df_includeChirality = true;
     v2->getOptions()->df_includeChirality = true;
-    checkChirality(*v1, *v2);
+    checkChirality(*v1, *v2, false);
+  }
+}
+
+TEST_CASE("Morgan's chirality options raise only where they read a label") {
+  // As parsed, the molecules have their stereochemistry and no labels, so the
+  // environments read the caller's molecule.
+  const auto atomChirality = v2Morgan::getMorganGenerator<std::uint32_t>(
+      v2Morgan::MorganArguments(2, false, true));
+  v2Morgan::MorganBondInvGenerator v2Bonds(true, true);
+  const auto bondChirality = v2Morgan::getMorganGenerator<std::uint32_t>(
+      v2Morgan::MorganArguments(2), nullptr, &v2Bonds);
+  std::unique_ptr<V1Generator<std::uint32_t>> v1(
+      v1Morgan::getMorganGenerator<std::uint32_t>(2, false, true));
+  UseLegacyStereoPerceptionFixture newStereo(false);
+  for (const auto smiles : {"CCO", "CC(F)Cl", "c1ccccc1O"}) {
+    INFO(smiles);
+    std::unique_ptr<ROMol> mol(SmilesToMol(smiles));
+    const RDMol rdmol = toRDMol(*mol);
+    std::unique_ptr<SparseIntVect<std::uint32_t>> expected(
+        v1->getSparseCountFingerprint(*mol));
+    CHECK(*atomChirality->getSparseCountFingerprint(rdmol) == *expected);
+    CHECK_NOTHROW(bondChirality->getSparseCountFingerprint(rdmol));
+  }
+  std::unique_ptr<ROMol> center(SmilesToMol("C[C@H](F)Cl"));
+  CHECK_THROWS_WITH(atomChirality->getSparseCountFingerprint(toRDMol(*center)),
+                    ContainsSubstring("CIPLabeler's labels"));
+  CHECK_NOTHROW(bondChirality->getSparseCountFingerprint(toRDMol(*center)));
+  // includeChirality gives the bond invariants useChirality too.
+  std::unique_ptr<ROMol> doubleBond(SmilesToMol("F/C=C/Cl"));
+  for (const auto generator : {atomChirality.get(), bondChirality.get()}) {
+    CHECK_THROWS_WITH(
+        generator->getSparseCountFingerprint(toRDMol(*doubleBond)),
+        ContainsSubstring("CIPLabeler's labels"));
   }
 }
 
