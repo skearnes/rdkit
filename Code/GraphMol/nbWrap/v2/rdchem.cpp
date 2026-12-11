@@ -31,6 +31,10 @@ Constructed from a v1 Chem.Mol, which is converted, or from another v2.Mol,
 which is copied. Calls that only read a molecule may run on it from several
 threads at once; a call that changes it waits for them.)DOC";
 
+RDMol copyOf(MolHolder &holder) {
+  return readMol(holder, [](const RDMol &mol) { return RDMol(mol); });
+}
+
 nb::class_<MolHolder> defineMol(nb::module_ &m) {
   return nb::class_<MolHolder>(m, "Mol", molDoc)
       .def(
@@ -44,10 +48,17 @@ nb::class_<MolHolder> defineMol(nb::module_ &m) {
       .def(
           "__init__",
           [](MolHolder *self, MolHolder &other) {
-            new (self) MolHolder(
-                readMol(other, [](const RDMol &mol) { return RDMol(mol); }));
+            new (self) MolHolder(copyOf(other));
           },
           "mol"_a, "Copies a v2.Mol.")
+      .def(
+          "__copy__",
+          [](MolHolder &self) { return new MolHolder(copyOf(self)); },
+          nb::rv_policy::take_ownership)
+      .def(
+          "__deepcopy__",
+          [](MolHolder &self, nb::dict) { return new MolHolder(copyOf(self)); },
+          "memo"_a, nb::rv_policy::take_ownership)
       .def(
           "ToV1",
           [](MolHolder &self) -> ROMol * {
@@ -69,6 +80,15 @@ nb::class_<MolHolder> defineMol(nb::module_ &m) {
           "onlyExplicit"_a = true,
           "Returns the number of atoms, counting implicit hydrogens unless "
           "onlyExplicit is True.")
+      .def(
+          "GetNumHeavyAtoms",
+          [](MolHolder &self) {
+            return readMol(
+                self, [](const RDMol &mol) { return mol.getNumHeavyAtoms(); },
+                false);
+          },
+          "Returns the number of atoms with an atomic number above 1, which "
+          "counts neither hydrogens nor dummy atoms.")
       .def(
           "GetNumBonds",
           [](MolHolder &self, bool onlyHeavy) {

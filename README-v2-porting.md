@@ -11,7 +11,7 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 
 ## Molecules
 
-`v2.MolFromSmiles` parses with v1's parser and converts. `v2.Mol` converts a `Chem.Mol` or copies a `v2.Mol`, and `ToV1()` returns a new `Chem.Mol`. Atoms and bonds read as in v1:
+`v2.MolFromSmiles` parses with v1's parser and converts. `v2.Mol` converts a `Chem.Mol` or copies a `v2.Mol`, and `ToV1()` returns a new `Chem.Mol`. Atoms and bonds bind part of v1's getters, under v1's names:
 
 ```pycon
 >>> from rdkit import Chem

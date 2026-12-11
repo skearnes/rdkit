@@ -10,6 +10,7 @@
 """Tests for the rdkit.Chem.v2 bindings to RDMol and the ported MolOps."""
 
 import contextlib
+import copy
 import gc
 import itertools
 import logging
@@ -61,11 +62,27 @@ class TestMol(unittest.TestCase):
     self.assertEqual(Chem.MolToSmiles(v2.Mol(mol).ToV1()), "Oc1ccccc1")
     self.assertIsInstance(mol.ToV1(), Chem.Mol)
 
+  def test_copy_module(self):
+    mol = v2.Mol(Chem.MolFromSmiles("CO"))
+    for copied in (copy.copy(mol), copy.deepcopy(mol)):
+      self.assertIsInstance(copied, v2.Mol)
+      self.assertIsNot(copied, mol)
+      copied.GetAtomWithIdx(1).SetNumImplicitHs(0)
+      self.assertEqual(copied.GetAtomWithIdx(1).GetNumImplicitHs(), 0)
+      self.assertEqual(mol.GetAtomWithIdx(1).GetNumImplicitHs(), 1)
+    first, second = copy.deepcopy([mol, mol])
+    self.assertIs(first, second)
+    self.assertIsNot(first, mol)
+
   def test_counts(self):
     mol = v2.Mol(Chem.MolFromSmiles("CCO"))
     self.assertEqual((mol.GetNumAtoms(), mol.GetNumAtoms(onlyExplicit=False)), (3, 9))
     self.assertEqual((mol.GetNumBonds(), mol.GetNumBonds(onlyHeavy=False)), (2, 8))
     self.assertEqual(mol.GetNumConformers(), 0)
+    for v1 in (Chem.MolFromSmiles("CCO"), Chem.AddHs(Chem.MolFromSmiles("CCO")),
+               Chem.MolFromSmiles("[2H]C*")):
+      with self.subTest(smiles=Chem.MolToSmiles(v1)):
+        self.assertEqual(v2.Mol(v1).GetNumHeavyAtoms(), v1.GetNumHeavyAtoms())
 
 
 class TestAtomsAndBonds(unittest.TestCase):
@@ -86,12 +103,20 @@ class TestAtomsAndBonds(unittest.TestCase):
         atom.GetTotalNumHs(includeNeighbors=True),
         atom.GetHybridization(),
         atom.GetChiralTag(),
+        atom.GetSymbol(),
+        atom.GetAtomMapNum(),
+        atom.GetTotalValence(),
+        atom.IsInRing(),
         sorted(neighbor.GetIdx() for neighbor in atom.GetNeighbors()),
         sorted(bond.GetIdx() for bond in atom.GetBonds()),
       )
 
     molecules = [Chem.MolFromSmiles(smi) for smi in SMILES]
     molecules.append(Chem.AddHs(Chem.MolFromSmiles("CO")))
+    molecules.append(Chem.MolFromSmiles("[CH3:1][OH:12]"))
+    labeled = Chem.MolFromSmiles("*C*")
+    labeled.GetAtomWithIdx(0).SetProp("dummyLabel", "R1")
+    molecules.append(labeled)
     for v1 in molecules:
       with self.subTest(smiles=Chem.MolToSmiles(v1)):
         mol = v2.Mol(v1)
@@ -110,6 +135,7 @@ class TestAtomsAndBonds(unittest.TestCase):
         bond.GetStereo(),
         bond.GetIsAromatic(),
         bond.GetIsConjugated(),
+        bond.IsInRing(),
       )
 
     for smi in SMILES:
@@ -169,6 +195,42 @@ class TestAtomsAndBonds(unittest.TestCase):
     with self.assertRaisesRegex(RuntimeError, "Range Error"):
       mol.GetBondWithIdx(1)
     self.assertIsNone(mol.GetBondBetweenAtoms(0, 0))
+
+  def test_handles_compare_by_mol_and_index(self):
+    mol = v2.Mol(Chem.MolFromSmiles("C1CC1O"))
+    atom, bond = mol.GetAtomWithIdx(0), mol.GetBondWithIdx(0)
+    self.assertEqual(atom, mol.GetAtomWithIdx(0))
+    self.assertFalse(atom != mol.GetAtomWithIdx(0))
+    self.assertNotEqual(atom, mol.GetAtomWithIdx(1))
+    self.assertNotEqual(atom, v2.Mol(mol).GetAtomWithIdx(0))
+    self.assertEqual(bond, mol.GetBondWithIdx(0))
+    self.assertNotEqual(bond, mol.GetBondWithIdx(1))
+    self.assertNotEqual(atom, bond)
+    self.assertNotEqual(atom, 0)
+    self.assertIn(atom, mol.GetAtomWithIdx(1).GetNeighbors())
+    self.assertNotIn(atom, mol.GetAtomWithIdx(3).GetNeighbors())
+    self.assertIn(bond, atom.GetBonds())
+    self.assertIn(bond, mol.GetAtomWithIdx(1).GetBonds())
+    self.assertEqual({atom: "a", bond: "b"}[mol.GetAtomWithIdx(0)], "a")
+    self.assertEqual({atom: "a", bond: "b"}[mol.GetBondWithIdx(0)], "b")
+    self.assertEqual(len(set(mol.GetAtoms()) | set(mol.GetAtoms())), 4)
+
+  def test_owning_mol(self):
+    mol = v2.Mol(Chem.MolFromSmiles("CO"))
+    self.assertIs(mol.GetAtomWithIdx(1).GetOwningMol(), mol)
+    self.assertIs(mol.GetBondWithIdx(0).GetOwningMol(), mol)
+
+  def test_is_in_ring_reads_found_rings(self):
+    mol = v2.Mol(Chem.MolFromSmiles("C1CC1C", sanitize=False))
+    for handle in (mol.GetAtomWithIdx(0), mol.GetBondWithIdx(0)):
+      with self.assertRaisesRegex(RuntimeError, "RingInfo not initialized"):
+        handle.IsInRing()
+    v2.FastFindRings(mol)
+    v1 = Chem.MolFromSmiles("C1CC1C")
+    self.assertEqual([atom.IsInRing() for atom in mol.GetAtoms()],
+                     [atom.IsInRing() for atom in v1.GetAtoms()])
+    self.assertEqual([bond.IsInRing() for bond in mol.GetBonds()],
+                     [bond.IsInRing() for bond in v1.GetBonds()])
 
   def test_ring_info_is_a_copy(self):
     mol = v2.Mol(Chem.MolFromSmiles("c1ccccc1C1CC1"))
@@ -404,6 +466,12 @@ class TestMolOps(unittest.TestCase):
                                               force=True)
             self.assertEqual(actual.dtype, np.float64)
             np.testing.assert_array_equal(actual, expected)
+
+  def test_distance_matrix_takes_v1s_caching_arguments(self):
+    mol = v2.Mol(Chem.MolFromSmiles("CCO"))
+    np.testing.assert_array_equal(
+      v2.GetDistanceMatrix(mol, useBO=True, force=True, prefix="v1"),
+      v2.GetDistanceMatrix(mol, useBO=True))
 
   def test_distance_matrix_is_a_new_array(self):
     mol = v2.Mol(Chem.MolFromSmiles("CCO"))
