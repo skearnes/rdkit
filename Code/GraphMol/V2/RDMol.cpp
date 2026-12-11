@@ -197,359 +197,101 @@ RDMol &RDMol::operator=(RDMol &&other) noexcept {
   return *this;
 }
 
-RDProperties::PropArray::PropArray() {
-  size = 0;
-  family = RDProperties::PropertyType::CHAR;
-  data = nullptr;
-}
-
-RDProperties::PropArray::PropArray(uint32_t size, PropertyType family,
-                                   bool isSet)
-    : size(size), family(family) {
-  construct(isSet);
-}
-
 namespace {
 
-constexpr bool is8BitType(RDProperties::PropertyType family) {
-  static_assert(sizeof(bool) == sizeof(char),
-                "size assumption bool==char violated");
-  return family == RDProperties::PropertyType::CHAR ||
-         family == RDProperties::PropertyType::BOOL;
-}
-
-constexpr bool is32BitType(RDProperties::PropertyType family) {
-  static_assert(sizeof(float) == sizeof(int),
-                "size assumption float==int violated");
-  return family == RDProperties::PropertyType::INT32 ||
-         family == RDProperties::PropertyType::UINT32 ||
-         family == RDProperties::PropertyType::FLOAT;
-}
-
-constexpr bool is64BitType(RDProperties::PropertyType family) {
-  static_assert(sizeof(double) == sizeof(int64_t),
-                "size assumption double==int64_t violated");
-  return family == RDProperties::PropertyType::INT64 ||
-         family == RDProperties::PropertyType::UINT64 ||
-         family == RDProperties::PropertyType::DOUBLE;
-}
-
-}  // namespace
-
-RDProperties::PropArray::PropArray(const RDProperties::PropArray &other)
-    : RDProperties::PropArray(other.size, other.family, false) {
-  if (is8BitType(family)) {
-    std::copy(static_cast<char *>(other.data),
-              static_cast<char *>(other.data) + size,
-              static_cast<char *>(data));
-  } else if (is32BitType(family)) {
-    std::copy(static_cast<int32_t *>(other.data),
-              static_cast<int32_t *>(other.data) + size,
-              static_cast<int32_t *>(data));
-  } else if (is64BitType(family)) {
-    std::copy(static_cast<int64_t *>(other.data),
-              static_cast<int64_t *>(other.data) + size,
-              static_cast<int64_t *>(data));
-  } else {
-    for (uint32_t i = 0; i < size; ++i) {
-      copy_rdvalue(static_cast<RDValue *>(data)[i],
-                   static_cast<RDValue *>(other.data)[i]);
-    }
-  }
-  std::copy(other.isSetMask.get(), other.isSetMask.get() + size,
-            isSetMask.get());
-  numSet = other.numSet;
-};
-
-RDProperties::PropArray &RDProperties::PropArray::operator=(
-    const RDProperties::PropArray &other) {
-  if (this == &other) {
-    return *this;
-  }
-  if (size > 0) {
-    destroy();
-  }
-  size = other.size;
-  family = other.family;
-  construct(/*isSet=*/false);
-  isSetMask = std::make_unique<bool[]>(size);
-  std::copy(other.isSetMask.get(), other.isSetMask.get() + size,
-            isSetMask.get());
-  numSet = other.numSet;
-  return *this;
-}
-
-RDProperties::PropArray::PropArray(RDProperties::PropArray &&other) {
-  size = other.size;
-  family = other.family;
-  data = other.data;
-  isSetMask = std::move(other.isSetMask);
-  numSet = other.numSet;
-  other.data = nullptr;
-  other.size = 0;
-}
-
-RDProperties::PropArray &RDProperties::PropArray::operator=(
-    RDProperties::PropArray &&other) {
-  if (this == &other) {
-    return *this;
-  }
-  if (size > 0) {
-    destroy();
-  }
-  size = other.size;
-  family = other.family;
-  data = other.data;
-  isSetMask = std::move(other.isSetMask);
-  numSet = other.numSet;
-  other.data = nullptr;
-  other.size = 0;
-  return *this;
-}
-
-RDProperties::PropArray::~PropArray() noexcept { destroy(); }
-
-void RDProperties::PropArray::construct(bool isSet) {
-  PRECONDITION(data == nullptr, "Constructing on existing data");
-  isSetMask = std::make_unique<bool[]>(size);
-  std::fill(isSetMask.get(), isSetMask.get() + size, isSet);
-  numSet = isSet ? size : 0;
-  if (is8BitType(family)) {
-    data = new char[size];
-  } else if (is32BitType(family)) {
-    data = new int32_t[size];
-  } else if (is64BitType(family)) {
-    data = new int64_t[size];
-  } else {
-    // These are default constructed
-    data = new RDValue[size];
-  }
-}
-
-void RDProperties::PropArray::destroy() {
-  if (is8BitType(family)) {
-    delete[] static_cast<char *>(data);
-  } else if (is32BitType(family)) {
-    delete[] static_cast<int32_t *>(data);
-  } else if (is64BitType(family)) {
-    delete[] static_cast<double *>(data);
-  } else {
-    for (uint32_t i = 0; i < size; ++i) {
-      RDValue::cleanup_rdvalue(static_cast<RDValue *>(data)[i]);
-    }
-    delete[] static_cast<RDValue *>(data);
-  }
-}
-
-RDValue RDProperties::PropArray::toRDValue(uint32_t idx) const {
-  PRECONDITION(data != nullptr, "Accessing null prop array");
-  switch (family) {
-    case RDProperties::PropertyType::CHAR:
-      return RDValue(static_cast<char *>(data)[idx]);
-    case RDProperties::PropertyType::BOOL:
-      return RDValue(static_cast<bool *>(data)[idx]);
-    case RDProperties::PropertyType::INT32:
-      return RDValue(static_cast<int32_t *>(data)[idx]);
-    case RDProperties::PropertyType::UINT32:
-      return RDValue(static_cast<uint32_t *>(data)[idx]);
-    case RDProperties::PropertyType::FLOAT:
-      return RDValue(static_cast<float *>(data)[idx]);
-    case RDProperties::PropertyType::INT64:
-      return RDValue(static_cast<int64_t *>(data)[idx]);
-    case RDProperties::PropertyType::UINT64:
-      return RDValue(static_cast<uint64_t *>(data)[idx]);
-    case RDProperties::PropertyType::DOUBLE:
-      return RDValue(static_cast<double *>(data)[idx]);
-    default:
-      RDValue res;
-      copy_rdvalue(res, static_cast<RDValue *>(data)[idx]);
-      return res;
-  }
-}
-
-void RDProperties::PropArray::appendElement() {
-  ++size;
-  std::unique_ptr<bool[]> newMask = std::make_unique<bool[]>(size);
-  std::copy(isSetMask.get(), isSetMask.get() + size - 1, newMask.get());
-  newMask[size - 1] = false;
-  isSetMask = std::move(newMask);
-  if (is8BitType(family)) {
-    auto *newData = new char[size];
-    std::copy(static_cast<char *>(data), static_cast<char *>(data) + size - 1,
-              newData);
-    delete[] static_cast<char *>(data);
-    data = newData;
-  } else if (is32BitType(family)) {
-    auto *newData = new int32_t[size];
-    std::copy(static_cast<int32_t *>(data),
-              static_cast<int32_t *>(data) + size - 1, newData);
-    delete[] static_cast<int32_t *>(data);
-    data = newData;
-  } else if (is64BitType(family)) {
-    auto *newData = new int64_t[size];
-    std::copy(static_cast<int64_t *>(data),
-              static_cast<int64_t *>(data) + size - 1, newData);
-    delete[] static_cast<int64_t *>(data);
-    data = newData;
-  } else {
-    auto *newData = new RDValue[size];
-    for (uint32_t i = 0; i < size - 1; ++i) {
-      RDValue *orig = static_cast<RDValue *>(data) + i;
-      // TODO: A move should be possible here.
-      copy_rdvalue(newData[i], *orig);
-      RDValue::cleanup_rdvalue(*orig);
-    }
-    newData[size - 1] = RDValue();
-    delete[] static_cast<RDValue *>(data);
-    data = newData;
-  }
-}
-
-void RDProperties::PropArray::removeElement(uint32_t index) {
-  URANGE_CHECK(index, size);
-  if (isSetMask[index]) {
-    --numSet;
-  }
-
-  // Shift down isSetMask. Note that isSetMask is now at least one element
-  // larger than data, but this is never a problem. If elements are added
-  // instead of removed, the mask is recreated.
-  std::copy(isSetMask.get() + index + 1, isSetMask.get() + size,
-            isSetMask.get() + index);
-
-  if (is8BitType(family)) {
-    std::copy(static_cast<char *>(data) + index + 1,
-              static_cast<char *>(data) + size,
-              static_cast<char *>(data) + index);
-  } else if (is32BitType(family)) {
-    std::copy(static_cast<int32_t *>(data) + index + 1,
-              static_cast<int32_t *>(data) + size,
-              static_cast<int32_t *>(data) + index);
-  } else if (is64BitType(family)) {
-    std::copy(static_cast<int64_t *>(data) + index + 1,
-              static_cast<int64_t *>(data) + size,
-              static_cast<int64_t *>(data) + index);
-  } else {
-    auto *dataPtr = static_cast<RDValue *>(data);
-    for (uint32_t i = index + 1; i < size; ++i) {
-      copy_rdvalue(dataPtr[i - 1], dataPtr[i]);
-    }
-    RDValue::cleanup_rdvalue(dataPtr[size - 1]);
-  }
-  --size;
-}
-
-namespace {
-//! Moves the values not set in \c removed to the front, in order, with
-//! their set flags, and returns how many there are. RDValues own heap data,
-//! so removed ones are cleaned up and moved ones leave empty values behind.
-template <typename T>
-uint32_t keepUnremoved(T *values, bool *isSetMask, uint32_t &numSet,
-                       const boost::dynamic_bitset<> &removed) {
-  uint32_t kept = 0;
-  for (uint32_t i = 0; i < removed.size(); ++i) {
-    if (removed[i]) {
-      if (isSetMask[i]) {
-        --numSet;
-      }
-      if constexpr (std::is_same_v<T, RDValue>) {
-        RDValue::cleanup_rdvalue(values[i]);
-        values[i] = RDValue();
-      }
+//! Erases the elements of \c values set in \c removed, keeping the order of
+//! the others.
+template <typename Container>
+void eraseMarked(Container &values, const boost::dynamic_bitset<> &removed) {
+  size_t kept = 0;
+  for (size_t i = 0; i < values.size(); ++i) {
+    if (i < removed.size() && removed[i]) {
       continue;
     }
     if (kept != i) {
-      values[kept] = values[i];
-      isSetMask[kept] = isSetMask[i];
-      if constexpr (std::is_same_v<T, RDValue>) {
-        values[i] = RDValue();
-      }
+      values[kept] = std::move(values[i]);
     }
     ++kept;
   }
-  return kept;
+  values.resize(kept);
 }
+
+//! Returns PropArray storage holding \c size default values of \c family's
+//! type; \c Indices are those of every alternative.
+template <size_t... Indices>
+RDProperties::PropArray::Storage makeStorage(RDProperties::PropertyType family,
+                                             uint32_t size,
+                                             std::index_sequence<Indices...>) {
+  RDProperties::PropArray::Storage storage;
+  ((static_cast<size_t>(family) == Indices
+        ? static_cast<void>(storage.emplace<Indices>(size))
+        : static_cast<void>(0)),
+   ...);
+  return storage;
+}
+
 }  // namespace
+
+RDProperties::PropArray::PropArray(uint32_t size, PropertyType family)
+    : d_values(makeStorage(
+          family, size,
+          std::make_index_sequence<std::variant_size_v<Storage>>())),
+      d_isSet(size, false) {}
+
+void RDProperties::PropArray::unset(uint32_t index) {
+  if (!d_isSet[index]) {
+    return;
+  }
+  d_isSet[index] = false;
+  --d_numSet;
+  if (auto *values = valuesIf<OwnedRDValue>()) {
+    (*values)[index] = OwnedRDValue();
+  }
+}
+
+RDProperties::OwnedRDValue RDProperties::PropArray::toRDValue(
+    uint32_t index) const {
+  return std::visit(
+      [index](const auto &values) { return OwnedRDValue(values[index]); },
+      d_values);
+}
+
+void RDProperties::PropArray::appendElement() {
+  std::visit([](auto &values) { values.emplace_back(); }, d_values);
+  d_isSet.push_back(false);
+}
+
+void RDProperties::PropArray::removeElement(uint32_t index) {
+  URANGE_CHECK(index, size());
+  std::visit([index](auto &values) { values.erase(values.begin() + index); },
+             d_values);
+  if (d_isSet[index]) {
+    --d_numSet;
+  }
+  d_isSet.erase(d_isSet.begin() + index);
+}
 
 void RDProperties::PropArray::removeElements(
     const boost::dynamic_bitset<> &removed) {
-  PRECONDITION(removed.size() == size, "removal mask size mismatch");
-  if (is8BitType(family)) {
-    size = keepUnremoved(static_cast<char *>(data), isSetMask.get(), numSet,
-                         removed);
-  } else if (is32BitType(family)) {
-    size = keepUnremoved(static_cast<int32_t *>(data), isSetMask.get(), numSet,
-                         removed);
-  } else if (is64BitType(family)) {
-    size = keepUnremoved(static_cast<int64_t *>(data), isSetMask.get(), numSet,
-                         removed);
-  } else {
-    size = keepUnremoved(static_cast<RDValue *>(data), isSetMask.get(), numSet,
-                         removed);
-  }
+  PRECONDITION(removed.size() == size(), "removal mask size mismatch");
+  std::visit([&removed](auto &values) { eraseMarked(values, removed); },
+             d_values);
+  eraseMarked(d_isSet, removed);
+  d_numSet =
+      static_cast<uint32_t>(std::count(d_isSet.begin(), d_isSet.end(), true));
 }
-
-namespace {
-template <typename T>
-RDValue *convertToRDValueHelper(const T *data, bool *isSetMask, uint32_t size) {
-  RDValue *output = new RDValue[size];
-  for (uint32_t i = 0; i < size; ++i) {
-    if (isSetMask[i]) {
-      output[i] = RDValue(data[i]);
-    }
-  }
-  return output;
-}
-}  // namespace
 
 void RDProperties::PropArray::convertToRDValue() {
-  if (family == RDProperties::PropertyType::ANY) {
+  if (family() == PropertyType::ANY) {
     return;
   }
-  PRECONDITION(data != nullptr, "Accessing null prop array");
-  // This null value will never be used. It's to avoid uninitialized value
-  // warnings.
-  RDValue *newData = nullptr;
-  switch (family) {
-    case RDProperties::PropertyType::CHAR:
-      newData = convertToRDValueHelper(static_cast<char *>(data),
-                                       isSetMask.get(), size);
-      break;
-    case RDProperties::PropertyType::BOOL:
-      newData = convertToRDValueHelper(static_cast<bool *>(data),
-                                       isSetMask.get(), size);
-      break;
-    case RDProperties::PropertyType::INT32:
-      newData = convertToRDValueHelper(static_cast<int32_t *>(data),
-                                       isSetMask.get(), size);
-      break;
-    case RDProperties::PropertyType::UINT32:
-      newData = convertToRDValueHelper(static_cast<uint32_t *>(data),
-                                       isSetMask.get(), size);
-      break;
-    case RDProperties::PropertyType::FLOAT:
-      newData = convertToRDValueHelper(static_cast<float *>(data),
-                                       isSetMask.get(), size);
-      break;
-    case RDProperties::PropertyType::INT64:
-      newData = convertToRDValueHelper(static_cast<int64_t *>(data),
-                                       isSetMask.get(), size);
-      break;
-    case RDProperties::PropertyType::UINT64:
-      newData = convertToRDValueHelper(static_cast<uint64_t *>(data),
-                                       isSetMask.get(), size);
-      break;
-    case RDProperties::PropertyType::DOUBLE:
-      newData = convertToRDValueHelper(static_cast<double *>(data),
-                                       isSetMask.get(), size);
-      break;
-    default:
-      throw ValueErrorException(
-          "Unsupported type in Properties::PropArray::convertToRDValue");
+  PropVector<OwnedRDValue> converted(size());
+  for (uint32_t i = 0; i < size(); ++i) {
+    if (d_isSet[i]) {
+      converted[i] = toRDValue(i);
+    }
   }
-  destroy();
-  data = newData;
-  family = RDProperties::PropertyType::ANY;
+  d_values = std::move(converted);
 }
 
 void StereoGroups::addGroup(StereoGroupType type,
@@ -1569,14 +1311,17 @@ bool RDMol::invertAtomChirality(atomindex_t atomIndex) {
     atom.setChiralTag(ChiralType::CHI_TETRAHEDRAL_CW);
     return true;
   }
-  uint32_t *permProp = getAtomPropArrayIfPresent<uint32_t>(
-      common_properties::_chiralPermutationToken);
-  if (permProp == nullptr ||
-      !hasAtomProp(common_properties::_chiralPermutationToken, atomIndex)) {
+  RDProperties::Property *permProp = findProp(
+      common_properties::_chiralPermutationToken, RDProperties::Scope::ATOM);
+  auto *perms = permProp == nullptr
+                    ? nullptr
+                    : permProp->d_arrayData.valuesIf<uint32_t>();
+  if (perms == nullptr || !permProp->d_arrayData.isSet(atomIndex)) {
     return false;
   }
 
-  uint32_t perm = permProp[atomIndex];
+  uint32_t &storedPerm = (*perms)[atomIndex];
+  uint32_t perm = storedPerm;
   switch (type) {
     case ChiralType::CHI_TETRAHEDRAL:
       if (perm == 1) {
@@ -1586,15 +1331,15 @@ bool RDMol::invertAtomChirality(atomindex_t atomIndex) {
       } else {
         perm = 0;
       }
-      permProp[atomIndex] = perm;
+      storedPerm = perm;
       return perm != 0;
     case ChiralType::CHI_TRIGONALBIPYRAMIDAL:
       perm = (perm <= 20) ? trigonalbipyramidal_invert[perm] : 0;
-      permProp[atomIndex] = perm;
+      storedPerm = perm;
       return perm != 0;
     case ChiralType::CHI_OCTAHEDRAL:
       perm = (perm <= 30) ? octahedral_invert[perm] : 0;
-      permProp[atomIndex] = perm;
+      storedPerm = perm;
       return perm != 0;
     default:
       break;
@@ -1628,12 +1373,10 @@ std::vector<std::string> RDMol::getPropList(bool includePrivate,
                                             bool includeComputed,
                                             RDProperties::Scope scope,
                                             uint32_t index) const {
-  PRECONDITION(
-      scope == RDProperties::Scope::MOL ||
-          index == RDProperties::PropIterator::anyIndexMarker ||
-          (scope == RDProperties::Scope::ATOM && index < getNumAtoms()) ||
-          (scope == RDProperties::Scope::BOND && index < getNumBonds()),
-      "RDMol::getPropList index out of range");
+  if (scope != RDProperties::Scope::MOL &&
+      index != RDProperties::PropIterator::anyIndexMarker) {
+    checkElementIndex(scope, index);
+  }
   std::vector<std::string> res;
   for (const auto &prop : properties) {
     if (prop.scope() != scope) {
@@ -1641,7 +1384,7 @@ std::vector<std::string> RDMol::getPropList(bool includePrivate,
     }
     if (scope != RDProperties::Scope::MOL &&
         index != RDProperties::PropIterator::anyIndexMarker &&
-        !prop.d_arrayData.isSetMask[index]) {
+        !prop.d_arrayData.isSet(index)) {
       continue;
     }
     if (!includeComputed && prop.isComputed()) {
@@ -1658,164 +1401,82 @@ std::vector<std::string> RDMol::getPropList(bool includePrivate,
 
 void RDMol::clearProps() { properties.clear(); }
 
-void RDMol::copyProp(const PropToken &destinationName, const RDMol &sourceMol,
-                     const PropToken &sourceName, RDProperties::Scope scope) {
-  PRECONDITION(scope == RDProperties::Scope::MOL ||
-                   (scope == RDProperties::Scope::ATOM &&
-                    getNumAtoms() == sourceMol.getNumAtoms()) ||
-                   (scope == RDProperties::Scope::BOND &&
-                    getNumBonds() == sourceMol.getNumBonds()),
-               "Atom or bond counts must match in RDMol::copyProp");
-  const auto *sourceProp = sourceMol.findProp(sourceName, scope);
-  PRECONDITION(sourceProp != nullptr,
-               "Source property missing in RDMol::copyProp");
-  if (!sourceProp) {
-    return;
-  }
-  auto *existingDestProp = findProp(destinationName, scope);
-  if (existingDestProp != nullptr) {
-    // No need to copy to self
-    if (existingDestProp != sourceProp) {
-      // Overwrite existing
-      *existingDestProp = *sourceProp;
-    }
-    return;
-  }
-  auto &destProp = properties.emplace_back(*sourceProp);
-  destProp.d_name = destinationName;
-}
-
-void RDMol::copySingleProp(const PropToken &destinationName,
-                           uint32_t destinationIndex, const RDMol &sourceMol,
-                           const PropToken &sourceName, uint32_t sourceIndex,
-                           RDProperties::Scope scope) {
+void RDMol::checkElementIndex(RDProperties::Scope scope, uint32_t index) const {
   PRECONDITION(scope != RDProperties::Scope::MOL,
-               "RDMol::copyPropSingleIndex doesn't support molecule scope");
-  PRECONDITION(
-      (scope == RDProperties::Scope::ATOM &&
-       sourceIndex < sourceMol.getNumAtoms() &&
-       destinationIndex < getNumAtoms()) ||
-          (scope == RDProperties::Scope::BOND &&
-           sourceIndex < sourceMol.getNumBonds() &&
-           destinationIndex < getNumBonds()),
-      "atom or bond indices must be in bounds in RDMol::copyPropSingleIndex");
-  const auto *sourceProp = sourceMol.findProp(sourceName, scope);
-  PRECONDITION(sourceProp != nullptr,
-               "Source property missing in RDMol::copyProp");
-
-  auto *destProp = findProp(destinationName, scope);
-  if (destProp == nullptr) {
-    destProp = &properties.emplace_back();
-    destProp->d_name = destinationName;
-    destProp->d_isComputed = sourceProp->d_isComputed;
-    destProp->d_scope = scope;
-    uint32_t destSize =
-        (scope == RDProperties::Scope::ATOM) ? getNumAtoms() : getNumBonds();
-    destProp->d_arrayData = RDProperties::PropArray(
-        destSize, sourceProp->d_arrayData.family, false);
-  } else if (sourceProp->d_arrayData.family != destProp->d_arrayData.family) {
-    // Check if types are compatible signed/unsigned integer pairs
-    auto sourceFamily = sourceProp->d_arrayData.family;
-    auto destFamily = destProp->d_arrayData.family;
-    bool integerCompatible =
-        (sourceFamily == RDProperties::PropertyType::INT32 &&
-         destFamily == RDProperties::PropertyType::UINT32) ||
-        (sourceFamily == RDProperties::PropertyType::UINT32 &&
-         destFamily == RDProperties::PropertyType::INT32) ||
-        (sourceFamily == RDProperties::PropertyType::INT64 &&
-         destFamily == RDProperties::PropertyType::UINT64) ||
-        (sourceFamily == RDProperties::PropertyType::UINT64 &&
-         destFamily == RDProperties::PropertyType::INT64);
-
-    if (!integerCompatible) {
-      // Convert to RDValue to support type mismatch
-      if (destProp->d_arrayData.family != RDProperties::PropertyType::ANY) {
-        destProp->d_arrayData.convertToRDValue();
-      }
-      PRECONDITION(
-          destProp->d_arrayData.family == RDProperties::PropertyType::ANY,
-          "convertToRDValue should make family ANY");
-      destProp->d_isComputed = sourceProp->d_isComputed;
-      auto *destData = static_cast<RDValue *>(destProp->d_arrayData.data);
-      RDValue::cleanup_rdvalue(destData[destinationIndex]);
-      static_cast<RDValue *>(destData)[destinationIndex] =
-          sourceProp->d_arrayData.getValueAs<RDValue>(sourceIndex);
-
-      // Set the isSetMask when copying with type conversion
-      bool &isSet = destProp->d_arrayData.isSetMask[destinationIndex];
-      if (!isSet) {
-        isSet = true;
-        ++destProp->d_arrayData.numSet;
-      }
-      return;
-    }
-    // If integer-compatible, fall through to direct copy
-  }
-
-  // Copy directly (including integer-compatible types with different family
-  // enums)
-  destProp->d_isComputed = sourceProp->d_isComputed;
-  auto sourceFamily = sourceProp->d_arrayData.family;
-  auto destFamily = destProp->d_arrayData.family;
-  const auto *sourceData = sourceProp->d_arrayData.data;
-  auto *destData = destProp->d_arrayData.data;
-
-  if ((sourceFamily == RDProperties::PropertyType::INT32 ||
-       sourceFamily == RDProperties::PropertyType::UINT32) &&
-      (destFamily == RDProperties::PropertyType::INT32 ||
-       destFamily == RDProperties::PropertyType::UINT32)) {
-    // Copy 32-bit integer (signed or unsigned)
-    static_cast<int32_t *>(destData)[destinationIndex] =
-        static_cast<const int32_t *>(sourceData)[sourceIndex];
-  } else if ((sourceFamily == RDProperties::PropertyType::INT64 ||
-              sourceFamily == RDProperties::PropertyType::UINT64) &&
-             (destFamily == RDProperties::PropertyType::INT64 ||
-              destFamily == RDProperties::PropertyType::UINT64)) {
-    // Copy 64-bit integer (signed or unsigned)
-    static_cast<int64_t *>(destData)[destinationIndex] =
-        static_cast<const int64_t *>(sourceData)[sourceIndex];
-  } else if (is8BitType(destFamily)) {
-    static_cast<char *>(destData)[destinationIndex] =
-        static_cast<const char *>(sourceData)[sourceIndex];
-  } else if (is32BitType(destFamily)) {
-    static_cast<int32_t *>(destData)[destinationIndex] =
-        static_cast<const int32_t *>(sourceData)[sourceIndex];
-  } else if (is64BitType(destFamily)) {
-    static_cast<int64_t *>(destData)[destinationIndex] =
-        static_cast<const int64_t *>(sourceData)[sourceIndex];
-  } else {
-    copy_rdvalue(static_cast<RDValue *>(destData)[destinationIndex],
-                 static_cast<const RDValue *>(sourceData)[sourceIndex]);
-  }
-  bool &isSet = destProp->d_arrayData.isSetMask[destinationIndex];
-  if (!isSet) {
-    isSet = true;
-    ++destProp->d_arrayData.numSet;
+               "molecule properties have no index");
+  if (index >= numElements(scope)) {
+    throw IndexErrorException(static_cast<int>(index));
   }
 }
 
-bool RDMol::hasProp(const PropToken &name) const {
+RDProperties::Property &RDMol::addEmptyProp(std::string_view name,
+                                            RDProperties::Scope scope,
+                                            RDProperties::PropertyType family) {
+  RDProperties::Property &prop = properties.emplace_back();
+  prop.d_name = PropToken(name);
+  prop.d_scope = scope;
+  if (scope != RDProperties::Scope::MOL) {
+    prop.d_arrayData = RDProperties::PropArray(numElements(scope), family);
+  }
+  return prop;
+}
+
+void RDMol::clearPropIfPresent(std::string_view name,
+                               RDProperties::Scope scope) {
+  if (const RDProperties::Property *prop = findProp(name, scope)) {
+    properties.erase(properties.begin() + (prop - properties.data()));
+  }
+}
+
+void RDMol::clearSingleProp(std::string_view name, RDProperties::Scope scope,
+                            uint32_t index) {
+  checkElementIndex(scope, index);
+  RDProperties::Property *prop = findProp(name, scope);
+  if (prop == nullptr || !prop->d_arrayData.isSet(index)) {
+    return;
+  }
+  prop->d_arrayData.unset(index);
+  if (prop->d_arrayData.numSet() == 0) {
+    properties.erase(properties.begin() + (prop - properties.data()));
+  }
+}
+
+void RDMol::clearSingleElementAllProps(RDProperties::Scope scope,
+                                       uint32_t index, bool onlyComputed) {
+  checkElementIndex(scope, index);
+  for (auto it = properties.begin(); it != properties.end();) {
+    RDProperties::PropArray &values = it->d_arrayData;
+    if (it->d_scope == scope && (!onlyComputed || it->d_isComputed) &&
+        values.isSet(index)) {
+      values.unset(index);
+      if (values.numSet() == 0) {
+        it = properties.erase(it);
+        continue;
+      }
+    }
+    ++it;
+  }
+}
+
+bool RDMol::hasProp(std::string_view name) const {
   return findProp(name, RDProperties::Scope::MOL) != nullptr;
 }
 
-bool RDMol::hasAtomProp(const PropToken &name,
-                        const std::uint32_t index) const {
-  const RDProperties::Property *prop =
-      findProp(name, RDProperties::Scope::ATOM);
-  if (prop == nullptr) {
-    return false;
-  }
-  return prop->d_arrayData.isSetMask[index];
+bool RDMol::hasElementProp(std::string_view name, RDProperties::Scope scope,
+                           uint32_t index) const {
+  checkElementIndex(scope, index);
+  const RDProperties::Property *prop = findProp(name, scope);
+  return prop != nullptr && prop->d_arrayData.isSet(index);
 }
 
-bool RDMol::hasBondProp(const PropToken &name,
+bool RDMol::hasAtomProp(std::string_view name,
                         const std::uint32_t index) const {
-  const RDProperties::Property *prop =
-      findProp(name, RDProperties::Scope::BOND);
-  if (prop == nullptr) {
-    return false;
-  }
-  return prop->d_arrayData.isSetMask[index];
+  return hasElementProp(name, RDProperties::Scope::ATOM, index);
+}
+
+bool RDMol::hasBondProp(std::string_view name,
+                        const std::uint32_t index) const {
+  return hasElementProp(name, RDProperties::Scope::BOND, index);
 }
 
 void RDMol::updatePropertyCache(bool strict) {
@@ -2002,24 +1663,6 @@ void removeIndicesFromBookmarks(
     }
     indices.resize(kept);
   }
-}
-
-//! Erases the elements of \c values set in \c removed, keeping the order of
-//! the others.
-template <typename T>
-void eraseMarked(std::vector<T> &values,
-                 const boost::dynamic_bitset<> &removed) {
-  size_t kept = 0;
-  for (size_t i = 0; i < values.size(); ++i) {
-    if (i < removed.size() && removed[i]) {
-      continue;
-    }
-    if (kept != i) {
-      values[kept] = std::move(values[i]);
-    }
-    ++kept;
-  }
-  values.resize(kept);
 }
 
 //! Updates bond \c bondIndex's _MolFileBondEndPts, a V3000 list of 1-based

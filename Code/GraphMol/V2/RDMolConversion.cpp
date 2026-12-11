@@ -174,7 +174,7 @@ std::unordered_map<std::string, bool> computedOnAll(Range elements) {
 
 template <typename T>
 void setElementProp(RDMol &mol, RDProperties::Scope scope,
-                    const PropToken &name, uint32_t index, const T &value,
+                    std::string_view name, uint32_t index, const T &value,
                     bool computed) {
   if (scope == RDProperties::Scope::ATOM) {
     mol.setSingleAtomProp(name, index, value, computed, true);
@@ -186,8 +186,8 @@ void setElementProp(RDMol &mol, RDProperties::Scope scope,
 //! Sets an atom or bond property from a v1 value. Scalars go in typed arrays,
 //! where accessors such as RDMol::getAtomMapNum look for them.
 void setElementProp(RDMol &mol, RDProperties::Scope scope,
-                    const PropToken &name, uint32_t index,
-                    const RDValue &value, bool computed) {
+                    std::string_view name, uint32_t index, const RDValue &value,
+                    bool computed) {
   switch (value.getTag()) {
     case RDTypeTag::IntTag:
       setElementProp(mol, scope, name, index, rdvalue_cast<int>(value),
@@ -223,17 +223,18 @@ void copyElementProps(Range elements, RDProperties::Scope scope,
       if (pair.key == RDKit::detail::computedPropName) {
         continue;
       }
-      setElementProp(mol, scope, PropToken(pair.key), element->getIdx(),
-                     pair.val, computed.at(pair.key));
+      setElementProp(mol, scope, pair.key, element->getIdx(), pair.val,
+                     computed.at(pair.key));
     }
   }
 }
 
-//! Appends a property to \c props. \c value is copied.
-void addProp(Dict &props, STR_VECT &computed, const RDProperties::Property &prop,
-             const RDValue &value) {
+//! Appends a property to \c props, which takes \c value.
+void addProp(Dict &props, STR_VECT &computed,
+             const RDProperties::Property &prop,
+             RDProperties::OwnedRDValue value) {
   Dict::Pair pair(prop.name().getString());
-  copy_rdvalue(pair.val, value);
+  pair.val = value.release();
   props.insert(std::move(pair));
   if (prop.isComputed()) {
     computed.push_back(prop.name().getString());
@@ -246,10 +247,7 @@ void copyElementProps(const RDMol &mol, RDProperties::Scope scope,
   STR_VECT computed;
   for (auto it = mol.beginProps(true, scope, index); it != mol.endProps();
        ++it) {
-    // Array values come back as copies the caller owns.
-    RDValue value = it->getValueAsRDValue(index);
-    addProp(props.getDict(), computed, *it, value);
-    RDValue::cleanup_rdvalue(value);
+    addProp(props.getDict(), computed, *it, it->getValueAsRDValue(index));
   }
   if (!computed.empty()) {
     props.setProp(RDKit::detail::computedPropName, computed);
@@ -370,8 +368,7 @@ RDMol toRDMol(const ROMol &mol) {
         pair.key == RDKit::common_properties::_StereochemDone) {
       continue;
     }
-    result.addMolProp(PropToken(pair.key), pair.val,
-                      molComputed.contains(pair.key));
+    result.addMolProp(pair.key, pair.val, molComputed.contains(pair.key));
   }
   result.setIsStereochemDone(
       mol.hasProp(RDKit::common_properties::_StereochemDone));
@@ -530,7 +527,6 @@ RWMol toRWMol(const RDMol &mol) {
   STR_VECT molComputed;
   for (auto it = mol.beginProps(true, RDProperties::Scope::MOL);
        it != mol.endProps(); ++it) {
-    // Molecule values come back as views of the RDMol's own.
     addProp(result.getDict(), molComputed, *it, it->getValueAsRDValue());
   }
   if (mol.getIsStereochemDone()) {

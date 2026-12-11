@@ -344,24 +344,22 @@ class MolHandle<Mol> {
 
   // Properties and caches.
   //! Whether the molecule as a whole has the property.
-  bool hasProp(std::string_view key) const {
-    return constMol().hasProp(v2::PropToken(key));
-  }
+  bool hasProp(std::string_view key) const { return constMol().hasProp(key); }
   //! Reads the molecule's property into \c value, if it has it.
   template <class T>
   bool getPropIfPresent(std::string_view key, T &value) const {
-    return constMol().getMolPropIfPresent(v2::PropToken(key), value);
+    return constMol().getMolPropIfPresent(key, value);
   }
   template <class T>
   void setProp(std::string_view key, const T &value, bool computed) const
     requires(!std::is_const_v<Mol>)
   {
-    mol().setMolProp(v2::PropToken(key), value, computed);
+    mol().setMolProp(key, value, computed);
   }
   void clearProp(std::string_view key) const
     requires(!std::is_const_v<Mol>)
   {
-    mol().clearMolPropIfPresent(v2::PropToken(key));
+    mol().clearMolPropIfPresent(key);
   }
   void clearComputedProps(bool includeRings) const
     requires(!std::is_const_v<Mol>)
@@ -802,18 +800,16 @@ class AtomHandle<Mol>
 
   // Properties.
   bool hasProp(std::string_view key) const {
-    return constMol().hasAtomProp(v2::PropToken(key), descriptor());
+    return constMol().hasAtomProp(key, descriptor());
   }
   //! Reads the atom's property into \c value, if the atom has it.
   template <class T>
   bool getPropIfPresent(std::string_view key, T &value) const {
-    return constMol().getAtomPropIfPresent(v2::PropToken(key), descriptor(),
-                                           value);
+    return constMol().getAtomPropIfPresent(key, descriptor(), value);
   }
   //! The atom's property as a string, converting a value of another type.
   std::string propString(const std::string &key) const {
-    return constMol().template getAtomProp<std::string>(v2::PropToken(key),
-                                                        descriptor());
+    return constMol().template getAtomProp<std::string>(key, descriptor());
   }
   STR_VECT getPropList(bool includePrivate = true,
                        bool includeComputed = true) const {
@@ -894,12 +890,12 @@ class AtomHandle<Mol>
   void setProp(std::string_view key, const T &value, bool computed) const
     requires(!std::is_const_v<Mol>)
   {
-    mol().setSingleAtomProp(v2::PropToken(key), descriptor(), value, computed);
+    mol().setSingleAtomProp(key, descriptor(), value, computed);
   }
   void clearProp(std::string_view key) const
     requires(!std::is_const_v<Mol>)
   {
-    mol().clearSingleAtomProp(v2::PropToken(key), descriptor());
+    mol().clearSingleAtomProp(key, descriptor());
   }
   //! Recomputes the explicit valence without checking it, and returns it as
   //! getValence(Atom::ValenceType::EXPLICIT) does.
@@ -1060,13 +1056,12 @@ class BondHandle<Mol>
 
   // Properties.
   bool hasProp(std::string_view key) const {
-    return constMol().hasBondProp(v2::PropToken(key), descriptor());
+    return constMol().hasBondProp(key, descriptor());
   }
   //! Reads the bond's property into \c value, if the bond has it.
   template <class T>
   bool getPropIfPresent(std::string_view key, T &value) const {
-    return constMol().getBondPropIfPresent(v2::PropToken(key), descriptor(),
-                                           value);
+    return constMol().getBondPropIfPresent(key, descriptor(), value);
   }
 
   // Mutators.
@@ -1133,12 +1128,12 @@ class BondHandle<Mol>
   void setProp(std::string_view key, const T &value, bool computed) const
     requires(!std::is_const_v<Mol>)
   {
-    mol().setSingleBondProp(v2::PropToken(key), descriptor(), value, computed);
+    mol().setSingleBondProp(key, descriptor(), value, computed);
   }
   void clearProp(std::string_view key) const
     requires(!std::is_const_v<Mol>)
   {
-    mol().clearSingleBondProp(v2::PropToken(key), descriptor());
+    mol().clearSingleBondProp(key, descriptor());
   }
 
  private:

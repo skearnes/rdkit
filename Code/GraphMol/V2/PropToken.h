@@ -113,6 +113,10 @@ class PropToken {
   bool operator!=(const char *other) const {
     return !(*this == other);
   }
+  //! The token's text, empty for a null token
+  operator std::string_view() const {
+    return impl == nullptr ? std::string_view() : std::string_view(impl->text);
+  }
   const std::string &getString() const {
     return impl->text;
   }
