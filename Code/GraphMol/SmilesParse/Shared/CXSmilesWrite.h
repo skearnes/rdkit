@@ -624,7 +624,8 @@ std::string getAtomPropsBlock(const Mol &mol,
     const auto atom = molecule.getAtomWithIdx(idx);
     bool isAttachmentPoint = !atom.getAtomicNum() &&
                              atom.hasProp(common_properties::_fromAttachPoint);
-    for (const auto &pn : atom.propNames()) {
+    bool includePrivate = false, includeComputed = false;
+    for (const auto &pn : atom.getPropList(includePrivate, includeComputed)) {
       if (std::find(skip.begin(), skip.end(), pn) == skip.end()) {
         std::string pv = atom.propString(pn);
         if (pn == "dummyLabel" &&

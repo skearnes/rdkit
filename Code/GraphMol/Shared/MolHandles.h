@@ -143,7 +143,7 @@ concept AtomHandleApi = requires(
   { atom.hasNonTetrahedralStereo() } -> std::same_as<bool>;
   { atom.chiralPermutation() } -> std::same_as<unsigned int>;
   { atom.signedChiralPermutationIfPresent(value) } -> std::same_as<bool>;
-  { atom.chiralPermutationForOrder(probe) } -> std::same_as<unsigned int>;
+  { atom.getChiralPermutation(probe) } -> std::same_as<unsigned int>;
   { atom.getPerturbationOrder(probe) } -> std::same_as<int>;
   // Queries.
   { atom.hasQuery() } -> std::same_as<bool>;
@@ -153,7 +153,7 @@ concept AtomHandleApi = requires(
   { atom.hasProp(key) } -> std::same_as<bool>;
   { atom.getPropIfPresent(key, value) } -> std::same_as<bool>;
   { atom.propString(name) } -> std::same_as<std::string>;
-  { atom.propNames() } -> std::same_as<STR_VECT>;
+  { atom.getPropList(false, false) } -> std::same_as<STR_VECT>;
   // The graph, as handles.
   { atom.bonds() } -> std::ranges::input_range;
   { atom.neighbors() } -> std::ranges::input_range;

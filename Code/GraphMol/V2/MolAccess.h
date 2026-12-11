@@ -756,7 +756,7 @@ class AtomHandle<Mol>
   }
   //! The permutation of a non-tetrahedral center's bonds for writing them in
   //! the order of \c probe, as v1's Chirality::getChiralPermutation.
-  unsigned int chiralPermutationForOrder(const INT_LIST &probe) const {
+  unsigned int getChiralPermutation(const INT_LIST &probe) const {
     return RDKit::Chirality::detail::chiralPermutationForOrder(
         getChiralTag(), chiralPermutation(), bondDescriptors(), probe);
   }
@@ -799,10 +799,8 @@ class AtomHandle<Mol>
     return constMol().template getAtomProp<std::string>(v2::PropToken(key),
                                                         descriptor());
   }
-  //! The names of the atom's properties that are neither private nor
-  //! computed.
-  STR_VECT propNames() const {
-    bool includePrivate = false, includeComputed = false;
+  STR_VECT getPropList(bool includePrivate = true,
+                       bool includeComputed = true) const {
     return constMol().getPropList(includePrivate, includeComputed,
                                   v2::RDProperties::Scope::ATOM, descriptor());
   }

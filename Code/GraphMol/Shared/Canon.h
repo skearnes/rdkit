@@ -1589,7 +1589,7 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
               nSwaps = atom.getPerturbationOrder(tOrder);
             } else {
               insertImplicitNbors(tOrder, atom.getChiralTag(), firstInPart);
-              perm = atom.chiralPermutationForOrder(tOrder);
+              perm = atom.getChiralPermutation(tOrder);
             }
           } else {
             if (!perm) {
@@ -1597,7 +1597,7 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
             } else {
               INT_LIST tOrder = trueOrder;
               insertImplicitNbors(tOrder, atom.getChiralTag(), firstInPart);
-              perm = atom.chiralPermutationForOrder(tOrder);
+              perm = atom.getChiralPermutation(tOrder);
             }
           }
 

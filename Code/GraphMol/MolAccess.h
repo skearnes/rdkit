@@ -592,7 +592,7 @@ class AtomHandle<Mol>
   }
   //! The permutation that describes the atom's non-tetrahedral stereo with
   //! its bonds in the order of \c probe, or 0 without one.
-  unsigned int chiralPermutationForOrder(const INT_LIST &probe) const {
+  unsigned int getChiralPermutation(const INT_LIST &probe) const {
     return RDKit::Chirality::getChiralPermutation(atom(), probe);
   }
   //! The number of swaps that turn \c probe into the order of the atom's
@@ -623,10 +623,8 @@ class AtomHandle<Mol>
   std::string propString(const std::string &key) const {
     return atom()->template getProp<std::string>(key);
   }
-  //! The names of the atom's properties that are neither private nor
-  //! computed.
-  STR_VECT propNames() const {
-    bool includePrivate = false, includeComputed = false;
+  STR_VECT getPropList(bool includePrivate = true,
+                       bool includeComputed = true) const {
     return atom()->getPropList(includePrivate, includeComputed);
   }
 
