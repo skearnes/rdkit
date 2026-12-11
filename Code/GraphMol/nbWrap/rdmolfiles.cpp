@@ -1184,6 +1184,7 @@ NB_MODULE(rdmolfiles, m) {
 
   nb::class_<RDKit::MolWriterParams>(m, "MolWriterParams",
                                      "Parameters controlling Mol writing")
+      .def(nb::init<>())
       .def_rw("includeStereo", &RDKit::MolWriterParams::includeStereo,
               "toggles inclusion of stereochemistry information (default=True)")
       .def_rw(

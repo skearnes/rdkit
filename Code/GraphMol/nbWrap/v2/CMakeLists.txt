@@ -20,8 +20,8 @@ set_target_properties(v2rdmolops PROPERTIES OUTPUT_NAME rdmolops)
 rdkit_nanobind_extension(v2rdmolfiles
                          rdmolfiles.cpp
                          DEST Chem/v2
-                         LINK_LIBRARIES SmilesParseV2 SmilesParse GraphMolV2
-                         GraphMol)
+                         LINK_LIBRARIES FileParsersV2 SmilesParseV2 SmilesParse
+                         GraphMolV2 GraphMol)
 set_target_properties(v2rdmolfiles PROPERTIES OUTPUT_NAME rdmolfiles)
 
 rdkit_nanobind_extension(v2rdFingerprintGenerator
