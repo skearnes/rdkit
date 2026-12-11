@@ -83,7 +83,7 @@ array([6, 6, 8], dtype=uint8)
 
 ## SMILES and canonical ranking
 
-The SMILES and CXSMILES writers take a `Chem.SmilesWriteParams`, the canonical ranking functions take v1's arguments, and both give v1's results. They leave the molecule as it is, where v1 stores the output order on it.
+The SMILES and CXSMILES writers take a `Chem.SmilesWriteParams`, the canonical ranking functions take v1's arguments, and both give v1's results. They leave the molecule as it is, where v1 stores the output order on it; `MolToSmilesWithOrder`, `MolFragmentToSmilesWithOrder`, and `MolFragmentToCXSmilesWithOrder` return the order with the SMILES instead.
 
 ```pycon
 >>> serine = v2.MolFromSmiles("N[C@@H](CO)C(=O)O")
@@ -95,6 +95,13 @@ The SMILES and CXSMILES writers take a `Chem.SmilesWriteParams`, the canonical r
 'C[C@H](O)C(=O)O |&1:1|'
 >>> list(v2.CanonicalRankAtoms(v2.MolFromSmiles("OCCO")))
 [0, 2, 3, 1]
+>>> ethanol = Chem.MolFromSmiles("OCC")
+>>> Chem.MolToSmiles(ethanol)
+'CCO'
+>>> list(ethanol.GetPropsAsDict(True, True)["_smilesAtomOutputOrder"])
+[2, 1, 0]
+>>> v2.MolToSmilesWithOrder(v2.Mol(ethanol))
+('CCO', [2, 1, 0], [1, 0])
 ```
 
 ## Mol blocks
