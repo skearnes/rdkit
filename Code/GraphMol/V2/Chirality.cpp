@@ -65,14 +65,18 @@ void cleanupStereoGroups(RDMol &mol) {
   RDKit::Shared::ChiralityCleanup::cleanupStereoGroups(mol);
 }
 
-std::vector<StereoInfo> findPotentialStereo(const RDMol &mol,
+std::vector<StereoInfo> findPotentialStereo(const RDMol &mol, bool cleanIt,
                                             bool flagPossible) {
+  if (cleanIt) {
+    throw ValueErrorException(
+        "findPotentialStereo with cleanIt changes the molecule: pass a "
+        "non-const one");
+  }
   if (mol.needsUpdatePropertyCache()) {
     throw ValueErrorException(
         "findPotentialStereo on a const molecule needs its property cache: "
         "call updatePropertyCache first");
   }
-  const bool cleanIt = false;
   if (mol.getRingInfo().isSymmSssr()) {
     return RDKit::Shared::FindStereo::findPotentialStereo(
         mol, mol.getRingInfo(), cleanIt, flagPossible);
