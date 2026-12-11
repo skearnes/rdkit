@@ -413,10 +413,11 @@ void handleCXPartAndName(RWMol *res, const T &params, const std::string &cxPart,
     name = boost::trim_copy(nmpart);
   }
 }
-}  // namespace
 
-std::unique_ptr<RWMol> MolFromSmiles(const std::string &smiles,
-                                     const SmilesParserParams &params) {
+//! MolFromSmiles, whose stereo perception runs only with \c perceiveStereo.
+std::unique_ptr<RWMol> parseSmiles(const std::string &smiles,
+                                   const SmilesParserParams &params,
+                                   bool perceiveStereo) {
   // Calling MolFromSmiles in a multithreaded context is generally safe *unless*
   // the value of debugParse is different for different threads. The if
   // statement below avoids a TSAN warning in the case where multiple threads
@@ -488,9 +489,11 @@ std::unique_ptr<RWMol> MolFromSmiles(const std::string &smiles,
       MolOps::setDoubleBondNeighborDirections(*res, conf ? conf : conf3d);
     }
     res->clearProp(SmilesParseOps::detail::_needsDetectBondStereo);
-    // figure out stereochemistry:
-    bool cleanIt = true, force = true, flagPossible = true;
-    MolOps::assignStereochemistry(*res, cleanIt, force, flagPossible);
+    if (perceiveStereo) {
+      // figure out stereochemistry:
+      bool cleanIt = true, force = true, flagPossible = true;
+      MolOps::assignStereochemistry(*res, cleanIt, force, flagPossible);
+    }
   } else {
     //  we still need to do something about double bond stereochemistry
     //  (was github issue 337)
@@ -519,7 +522,20 @@ std::unique_ptr<RWMol> MolFromSmiles(const std::string &smiles,
     }
   }
   return res;
-};
+}
+}  // namespace
+
+std::unique_ptr<RWMol> MolFromSmiles(const std::string &smiles,
+                                     const SmilesParserParams &params) {
+  return parseSmiles(smiles, params, true);
+}
+
+namespace detail {
+std::unique_ptr<RWMol> MolFromSmilesWithoutStereoPerception(
+    const std::string &smiles, const SmilesParserParams &params) {
+  return parseSmiles(smiles, params, false);
+}
+}  // namespace detail
 
 std::unique_ptr<Atom> AtomFromSmarts(const std::string &smiles) {
   yysmarts_debug = false;

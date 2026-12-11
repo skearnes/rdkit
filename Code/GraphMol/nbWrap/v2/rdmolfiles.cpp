@@ -20,6 +20,7 @@
 #include <GraphMol/FileParsers/V2/MolFileWrite.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
+#include <GraphMol/SmilesParse/V2/SmilesParse.h>
 #include <GraphMol/SmilesParse/V2/SmilesWrite.h>
 #include <RDGeneral/Exceptions.h>
 
@@ -44,8 +45,8 @@ namespace {
 
 using Replacements = std::map<std::string, std::string>;
 
-//! Parses \c smiles with v1's parser and converts the molecule, or returns
-//! null where v1's Python MolFromSmiles returns None.
+//! Parses \c smiles as RDMolFromSmiles does, or returns null where v1's
+//! Python MolFromSmiles returns None.
 /*!
   v1's binding returns None whenever the parse fails or raises. Converting
   is outside that, so a molecule with queries raises ValueErrorException.
@@ -57,14 +58,16 @@ MolHolder *molFromSmiles(const std::string &smiles,
   nb::gil_scoped_release release;
   std::unique_ptr<RWMol> mol;
   try {
-    mol = SmilesParse::MolFromSmiles(smiles, params);
+    mol = SmilesParse::detail::MolFromSmilesWithoutStereoPerception(smiles,
+                                                                    params);
   } catch (...) {
     return nullptr;
   }
   if (!mol) {
     return nullptr;
   }
-  return new MolHolder(toRDMol(*mol));
+  return new MolHolder(
+      SmilesParse::detail::rdmolFromParsedSmiles(*mol, params));
 }
 
 //! v1's Python SmilesParserParams as the parameters MolFromSmiles takes.
@@ -89,9 +92,10 @@ const char *molFromSmilesDoc =
 
 Takes a Chem.SmilesParserParams, or None for its defaults, and replacements,
 which Chem.SmilesParserParams does not hold. The SMILES is parsed as
-Chem.MolFromSmiles parses it and converted, so the result is None wherever
-v1's is. A molecule with query atoms or bonds, such as one with a ~ bond,
-raises ValueError, since v2.Mol cannot hold it.)DOC";
+Chem.MolFromSmiles parses it, so the result is None wherever v1's is, but the
+stereo is perceived without legacy mode, whatever
+Chem.SetUseLegacyStereoPerception says. A molecule with query atoms or bonds,
+such as one with a ~ bond, raises ValueError, since v2.Mol cannot hold it.)DOC";
 
 void defineSmiles(nb::module_ &m) {
   m.def(

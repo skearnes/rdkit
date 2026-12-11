@@ -11,7 +11,7 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 
 ## Molecules
 
-`v2.MolFromSmiles` parses with v1's parser and converts. `v2.Mol` converts a `Chem.Mol` or copies a `v2.Mol`, and `ToV1()` returns a new `Chem.Mol`. Atoms and bonds bind part of v1's getters, under v1's names:
+`v2.MolFromSmiles` parses with v1's parser, converts, and perceives stereo without legacy mode, whatever `Chem.SetUseLegacyStereoPerception` says. `v2.Mol` converts a `Chem.Mol` or copies a `v2.Mol`, and `ToV1()` returns a new `Chem.Mol`. Atoms and bonds bind part of v1's getters, under v1's names:
 
 ```pycon
 >>> from rdkit import Chem
@@ -123,7 +123,7 @@ rdkit.rdBase.ValueErrorException: v2's mol block writer cannot compute coordinat
 True
 ```
 
-v2 tells whether an unspecified double bond is crossed from the atom ranks of v1's stereo perception without legacy mode. A molecule parsed with legacy perception on, v1's default, lacks those ranks, so v2 may cross a double bond that v1 does not; turn it off with `Chem.SetUseLegacyStereoPerception(False)` before parsing to match v1.
+v2 tells whether an unspecified double bond is crossed from the atom ranks of stereo perception without legacy mode, which `v2.MolFromSmiles` runs. A v1 molecule parsed with legacy perception on, v1's default, lacks those ranks, so v2 may cross a double bond in `v2.Mol(mol)` that v1 does not; turn it off with `Chem.SetUseLegacyStereoPerception(False)` before parsing to match v1.
 
 ## Stereo and CIP labels
 

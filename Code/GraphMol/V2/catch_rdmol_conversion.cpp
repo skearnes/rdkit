@@ -23,6 +23,7 @@
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>
+#include <GraphMol/test_fixtures.h>
 
 #include <algorithm>
 #include <future>
@@ -1113,7 +1114,9 @@ const std::vector<std::string> &parseSmiles() {
 
 }  // namespace
 
-TEST_CASE("RDMolFromSmiles matches MolFromSmiles") {
+//! RDMolFromSmiles perceives stereo without legacy mode, whatever v1's
+//! switch says, and otherwise matches v1's parser.
+TEST_CASE("RDMolFromSmiles matches MolFromSmiles without legacy stereo") {
   const auto [sanitize, removeHs, skipCleanup] =
       GENERATE(table<bool, bool, bool>({{true, true, false},
                                         {false, true, false},
@@ -1129,6 +1132,7 @@ TEST_CASE("RDMolFromSmiles matches MolFromSmiles") {
     INFO(smiles);
     std::unique_ptr<RWMol> expected;
     try {
+      UseLegacyStereoPerceptionFixture newStereo(false);
       expected = v2::SmilesParse::MolFromSmiles(smiles, params);
     } catch (const MolSanitizeException &) {
       CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles(smiles, params),
@@ -1136,9 +1140,15 @@ TEST_CASE("RDMolFromSmiles matches MolFromSmiles") {
       continue;
     }
     REQUIRE(expected);
-    const auto actual = v2::SmilesParse::RDMolFromSmiles(smiles, params);
-    REQUIRE(actual);
-    checkSame(*expected, *actual);
+    // v2's stereo perception stores no _potentialStereo.
+    expected->clearProp("_potentialStereo");
+    for (const bool legacy : {false, true}) {
+      INFO("legacy stereo perception " << legacy);
+      UseLegacyStereoPerceptionFixture stereo(legacy);
+      const auto actual = v2::SmilesParse::RDMolFromSmiles(smiles, params);
+      REQUIRE(actual);
+      checkSame(*expected, *actual);
+    }
   }
 }
 
