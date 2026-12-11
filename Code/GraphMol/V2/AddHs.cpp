@@ -12,6 +12,9 @@
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/Shared/AddHs.h>
 
+#include <boost/dynamic_bitset.hpp>
+
+#include <cstddef>
 #include <vector>
 
 namespace RDKit {
@@ -40,14 +43,18 @@ class HydrogenCounts<v2::RDMol> {
     atom.setNumImplicitHs(atom.getNumImplicitHs() + 1);
     ++records[atomIdx].addedHs;
   }
-  void atomRemoved(unsigned int atomIdx) {
-    records.erase(records.begin() + atomIdx);
-  }
-
-  //! Fixing a count clears the atom's explicit valence. v1's cached explicit
-  //! valence counts the hydrogens an atom keeps and stays valid; RDMol's
-  //! counts bonds only, so it is computed again.
-  void finishRemoval(v2::RDMol &mol) {
+  //! Drops the records of the atoms in \c removed, which are gone from the
+  //! molecule. Fixing a count clears the atom's explicit valence. v1's cached
+  //! explicit valence counts the hydrogens an atom keeps and stays valid;
+  //! RDMol's counts bonds only, so it is computed again.
+  void finishRemoval(v2::RDMol &mol, const boost::dynamic_bitset<> &removed) {
+    std::size_t kept = 0;
+    for (std::size_t atomIdx = 0; atomIdx < records.size(); ++atomIdx) {
+      if (!removed[atomIdx]) {
+        records[kept++] = records[atomIdx];
+      }
+    }
+    records.resize(kept);
     for (atomindex_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
       if (records[atomIdx].addedHs > 0) {
         mol.calcAtomExplicitValence(atomIdx, false);

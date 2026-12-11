@@ -387,7 +387,8 @@ using RDKit::MolOps::RemoveHsParameters;
   atom outside its default valence. A chiral atom whose count was computed
   and that keeps more than one hydrogen this way gets a computed count at the
   end, as v1 clears its explicit-hydrogen count. Throws the
-  MolSanitizeException of a failed sanitization.
+  MolSanitizeException of a failed sanitization, and a ValueErrorException
+  if a batch edit is in progress.
 */
 RDKIT_GRAPHMOLV2_EXPORT void removeHs(
     RDMol &mol, const RemoveHsParameters &ps = RemoveHsParameters(),
