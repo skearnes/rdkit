@@ -265,7 +265,8 @@ class GeneratorTestCase(unittest.TestCase):
               with self.assertRaisesRegex(ValueError, "CIPLabeler's labels"):
                 v2_generator.GetSparseCountFingerprint(v2_mol)
             else:
-              # Morgan reads a center's label only where the center's environment looks chiral.
+              # Morgan reads the label of a center whose environment looks chiral or of a stereo
+              # double bond.
               try:
                 v2_counts = v2_generator.GetSparseCountFingerprint(v2_mol).GetNonzeroElements()
               except ValueError as error:

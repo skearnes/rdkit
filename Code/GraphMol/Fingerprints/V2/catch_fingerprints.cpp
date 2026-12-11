@@ -292,8 +292,8 @@ void checkChirality(const V1Generator<OutputType> &v1,
         CHECK_THROWS_WITH(v2.getSparseCountFingerprint(rdmol),
                           ContainsSubstring("CIPLabeler's labels"));
       } else {
-        // Morgan reads a center's label only where the center's environment
-        // looks chiral.
+        // Morgan reads the label of a center whose environment looks chiral
+        // or of a stereo double bond.
         std::unique_ptr<SparseIntVect<OutputType>> v2Counts;
         try {
           v2Counts = v2.getSparseCountFingerprint(rdmol);
