@@ -16,14 +16,9 @@
 namespace RDKit {
 namespace Shared::Kekulize {
 namespace {
-// v1's implicit valence: the hydrogens the valence model adds, without
-// explicit hydrogens. GitHub Issue 141's atom drops its explicit hydrogen
-// and computes its count.
+// GitHub Issue 141's atom drops its explicit hydrogen and computes its count.
 template <>
 struct KekuleHydrogens<RWMol> {
-  static unsigned int implicitValence(const RWMol &, const Atom *atom) {
-    return atom->getValence(Atom::ValenceType::IMPLICIT);
-  }
   static void makeCountComputed(RWMol &, Atom *atom) {
     atom->setNoImplicit(false);
     atom->setNumExplicitHs(0);

@@ -17,15 +17,9 @@
 namespace RDKit {
 namespace Shared::Kekulize {
 namespace {
-// The atom's computed hydrogen count, or none when the count is fixed.
 // GitHub Issue 141's atom makes its count computed again.
 template <>
 struct KekuleHydrogens<v2::RDMol> {
-  static unsigned int implicitValence(const v2::RDMol &mol,
-                                      atomindex_t atomIdx) {
-    const auto &atom = mol.getAtom(atomIdx);
-    return atom.getImplicitHsFixed() ? 0 : atom.getNumImplicitHs();
-  }
   static void makeCountComputed(v2::RDMol &mol, atomindex_t atomIdx) {
     mol.getAtom(atomIdx).setImplicitHsFixed(false);
   }

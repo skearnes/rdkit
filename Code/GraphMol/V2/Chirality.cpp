@@ -23,11 +23,12 @@ namespace RDKit {
 bool MolAccessor<v2::RDMol>::isAtomBridgehead(const v2::RDMol &mol,
                                               const RingInfo &rings,
                                               atomindex_t atomIdx) {
-  if (degree(mol, atomIdx) < 3) {
+  const Shared::AtomHandle<const v2::RDMol> atom(mol, atomIdx);
+  if (atom.degree() < 3) {
     return false;
   }
   unsigned int numRingBonds = 0;
-  for (const auto bondIdx : atomBonds(mol, atomIdx)) {
+  for (const auto bondIdx : atom.bondDescriptors()) {
     if (rings.numBondRings(bondIdx)) {
       ++numRingBonds;
     }

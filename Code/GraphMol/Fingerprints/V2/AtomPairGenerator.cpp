@@ -13,6 +13,7 @@
 #include <GraphMol/Fingerprints/V2/AtomPairGenerator.h>
 #include <GraphMol/Fingerprints/V2/CIPLabels.h>
 #include <GraphMol/Fingerprints/Shared/AtomPairGenerator.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
 
@@ -26,23 +27,22 @@ namespace RDKit::v2::AtomPair {
 
 std::vector<std::uint32_t> AtomPairAtomInvGenerator::getAtomInvariants(
     const RDMol &mol) const {
-  using A = MolAccessor<RDMol>;
   std::vector<std::uint32_t> invariants(mol.getNumAtoms());
   std::string cipCode;
   for (atomindex_t i = 0; i < mol.getNumAtoms(); ++i) {
+    const auto atom = RDKit::Shared::atomAt(mol, i);
     if (df_includeChirality) {
       // v1 assigns the labels with CIPLabeler on reaching a chiral atom.
-      if (A::chiralTag(mol, i) != Atom::CHI_UNSPECIFIED) {
+      if (atom.chiralTag() != Atom::CHI_UNSPECIFIED) {
         detail::requireCIPLabels(mol);
       }
       cipCode = detail::atomCIPCode(mol, i);
     }
-    invariants[i] =
-        RDKit::Shared::AtomPairFingerprint::atomCode(
-            A::degree(mol, i), numPiElectrons(mol, i),
-            static_cast<unsigned int>(A::atomicNum(mol, i)), 0,
-            df_includeChirality, cipCode) -
-        (df_topologicalTorsionCorrection ? 2 : 0);
+    invariants[i] = RDKit::Shared::AtomPairFingerprint::atomCode(
+                        atom.degree(), numPiElectrons(mol, i),
+                        static_cast<unsigned int>(atom.atomicNum()), 0,
+                        df_includeChirality, cipCode) -
+                    (df_topologicalTorsionCorrection ? 2 : 0);
   }
   return invariants;
 }

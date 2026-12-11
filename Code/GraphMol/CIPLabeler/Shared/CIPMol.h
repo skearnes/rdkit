@@ -26,6 +26,7 @@
 #include <GraphMol/Shared/Atropisomers.h>
 #include <GraphMol/Shared/Chirality.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
 #include <RDGeneral/types.h>
@@ -77,7 +78,9 @@ class CIPMol {
 
   unsigned getNumBonds() const { return A::numBonds(d_mol); }
 
-  AtomRef<Mol> getAtom(int idx) const { return A::atomWithIndex(d_mol, idx); }
+  AtomRef<Mol> getAtom(int idx) const {
+    return atomAt(d_mol, idx).descriptor();
+  }
 
   auto atoms() const { return A::atoms(d_mol); }
 
@@ -85,12 +88,12 @@ class CIPMol {
 
   auto getBonds(AtomRef<Mol> atom) const {
     PRECONDITION(atom != noAtom(), "bad atom")
-    return A::atomBonds(d_mol, atom);
+    return AtomHandle<Mol>(d_mol, atom).bondDescriptors();
   }
 
   auto getNeighbors(AtomRef<Mol> atom) const {
     PRECONDITION(atom != noAtom(), "bad atom")
-    return A::atomNeighbors(d_mol, atom);
+    return AtomHandle<Mol>(d_mol, atom).neighborDescriptors();
   }
 
   // Finds the rings first if the molecule has none.
@@ -118,8 +121,8 @@ class CIPMol {
       } catch (const MolSanitizeException &) {
       }
       d_kekulized_bonds.reserve(A::numBonds(d_mol));
-      for (const auto b : CopyAccessor::bonds(tmp)) {
-        d_kekulized_bonds.push_back(CopyAccessor::bondType(tmp, b));
+      for (const auto b : bondsOf(tmp)) {
+        d_kekulized_bonds.push_back(b.bondType());
       }
     }
 
@@ -161,39 +164,43 @@ class CIPMol {
   BondRef<Mol> noBond() const { return A::noBond(d_mol); }
 
   unsigned int atomIndex(AtomRef<Mol> atom) const {
-    return A::atomIndex(d_mol, atom);
+    return AtomHandle<Mol>(d_mol, atom).index();
   }
   unsigned int bondIndex(BondRef<Mol> bond) const {
-    return A::bondIndex(d_mol, bond);
+    return BondHandle<Mol>(d_mol, bond).index();
   }
   AtomRef<Mol> otherAtom(BondRef<Mol> bond, AtomRef<Mol> atom) const {
-    return A::otherAtom(d_mol, bond, atom);
+    return BondHandle<Mol>(d_mol, bond)
+        .otherAtom(AtomHandle<Mol>(d_mol, atom))
+        .descriptor();
   }
   AtomRef<Mol> beginAtom(BondRef<Mol> bond) const {
-    return A::beginAtom(d_mol, bond);
+    return BondHandle<Mol>(d_mol, bond).beginAtom().descriptor();
   }
   AtomRef<Mol> endAtom(BondRef<Mol> bond) const {
-    return A::endAtom(d_mol, bond);
+    return BondHandle<Mol>(d_mol, bond).endAtom().descriptor();
   }
 
-  int atomicNum(AtomRef<Mol> atom) const { return A::atomicNum(d_mol, atom); }
+  int atomicNum(AtomRef<Mol> atom) const {
+    return AtomHandle<Mol>(d_mol, atom).atomicNum();
+  }
   int formalCharge(AtomRef<Mol> atom) const {
-    return A::formalCharge(d_mol, atom);
+    return AtomHandle<Mol>(d_mol, atom).formalCharge();
   }
   unsigned int isotope(AtomRef<Mol> atom) const {
-    return A::isotope(d_mol, atom);
+    return AtomHandle<Mol>(d_mol, atom).isotope();
   }
   unsigned int totalNumHs(AtomRef<Mol> atom) const {
-    return A::totalNumHs(d_mol, atom);
+    return AtomHandle<Mol>(d_mol, atom).totalNumHs();
   }
   Atom::ChiralType chiralTag(AtomRef<Mol> atom) const {
-    return A::chiralTag(d_mol, atom);
+    return AtomHandle<Mol>(d_mol, atom).chiralTag();
   }
   Bond::BondType bondType(BondRef<Mol> bond) const {
-    return A::bondType(d_mol, bond);
+    return BondHandle<Mol>(d_mol, bond).bondType();
   }
   Bond::BondStereo bondStereo(BondRef<Mol> bond) const {
-    return A::bondStereo(d_mol, bond);
+    return BondHandle<Mol>(d_mol, bond).bondStereo();
   }
 
   //! The double bond's stereo atoms, as Chirality::findStereoAtoms finds them.
@@ -218,34 +225,34 @@ class CIPMol {
   }
 
   void setBondStereo(BondRef<Mol> bond, Bond::BondStereo stereo) {
-    A::setBondStereo(d_mol, bond, stereo);
+    BondHandle<Mol>(d_mol, bond).setBondStereo(stereo);
   }
   void setStereoAtoms(BondRef<Mol> bond, unsigned int beginAtomIdx,
                       unsigned int endAtomIdx) {
-    A::setStereoAtoms(d_mol, bond, beginAtomIdx, endAtomIdx);
+    BondHandle<Mol>(d_mol, bond).setStereoAtoms(beginAtomIdx, endAtomIdx);
   }
 
   bool hasAtomProp(AtomRef<Mol> atom, std::string_view key) const {
-    return A::hasAtomProp(d_mol, atom, key);
+    return AtomHandle<Mol>(d_mol, atom).hasProp(key);
   }
   bool hasBondProp(BondRef<Mol> bond, std::string_view key) const {
-    return A::hasBondProp(d_mol, bond, key);
+    return BondHandle<Mol>(d_mol, bond).hasProp(key);
   }
   template <class T>
   void setAtomProp(AtomRef<Mol> atom, std::string_view key, const T &value,
                    bool computed) {
-    A::setAtomProp(d_mol, atom, key, value, computed);
+    AtomHandle<Mol>(d_mol, atom).setProp(key, value, computed);
   }
   template <class T>
   void setBondProp(BondRef<Mol> bond, std::string_view key, const T &value,
                    bool computed) {
-    A::setBondProp(d_mol, bond, key, value, computed);
+    BondHandle<Mol>(d_mol, bond).setProp(key, value, computed);
   }
   void clearAtomProp(AtomRef<Mol> atom, std::string_view key) {
-    A::clearAtomProp(d_mol, atom, key);
+    AtomHandle<Mol>(d_mol, atom).clearProp(key);
   }
   void clearBondProp(BondRef<Mol> bond, std::string_view key) {
-    A::clearBondProp(d_mol, bond, key);
+    BondHandle<Mol>(d_mol, bond).clearProp(key);
   }
   template <class T>
   void setMolProp(std::string_view key, const T &value, bool computed) {

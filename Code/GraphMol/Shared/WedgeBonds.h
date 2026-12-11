@@ -32,6 +32,7 @@
 #include <GraphMol/Shared/Atropisomers.h>
 #include <GraphMol/Shared/FindStereo.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
 #include <RDGeneral/types.h>
@@ -60,44 +61,42 @@ using WedgeInfoMap = std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>>;
 namespace {
 template <class Mol, class BondRef>
 bool canHaveDirection(const Mol &mol, BondRef bond) {
-  using A = MolAccessor<Mol>;
-  const auto bondType = A::bondType(mol, bond);
+  const auto bondType = BondHandle<const Mol>(mol, bond).bondType();
   return bondType == Bond::SINGLE || bondType == Bond::AROMATIC;
 }
 
 //! The body of Chirality::detail::hasUnknownStereoAnnotation.
 template <class Mol, class BondRef>
-bool hasUnknownStereoAnnotation(const Mol &mol, BondRef bond) {
-  using A = MolAccessor<Mol>;
+bool hasUnknownStereoAnnotation(const Mol &mol, BondRef bondRef) {
+  const BondHandle<const Mol> bond(mol, bondRef);
   int hasWigglyBond = 0;
-  return A::bondDir(mol, bond) == BondDir::UNKNOWN ||
-         (A::bondPropIfPresent(mol, bond, common_properties::_UnknownStereo,
-                               hasWigglyBond) &&
+  return bond.bondDir() == BondDir::UNKNOWN ||
+         (bond.propIfPresent(common_properties::_UnknownStereo,
+                             hasWigglyBond) &&
           hasWigglyBond);
 }
 
 //! The body of Chirality::detail::isWigglyBond.
 template <class Mol, class BondRef>
-bool isWigglyBond(const Mol &mol, BondRef bond, unsigned int atomIdx) {
-  using A = MolAccessor<Mol>;
-  return A::beginAtomIndex(mol, bond) == atomIdx &&
-         A::bondType(mol, bond) == Bond::BondType::SINGLE &&
-         hasUnknownStereoAnnotation(mol, bond);
+bool isWigglyBond(const Mol &mol, BondRef bondRef, unsigned int atomIdx) {
+  const BondHandle<const Mol> bond(mol, bondRef);
+  return bond.beginAtomIndex() == atomIdx &&
+         bond.bondType() == Bond::BondType::SINGLE &&
+         hasUnknownStereoAnnotation(mol, bond.descriptor());
 }
 
 //! The body of MolOps::clearDirFlags.
 template <class Mol>
 void clearDirFlags(Mol &mol, bool onlyWedgeTypeBondDirs) {
-  using A = MolAccessor<Mol>;
-  for (auto bond : A::bonds(mol)) {
-    const auto dir = A::bondDir(mol, bond);
+  for (auto bond : bondsOf(mol)) {
+    const auto dir = bond.bondDir();
     if (dir == BondDir::UNKNOWN || dir == BondDir::EITHERDOUBLE) {
-      A::setBondProp(mol, bond, common_properties::_UnknownStereo, 1, false);
+      bond.setProp(common_properties::_UnknownStereo, 1, false);
     }
 
     if (onlyWedgeTypeBondDirs == false ||
         (dir != BondDir::ENDDOWNRIGHT && dir != BondDir::ENDUPRIGHT)) {
-      A::setBondDir(mol, bond, BondDir::NONE);
+      bond.setBondDir(BondDir::NONE);
     }
   }
 }
@@ -105,14 +104,13 @@ void clearDirFlags(Mol &mol, bool onlyWedgeTypeBondDirs) {
 template <class Mol, class AtomRef>
 std::tuple<unsigned int, unsigned int, unsigned int> getDoubleBondPresence(
     const Mol &mol, AtomRef atom) {
-  using A = MolAccessor<Mol>;
   unsigned int hasDouble = 0;
   unsigned int hasKnownDouble = 0;
   unsigned int hasAnyDouble = 0;
-  for (const auto bond : A::atomBonds(mol, atom)) {
-    if (A::bondType(mol, bond) == Bond::BondType::DOUBLE) {
+  for (const auto bond : AtomHandle<const Mol>(mol, atom).bonds()) {
+    if (bond.bondType() == Bond::BondType::DOUBLE) {
       ++hasDouble;
-      const auto stereo = A::bondStereo(mol, bond);
+      const auto stereo = bond.bondStereo();
       if (stereo == Bond::BondStereo::STEREOANY) {
         ++hasAnyDouble;
       } else if (stereo > Bond::BondStereo::STEREOANY) {
@@ -145,9 +143,9 @@ bool ringsSharePathWithInteriorAtom(const Mol &mol,
         secondRing.end()) {
       continue;
     }
-    const auto bond = A::bondWithIndex(mol, bondIdx);
-    if (++numIncidentSharedBonds[A::beginAtomIndex(mol, bond)] > 1 ||
-        ++numIncidentSharedBonds[A::endAtomIndex(mol, bond)] > 1) {
+    const auto bond = bondAt(mol, bondIdx);
+    if (++numIncidentSharedBonds[bond.beginAtomIndex()] > 1 ||
+        ++numIncidentSharedBonds[bond.endAtomIndex()] > 1) {
       return true;
     }
   }
@@ -243,11 +241,10 @@ template <class Mol, class ConfRef>
 double bondMidpointDistanceToPoint(const Mol &mol, unsigned int bondIdx,
                                    ConfRef conf, const RDGeom::Point3D &point) {
   using A = MolAccessor<Mol>;
-  const auto bond = A::bondWithIndex(mol, bondIdx);
-  auto midpoint =
-      (A::conformerAtomPos(mol, conf, A::beginAtomIndex(mol, bond)) +
-       A::conformerAtomPos(mol, conf, A::endAtomIndex(mol, bond))) /
-      2.0;
+  const auto bond = bondAt(mol, bondIdx);
+  auto midpoint = (A::conformerAtomPos(mol, conf, bond.beginAtomIndex()) +
+                   A::conformerAtomPos(mol, conf, bond.endAtomIndex())) /
+                  2.0;
   midpoint.z = 0.0;
   return (midpoint - point).lengthSq();
 }
@@ -270,41 +267,41 @@ std::pair<bool, INT_VECT> countChiralNbrs(const Mol &mol, int noNbrs) {
     return tag == Atom::CHI_TETRAHEDRAL_CW || tag == Atom::CHI_TETRAHEDRAL_CCW;
   };
   // start by looking for bonds that are already wedged
-  for (const auto bond : A::bonds(mol)) {
-    const auto dir = A::bondDir(mol, bond);
+  for (const auto bond : bondsOf(mol)) {
+    const auto dir = bond.bondDir();
     if (dir == Bond::BEGINWEDGE || dir == Bond::BEGINDASH ||
         dir == Bond::UNKNOWN) {
       // wiggly bonds are claimed up front in pickBondsToWedge(), so one can
       // never become the wedge of the stereocenter at its wide end. Counting
       // it as that atom's wedge would leave the atom with none at all.
-      if (isTetrahedral(A::chiralTag(mol, A::beginAtom(mol, bond)))) {
-        nChiralNbrs[A::beginAtomIndex(mol, bond)] = noNbrs + 1;
+      if (isTetrahedral(bond.beginAtom().chiralTag())) {
+        nChiralNbrs[bond.beginAtomIndex()] = noNbrs + 1;
       } else if (dir != Bond::UNKNOWN &&
-                 isTetrahedral(A::chiralTag(mol, A::endAtom(mol, bond)))) {
-        nChiralNbrs[A::endAtomIndex(mol, bond)] = noNbrs + 1;
+                 isTetrahedral(bond.endAtom().chiralTag())) {
+        nChiralNbrs[bond.endAtomIndex()] = noNbrs + 1;
       }
     }
   }
 
   // now rank atoms by the number of chiral neighbors or Hs they have:
   bool chiNbrs = false;
-  for (const auto at : A::atoms(mol)) {
-    const auto atIdx = A::atomIndex(mol, at);
+  for (const auto at : atomsOf(mol)) {
+    const auto atIdx = at.index();
     if (nChiralNbrs[atIdx] > noNbrs) {
       continue;
     }
-    if (!isTetrahedral(A::chiralTag(mol, at))) {
+    if (!isTetrahedral(at.chiralTag())) {
       continue;
     }
     nChiralNbrs[atIdx] = 0;
     chiNbrs = true;
-    for (const auto nat : A::atomNeighbors(mol, at)) {
-      if (A::atomicNum(mol, nat) == 1) {
+    for (const auto nat : at.neighbors()) {
+      if (nat.atomicNum() == 1) {
         // special case: it's an H... we weight these especially high:
         nChiralNbrs[atIdx] -= 10;
         continue;
       }
-      if (!isTetrahedral(A::chiralTag(mol, nat))) {
+      if (!isTetrahedral(nat.chiralTag())) {
         continue;
       }
       nChiralNbrs[atIdx] -= 1;
@@ -316,25 +313,25 @@ std::pair<bool, INT_VECT> countChiralNbrs(const Mol &mol, int noNbrs) {
 //! The body of Chirality::detail::determineBondWedgeState for a wedge drawn
 //! from atom \c fromAtomIdx.
 template <class Mol, class BondRef, class ConfRef>
-BondDir determineBondWedgeState(const Mol &mol, BondRef bond,
+BondDir determineBondWedgeState(const Mol &mol, BondRef bondRef,
                                 unsigned int fromAtomIdx, ConfRef conf) {
   using A = MolAccessor<Mol>;
-  PRECONDITION(A::bondType(mol, bond) == Bond::SINGLE,
-               "bad bond order for wedging");
+  const BondHandle<const Mol> bond(mol, bondRef);
+  PRECONDITION(bond.bondType() == Bond::SINGLE, "bad bond order for wedging");
 
-  auto res = A::bondDir(mol, bond);
+  auto res = bond.bondDir();
   if (!A::hasConformer(mol, conf)) {
     return res;
   }
 
-  auto atom = A::beginAtom(mol, bond);
-  auto bondAtom = A::endAtom(mol, bond);
-  if (A::beginAtomIndex(mol, bond) != fromAtomIdx) {
+  auto atom = bond.beginAtom();
+  auto bondAtom = bond.endAtom();
+  if (bond.beginAtomIndex() != fromAtomIdx) {
     std::swap(atom, bondAtom);
   }
-  const auto atomIdx = A::atomIndex(mol, atom);
+  const auto atomIdx = atom.index();
 
-  auto chiralType = A::chiralTag(mol, atom);
+  auto chiralType = atom.chiralTag();
   TEST_ASSERT(chiralType == Atom::CHI_TETRAHEDRAL_CW ||
               chiralType == Atom::CHI_TETRAHEDRAL_CCW);
 
@@ -342,7 +339,7 @@ BondDir determineBondWedgeState(const Mol &mol, BondRef bond,
   std::list<int> neighborBondIndices;
   std::list<double> neighborBondAngles;
   auto centerLoc = A::conformerAtomPos(mol, conf, atomIdx);
-  auto tmpPt = A::conformerAtomPos(mol, conf, A::atomIndex(mol, bondAtom));
+  auto tmpPt = A::conformerAtomPos(mol, conf, bondAtom.index());
   centerLoc.z = 0.0;
   tmpPt.z = 0.0;
 
@@ -355,12 +352,11 @@ BondDir determineBondWedgeState(const Mol &mol, BondRef bond,
     return res;
   }
 
-  neighborBondIndices.push_back(A::bondIndex(mol, bond));
+  neighborBondIndices.push_back(bond.index());
   neighborBondAngles.push_back(0.0);
-  for (const auto nbrBond : A::atomBonds(mol, atom)) {
+  for (const auto nbrBond : atom.bonds()) {
     if (nbrBond != bond) {
-      tmpPt = A::conformerAtomPos(mol, conf,
-                                  A::otherAtomIndex(mol, nbrBond, atomIdx));
+      tmpPt = A::conformerAtomPos(mol, conf, nbrBond.otherAtomIndex(atomIdx));
       tmpPt.z = 0.0;
       RDGeom::Point3D tmpVect;
       try {
@@ -383,7 +379,7 @@ BondDir determineBondWedgeState(const Mol &mol, BondRef bond,
         ++nbrIt;
       }
       neighborBondAngles.insert(angleIt, angle);
-      neighborBondIndices.insert(nbrIt, A::bondIndex(mol, nbrBond));
+      neighborBondIndices.insert(nbrIt, nbrBond.index());
     }
   }
 
@@ -393,7 +389,7 @@ BondDir determineBondWedgeState(const Mol &mol, BondRef bond,
   // depiction).
 
   // we're starting from scratch... do the work!
-  int nSwaps = A::perturbationOrder(mol, atom, neighborBondIndices);
+  int nSwaps = atom.perturbationOrder(neighborBondIndices);
 
   // in the case of three-coordinated atoms we may have to worry about
   // the location of the implicit hydrogen - Issue 209
@@ -442,17 +438,18 @@ BondDir determineBondWedgeState(const Mol &mol, BondRef bond,
 //! The body of Chirality::detail::determineBondWedgeState for a bond that
 //! \c wedgeBonds may have picked.
 template <class Mol, class BondRef, class ConfRef>
-BondDir determineBondWedgeState(const Mol &mol, BondRef bond,
+BondDir determineBondWedgeState(const Mol &mol, BondRef bondRef,
                                 const WedgeInfoMap &wedgeBonds, ConfRef conf) {
-  using A = MolAccessor<Mol>;
-  const int bid = A::bondIndex(mol, bond);
+  const BondHandle<const Mol> bond(mol, bondRef);
+  const int bid = bond.index();
   auto wbi = wedgeBonds.find(bid);
   if (wbi == wedgeBonds.end()) {
-    return A::bondDir(mol, bond);
+    return bond.bondDir();
   }
 
   if (wbi->second->getType() == Chirality::WedgeInfoType::WedgeInfoTypeChiral) {
-    return determineBondWedgeState(mol, bond, wbi->second->getIdx(), conf);
+    return determineBondWedgeState(mol, bond.descriptor(),
+                                   wbi->second->getIdx(), conf);
   } else {
     // atropisomers and wiggly bonds carry their direction directly
     return wbi->second->getDir();
@@ -463,12 +460,12 @@ BondDir determineBondWedgeState(const Mol &mol, BondRef bond,
 //! direction to draw \c bond with, and whether the wedge starts at its end
 //! atom.
 template <class Mol, class BondRef, class ConfRef>
-void getWedgeBondStereoInfo(const Mol &mol, BondRef bond,
+void getWedgeBondStereoInfo(const Mol &mol, BondRef bondRef,
                             const WedgeInfoMap &wedgeBonds, ConfRef conf,
                             BondDir &dir, bool &reverse) {
-  using A = MolAccessor<Mol>;
+  const BondHandle<const Mol> bond(mol, bondRef);
   reverse = false;
-  dir = determineBondWedgeState(mol, bond, wedgeBonds, conf);
+  dir = determineBondWedgeState(mol, bond.descriptor(), wedgeBonds, conf);
 
   // if this bond needs to be wedged it is possible that this
   // wedging was determined by a chiral atom at the end of the
@@ -477,12 +474,12 @@ void getWedgeBondStereoInfo(const Mol &mol, BondRef bond,
   // the mol file
   if ((dir == Bond::BEGINDASH) ||
       (dir == Bond::BEGINWEDGE || dir == Bond::UNKNOWN)) {
-    auto wbi = wedgeBonds.find(A::bondIndex(mol, bond));
+    auto wbi = wedgeBonds.find(bond.index());
     if (wbi != wedgeBonds.end() &&
         wbi->second->getType() ==
             Chirality::WedgeInfoType::WedgeInfoTypeChiral &&
         static_cast<unsigned int>(wbi->second->getIdx()) !=
-            A::beginAtomIndex(mol, bond)) {
+            bond.beginAtomIndex()) {
       reverse = true;
     }
   }
@@ -492,9 +489,10 @@ void getWedgeBondStereoInfo(const Mol &mol, BondRef bond,
 //! its atoms has a single bond with a cis/trans direction, a wavy single bond
 //! starting at it, or two single-bonded neighbors of equal rank.
 template <class Mol, class BondRef>
-bool canBeStereoBond(const Mol &mol, BondRef bond) {
+bool canBeStereoBond(const Mol &mol, BondRef descriptor) {
   using A = MolAccessor<Mol>;
-  const auto bondType = A::bondType(mol, bond);
+  const BondHandle<const Mol> bond(mol, descriptor);
+  const auto bondType = bond.bondType();
   if (bondType != Bond::BondType::DOUBLE &&
       bondType != Bond::BondType::AROMATIC) {
     return false;
@@ -506,17 +504,17 @@ bool canBeStereoBond(const Mol &mol, BondRef bond) {
   }
   const auto &rankProp = useCIPRank ? common_properties::_CIPRank
                                     : common_properties::_ChiralAtomRank;
-  const auto bondIdx = A::bondIndex(mol, bond);
-  for (const auto atom : {A::beginAtom(mol, bond), A::endAtom(mol, bond)}) {
-    const auto atomIdx = A::atomIndex(mol, atom);
+  const auto bondIdx = bond.index();
+  for (const auto atom : {bond.beginAtom(), bond.endAtom()}) {
+    const auto atomIdx = atom.index();
     std::vector<int> nbrRanks;
-    for (const auto nbrBond : A::atomBonds(mol, atom)) {
-      if (A::bondIndex(mol, nbrBond) == bondIdx) {
+    for (const auto nbrBond : atom.bonds()) {
+      if (nbrBond.index() == bondIdx) {
         continue;  // a bond is NOT its own neighbor
       }
 
-      if (A::bondType(mol, nbrBond) == Bond::SINGLE) {
-        const auto nbrDir = A::bondDir(mol, nbrBond);
+      if (nbrBond.bondType() == Bond::SINGLE) {
+        const auto nbrDir = nbrBond.bondDir();
         // if a neighbor bond has a cis/trans direction, do NOT mark it as
         // double crossed
         if (nbrDir == BondDir::ENDUPRIGHT || nbrDir == BondDir::ENDDOWNRIGHT) {
@@ -525,15 +523,14 @@ bool canBeStereoBond(const Mol &mol, BondRef bond) {
 
         // if a neighbor has a wiggle bond, do NOT mark it as crossed (although
         // it is unknown
-        if (nbrDir == BondDir::UNKNOWN &&
-            A::beginAtomIndex(mol, nbrBond) == atomIdx) {
+        if (nbrDir == BondDir::UNKNOWN && nbrBond.beginAtomIndex() == atomIdx) {
           return false;
         }
 
         // if two neighbors have the same rank, this is not stereo
-        const auto otherAtom = A::otherAtom(mol, nbrBond, atom);
+        const auto otherAtom = nbrBond.otherAtom(atom);
         int rank;
-        if (!A::atomPropIfPresent(mol, otherAtom, rankProp, rank)) {
+        if (!otherAtom.propIfPresent(rankProp, rank)) {
           rank = -1;
         }
         if (rank >= 0) {
@@ -552,8 +549,9 @@ bool canBeStereoBond(const Mol &mol, BondRef bond) {
 
 //! The body of Chirality::shouldBeACrossedBond, with the molecule's rings.
 template <class Mol, class BondRef>
-bool shouldBeACrossedBond(const Mol &mol, const RingInfo &rings, BondRef bond) {
-  using A = MolAccessor<Mol>;
+bool shouldBeACrossedBond(const Mol &mol, const RingInfo &rings,
+                          BondRef descriptor) {
+  const BondHandle<const Mol> bond(mol, descriptor);
 
   // double bond stereochemistry -
   // if the bond isn't specified, then it should go in the mol block
@@ -567,15 +565,15 @@ bool shouldBeACrossedBond(const Mol &mol, const RingInfo &rings, BondRef bond) {
   //    stereochemistry anyway), we also skip the any.
   //    this was sf.net issue 3009756
 
-  const auto stereo = A::bondStereo(mol, bond);
+  const auto stereo = bond.bondStereo();
   if (stereo == Bond::STEREOANY) {
     // see if any of the neighbors have a wiggle bond - if so, do NOT make this
     // one a cross bond
-    for (const auto atom : {A::beginAtom(mol, bond), A::endAtom(mol, bond)}) {
-      const auto atomIdx = A::atomIndex(mol, atom);
-      for (const auto nbrBond : A::atomBonds(mol, atom)) {
-        if (A::bondDir(mol, nbrBond) == BondDir::UNKNOWN &&
-            A::beginAtomIndex(mol, nbrBond) == atomIdx) {
+    for (const auto atom : {bond.beginAtom(), bond.endAtom()}) {
+      const auto atomIdx = atom.index();
+      for (const auto nbrBond : atom.bonds()) {
+        if (nbrBond.bondDir() == BondDir::UNKNOWN &&
+            nbrBond.beginAtomIndex() == atomIdx) {
           return false;
         }
       }
@@ -590,26 +588,26 @@ bool shouldBeACrossedBond(const Mol &mol, const RingInfo &rings, BondRef bond) {
   // if it is in a ring it is not marked as stereo.
   // If either end is terminal, it is not stereo
 
-  if (!FindStereo::isBondPotentialStereoBond(mol, rings, bond)) {
+  if (!FindStereo::isBondPotentialStereoBond(mol, rings, descriptor)) {
     return false;
   }
   // we don't know that it's explicitly unspecified (covered above with
   // the ==STEREOANY check)
 
-  if (A::bondDir(mol, bond) == BondDir::EITHERDOUBLE) {
+  if (bond.bondDir() == BondDir::EITHERDOUBLE) {
     return true;  // crossed double bond
   }
 
-  const auto beginAtom = A::beginAtom(mol, bond);
-  const auto endAtom = A::endAtom(mol, bond);
-  if (A::degree(mol, beginAtom) > 1 && A::degree(mol, endAtom) > 1 &&
-      (A::totalValence(mol, beginAtom) - A::totalDegree(mol, beginAtom)) == 1 &&
-      (A::totalValence(mol, endAtom) - A::totalDegree(mol, endAtom)) == 1) {
+  const auto beginAtom = bond.beginAtom();
+  const auto endAtom = bond.endAtom();
+  if (beginAtom.degree() > 1 && endAtom.degree() > 1 &&
+      (beginAtom.totalValence() - beginAtom.totalDegree()) == 1 &&
+      (endAtom.totalValence() - endAtom.totalDegree()) == 1) {
     // we only do this if each atom only has one unsaturation
     // FIX: this is the fix for github #2649, but we will need to
     // change it once we start handling allenes properly
 
-    if (canBeStereoBond(mol, bond)) {
+    if (canBeStereoBond(mol, descriptor)) {
       return true;  // crossed double bond
     }
   }
@@ -646,7 +644,7 @@ inline int BondGetDirCode(const BondDir dir) {
 //! wedge for \c atom, or -1 if there is none. With a 2D conformer, the bonds
 //! of a bridged ring system rank by their distance from its center.
 template <class Mol, class AtomRef, class ConfRef>
-int pickBondToWedge(Mol &mol, AtomRef atom, const INT_VECT &nChiralNbrs,
+int pickBondToWedge(Mol &mol, AtomRef atomRef, const INT_VECT &nChiralNbrs,
                     const WedgeInfoMap &wedgeBonds, int noNbrs, ConfRef conf) {
   using A = MolAccessor<Mol>;
   // here is what we are going to do
@@ -664,30 +662,30 @@ int pickBondToWedge(Mol &mol, AtomRef atom, const INT_VECT &nChiralNbrs,
     A::findSSSR(mol);
   }
   const auto ringInfo = A::ringInfo(mol);
-  const auto atomIdx = A::atomIndex(mol, atom);
+  const AtomHandle<const Mol> atom(mol, atomRef);
+  const auto atomIdx = atom.index();
 
   std::vector<WedgeCandidate> nbrScores;
-  for (const auto bond : A::atomBonds(mol, atom)) {
+  for (const auto bond : atom.bonds()) {
     // can only wedge single bonds:
-    if (A::bondType(mol, bond) != Bond::SINGLE) {
+    if (bond.bondType() != Bond::SINGLE) {
       continue;
     }
 
-    int bid = A::bondIndex(mol, bond);
+    int bid = bond.index();
     if (wedgeBonds.find(bid) == wedgeBonds.end()) {
       // very strong preference for Hs:
-      const int oIdx = A::otherAtomIndex(mol, bond, atomIdx);
-      const auto oatom = A::atomWithIndex(mol, oIdx);
-      if (A::atomicNum(mol, oatom) == 1) {
+      const int oIdx = bond.otherAtomIndex(atomIdx);
+      const auto oatom = atomAt(mol, oIdx);
+      if (oatom.atomicNum() == 1) {
         // This score is lower than any value produced by the normal ranking.
         nbrScores.push_back({false, false, 0.0, -1000000, bid});
         continue;
       }
       // prefer lower atomic numbers with lower degrees and no specified
       // chirality:
-      int nbrScore =
-          A::atomicNum(mol, oatom) + 100 * A::degree(mol, oatom) +
-          1000 * ((A::chiralTag(mol, oatom) != Atom::CHI_UNSPECIFIED));
+      int nbrScore = oatom.atomicNum() + 100 * oatom.degree() +
+                     1000 * ((oatom.chiralTag() != Atom::CHI_UNSPECIFIED));
       // prefer neighbors that are nonchiral or have as few chiral neighbors
       // as possible:
       if (nChiralNbrs[oIdx] < noNbrs) {
@@ -700,14 +698,14 @@ int pickBondToWedge(Mol &mol, AtomRef atom, const INT_VECT &nChiralNbrs,
       nbrScore += 20000 * ringInfo->numBondRings(bid);
       // prefer bonds to atoms which don't have a double bond from them
       auto [hasDoubleBond, hasKnownDoubleBond, hasAnyDoubleBond] =
-          getDoubleBondPresence(mol, oatom);
+          getDoubleBondPresence(mol, oatom.descriptor());
       nbrScore += 11000 * hasDoubleBond;
       nbrScore += 12000 * hasKnownDoubleBond;
       nbrScore += 23000 * hasAnyDoubleBond;
 
       // if at all possible, do not go to marked attachment points
       // since they may well be removed when we write a mol block
-      if (A::hasAtomProp(mol, oatom, common_properties::_fromAttachPoint)) {
+      if (oatom.hasProp(common_properties::_fromAttachPoint)) {
         nbrScore += 500000;
       }
       const auto isRingBond = ringInfo->numBondRings(bid) != 0;
@@ -785,12 +783,12 @@ WedgeInfoMap pickBondsToWedge(Mol &mol, ConfRef conf) {
   // the mol file writers just like wedges and dashes are. Claiming them up
   // front also keeps pickBondToWedge() from handing one of them to a
   // neighboring chiral atom, which would silently discard the annotation.
-  for (const auto bond : A::bonds(mol)) {
-    const auto beginIdx = A::beginAtomIndex(mol, bond);
-    if (!isWigglyBond(mol, bond, beginIdx)) {
+  for (const auto bond : bondsOf(mol)) {
+    const auto beginIdx = bond.beginAtomIndex();
+    if (!isWigglyBond(mol, bond.descriptor(), beginIdx)) {
       continue;
     }
-    wedgeInfo[A::bondIndex(mol, bond)] =
+    wedgeInfo[bond.index()] =
         std::make_unique<Chirality::WedgeInfoWiggly>(beginIdx);
   }
 
@@ -808,15 +806,15 @@ WedgeInfoMap pickBondsToWedge(Mol &mol, ConfRef conf) {
     if (nChiralNbrs[idx] > noNbrs) {
       continue;  // already have a wedged bond here
     }
-    auto atom = A::atomWithIndex(mol, idx);
-    auto type = A::chiralTag(mol, atom);
+    auto atom = atomAt(mol, idx);
+    auto type = atom.chiralTag();
     // the indices are ordered such that all chiral atoms come first. If
     // this has no chiral flag, we can stop the whole loop:
     if (type != Atom::CHI_TETRAHEDRAL_CW && type != Atom::CHI_TETRAHEDRAL_CCW) {
       break;
     }
-    auto bnd1 =
-        pickBondToWedge(mol, atom, nChiralNbrs, wedgeInfo, noNbrs, conf);
+    auto bnd1 = pickBondToWedge(mol, atom.descriptor(), nChiralNbrs, wedgeInfo,
+                                noNbrs, conf);
     if (bnd1 >= 0) {
       wedgeInfo[bnd1] = std::make_unique<Chirality::WedgeInfoChiral>(idx);
     }
@@ -830,19 +828,18 @@ WedgeInfoMap pickBondsToWedge(Mol &mol, ConfRef conf) {
 //! tag or another single bond that is an atropisomer bond.
 template <class Mol, class BondRef>
 bool wedgingHasChirality(const Mol &mol, BondRef b) {
-  using A = MolAccessor<Mol>;
-  const auto atom = A::beginAtom(mol, b);
-  if (A::chiralTag(mol, atom) != Atom::CHI_UNSPECIFIED) {
+  const auto atom = BondHandle<const Mol>(mol, b).beginAtom();
+  if (atom.chiralTag() != Atom::CHI_UNSPECIFIED) {
     return true;
   }
 
   // see if this is part of an atropisomer bond
-  for (const auto bond2 : A::atomBonds(mol, atom)) {
-    if (A::bondType(mol, bond2) == Bond::BondType::SINGLE) {
-      if (bond2 == b) {
+  for (const auto bond2 : atom.bonds()) {
+    if (bond2.bondType() == Bond::BondType::SINGLE) {
+      if (bond2.descriptor() == b) {
         continue;  // a bond is NOT its own neighbor
       }
-      const auto stereo = A::bondStereo(mol, bond2);
+      const auto stereo = bond2.bondStereo();
       if (stereo == Bond::STEREOATROPCCW || stereo == Bond::STEREOATROPCW) {
         return true;
       }
@@ -855,71 +852,70 @@ bool wedgingHasChirality(const Mol &mol, BondRef b) {
 //! The body of Chirality::reapplyMolBlockWedging.
 template <class Mol>
 void reapplyMolBlockWedging(Mol &mol, bool allBondTypes, bool verify) {
-  using A = MolAccessor<Mol>;
   clearDirFlags(mol, true);
-  for (auto b : A::bonds(mol)) {
+  for (auto b : bondsOf(mol)) {
     int explicit_unknown_stereo = -1;
-    if (A::bondPropIfPresent(mol, b, common_properties::_UnknownStereo,
-                             explicit_unknown_stereo) &&
+    if (b.propIfPresent(common_properties::_UnknownStereo,
+                        explicit_unknown_stereo) &&
         explicit_unknown_stereo) {
-      A::setBondDir(mol, b, Bond::UNKNOWN);
+      b.setBondDir(Bond::UNKNOWN);
     }
 
     // if the bond is not a double bond, and it is not connected to an
     // atropisomer bond AND if the start atom  is not chiral, we will skip it -
     // it should not have a wedge or dash
 
-    if (verify && (!canHaveDirection(mol, b) || !wedgingHasChirality(mol, b))) {
+    if (verify && (!canHaveDirection(mol, b.descriptor()) ||
+                   !wedgingHasChirality(mol, b.descriptor()))) {
       continue;
     }
 
     int bond_dir = -1;
-    if (A::bondPropIfPresent(mol, b, common_properties::_MolFileBondStereo,
-                             bond_dir)) {
-      if (allBondTypes || canHaveDirection(mol, b)) {
+    if (b.propIfPresent(common_properties::_MolFileBondStereo, bond_dir)) {
+      if (allBondTypes || canHaveDirection(mol, b.descriptor())) {
         if (bond_dir == 1) {
-          A::setBondDir(mol, b, Bond::BEGINWEDGE);
+          b.setBondDir(Bond::BEGINWEDGE);
         } else if (bond_dir == 6) {
-          A::setBondDir(mol, b, Bond::BEGINDASH);
+          b.setBondDir(Bond::BEGINDASH);
         }
       }
-      if (A::bondType(mol, b) == Bond::DOUBLE) {
-        if (bond_dir == 0 && A::bondStereo(mol, b) == Bond::STEREOANY) {
-          A::setBondDir(mol, b, Bond::NONE);
-          A::setBondStereo(mol, b, Bond::STEREONONE);
+      if (b.bondType() == Bond::DOUBLE) {
+        if (bond_dir == 0 && b.bondStereo() == Bond::STEREOANY) {
+          b.setBondDir(Bond::NONE);
+          b.setBondStereo(Bond::STEREONONE);
         } else if (bond_dir == 3) {
-          A::setBondDir(mol, b, Bond::EITHERDOUBLE);
-          A::setBondStereo(mol, b, Bond::STEREOANY);
+          b.setBondDir(Bond::EITHERDOUBLE);
+          b.setBondStereo(Bond::STEREOANY);
         }
       }
     }
     int cfg = -1;
-    A::bondPropIfPresent(mol, b, common_properties::_MolFileBondCfg, cfg);
+    b.propIfPresent(common_properties::_MolFileBondCfg, cfg);
     switch (cfg) {
       case 1:
-        if (allBondTypes || canHaveDirection(mol, b)) {
-          A::setBondDir(mol, b, Bond::BEGINWEDGE);
+        if (allBondTypes || canHaveDirection(mol, b.descriptor())) {
+          b.setBondDir(Bond::BEGINWEDGE);
         }
         break;
       case 2:
-        if (canHaveDirection(mol, b)) {
-          A::setBondDir(mol, b, Bond::UNKNOWN);
-        } else if (A::bondType(mol, b) == Bond::DOUBLE) {
-          A::setBondDir(mol, b, Bond::EITHERDOUBLE);
-          A::setBondStereo(mol, b, Bond::STEREOANY);
+        if (canHaveDirection(mol, b.descriptor())) {
+          b.setBondDir(Bond::UNKNOWN);
+        } else if (b.bondType() == Bond::DOUBLE) {
+          b.setBondDir(Bond::EITHERDOUBLE);
+          b.setBondStereo(Bond::STEREOANY);
         }
         break;
       case 3:
-        if (allBondTypes || canHaveDirection(mol, b)) {
-          A::setBondDir(mol, b, Bond::BEGINDASH);
+        if (allBondTypes || canHaveDirection(mol, b.descriptor())) {
+          b.setBondDir(Bond::BEGINDASH);
         }
         break;
       case 0:
       case -1:
-        if (bond_dir == -1 && A::bondType(mol, b) == Bond::DOUBLE &&
-            A::bondStereo(mol, b) == Bond::STEREOANY) {
-          A::setBondDir(mol, b, Bond::NONE);
-          A::setBondStereo(mol, b, Bond::STEREONONE);
+        if (bond_dir == -1 && b.bondType() == Bond::DOUBLE &&
+            b.bondStereo() == Bond::STEREOANY) {
+          b.setBondDir(Bond::NONE);
+          b.setBondStereo(Bond::STEREONONE);
         }
     }
   }
@@ -1003,8 +999,9 @@ template <class Mol, class BondRef, class ConfRef>
 BondDir getBondDirForAtropisomer3d(const Mol &mol, BondRef whichBond,
                                    ConfRef conf) {
   using A = MolAccessor<Mol>;
-  if ((A::conformerAtomPos(mol, conf, A::endAtomIndex(mol, whichBond)).z -
-       A::conformerAtomPos(mol, conf, A::beginAtomIndex(mol, whichBond)).z) >
+  const BondHandle<const Mol> bond(mol, whichBond);
+  if ((A::conformerAtomPos(mol, conf, bond.endAtomIndex()).z -
+       A::conformerAtomPos(mol, conf, bond.beginAtomIndex()).z) >
       AtropisomerDetection::REALLY_SMALL_BOND_LEN) {
     return Bond::BondDir::BEGINWEDGE;
   } else {
@@ -1015,11 +1012,8 @@ BondDir getBondDirForAtropisomer3d(const Mol &mol, BondRef whichBond,
 //! Each end atom of \c bond with its other bonds, in the form
 //! AtropisomerBonds::getAtropisomerAtomsAndBonds fills.
 template <class Mol>
-using AtomAndBonds = std::pair<
-    std::remove_cvref_t<decltype(MolAccessor<Mol>::atomWithIndex(
-        std::declval<Mol &>(), 0u))>,
-    std::vector<std::remove_cvref_t<decltype(MolAccessor<Mol>::bondWithIndex(
-        std::declval<Mol &>(), 0u))>>>;
+using AtomAndBonds =
+    std::pair<AtomDescriptor<Mol>, std::vector<BondDescriptor<Mol>>>;
 
 //! Whether a bond at either end of the atropisomer bond is wiggly.
 template <class Mol, class AtomAndBondsT>
@@ -1037,38 +1031,37 @@ bool hasWigglyEndBond(const Mol &mol, const AtomAndBondsT atomAndBondVecs[2]) {
 //! Makes the atom at the end of the atropisomer bond the begin atom of
 //! \c bond, which the wedge or hash starts from.
 template <class Mol, class BondRef, class AtomRef>
-void startBondAt(Mol &mol, BondRef bond, AtomRef atom) {
-  using A = MolAccessor<Mol>;
-  if (A::beginAtom(mol, bond) != atom) {
-    A::setEndAtom(mol, bond, A::beginAtom(mol, bond));
-    A::setBeginAtom(mol, bond, atom);
+void startBondAt(Mol &mol, BondRef bondRef, AtomRef atom) {
+  const BondHandle<Mol> bond(mol, bondRef);
+  if (bond.beginAtom().descriptor() != atom) {
+    bond.setEndAtom(bond.beginAtom());
+    bond.setBeginAtom(AtomHandle<Mol>(mol, atom));
   }
 }
 
 template <class Mol, class BondRef>
-void logNoGoodBond(const Mol &mol, BondRef bond) {
-  using A = MolAccessor<Mol>;
+void logNoGoodBond(const Mol &mol, BondRef bondRef) {
+  const BondHandle<const Mol> bond(mol, bondRef);
   BOOST_LOG(rdWarningLog)
       << "Failed to find a good bond to set as UP or DOWN for an atropisomer - atoms are: "
-      << A::beginAtomIndex(mol, bond) << " " << A::endAtomIndex(mol, bond)
-      << std::endl;
+      << bond.beginAtomIndex() << " " << bond.endAtomIndex() << std::endl;
 }
 
 template <class Mol, class BondRef>
-void logUnexpectedWedge(const Mol &mol, BondRef bond) {
-  using A = MolAccessor<Mol>;
+void logUnexpectedWedge(const Mol &mol, BondRef bondRef) {
+  const BondHandle<const Mol> bond(mol, bondRef);
   BOOST_LOG(rdWarningLog)
       << "Wedge or hash bond found on atropisomer where not expected - atoms are: "
-      << A::beginAtomIndex(mol, bond) << " " << A::endAtomIndex(mol, bond)
-      << std::endl;
+      << bond.beginAtomIndex() << " " << bond.endAtomIndex() << std::endl;
 }
 
 template <class Mol, class BondRef>
-bool wedgeBondFromAtropisomerOneBondNoConf(Mol &mol, BondRef bond,
+bool wedgeBondFromAtropisomerOneBondNoConf(Mol &mol, BondRef bondRef,
                                            WedgeInfoMap &wedgeBonds) {
   using A = MolAccessor<Mol>;
+  const BondHandle<Mol> bond(mol, bondRef);
   AtomAndBonds<Mol> atomAndBondVecs[2];
-  if (!AtropisomerBonds::getAtropisomerAtomsAndBonds(mol, bond,
+  if (!AtropisomerBonds::getAtropisomerAtomsAndBonds(mol, bond.descriptor(),
                                                      atomAndBondVecs)) {
     return false;  // not an atropisomer
   }
@@ -1087,15 +1080,16 @@ bool wedgeBondFromAtropisomerOneBondNoConf(Mol &mol, BondRef bond,
   for (unsigned int whichEnd = 0; whichEnd < 2; ++whichEnd) {
     for (unsigned int whichBond = 0;
          whichBond < atomAndBondVecs[whichEnd].second.size(); ++whichBond) {
-      const auto endBond = atomAndBondVecs[whichEnd].second[whichBond];
-      auto bondDir = A::bondDir(mol, endBond);
+      const BondHandle<Mol> endBond(
+          mol, atomAndBondVecs[whichEnd].second[whichBond]);
+      auto bondDir = endBond.bondDir();
 
       // see if it is a wedge or hash and its origin is the atom in the
       // main bond
 
       if ((bondDir == Bond::BEGINWEDGE || bondDir == Bond::BEGINDASH) &&
-          A::beginAtom(mol, endBond) == atomAndBondVecs[whichEnd].first &&
-          Wedging::canHaveDirection(mol, bond)) {
+          endBond.beginAtom().descriptor() == atomAndBondVecs[whichEnd].first &&
+          Wedging::canHaveDirection(mol, bond.descriptor())) {
         useBondsAtEnd[whichEnd].push_back(whichBond);
         foundBondDir = true;
       }
@@ -1105,9 +1099,9 @@ bool wedgeBondFromAtropisomerOneBondNoConf(Mol &mol, BondRef bond,
   if (foundBondDir) {
     for (unsigned int whichEnd = 0; whichEnd < 2; ++whichEnd) {
       for (const auto whichBond : useBondsAtEnd[whichEnd]) {
-        A::setBondDir(mol, atomAndBondVecs[whichEnd].second[whichBond],
-                      getBondDirForAtropisomerNoConf(A::bondStereo(mol, bond),
-                                                     whichEnd, whichBond));
+        BondHandle<Mol>(mol, atomAndBondVecs[whichEnd].second[whichBond])
+            .setBondDir(getBondDirForAtropisomerNoConf(bond.bondStereo(),
+                                                       whichEnd, whichBond));
       }
     }
 
@@ -1126,26 +1120,27 @@ bool wedgeBondFromAtropisomerOneBondNoConf(Mol &mol, BondRef bond,
   for (unsigned int whichEnd = 0; whichEnd < 2; ++whichEnd) {
     for (unsigned int whichBond = 0;
          whichBond < atomAndBondVecs[whichEnd].second.size(); ++whichBond) {
-      auto bondToTry = atomAndBondVecs[whichEnd].second[whichBond];
+      const BondHandle<Mol> bondToTry(
+          mol, atomAndBondVecs[whichEnd].second[whichBond]);
 
-      if (!Wedging::canHaveDirection(mol, bondToTry) ||
-          wedgeBonds.find(A::bondIndex(mol, bondToTry)) != wedgeBonds.end()) {
+      if (!Wedging::canHaveDirection(mol, bondToTry.descriptor()) ||
+          wedgeBonds.find(bondToTry.index()) != wedgeBonds.end()) {
         continue;  // must be a single OR aromatic bond and not already
                    // spoken for by a chiral center
       }
 
-      if (A::bondDir(mol, bondToTry) != Bond::BondDir::NONE) {
-        if (A::beginAtom(mol, bondToTry) == atomAndBondVecs[whichEnd].first) {
-          logUnexpectedWedge(mol, bond);
+      if (bondToTry.bondDir() != Bond::BondDir::NONE) {
+        if (bondToTry.beginAtom().descriptor() ==
+            atomAndBondVecs[whichEnd].first) {
+          logUnexpectedWedge(mol, bond.descriptor());
           return false;
         } else {
           continue;  // wedge or hash bond affecting the OTHER atom
                      // = perhaps a chiral center
         }
       }
-      auto ringCount = ri->numBondRings(A::bondIndex(mol, bondToTry));
-      const bool isSingle =
-          A::bondType(mol, bondToTry) == Bond::BondType::SINGLE;
+      auto ringCount = ri->numBondRings(bondToTry.index());
+      const bool isSingle = bondToTry.bondType() == Bond::BondType::SINGLE;
       if (ringCount > bestRingCount) {
         continue;
       }
@@ -1155,7 +1150,7 @@ bool wedgeBondFromAtropisomerOneBondNoConf(Mol &mol, BondRef bond,
         bestBondNumber = whichBond;
         bestRingCount = ringCount;
         bestBondIsSingle = isSingle;
-        bestBondDir = getBondDirForAtropisomerNoConf(A::bondStereo(mol, bond),
+        bestBondDir = getBondDirForAtropisomerNoConf(bond.bondStereo(),
                                                      whichEnd, whichBond);
       } else if (bestBondIsSingle && !isSingle) {
         continue;
@@ -1165,11 +1160,11 @@ bool wedgeBondFromAtropisomerOneBondNoConf(Mol &mol, BondRef bond,
         bestBondNumber = whichBond;
         bestRingCount = ringCount;
         bestBondIsSingle = true;
-        bestBondDir = getBondDirForAtropisomerNoConf(A::bondStereo(mol, bond),
+        bestBondDir = getBondDirForAtropisomerNoConf(bond.bondStereo(),
                                                      whichEnd, whichBond);
 
       } else {
-        auto bondDir = getBondDirForAtropisomerNoConf(A::bondStereo(mol, bond),
+        auto bondDir = getBondDirForAtropisomerNoConf(bond.bondStereo(),
                                                       whichEnd, whichBond);
         if (bestBondDir == Bond::BondDir::NONE ||
             (bestBondDir == Bond::BondDir::BEGINDASH &&
@@ -1189,16 +1184,17 @@ bool wedgeBondFromAtropisomerOneBondNoConf(Mol &mol, BondRef bond,
     // wedge/hash the atom on the end of the main bond must be listed
     // first for the wedge/has bond
 
-    auto bestBond = atomAndBondVecs[bestBondEnd].second[bestBondNumber];
-    startBondAt(mol, bestBond, atomAndBondVecs[bestBondEnd].first);
+    const BondHandle<Mol> bestBond(
+        mol, atomAndBondVecs[bestBondEnd].second[bestBondNumber]);
+    startBondAt(mol, bestBond.descriptor(), atomAndBondVecs[bestBondEnd].first);
 
-    A::setBondDir(mol, bestBond, bestBondDir);
+    bestBond.setBondDir(bestBondDir);
 
-    wedgeBonds[A::bondIndex(mol, bestBond)] =
-        std::make_unique<Chirality::WedgeInfoAtropisomer>(
-            A::bondIndex(mol, bond), bestBondDir);
+    wedgeBonds[bestBond.index()] =
+        std::make_unique<Chirality::WedgeInfoAtropisomer>(bond.index(),
+                                                          bestBondDir);
   } else {
-    logNoGoodBond(mol, bond);
+    logNoGoodBond(mol, bond.descriptor());
     return false;
   }
 
@@ -1206,11 +1202,12 @@ bool wedgeBondFromAtropisomerOneBondNoConf(Mol &mol, BondRef bond,
 }
 
 template <class Mol, class BondRef, class ConfRef>
-bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bond, ConfRef conf,
+bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bondRef, ConfRef conf,
                                        WedgeInfoMap &wedgeBonds) {
   using A = MolAccessor<Mol>;
+  const BondHandle<Mol> bond(mol, bondRef);
   AtomAndBonds<Mol> atomAndBondVecs[2];
-  if (!AtropisomerBonds::getAtropisomerAtomsAndBonds(mol, bond,
+  if (!AtropisomerBonds::getAtropisomerAtomsAndBonds(mol, bond.descriptor(),
                                                      atomAndBondVecs)) {
     return false;  // not an atropisomer
   }
@@ -1224,14 +1221,13 @@ bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bond, ConfRef conf,
 
   RDGeom::Point3D xAxis, yAxis, zAxis;
 
-  if (!AtropisomerDetection::getBondFrameOfReference(mol, bond, conf, xAxis,
-                                                     yAxis, zAxis)) {
+  if (!AtropisomerDetection::getBondFrameOfReference(
+          mol, bond.descriptor(), conf, xAxis, yAxis, zAxis)) {
     // connot percieve atroisomer bond
 
     BOOST_LOG(rdWarningLog)
         << "Cound not get a frame of reference for an atropisomer bond - atoms are: "
-        << A::beginAtomIndex(mol, bond) << " " << A::endAtomIndex(mol, bond)
-        << std::endl;
+        << bond.beginAtomIndex() << " " << bond.endAtomIndex() << std::endl;
     return false;
   }
 
@@ -1255,8 +1251,7 @@ bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bond, ConfRef conf,
 
       BOOST_LOG(rdWarningLog)
           << "Failed to get a representative vector for the defining bond of an atropisomer - atoms are: "
-          << A::beginAtomIndex(mol, bond) << " " << A::endAtomIndex(mol, bond)
-          << std::endl;
+          << bond.beginAtomIndex() << " " << bond.endAtomIndex() << std::endl;
       return false;
     }
   }
@@ -1270,15 +1265,16 @@ bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bond, ConfRef conf,
   for (unsigned int whichEnd = 0; whichEnd < 2; ++whichEnd) {
     for (unsigned int whichBond = 0;
          whichBond < atomAndBondVecs[whichEnd].second.size(); ++whichBond) {
-      const auto endBond = atomAndBondVecs[whichEnd].second[whichBond];
-      auto bondDir = A::bondDir(mol, endBond);
+      const BondHandle<Mol> endBond(
+          mol, atomAndBondVecs[whichEnd].second[whichBond]);
+      auto bondDir = endBond.bondDir();
 
       // see if it is a wedge or hash and its origin is the atom in the
       // main bond
 
       if ((bondDir == Bond::BEGINWEDGE || bondDir == Bond::BEGINDASH) &&
-          A::beginAtom(mol, endBond) == atomAndBondVecs[whichEnd].first &&
-          Wedging::canHaveDirection(mol, bond)) {
+          endBond.beginAtom().descriptor() == atomAndBondVecs[whichEnd].first &&
+          Wedging::canHaveDirection(mol, bond.descriptor())) {
         useBondsAtEnd[whichEnd].push_back(whichBond);
         foundBondDir = true;
       }
@@ -1288,10 +1284,9 @@ bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bond, ConfRef conf,
   if (foundBondDir) {
     for (unsigned int whichEnd = 0; whichEnd < 2; ++whichEnd) {
       for (const auto whichBond : useBondsAtEnd[whichEnd]) {
-        A::setBondDir(
-            mol, atomAndBondVecs[whichEnd].second[whichBond],
-            getBondDirForAtropisomer2d(bondVecs, A::bondStereo(mol, bond),
-                                       whichEnd, whichBond));
+        BondHandle<Mol>(mol, atomAndBondVecs[whichEnd].second[whichBond])
+            .setBondDir(getBondDirForAtropisomer2d(bondVecs, bond.bondStereo(),
+                                                   whichEnd, whichBond));
       }
     }
 
@@ -1316,20 +1311,22 @@ bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bond, ConfRef conf,
   for (unsigned int whichEnd = 0; whichEnd < 2; ++whichEnd) {
     for (unsigned int whichBond = 0;
          whichBond < atomAndBondVecs[whichEnd].second.size(); ++whichBond) {
-      auto bondToTry = atomAndBondVecs[whichEnd].second[whichBond];
-      const auto tryIdx = A::bondIndex(mol, bondToTry);
+      const BondHandle<Mol> bondToTry(
+          mol, atomAndBondVecs[whichEnd].second[whichBond]);
+      const auto tryIdx = bondToTry.index();
 
-      if (!Wedging::canHaveDirection(mol, bondToTry) ||
+      if (!Wedging::canHaveDirection(mol, bondToTry.descriptor()) ||
           wedgeBonds.find(tryIdx) != wedgeBonds.end()) {
         continue;  // must be a single OR aromatic bond and not already
                    // spoken for by a chiral center
       }
 
-      const auto tryDir = A::bondDir(mol, bondToTry);
+      const auto tryDir = bondToTry.bondDir();
       if (tryDir != Bond::BondDir::NONE) {
-        if (A::beginAtom(mol, bondToTry) == atomAndBondVecs[whichEnd].first) {
+        if (bondToTry.beginAtom().descriptor() ==
+            atomAndBondVecs[whichEnd].first) {
           if (tryDir == Bond::BEGINWEDGE || tryDir == Bond::BEGINDASH) {
-            logUnexpectedWedge(mol, bond);
+            logUnexpectedWedge(mol, bond.descriptor());
             return false;
           } else {
             continue;  // probably a slash up or down for a double bond
@@ -1351,8 +1348,7 @@ bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bond, ConfRef conf,
           ringSize = 0;
         }
       }
-      const bool isSingle =
-          A::bondType(mol, bondToTry) == Bond::BondType::SINGLE;
+      const bool isSingle = bondToTry.bondType() == Bond::BondType::SINGLE;
       if (ringCount > bestRingCount) {
         continue;
       } else if (ringCount < bestRingCount || ringSize > largestRingSize) {
@@ -1361,8 +1357,8 @@ bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bond, ConfRef conf,
         bestRingCount = ringCount;
         largestRingSize = ringSize;
         bestBondIsSingle = isSingle;
-        bestBondDir = getBondDirForAtropisomer2d(
-            bondVecs, A::bondStereo(mol, bond), whichEnd, whichBond);
+        bestBondDir = getBondDirForAtropisomer2d(bondVecs, bond.bondStereo(),
+                                                 whichEnd, whichBond);
       } else if (bestBondIsSingle && !isSingle) {
         continue;
 
@@ -1371,12 +1367,12 @@ bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bond, ConfRef conf,
         bestBondNumber = whichBond;
         bestRingCount = ringCount;
         bestBondIsSingle = true;
-        bestBondDir = getBondDirForAtropisomer2d(
-            bondVecs, A::bondStereo(mol, bond), whichEnd, whichBond);
+        bestBondDir = getBondDirForAtropisomer2d(bondVecs, bond.bondStereo(),
+                                                 whichEnd, whichBond);
 
       } else {
-        auto bondDir = getBondDirForAtropisomer2d(
-            bondVecs, A::bondStereo(mol, bond), whichEnd, whichBond);
+        auto bondDir = getBondDirForAtropisomer2d(bondVecs, bond.bondStereo(),
+                                                  whichEnd, whichBond);
         if (bestBondDir == Bond::BondDir::NONE ||
             (bestBondDir == Bond::BondDir::BEGINDASH &&
              bondDir == Bond::BondDir::BEGINWEDGE)) {
@@ -1396,16 +1392,17 @@ bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bond, ConfRef conf,
     // wedge/hash the atom on the end of the main bond must be listed
     // first for the wedge/has bond
 
-    auto bestBond = atomAndBondVecs[bestBondEnd].second[bestBondNumber];
-    startBondAt(mol, bestBond, atomAndBondVecs[bestBondEnd].first);
-    A::setBondDir(mol, bestBond, bestBondDir);
+    const BondHandle<Mol> bestBond(
+        mol, atomAndBondVecs[bestBondEnd].second[bestBondNumber]);
+    startBondAt(mol, bestBond.descriptor(), atomAndBondVecs[bestBondEnd].first);
+    bestBond.setBondDir(bestBondDir);
 
-    wedgeBonds[A::bondIndex(mol, bestBond)] =
-        std::make_unique<Chirality::WedgeInfoAtropisomer>(
-            A::bondIndex(mol, bond), bestBondDir);
+    wedgeBonds[bestBond.index()] =
+        std::make_unique<Chirality::WedgeInfoAtropisomer>(bond.index(),
+                                                          bestBondDir);
 
   } else {
-    logNoGoodBond(mol, bond);
+    logNoGoodBond(mol, bond.descriptor());
     return false;
   }
 
@@ -1413,12 +1410,13 @@ bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bond, ConfRef conf,
 }
 
 template <class Mol, class BondRef, class ConfRef>
-bool wedgeBondFromAtropisomerOneBond3d(Mol &mol, BondRef bond, ConfRef conf,
+bool wedgeBondFromAtropisomerOneBond3d(Mol &mol, BondRef bondRef, ConfRef conf,
                                        WedgeInfoMap &wedgeBonds) {
   using A = MolAccessor<Mol>;
   using BondT = std::remove_cvref_t<BondRef>;
+  const BondHandle<Mol> bond(mol, bondRef);
   AtomAndBonds<Mol> atomAndBondVecs[2];
-  if (!AtropisomerBonds::getAtropisomerAtomsAndBonds(mol, bond,
+  if (!AtropisomerBonds::getAtropisomerAtomsAndBonds(mol, bond.descriptor(),
                                                      atomAndBondVecs)) {
     return false;  // not an atropisomer
   }
@@ -1434,16 +1432,17 @@ bool wedgeBondFromAtropisomerOneBond3d(Mol &mol, BondRef bond, ConfRef conf,
   std::vector<BondT> useBonds;
 
   for (unsigned int whichEnd = 0; whichEnd < 2; ++whichEnd) {
-    for (const auto endBond : atomAndBondVecs[whichEnd].second) {
-      auto bondDir = A::bondDir(mol, endBond);
+    for (const auto endBondRef : atomAndBondVecs[whichEnd].second) {
+      const BondHandle<Mol> endBond(mol, endBondRef);
+      auto bondDir = endBond.bondDir();
 
       // see if it is a wedge or hash and its origin is the atom in the
       // main bond
 
       if ((bondDir == Bond::BEGINWEDGE || bondDir == Bond::BEGINDASH) &&
-          A::beginAtom(mol, endBond) == atomAndBondVecs[whichEnd].first &&
-          Wedging::canHaveDirection(mol, endBond)) {
-        useBonds.push_back(endBond);
+          endBond.beginAtom().descriptor() == atomAndBondVecs[whichEnd].first &&
+          Wedging::canHaveDirection(mol, endBond.descriptor())) {
+        useBonds.push_back(endBondRef);
       }
     }
   }
@@ -1454,8 +1453,8 @@ bool wedgeBondFromAtropisomerOneBond3d(Mol &mol, BondRef bond, ConfRef conf,
 
   if (useBonds.size() > 0) {
     for (auto useBond : useBonds) {
-      A::setBondDir(mol, useBond,
-                    getBondDirForAtropisomer3d(mol, useBond, conf));
+      BondHandle<Mol>(mol, useBond)
+          .setBondDir(getBondDirForAtropisomer3d(mol, useBond, conf));
     }
 
     return true;
@@ -1474,12 +1473,13 @@ bool wedgeBondFromAtropisomerOneBond3d(Mol &mol, BondRef bond, ConfRef conf,
   BondDir bestBondDir = Bond::BondDir::NONE;
   bool bestBondIsSingle = false;
   for (unsigned int whichEnd = 0; whichEnd < 2; ++whichEnd) {
-    for (const auto bondToTry : atomAndBondVecs[whichEnd].second) {
-      const auto tryIdx = A::bondIndex(mol, bondToTry);
+    for (const auto bondToTryRef : atomAndBondVecs[whichEnd].second) {
+      const BondHandle<Mol> bondToTry(mol, bondToTryRef);
+      const auto tryIdx = bondToTry.index();
       // cannot use a bond that is not single, nor if it is already slated
       // to be used for a chiral center
 
-      if (!Wedging::canHaveDirection(mol, bondToTry) ||
+      if (!Wedging::canHaveDirection(mol, bondToTry.descriptor()) ||
           wedgeBonds.find(tryIdx) != wedgeBonds.end()) {
         continue;  // must be a single bond and not already spoken
                    // for by a chiral center
@@ -1488,11 +1488,12 @@ bool wedgeBondFromAtropisomerOneBond3d(Mol &mol, BondRef bond, ConfRef conf,
       // make sure the atoms on the bond are in the right order for the
       // wedge/hash the atom on the end of the main bond must be listed
       // first
-      startBondAt(mol, bondToTry, atomAndBondVecs[whichEnd].first);
+      startBondAt(mol, bondToTry.descriptor(), atomAndBondVecs[whichEnd].first);
 
-      if (A::bondDir(mol, bondToTry) != Bond::BondDir::NONE) {
-        if (A::beginAtom(mol, bondToTry) == atomAndBondVecs[whichEnd].first) {
-          logUnexpectedWedge(mol, bond);
+      if (bondToTry.bondDir() != Bond::BondDir::NONE) {
+        if (bondToTry.beginAtom().descriptor() ==
+            atomAndBondVecs[whichEnd].first) {
+          logUnexpectedWedge(mol, bond.descriptor());
           return false;
         } else {
           continue;  // wedge or hash bond affecting the OTHER atom
@@ -1511,33 +1512,35 @@ bool wedgeBondFromAtropisomerOneBond3d(Mol &mol, BondRef bond, ConfRef conf,
           ringSize = 0;
         }
       }
-      const bool isSingle =
-          A::bondType(mol, bondToTry) == Bond::BondType::SINGLE;
+      const bool isSingle = bondToTry.bondType() == Bond::BondType::SINGLE;
       if (ringCount > bestRingCount) {
         continue;
       } else if (ringCount < bestRingCount || ringSize > largestRingSize) {
-        bestBond = bondToTry;
+        bestBond = bondToTry.descriptor();
         foundBestBond = true;
         bestBondEnd = whichEnd;
         bestRingCount = ringCount;
         largestRingSize = ringSize;
         bestBondIsSingle = isSingle;
-        bestBondDir = getBondDirForAtropisomer3d(mol, bondToTry, conf);
+        bestBondDir =
+            getBondDirForAtropisomer3d(mol, bondToTry.descriptor(), conf);
       } else if (bestBondIsSingle && !isSingle) {
         continue;
       } else if (!bestBondIsSingle && isSingle) {
         bestBondEnd = whichEnd;
-        bestBond = bondToTry;
+        bestBond = bondToTry.descriptor();
         foundBestBond = true;
         bestRingCount = ringCount;
         bestBondIsSingle = true;
-        bestBondDir = getBondDirForAtropisomer3d(mol, bondToTry, conf);
+        bestBondDir =
+            getBondDirForAtropisomer3d(mol, bondToTry.descriptor(), conf);
       } else {
-        auto bondDir = getBondDirForAtropisomer3d(mol, bondToTry, conf);
+        auto bondDir =
+            getBondDirForAtropisomer3d(mol, bondToTry.descriptor(), conf);
         if (bestBondDir == Bond::BondDir::NONE ||
             (bestBondDir == Bond::BondDir::BEGINDASH &&
              bondDir == Bond::BondDir::BEGINWEDGE)) {
-          bestBond = bondToTry;
+          bestBond = bondToTry.descriptor();
           foundBestBond = true;
           bestBondEnd = whichEnd;
           bestRingCount = ringCount;
@@ -1556,12 +1559,12 @@ bool wedgeBondFromAtropisomerOneBond3d(Mol &mol, BondRef bond, ConfRef conf,
     // wedge/hash the atom on the end of the main bond must be listed
     // first for the wedge/has bond
     startBondAt(mol, bestBond, atomAndBondVecs[bestBondEnd].first);
-    A::setBondDir(mol, bestBond, bestBondDir);
-    wedgeBonds[A::bondIndex(mol, bestBond)] =
-        std::make_unique<Chirality::WedgeInfoAtropisomer>(
-            A::bondIndex(mol, bond), bestBondDir);
+    BondHandle<Mol>(mol, bestBond).setBondDir(bestBondDir);
+    wedgeBonds[BondHandle<Mol>(mol, bestBond).index()] =
+        std::make_unique<Chirality::WedgeInfoAtropisomer>(bond.index(),
+                                                          bestBondDir);
   } else {
-    logNoGoodBond(mol, bond);
+    logNoGoodBond(mol, bond.descriptor());
     return false;
   }
 
@@ -1578,27 +1581,29 @@ void wedgeBondsFromAtropisomers(Mol &mol, ConfRef conf,
     A::findSSSR(mol);
   }
 
-  for (auto bond : A::bonds(mol)) {
-    auto bondStereo = A::bondStereo(mol, bond);
+  for (auto bond : bondsOf(mol)) {
+    auto bondStereo = bond.bondStereo();
 
-    if (A::bondType(mol, bond) != Bond::BondType::SINGLE ||
+    if (bond.bondType() != Bond::BondType::SINGLE ||
         (bondStereo != Bond::BondStereo::STEREOATROPCW &&
          bondStereo != Bond::BondStereo::STEREOATROPCCW) ||
-        A::totalDegree(mol, A::beginAtom(mol, bond)) < 2 ||
-        A::totalDegree(mol, A::endAtom(mol, bond)) < 2 ||
-        A::totalDegree(mol, A::beginAtom(mol, bond)) > 3 ||
-        A::totalDegree(mol, A::endAtom(mol, bond)) > 3) {
+        bond.beginAtom().totalDegree() < 2 ||
+        bond.endAtom().totalDegree() < 2 ||
+        bond.beginAtom().totalDegree() > 3 ||
+        bond.endAtom().totalDegree() > 3) {
       continue;
     }
 
     if (A::hasConformer(mol, conf)) {
       if (A::conformerIs3D(mol, conf)) {
-        wedgeBondFromAtropisomerOneBond3d(mol, bond, conf, wedgeBonds);
+        wedgeBondFromAtropisomerOneBond3d(mol, bond.descriptor(), conf,
+                                          wedgeBonds);
       } else {
-        wedgeBondFromAtropisomerOneBond2d(mol, bond, conf, wedgeBonds);
+        wedgeBondFromAtropisomerOneBond2d(mol, bond.descriptor(), conf,
+                                          wedgeBonds);
       }
     } else {  // no conformer
-      wedgeBondFromAtropisomerOneBondNoConf(mol, bond, wedgeBonds);
+      wedgeBondFromAtropisomerOneBondNoConf(mol, bond.descriptor(), wedgeBonds);
     }
   }
 }
@@ -1611,26 +1616,26 @@ void getAllAtomIdsForStereoGroup(const Mol &mol, const AtomRange &groupAtoms,
                                  const BondRange &groupBonds,
                                  std::vector<unsigned int> &atomIds,
                                  const WedgeInfoMap &wedgeBonds) {
-  using A = MolAccessor<Mol>;
   atomIds.clear();
   for (const auto atom : groupAtoms) {
-    atomIds.push_back(A::atomIndex(mol, atom));
+    atomIds.push_back(AtomHandle<const Mol>(mol, atom).index());
   }
 
-  for (const auto bond : groupBonds) {
+  for (const auto bondRef : groupBonds) {
     // figure out which atoms of the bond get wedge/hash indications
     // mark the atom with the wedge/hash
 
-    const auto bondIdx = A::bondIndex(mol, bond);
-    for (auto atom : {A::beginAtom(mol, bond), A::endAtom(mol, bond)}) {
-      const auto atomIdx = A::atomIndex(mol, atom);
-      for (const auto atomBond : A::atomBonds(mol, atom)) {
-        if (A::bondIndex(mol, atomBond) == bondIdx) {
+    const BondHandle<const Mol> bond(mol, bondRef);
+    const auto bondIdx = bond.index();
+    for (auto atom : {bond.beginAtom(), bond.endAtom()}) {
+      const auto atomIdx = atom.index();
+      for (const auto atomBond : atom.bonds()) {
+        if (atomBond.index() == bondIdx) {
           continue;
         }
 
-        const auto dir = A::bondDir(mol, atomBond);
-        const auto wbi = wedgeBonds.find(A::bondIndex(mol, atomBond));
+        const auto dir = atomBond.bondDir();
+        const auto wbi = wedgeBonds.find(atomBond.index());
         if (dir == Bond::BEGINWEDGE || dir == Bond::BEGINDASH ||
             (wbi != wedgeBonds.end() &&
              wbi->second->getType() ==

@@ -28,6 +28,7 @@
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/Atropisomers.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/Shared/WedgeBonds.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/StereoGroup.h>
@@ -482,7 +483,6 @@ std::string getSgroupDataBlock(const Mol &mol,
 template <class Mol>
 std::string getAtomLabelBlock(const Mol &mol,
                               const std::vector<unsigned int> &atomOrder) {
-  using A = MolAccessor<Mol>;
   std::string res = "";
   for (auto idx : atomOrder) {
     if (idx != atomOrder.front()) {
@@ -490,25 +490,21 @@ std::string getAtomLabelBlock(const Mol &mol,
     }
     std::string lbl;
     int val;
-    const auto atom = A::atomWithIndex(mol, idx);
-    if (A::atomPropIfPresent(mol, atom,
-                             common_properties::_QueryAtomGenericLabel, lbl)) {
+    const auto atom = atomAt(mol, idx);
+    if (atom.propIfPresent(common_properties::_QueryAtomGenericLabel, lbl)) {
       res += quoteString(lbl + "_p", labelAllowedSpecialChars);
-    } else if (!A::atomicNum(mol, atom) &&
-               A::atomPropIfPresent(mol, atom, common_properties::dummyLabel,
-                                    lbl) &&
+    } else if (!atom.atomicNum() &&
+               atom.propIfPresent(common_properties::dummyLabel, lbl) &&
                std::find(pseudoatoms.begin(), pseudoatoms.end(), lbl) !=
                    pseudoatoms.end()) {
       res += quoteString(lbl + "_p", labelAllowedSpecialChars);
-    } else if (!A::atomicNum(mol, atom) &&
-               A::atomPropIfPresent(mol, atom,
-                                    common_properties::_fromAttachPoint, val) &&
+    } else if (!atom.atomicNum() &&
+               atom.propIfPresent(common_properties::_fromAttachPoint, val) &&
                (val == 1 || val == 2)) {
       res += quoteString(
           std::string(MolOps::attachmentPointLabelPrefix) + std::to_string(val),
           labelAllowedSpecialChars);
-    } else if (A::atomPropIfPresent(mol, atom, common_properties::atomLabel,
-                                    lbl)) {
+    } else if (atom.propIfPresent(common_properties::atomLabel, lbl)) {
       res += quoteString(lbl, labelAllowedSpecialChars);
     }
   }
@@ -524,7 +520,6 @@ template <class Mol>
 std::string getValueBlock(const Mol &mol,
                           const std::vector<unsigned int> &atomOrder,
                           std::string_view prop) {
-  using A = MolAccessor<Mol>;
   std::string res = "";
   bool first = true;
   for (auto idx : atomOrder) {
@@ -534,7 +529,7 @@ std::string getValueBlock(const Mol &mol,
       first = false;
     }
     std::string lbl;
-    if (A::atomPropIfPresent(mol, A::atomWithIndex(mol, idx), prop, lbl)) {
+    if (atomAt(mol, idx).propIfPresent(prop, lbl)) {
       res += quoteString(lbl, atomPropAllowedSpecialChars);
     }
   }
@@ -544,12 +539,11 @@ std::string getValueBlock(const Mol &mol,
 template <class Mol>
 std::string getRadicalBlock(const Mol &mol,
                             const std::vector<unsigned int> &atomOrder) {
-  using A = MolAccessor<Mol>;
   std::string res = "";
   std::map<unsigned int, std::vector<unsigned int>> rads;
   for (unsigned int i = 0; i < atomOrder.size(); ++i) {
     auto idx = atomOrder[i];
-    auto nrad = A::numRadicalElectrons(mol, A::atomWithIndex(mol, idx));
+    auto nrad = atomAt(mol, idx).numRadicalElectrons();
     if (nrad) {
       rads[nrad].push_back(i);
     }
@@ -615,7 +609,6 @@ std::string getCoordsBlock(const Mol &mol,
 template <class Mol>
 std::string getAtomPropsBlock(const Mol &mol,
                               const std::vector<unsigned int> &atomOrder) {
-  using A = MolAccessor<Mol>;
   constexpr std::array<std::string_view, 7> skip = {
       common_properties::atomLabel,       common_properties::molFileValue,
       common_properties::molParity,       common_properties::molAtomMapNumber,
@@ -624,13 +617,12 @@ std::string getAtomPropsBlock(const Mol &mol,
   std::string res = "";
   unsigned int which = 0;
   for (auto idx : atomOrder) {
-    const auto atom = A::atomWithIndex(mol, idx);
+    const auto atom = atomAt(mol, idx);
     bool isAttachmentPoint =
-        !A::atomicNum(mol, atom) &&
-        A::hasAtomProp(mol, atom, common_properties::_fromAttachPoint);
-    for (const auto &pn : A::atomPropNames(mol, atom)) {
+        !atom.atomicNum() && atom.hasProp(common_properties::_fromAttachPoint);
+    for (const auto &pn : atom.propNames()) {
       if (std::find(skip.begin(), skip.end(), pn) == skip.end()) {
-        std::string pv = A::atomPropString(mol, atom, pn);
+        std::string pv = atom.propString(pn);
         if (pn == "dummyLabel" &&
             (isAttachmentPoint || pv == "*" ||
              std::find(pseudoatoms.begin(), pseudoatoms.end(), pv) !=
@@ -664,18 +656,17 @@ std::string getBondConfigBlock(Mol &mol,
                                bool coordsIncluded, ConfRef conf,
                                const WedgeInfoMap &wedgeBonds,
                                bool atropisomerOnly = false) {
-  using A = MolAccessor<Mol>;
   std::map<std::string, std::vector<std::string>> wParts;
   for (unsigned int i = 0; i < bondOrder.size(); ++i) {
     auto idx = bondOrder[i];
-    const auto bond = A::bondWithIndex(mol, idx);
-    unsigned int wedgeStartAtomIdx = A::beginAtomIndex(mol, bond);
+    const auto bond = bondAt(mol, idx);
+    unsigned int wedgeStartAtomIdx = bond.beginAtomIndex();
 
-    if (!Wedging::canHaveDirection(mol, bond)) {
+    if (!Wedging::canHaveDirection(mol, bond.descriptor())) {
       continue;
     }
     // when figuring out what to output for the bond, favor the wedge state:
-    Bond::BondDir bd = A::bondDir(mol, bond);
+    Bond::BondDir bd = bond.bondDir();
     switch (bd) {
       case Bond::BondDir::BEGINDASH:
       case Bond::BondDir::BEGINWEDGE:
@@ -693,13 +684,13 @@ std::string getBondConfigBlock(Mol &mol,
 
     bool isAnAtropisomer = false;
 
-    const auto firstAtom = A::beginAtom(mol, bond);
+    const auto firstAtom = bond.beginAtom();
     if (bd == Bond::BondDir::BEGINDASH || bd == Bond::BondDir::BEGINWEDGE) {
-      for (const auto bondNbr : A::atomBonds(mol, firstAtom)) {
-        if (A::bondIndex(mol, bondNbr) == idx) {
+      for (const auto bondNbr : firstAtom.bonds()) {
+        if (bondNbr.index() == idx) {
           continue;  // a bond is not its own neighbor
         }
-        const auto nbrStereo = A::bondStereo(mol, bondNbr);
+        const auto nbrStereo = bondNbr.bondStereo();
         if (nbrStereo == Bond::BondStereo::STEREOATROPCW ||
             nbrStereo == Bond::BondStereo::STEREOATROPCCW) {
           isAnAtropisomer = true;
@@ -709,16 +700,16 @@ std::string getBondConfigBlock(Mol &mol,
           if (!coordsIncluded && isAnAtropisomer) {
             AtropisomerWedging::AtomAndBonds<Mol> atomAndBondVecs[2];
             if (!AtropisomerBonds::getAtropisomerAtomsAndBonds(
-                    mol, bondNbr, atomAndBondVecs)) {
+                    mol, bondNbr.descriptor(), atomAndBondVecs)) {
               throw ValueErrorException("Internal error - should not occur");
               // should not happen
             } else {
               unsigned int swaps = 0;
 
               unsigned int firstReorderedIdx =
-                  outputPosition(atomOrder, A::beginAtomIndex(mol, bondNbr));
+                  outputPosition(atomOrder, bondNbr.beginAtomIndex());
               unsigned int secondReorderedIdx =
-                  outputPosition(atomOrder, A::endAtomIndex(mol, bondNbr));
+                  outputPosition(atomOrder, bondNbr.endAtomIndex());
               if (firstReorderedIdx > secondReorderedIdx) {
                 ++swaps;
               }
@@ -727,16 +718,18 @@ std::string getBondConfigBlock(Mol &mol,
                    ++bondAtomIndex) {
                 const auto &[endAtom, endBonds] =
                     atomAndBondVecs[bondAtomIndex];
-                if (endAtom == firstAtom) {
+                if (endAtom == firstAtom.descriptor()) {
                   continue;  // swapped atoms on the side where the wedge bond
                              // is does NOT change the wedge bond
                 }
                 if (endBonds.size() == 2) {
-                  const auto endAtomIdx = A::atomIndex(mol, endAtom);
+                  const auto endAtomIdx = AtomHandle<Mol>(mol, endAtom).index();
                   unsigned int firstOtherAtomIdx =
-                      A::otherAtomIndex(mol, endBonds[0], endAtomIdx);
+                      BondHandle<Mol>(mol, endBonds[0])
+                          .otherAtomIndex(endAtomIdx);
                   unsigned int secondOtherAtomIdx =
-                      A::otherAtomIndex(mol, endBonds[1], endAtomIdx);
+                      BondHandle<Mol>(mol, endBonds[1])
+                          .otherAtomIndex(endAtomIdx);
 
                   unsigned int firstReorderedAtomIdx =
                       outputPosition(atomOrder, firstOtherAtomIdx);
@@ -772,8 +765,7 @@ std::string getBondConfigBlock(Mol &mol,
               //  chiral atom
       unsigned int cfg = 0;
       if (bd == Bond::BondDir::NONE &&
-          A::bondPropIfPresent(mol, bond, common_properties::_MolFileBondCfg,
-                               cfg)) {
+          bond.propIfPresent(common_properties::_MolFileBondCfg, cfg)) {
         switch (cfg) {
           case 1:
             bd = Bond::BondDir::BEGINWEDGE;
@@ -793,15 +785,15 @@ std::string getBondConfigBlock(Mol &mol,
       if (bd == Bond::BondDir::NONE && coordsIncluded) {
         Bond::BondDir dir;
         bool reverse;
-        Wedging::getWedgeBondStereoInfo(mol, bond, wedgeBonds, conf, dir,
-                                        reverse);
+        Wedging::getWedgeBondStereoInfo(mol, bond.descriptor(), wedgeBonds,
+                                        conf, dir, reverse);
         // only a picked wedge or dash is written
         if (dir == Bond::BondDir::BEGINWEDGE ||
             dir == Bond::BondDir::BEGINDASH) {
           bd = dir;
         }
         if (reverse) {
-          wedgeStartAtomIdx = A::endAtomIndex(mol, bond);
+          wedgeStartAtomIdx = bond.endAtomIndex();
         }
       }
     }
@@ -843,14 +835,13 @@ std::string getCoordOrHydrogenBondsBlock(
     const Mol &mol, Bond::BondType bondType, const std::string &symbol,
     const std::vector<unsigned int> &atomOrder,
     const std::vector<unsigned int> &bondOrder) {
-  using A = MolAccessor<Mol>;
   std::string res = "";
   for (unsigned int i = 0; i < bondOrder.size(); ++i) {
-    const auto bond = A::bondWithIndex(mol, bondOrder[i]);
-    if (A::bondType(mol, bond) != bondType) {
+    const auto bond = bondAt(mol, bondOrder[i]);
+    if (bond.bondType() != bondType) {
       continue;
     }
-    auto begAtomOrder = outputPosition(atomOrder, A::beginAtomIndex(mol, bond));
+    auto begAtomOrder = outputPosition(atomOrder, bond.beginAtomIndex());
     if (!res.empty()) {
       res += ",";
     } else {
@@ -864,11 +855,10 @@ std::string getCoordOrHydrogenBondsBlock(
 template <class Mol>
 std::string getZeroBondsBlock(const Mol &mol,
                               const std::vector<unsigned int> &bondOrder) {
-  using A = MolAccessor<Mol>;
   std::string res = "";
   for (unsigned int i = 0; i < bondOrder.size(); ++i) {
-    const auto bond = A::bondWithIndex(mol, bondOrder[i]);
-    if (A::bondType(mol, bond) != Bond::BondType::ZERO) {
+    const auto bond = bondAt(mol, bondOrder[i]);
+    if (bond.bondType() != Bond::BondType::ZERO) {
       continue;
     }
     if (!res.empty()) {
@@ -900,13 +890,13 @@ std::string getRingBondCisTransBlock(
       // we only do ring bonds of a minimum size
       continue;
     }
-    const auto bond = A::bondWithIndex(mol, idx);
-    const auto bondType = A::bondType(mol, bond);
+    const auto bond = bondAt(mol, idx);
+    const auto bondType = bond.bondType();
     if (bondType != Bond::BondType::DOUBLE &&
         bondType != Bond::BondType::AROMATIC) {
       continue;
     }
-    Bond::BondStereo bstereo = A::bondStereo(mol, bond);
+    Bond::BondStereo bstereo = bond.bondStereo();
     if (bstereo != Bond::BondStereo::STEREOANY &&
         bstereo != Bond::BondStereo::STEREOCIS &&
         bstereo != Bond::BondStereo::STEREOTRANS) {
@@ -924,33 +914,33 @@ std::string getRingBondCisTransBlock(
       }
       ctu += label;
     } else {
-      const auto begAtom = A::beginAtom(mol, bond);
-      const auto endAtom = A::endAtom(mol, bond);
-      const auto &stereoAtoms = A::stereoAtoms(mol, bond);
+      const auto begAtom = bond.beginAtom();
+      const auto endAtom = bond.endAtom();
+      const auto &stereoAtoms = bond.stereoAtoms();
       bool needSwap = false;
       // TODO(skearnes/rdkit#106): atomOrder maps an output position to an
       // atom, and the swap test indexes it with a bool.
-      if (A::degree(mol, begAtom) > 2) {
+      if (begAtom.degree() > 2) {
         unsigned int o1 = atomOrder[stereoAtoms[0]];
-        for (const auto nbr : A::atomNeighbors(mol, begAtom)) {
+        for (const auto nbr : begAtom.neighbors()) {
           if (nbr == endAtom ||
-              A::atomIndex(mol, nbr) == static_cast<unsigned>(stereoAtoms[0])) {
+              nbr.index() == static_cast<unsigned>(stereoAtoms[0])) {
             continue;
           }
-          if (atomOrder[A::atomIndex(mol, nbr) < o1]) {
+          if (atomOrder[nbr.index() < o1]) {
             // this neighbor came first, we need to swap:
             needSwap = !needSwap;
           }
         }
       }
-      if (A::degree(mol, endAtom) > 2) {
+      if (endAtom.degree() > 2) {
         unsigned int o1 = atomOrder[stereoAtoms[1]];
-        for (const auto nbr : A::atomNeighbors(mol, endAtom)) {
+        for (const auto nbr : endAtom.neighbors()) {
           if (nbr == begAtom ||
-              A::atomIndex(mol, nbr) == static_cast<unsigned>(stereoAtoms[1])) {
+              nbr.index() == static_cast<unsigned>(stereoAtoms[1])) {
             continue;
           }
-          if (atomOrder[A::atomIndex(mol, nbr) < o1]) {
+          if (atomOrder[nbr.index() < o1]) {
             // this neighbor came first, we need to swap:
             needSwap = !needSwap;
           }
@@ -991,7 +981,7 @@ std::string getLinkNodesBlock(const Mol &mol,
         return number - 1;
       },
       [&mol](unsigned int atom1, unsigned int atom2) {
-        return A::hasBond(A::bondBetween(mol, atom1, atom2));
+        return static_cast<bool>(bondBetween(mol, atom1, atom2));
       });
   if (linkNodes.empty()) {
     return "";
@@ -1008,7 +998,7 @@ std::string getLinkNodesBlock(const Mol &mol,
   for (const auto &ln : linkNodes) {
     unsigned int atomIdx = revOrder[ln.bondAtoms[0].first];
     res << atomIdx << ":" << ln.minRep << "." << ln.maxRep;
-    if (A::degree(mol, A::atomWithIndex(mol, ln.bondAtoms[0].first)) > 2) {
+    if (atomAt(mol, ln.bondAtoms[0].first).degree() > 2) {
       // include the outer atom indices
       res << "." << revOrder[ln.bondAtoms[0].second] << "."
           << revOrder[ln.bondAtoms[1].second];
@@ -1048,14 +1038,14 @@ std::string getCXExtensions(Mol &mol,
   bool needLabels = false;
   bool needValues = false;
   for (auto idx : atomOrder) {
-    const auto at = A::atomWithIndex(mol, idx);
-    if (A::hasAtomProp(mol, at, common_properties::atomLabel) ||
-        A::hasAtomProp(mol, at, common_properties::_QueryAtomGenericLabel) ||
-        A::hasAtomProp(mol, at, common_properties::dummyLabel) ||
-        A::hasAtomProp(mol, at, common_properties::_fromAttachPoint)) {
+    const auto at = atomAt(mol, idx);
+    if (at.hasProp(common_properties::atomLabel) ||
+        at.hasProp(common_properties::_QueryAtomGenericLabel) ||
+        at.hasProp(common_properties::dummyLabel) ||
+        at.hasProp(common_properties::_fromAttachPoint)) {
       needLabels = true;
     }
-    if (A::hasAtomProp(mol, at, common_properties::molFileValue)) {
+    if (at.hasProp(common_properties::molFileValue)) {
       needValues = true;
     }
   }

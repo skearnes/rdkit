@@ -22,6 +22,7 @@
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
 #include <GraphMol/Fingerprints/MorganGenerator.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/hash/hash.hpp>
 
@@ -63,15 +64,15 @@ bool useCIPLabeler() {
 
 //! The stereo a double bond contributes to its invariant: its bond stereo,
 //! or STEREOE or STEREOZ for a bond with that label from CIPLabeler.
-template <class Mol, class BondRef>
-int32_t doubleBondStereo(const Mol &mol, BondRef bond) {
-  using A = MolAccessor<Mol>;
-  auto bondStereo = static_cast<int32_t>(A::bondStereo(mol, bond));
+template <class Mol>
+int32_t doubleBondStereo(BondHandle<const Mol> bond) {
+  auto bondStereo = static_cast<int32_t>(bond.bondStereo());
   if (useCIPLabeler<Mol>()) {
-    MorganChirality<Mol>::ensureLabels(mol);
+    MorganChirality<Mol>::ensureLabels(bond.mol());
     // for backwards compatibility, if we are E or Z, set those,
     // otherwise just use whatever the bondStereo is set to.
-    const std::string cipCode = MorganChirality<Mol>::bondCode(mol, bond);
+    const std::string cipCode =
+        MorganChirality<Mol>::bondCode(bond.mol(), bond.descriptor());
     if (cipCode == "E") {
       bondStereo = static_cast<int32_t>(Bond::STEREOE);
     } else if (cipCode == "Z") {
@@ -88,23 +89,22 @@ void getBondInvariants(const Mol &mol, std::vector<std::uint32_t> &result,
                        bool useBondTypes, bool useChirality) {
   using A = MolAccessor<Mol>;
   for (unsigned int i = 0; i < A::numBonds(mol); ++i) {
-    const auto bond = A::bondWithIndex(mol, i);
+    const auto bond = bondAt(mol, i);
     int32_t bondInvariant = 1;
     if (useBondTypes) {
-      if (!useChirality || A::bondType(mol, bond) != Bond::DOUBLE ||
-          A::bondStereo(mol, bond) == Bond::STEREONONE) {
-        bondInvariant = static_cast<int32_t>(A::bondType(mol, bond));
+      if (!useChirality || bond.bondType() != Bond::DOUBLE ||
+          bond.bondStereo() == Bond::STEREONONE) {
+        bondInvariant = static_cast<int32_t>(bond.bondType());
       } else {
-        const int32_t bondStereo = doubleBondStereo(mol, bond);
+        const int32_t bondStereo = doubleBondStereo(bond);
         const int32_t stereoOffset = 100;
         const int32_t bondTypeOffset = 10;
-        bondInvariant =
-            stereoOffset +
-            bondTypeOffset * static_cast<int32_t>(A::bondType(mol, bond)) +
-            bondStereo;
+        bondInvariant = stereoOffset +
+                        bondTypeOffset * static_cast<int32_t>(bond.bondType()) +
+                        bondStereo;
       }
     }
-    result[A::bondIndex(mol, bond)] = static_cast<int32_t>(bondInvariant);
+    result[bond.index()] = static_cast<int32_t>(bondInvariant);
   }
 }
 
@@ -252,8 +252,8 @@ std::vector<Environment> getEnvironments(
       // skip atoms which will not generate unique environments
       // (neighborhoods) anymore
       if (!deadAtoms[atomIdx]) {
-        const auto tAtom = A::atomWithIndex(mol, atomIdx);
-        if (!A::degree(mol, tAtom)) {
+        const auto tAtom = atomAt(mol, atomIdx);
+        if (!tAtom.degree()) {
           deadAtoms.set(atomIdx, 1);
           continue;
         }
@@ -263,11 +263,11 @@ std::vector<Environment> getEnvironments(
         // haven't seen a molecule of this size.
         neighborhoodInvariants.clear();
 
-        for (const auto bond : A::atomBonds(mol, tAtom)) {
-          const unsigned int bondIdx = A::bondIndex(mol, bond);
+        for (const auto bond : tAtom.bonds()) {
+          const unsigned int bondIdx = bond.index();
           roundAtomNeighborhoods[atomIdx][bondIdx] = 1;
 
-          unsigned int oIdx = A::otherAtomIndex(mol, bond, atomIdx);
+          unsigned int oIdx = bond.otherAtomIndex(atomIdx);
           roundAtomNeighborhoods[atomIdx] |= atomNeighborhoods[oIdx];
 
           auto bt = static_cast<int32_t>((*bondInvariants)[bondIdx]);
@@ -281,8 +281,7 @@ std::vector<Environment> getEnvironments(
         // "chiral"
         std::uint32_t invar = layer;
         gboost::hash_combine(invar, currentInvariants[atomIdx]);
-        bool looksChiral =
-            (A::chiralTag(mol, tAtom) != Atom::CHI_UNSPECIFIED);
+        bool looksChiral = (tAtom.chiralTag() != Atom::CHI_UNSPECIFIED);
         for (std::vector<std::pair<int32_t, uint32_t>>::const_iterator it =
                  neighborhoodInvariants.begin();
              it != neighborhoodInvariants.end(); ++it) {
@@ -304,7 +303,8 @@ std::vector<Environment> getEnvironments(
         if (morganArguments->df_includeChirality && looksChiral) {
           chiralAtoms[atomIdx] = 1;
           // add an extra value to the invariant to reflect chirality:
-          const std::string cip = MorganChirality<Mol>::atomCode(mol, tAtom);
+          const std::string cip =
+              MorganChirality<Mol>::atomCode(mol, tAtom.descriptor());
           if (cip == "R") {
             gboost::hash_combine(invar, 3);
           } else if (cip == "S") {

@@ -11,6 +11,7 @@
 
 #include <GraphMol/SmilesParse/Shared/CXSmilesWrite.h>
 #include <GraphMol/SmilesParse/Shared/SmilesWrite.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/Shared/WedgeBonds.h>
 #include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/MolOps.h>
@@ -39,21 +40,20 @@ void checkNoQueries(const RDMol &mol) {
 //! have a direction, but gives a wavy bond the direction UNKNOWN and keeps its
 //! configuration, which the CXSMILES writer reads.
 void clearBondDirs(RDMol &mol) {
-  using A = MolAccessor<RDMol>;
   for (std::uint32_t bondIdx = 0; bondIdx < mol.getNumBonds(); ++bondIdx) {
     if (!Shared::Wedging::canHaveDirection(mol, bondIdx)) {
       continue;
     }
+    const Shared::BondHandle<RDMol> bond(mol, bondIdx);
     unsigned int cfg = 0;
-    if (A::bondPropIfPresent(mol, bondIdx, common_properties::_MolFileBondCfg,
-                             cfg) &&
+    if (bond.propIfPresent(common_properties::_MolFileBondCfg, cfg) &&
         cfg == 2) {
-      A::setBondDir(mol, bondIdx, Bond::BondDir::UNKNOWN);
+      bond.setBondDir(Bond::BondDir::UNKNOWN);
     } else {
-      if (A::bondDir(mol, bondIdx) != Bond::BondDir::NONE) {
-        A::setBondDir(mol, bondIdx, Bond::BondDir::NONE);
+      if (bond.bondDir() != Bond::BondDir::NONE) {
+        bond.setBondDir(Bond::BondDir::NONE);
       }
-      A::clearBondProp(mol, bondIdx, common_properties::_MolFileBondCfg);
+      bond.clearProp(common_properties::_MolFileBondCfg);
     }
   }
 }
