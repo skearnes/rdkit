@@ -19,6 +19,7 @@
 #include <GraphMol/Bridgeheads.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 
 #include <boost/dynamic_bitset.hpp>
@@ -113,8 +114,8 @@ std::vector<MolOps::Bridgehead> findBridgeheads(
     const auto &ringi = bondRings[i];
     const auto &ringj = bondRings[j];
     unsigned int ringBondCount = 0;
-    for (const auto bnd : A::atomBonds(mol, A::atomWithIndex(mol, ai))) {
-      const auto bi = A::bondIndex(mol, bnd);
+    for (const auto bnd : atomAt(mol, ai).bonds()) {
+      const auto bi = bnd.index();
       if (bondsAreInSharedRings.test(bi) &&
           (std::ranges::find(ringi, bi) != ringi.end() ||
            std::ranges::find(ringj, bi) != ringj.end())) {
@@ -135,9 +136,8 @@ std::vector<MolOps::Bridgehead> findBridgeheads(
     // limit the atoms we consider to the atoms involved in those bonds.
     std::set<unsigned int> commonAtoms;
     for (const auto bi : sharedBonds) {
-      const auto bondi = A::bondWithIndex(mol, bi);
-      for (const auto ai :
-           {A::beginAtomIndex(mol, bondi), A::endAtomIndex(mol, bondi)}) {
+      const auto bondi = bondAt(mol, bi);
+      for (const auto ai : {bondi.beginAtomIndex(), bondi.endAtomIndex()}) {
         if (getAtomSharedRingBondCount(ai, i, j) < 3) {
           continue;
         }
