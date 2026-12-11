@@ -48,27 +48,17 @@ bool inOrganicSubset(int atomicNumber) {
   }
 }
 
-namespace {
-// The molecule an atom or bond belongs to, or an empty one when it belongs to
-// none: the writers then read nothing from the molecule.
-template <class T>
-const ROMol &owningMolOrEmpty(const T *obj) {
-  static const ROMol noMol;
-  return obj->hasOwningMol() ? obj->getOwningMol() : noMol;
-}
-}  // namespace
-
 std::string GetAtomSmiles(const Atom *atom, const SmilesWriteParams &params) {
   PRECONDITION(atom, "bad atom");
-  return Shared::SmilesWriting::getAtomSmiles(owningMolOrEmpty(atom), atom,
-                                              params);
+  return Shared::SmilesWriting::getAtomSmiles(
+      Shared::detail::owningMolOrEmpty(atom), atom, params);
 }
 
 std::string GetBondSmiles(const Bond *bond, const SmilesWriteParams &params,
                           int atomToLeftIdx) {
   PRECONDITION(bond, "bad bond");
-  auto res = Shared::SmilesWriting::getBondSmiles(owningMolOrEmpty(bond), bond,
-                                                  params, atomToLeftIdx);
+  auto res = Shared::SmilesWriting::getBondSmiles(
+      Shared::detail::owningMolOrEmpty(bond), bond, params, atomToLeftIdx);
   bond->clearProp(common_properties::_TraversalRingClosureBond);
   return res;
 }

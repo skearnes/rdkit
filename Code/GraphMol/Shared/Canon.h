@@ -212,7 +212,7 @@ Bond::BondDir getReferenceDirection(
 
   // If we're not looking at the bonds used to determine the
   // stereochemistry, we need to flip the setting on the other bond:
-  const INT_VECT &stereoAtoms = dblBond.getStereoAtoms();
+  const auto &stereoAtoms = dblBond.getStereoAtoms();
 
   if (refAtom.getDegree() == 3 &&
       std::ranges::find(stereoAtoms,
@@ -280,10 +280,10 @@ bool handleDirConflictsAcrossDoubleBond(
     bool isSecondFromAtom2Flipped, std::vector<int8_t> &bondDirCounts,
     std::vector<int8_t> &atomDirCounts) {
   PRECONDITION(
-      atom1DirsAreConsistent || MolHandle<Mol>::hasBond(secondFromAtom1),
+      atom1DirsAreConsistent || secondFromAtom1 != MolHandle<Mol>::noBond(),
       "bad second bond");
   PRECONDITION(
-      atom2DirsAreConsistent || MolHandle<Mol>::hasBond(secondFromAtom2),
+      atom2DirsAreConsistent || secondFromAtom2 != MolHandle<Mol>::noBond(),
       "bad second bond");
 
   if (atom1DirsAreConsistent && atom2DirsAreConsistent) {
@@ -482,9 +482,9 @@ void canonicalizeDoubleBond(BondHandle<Mol> dblBond,
       if (bondDirCounts[bondIdx] > 0) {
         dirSet = true;
       }
-      if (!MolHandle<Mol>::hasBond(firstNeighborBond) ||
+      if (firstNeighborBond == MolHandle<Mol>::noBond() ||
           bondVisitOrders[bondIdx] < firstVisitOrder) {
-        if (MolHandle<Mol>::hasBond(firstNeighborBond)) {
+        if (firstNeighborBond != MolHandle<Mol>::noBond()) {
           secondNeighborBond = firstNeighborBond;
         }
         firstNeighborBond = bond.descriptor();
@@ -504,8 +504,8 @@ void canonicalizeDoubleBond(BondHandle<Mol> dblBond,
   //   This really shouldn't be a problem, but molecules can end up in odd
   //   states; for example, allenes can end up here. Instead of checking for
   //   them explicitly, exit early in any such possible state.
-  if (!MolHandle<Mol>::hasBond(firstFromAtom1Descriptor) ||
-      !MolHandle<Mol>::hasBond(firstFromAtom2Descriptor)) {
+  if (firstFromAtom1Descriptor == MolHandle<Mol>::noBond() ||
+      firstFromAtom2Descriptor == MolHandle<Mol>::noBond()) {
     return;
   }
   const auto firstFromAtom1 = BondHandle<Mol>(mol, firstFromAtom1Descriptor);
@@ -885,7 +885,7 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
           continue;
         }
         auto nbrDblBnd = getNeighboringStereoBond(dblBondAtom, nbrBond);
-        if (MolHandle<Mol>::hasBond(nbrDblBnd)) {
+        if (nbrDblBnd != MolHandle<Mol>::noBond()) {
           currentNbrs.push_back(nbrDblBnd);
         }
       }

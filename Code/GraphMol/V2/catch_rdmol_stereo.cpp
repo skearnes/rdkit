@@ -22,6 +22,7 @@
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/StereoGroup.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/RDMolConversion.h>
@@ -640,4 +641,32 @@ TEST_CASE("findPotentialStereo with cleanIt clears stereo a bond cannot have") {
   RDMol rdmol = v2::toRDMol(*mol);
   v2::Chirality::findPotentialStereo(rdmol, cleanIt);
   CHECK(v2::toRWMol(rdmol).getBondWithIdx(0)->getStereo() == expected);
+}
+
+TEST_CASE("Bond handles read the stereo atoms v1's bonds hold") {
+  for (const auto &smiles : {"F/C=C/Cl", "F/C=C(/Br)Cl", "CC=CC"}) {
+    CAPTURE(smiles);
+    std::unique_ptr<RWMol> mol(SmilesToMol(smiles));
+    REQUIRE(mol);
+    const RDMol rdmol = v2::toRDMol(*mol);
+    for (const auto *bond : mol->bonds()) {
+      const auto atoms = Shared::BondHandle<const RDMol>(rdmol, bond->getIdx())
+                             .getStereoAtoms();
+      const auto &expected = bond->getStereoAtoms();
+      CHECK(atoms.size() == expected.size());
+      CHECK(atoms.empty() == expected.empty());
+      CHECK(std::ranges::equal(atoms, expected));
+      CHECK(INT_VECT(atoms) == expected);
+    }
+  }
+  std::unique_ptr<RWMol> mol(SmilesToMol("F/C=C/Cl"));
+  REQUIRE(mol);
+  REQUIRE(mol->getBondWithIdx(1)->getStereoAtoms() == INT_VECT{0, 3});
+  const RDMol rdmol = v2::toRDMol(*mol);
+  const auto atoms =
+      Shared::BondHandle<const RDMol>(rdmol, 1u).getStereoAtoms();
+  CHECK(atoms[0] == 0);
+  CHECK(atoms[1] == 3);
+  CHECK_THROWS_AS(atoms[2], Invar::Invariant);
+  CHECK(Shared::BondHandle<const RDMol>(rdmol, 0u).getStereoAtoms().empty());
 }

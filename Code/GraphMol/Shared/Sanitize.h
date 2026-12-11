@@ -166,7 +166,7 @@ void phosphorusCleanup(Mol &mol, AtomRef atomRef) {
         hasDoubleToCorN = true;
       }
     }  // end of loop over the first neigh
-    if (hasDoubleToCorN && MolHandle<Mol>::hasBond(dbl_to_O)) {
+    if (hasDoubleToCorN && dbl_to_O != molecule.noBond()) {
       AtomHandle<Mol>(mol, O_atom).setFormalCharge(-1);
       BondHandle<Mol>(mol, dbl_to_O).setBondType(BondType::SINGLE);
       atom.setFormalCharge(1);
