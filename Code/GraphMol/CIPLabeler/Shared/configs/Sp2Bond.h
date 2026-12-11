@@ -42,7 +42,7 @@ class Sp2Bond : public Configuration<Mol> {
     CHECK_INVARIANT(d_cfg == Bond::STEREOTRANS || d_cfg == Bond::STEREOCIS,
                     "bad config")
 
-    if (mol.bondType(bond) != Bond::DOUBLE) {
+    if (mol.bond(bond).getBondType() != Bond::DOUBLE) {
       return;
     }
 
@@ -50,22 +50,22 @@ class Sp2Bond : public Configuration<Mol> {
     CHECK_INVARIANT(stereo_atoms.size() == 2,
                     "incorrect number of stereo atoms")
 
-    const auto isValidCarrier = [&mol](AtomRef<Mol> focus,
-                                       AtomRef<Mol> otherFocus,
-                                       int carrierIdx) {
-      if (carrierIdx < 0 ||
-          static_cast<unsigned int>(carrierIdx) >= mol.getNumAtoms() ||
-          carrierIdx == static_cast<int>(mol.atomIndex(focus)) ||
-          carrierIdx == static_cast<int>(mol.atomIndex(otherFocus))) {
-        return false;
-      }
-      for (const auto neighbor : mol.getNeighbors(focus)) {
-        if (mol.atomIndex(neighbor) == static_cast<unsigned int>(carrierIdx)) {
-          return true;
-        }
-      }
-      return false;
-    };
+    const auto isValidCarrier =
+        [&mol](AtomRef<Mol> focus, AtomRef<Mol> otherFocus, int carrierIdx) {
+          if (carrierIdx < 0 ||
+              static_cast<unsigned int>(carrierIdx) >= mol.getNumAtoms() ||
+              carrierIdx == static_cast<int>(mol.atom(focus).getIdx()) ||
+              carrierIdx == static_cast<int>(mol.atom(otherFocus).getIdx())) {
+            return false;
+          }
+          for (const auto neighbor : mol.getNeighbors(focus)) {
+            if (mol.atom(neighbor).getIdx() ==
+                static_cast<unsigned int>(carrierIdx)) {
+              return true;
+            }
+          }
+          return false;
+        };
 
     if (stereo_atoms[0] == stereo_atoms[1] ||
         !isValidCarrier(startAtom, endAtom, stereo_atoms[0]) ||
@@ -87,13 +87,13 @@ class Sp2Bond : public Configuration<Mol> {
       case Descriptor::Z: {
         auto &mol = this->getMol();
         auto carriers = this->getCarriers();
-        mol.setStereoAtoms(dp_bond, mol.atomIndex(carriers[0]),
-                           mol.atomIndex(carriers[1]));
-        mol.setBondStereo(dp_bond, d_cfg);
-        mol.setBondProp(dp_bond, common_properties::_CIPCode, to_string(desc),
-                        false);
-        mol.setBondProp(dp_bond, common_properties::_CIPNeighborOrder,
-                        d_ranked_anchors, true);
+        mol.bond(dp_bond).setStereoAtoms(mol.atom(carriers[0]).getIdx(),
+                                         mol.atom(carriers[1]).getIdx());
+        mol.bond(dp_bond).setStereo(d_cfg);
+        mol.bond(dp_bond).setProp(common_properties::_CIPCode, to_string(desc),
+                                  false);
+        mol.bond(dp_bond).setProp(common_properties::_CIPNeighborOrder,
+                                  d_ranked_anchors, true);
         return;
       }
       case Descriptor::R:
@@ -115,7 +115,7 @@ class Sp2Bond : public Configuration<Mol> {
   }
 
   bool hasPrimaryLabel() const override {
-    return this->getMol().hasBondProp(dp_bond, common_properties::_CIPCode);
+    return this->getMol().bond(dp_bond).hasProp(common_properties::_CIPCode);
   }
 
   Descriptor label(const Rules<Mol> &comp) override {
