@@ -30,6 +30,7 @@
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Rings.h>
 #include <GraphMol/Shared/Atropisomers.h>
+#include <GraphMol/Shared/FindStereo.h>
 #include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
@@ -482,6 +483,160 @@ void getWedgeBondStereoInfo(const Mol &mol, BondRef bondRef,
       reverse = true;
     }
   }
+}
+
+//! Whether the double or aromatic \c bond can be a stereo bond: neither of
+//! its atoms has a single bond with a cis/trans direction, a wavy single bond
+//! starting at it, or two single-bonded neighbors of equal rank.
+template <class Mol, class BondRef>
+bool canBeStereoBond(const Mol &mol, BondRef bond) {
+  using A = MolAccessor<Mol>;
+  const auto bondType = A::bondType(mol, bond);
+  if (bondType != Bond::BondType::DOUBLE &&
+      bondType != Bond::BondType::AROMATIC) {
+    return false;
+  }
+  // v1's legacy stereo perception ranks atoms in _CIPRank
+  bool useCIPRank = false;
+  if constexpr (A::hasLegacyModes) {
+    useCIPRank = Chirality::getUseLegacyStereoPerception();
+  }
+  const auto &rankProp = useCIPRank ? common_properties::_CIPRank
+                                    : common_properties::_ChiralAtomRank;
+  const auto bondIdx = A::bondIndex(mol, bond);
+  for (const auto atom : {A::beginAtom(mol, bond), A::endAtom(mol, bond)}) {
+    const auto atomIdx = A::atomIndex(mol, atom);
+    std::vector<int> nbrRanks;
+    for (const auto nbrBond : A::atomBonds(mol, atom)) {
+      if (A::bondIndex(mol, nbrBond) == bondIdx) {
+        continue;  // a bond is NOT its own neighbor
+      }
+
+      if (A::bondType(mol, nbrBond) == Bond::SINGLE) {
+        const auto nbrDir = A::bondDir(mol, nbrBond);
+        // if a neighbor bond has a cis/trans direction, do NOT mark it as
+        // double crossed
+        if (nbrDir == BondDir::ENDUPRIGHT || nbrDir == BondDir::ENDDOWNRIGHT) {
+          return false;
+        }
+
+        // if a neighbor has a wiggle bond, do NOT mark it as crossed (although
+        // it is unknown
+        if (nbrDir == BondDir::UNKNOWN &&
+            A::beginAtomIndex(mol, nbrBond) == atomIdx) {
+          return false;
+        }
+
+        // if two neighbors have the same rank, this is not stereo
+        const auto otherAtom = A::otherAtom(mol, nbrBond, atom);
+        int rank;
+        if (!A::atomPropIfPresent(mol, otherAtom, rankProp, rank)) {
+          rank = -1;
+        }
+        if (rank >= 0) {
+          if (std::find(nbrRanks.begin(), nbrRanks.end(), rank) !=
+              nbrRanks.end()) {
+            return false;
+          } else {
+            nbrRanks.push_back(rank);
+          }
+        }
+      }
+    }
+  }
+  return true;
+}
+
+//! The body of Chirality::shouldBeACrossedBond, with the molecule's rings.
+template <class Mol, class BondRef>
+bool shouldBeACrossedBond(const Mol &mol, const RingInfo &rings, BondRef bond) {
+  using A = MolAccessor<Mol>;
+
+  // double bond stereochemistry -
+  // if the bond isn't specified, then it should go in the mol block
+  // as "any", this was sf.net issue 2963522.
+  // two caveats to this:
+  // 1) if it's a ring bond, we'll only put the "any"
+  //    in the mol block if the user specifically asked for it.
+  //    Constantly seeing crossed bonds in rings, though maybe
+  //    technically correct, is irritating.
+  // 2) if it's a terminal bond (where there's no chance of
+  //    stereochemistry anyway), we also skip the any.
+  //    this was sf.net issue 3009756
+
+  const auto stereo = A::bondStereo(mol, bond);
+  if (stereo == Bond::STEREOANY) {
+    // see if any of the neighbors have a wiggle bond - if so, do NOT make this
+    // one a cross bond
+    for (const auto atom : {A::beginAtom(mol, bond), A::endAtom(mol, bond)}) {
+      const auto atomIdx = A::atomIndex(mol, atom);
+      for (const auto nbrBond : A::atomBonds(mol, atom)) {
+        if (A::bondDir(mol, nbrBond) == BondDir::UNKNOWN &&
+            A::beginAtomIndex(mol, nbrBond) == atomIdx) {
+          return false;
+        }
+      }
+    }
+
+    return true;  // crossed double bond
+  }
+  if (stereo != Bond::BondStereo::STEREONONE) {
+    return false;
+  }
+
+  // if it is in a ring it is not marked as stereo.
+  // If either end is terminal, it is not stereo
+
+  if (!FindStereo::isBondPotentialStereoBond(mol, rings, bond)) {
+    return false;
+  }
+  // we don't know that it's explicitly unspecified (covered above with
+  // the ==STEREOANY check)
+
+  if (A::bondDir(mol, bond) == BondDir::EITHERDOUBLE) {
+    return true;  // crossed double bond
+  }
+
+  const auto beginAtom = A::beginAtom(mol, bond);
+  const auto endAtom = A::endAtom(mol, bond);
+  if (A::degree(mol, beginAtom) > 1 && A::degree(mol, endAtom) > 1 &&
+      (A::totalValence(mol, beginAtom) - A::totalDegree(mol, beginAtom)) == 1 &&
+      (A::totalValence(mol, endAtom) - A::totalDegree(mol, endAtom)) == 1) {
+    // we only do this if each atom only has one unsaturation
+    // FIX: this is the fix for github #2649, but we will need to
+    // change it once we start handling allenes properly
+
+    if (canBeStereoBond(mol, bond)) {
+      return true;  // crossed double bond
+    }
+  }
+
+  return false;  // NOT crossed double bond
+}
+
+//! The V2000 bond line's stereo code for a bond direction.
+inline int BondGetDirCode(const BondDir dir) {
+  int res = 0;
+  switch (dir) {
+    case BondDir::NONE:
+      res = 0;
+      break;
+    case BondDir::BEGINWEDGE:
+      res = 1;
+      break;
+    case BondDir::BEGINDASH:
+      res = 6;
+      break;
+    case BondDir::UNKNOWN:
+      res = 4;
+      break;
+    case BondDir::EITHERDOUBLE:
+      res = 3;
+      break;
+    default:
+      break;
+  }
+  return res;
 }
 
 //! The body of Chirality::detail::pickBondToWedge: the index of the bond to
