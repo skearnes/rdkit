@@ -151,7 +151,7 @@ v2 tells whether an unspecified double bond is crossed from the atom ranks of v1
 True
 ```
 
-The chirality options read CIP labels. Where the molecule lacks them, v1 adds them to it and v2 raises `ValueError`, so label the v2 molecule first:
+The chirality options read the CIP labels of stereo centers and double bonds. Where the molecule lacks them, v1 adds them to it and v2 raises `ValueError` on reaching one, so label the v2 molecule first:
 
 ```pycon
 >>> alanine = v2.MolFromSmiles("C[C@H](N)C(=O)O")

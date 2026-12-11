@@ -82,7 +82,7 @@ class TestCIPLabeler(unittest.TestCase):
     self.assertEqual(labels(v2_mol.ToV1())[0][1], "R")
 
   def test_fingerprints(self):
-    """The labels let v2's chirality options run on a molecule v1 never labeled."""
+    """v2's chirality options need the labels of a molecule with stereo, and then match v1."""
     legacy = Chem.GetUseLegacyStereoPerception()
     Chem.SetUseLegacyStereoPerception(False)
     try:
@@ -91,13 +91,21 @@ class TestCIPLabeler(unittest.TestCase):
           mol = Chem.MolFromSmiles(smi)
           v2_mol = v2.Mol(mol)
           generator = v2FingerprintGenerator.GetMorganGenerator(includeChirality=True)
-          with self.assertRaisesRegex(ValueError, "CIPLabeler's labels"):
-            generator.GetSparseCountFingerprint(v2_mol)
-          v2CIPLabeler.AssignCIPLabels(v2_mol)
           v1_generator = rdFingerprintGenerator.GetMorganGenerator(includeChirality=True)
-          self.assertEqual(
-            generator.GetSparseCountFingerprint(v2_mol).GetNonzeroElements(),
-            v1_generator.GetSparseCountFingerprint(mol).GetNonzeroElements())
+          expected = v1_generator.GetSparseCountFingerprint(Chem.Mol(mol)).GetNonzeroElements()
+          has_stereo = (any(atom.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED
+                            for atom in mol.GetAtoms())
+                        or any(bond.GetStereo() != Chem.BondStereo.STEREONONE
+                               for bond in mol.GetBonds()))
+          if has_stereo:
+            with self.assertRaisesRegex(ValueError, "CIPLabeler's labels"):
+              generator.GetSparseCountFingerprint(v2_mol)
+          else:
+            self.assertEqual(generator.GetSparseCountFingerprint(v2_mol).GetNonzeroElements(),
+                             expected)
+          v2CIPLabeler.AssignCIPLabels(v2_mol)
+          self.assertEqual(generator.GetSparseCountFingerprint(v2_mol).GetNonzeroElements(),
+                           expected)
     finally:
       Chem.SetUseLegacyStereoPerception(legacy)
 
