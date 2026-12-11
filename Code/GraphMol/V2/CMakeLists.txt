@@ -17,16 +17,26 @@ rdkit_headers(Canon.h
         vector_utils.h
         DEST GraphMol/V2)
 
-rdkit_catch_test(rdmolCatch catch_rdmol.cpp LINK_LIBRARIES GraphMolV2)
+# Linked into every v2 Catch2 suite, where it fails a test case that starts
+# a thread without the [threads] tag.
+if(RDK_BUILD_CPP_TESTS)
+  add_library(v2CatchThreadsTag OBJECT catch_threads_tag.cpp)
+  target_link_libraries(v2CatchThreadsTag PUBLIC Catch2::Catch2
+                        ${CMAKE_DL_LIBS})
+endif()
+
+rdkit_catch_test(rdmolCatch catch_rdmol.cpp
+        LINK_LIBRARIES GraphMolV2 v2CatchThreadsTag)
 
 rdkit_catch_test(rdmolConversionCatch catch_rdmol_conversion.cpp
-        LINK_LIBRARIES SmilesParseV2 GraphMolV2)
+        LINK_LIBRARIES SmilesParseV2 GraphMolV2 v2CatchThreadsTag)
 
 rdkit_catch_test(rdmolOpsCatch catch_rdmol_ops.cpp
-        LINK_LIBRARIES FileParsers SmilesParse GraphMolV2 SHARD_COUNT 8)
+        LINK_LIBRARIES FileParsers SmilesParse GraphMolV2 v2CatchThreadsTag
+        SHARD_COUNT 8)
 
 rdkit_catch_test(rdmolCanonCatch catch_rdmol_canon.cpp
-        LINK_LIBRARIES SmilesParse GraphMolV2)
+        LINK_LIBRARIES SmilesParse GraphMolV2 v2CatchThreadsTag)
 
 rdkit_catch_test(rdmolStereoCatch catch_rdmol_stereo.cpp
-        LINK_LIBRARIES FileParsers SmilesParse GraphMolV2)
+        LINK_LIBRARIES FileParsers SmilesParse GraphMolV2 v2CatchThreadsTag)

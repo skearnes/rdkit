@@ -638,7 +638,7 @@ TEST_CASE("Morgan fingerprints of an empty molecule") {
             .empty());
 }
 
-TEST_CASE("Morgan's chirality options match v1") {
+TEST_CASE("Morgan's chirality options match v1", "[threads]") {
   SECTION("includeChirality") {
     std::unique_ptr<V1Generator<std::uint32_t>> v1(
         v1Morgan::getMorganGenerator<std::uint32_t>(2, false, true));
@@ -897,7 +897,7 @@ TEST_CASE(
   checkFingerprints(*v1, *v2);
 }
 
-TEST_CASE("Atom-pair and torsion chirality options match v1") {
+TEST_CASE("Atom-pair and torsion chirality options match v1", "[threads]") {
   SECTION("atom pairs") {
     std::unique_ptr<V1Generator<std::uint32_t>> v1(
         v1AtomPair::getAtomPairGenerator<std::uint32_t>(1, 30, true));
@@ -1087,7 +1087,7 @@ TEST_CASE("Default generators' fingerprints match v1") {
                     "Fingerprint type not implemented for getSparseCountFP");
 }
 
-TEST_CASE("Morgan fingerprints of many molecules") {
+TEST_CASE("Morgan fingerprints of many molecules", "[threads]") {
   auto generator = v2Morgan::getMorganGenerator<std::uint64_t>(2);
   std::vector<RDMol> rdmols;
   for (const auto &mol : testMolecules()) {
@@ -1168,7 +1168,7 @@ void checkThreads(const V2Generator<OutputType> &generator) {
 }
 }  // namespace
 
-TEST_CASE("Threads fingerprint one molecule with one generator") {
+TEST_CASE("Threads fingerprint one molecule with one generator", "[threads]") {
   SECTION("Morgan") {
     checkThreads(*v2Morgan::getMorganGenerator<std::uint32_t>(3, true, false));
   }

@@ -547,7 +547,7 @@ for (unsigned int i = 0; i < molecule.numAtoms(); ++i) {
 | Rule | Check |
 |---|---|
 | v1 names nothing from v2 | The `rdmol` CI job's "Check that v1 names nothing from v2" step |
-| No writes behind `const` in v2 or `Shared/` | The `rdmol` CI job's "Check for writes behind const" step; the `rdmol-tsan` job runs the threaded tests under ThreadSanitizer |
+| No writes behind `const` in v2 or `Shared/` | The `rdmol` CI job's "Check for writes behind const" step; the `rdmol-tsan` job runs the test cases that start threads, which carry the `[threads]` tag, under ThreadSanitizer |
 | v1's behavior is unchanged | v1's own tests of each shared algorithm, which the `rdmol` job runs; the v1-versus-v2 comparisons |
 | v1's speed is unchanged | The object code of each v1 function, compared before and after a port; `Code/Bench/molops.cpp`, `Code/Bench/fingerprint.cpp`, and `Code/Bench/stereo.cpp` |
 | v2 has no legacy modes | `hasLegacyModes`; comparisons against v1 with each legacy switch off |
