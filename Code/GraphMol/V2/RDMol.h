@@ -381,6 +381,14 @@ struct RDKIT_GRAPHMOLV2_EXPORT StereoGroups {
   //! Removes bond index from all groups where present. If decrementIndices is
   //! true, all bond indices greater than the removed index are decremented.
   void removeBondFromGroups(uint32_t bondIndex, bool decrementIndices = false);
+  //! Removes the atoms in \c atomIndices, sorted in increasing order, from
+  //! all groups and renumbers the others, as removeAtomFromGroups with
+  //! decrementIndices does for each atom in decreasing order.
+  void removeAtomsFromGroups(const std::vector<uint32_t> &atomIndices);
+  //! Removes the bonds in \c bondIndices, sorted in increasing order, from
+  //! all groups and renumbers the others, as removeBondFromGroups with
+  //! decrementIndices does for each bond in decreasing order.
+  void removeBondsFromGroups(const std::vector<uint32_t> &bondIndices);
   //! Remove any group containing the specified atom.
   void removeGroupsWithAtom(uint32_t atomIndex);
   //! Remove any group containing any of the specified atoms.
@@ -628,6 +636,8 @@ struct RDKIT_GRAPHMOLV2_EXPORT PropArray {
   void appendElement();
   //! Removes an element from the array.
   void removeElement(uint32_t index);
+  //! Removes the elements set in \c removed, which has one bit per element.
+  void removeElements(const boost::dynamic_bitset<> &removed);
 
   //! Converts storage type to RDValue, family PropertyType::ANY,
   //! or does nothing if already RDValue.
@@ -1811,6 +1821,13 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   Ranges::IndirectRange<true, true> atomBonds(atomindex_t atomIndex) const;
 
  private:
+  //! Removes the bonds set in \c removed, as removeBond does for each in
+  //! decreasing order.
+  void batchRemoveBonds(const boost::dynamic_bitset<> &removed);
+  //! Removes the atoms set in \c removed, which have no bonds, as removeAtom
+  //! does for each in decreasing order.
+  void batchRemoveAtoms(const boost::dynamic_bitset<> &removed);
+
   //! Returns handle to property if found, else nullptr
   const RDProperties::Property *findProp(const PropToken &name,
                                          RDProperties::Scope scope) const {
