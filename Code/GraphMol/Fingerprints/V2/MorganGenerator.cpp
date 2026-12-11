@@ -30,15 +30,18 @@ namespace {
 template <>
 class MorganChirality<v2::RDMol> {
  public:
-  //! Raises for a molecule without its labels, which the caller assigns
-  //! with v2's CIPLabeler.
-  static void ensureLabels(const v2::RDMol &mol) {
-    v2::detail::requireCIPLabels(mol);
-  }
+  //! Does nothing: the codes check for the labels when they read one, since
+  //! v1 labels every molecule here but reads only some labels.
+  static void ensureLabels(const v2::RDMol &) {}
+  //! The atom's label. Raises for a molecule without its labels, which the
+  //! caller assigns with v2's CIPLabeler.
   static std::string atomCode(const v2::RDMol &mol, atomindex_t atom) {
+    v2::detail::requireCIPLabels(mol);
     return v2::detail::atomCIPCode(mol, atom);
   }
+  //! The bond's label, raising as atomCode does.
   static std::string bondCode(const v2::RDMol &mol, std::uint32_t bond) {
+    v2::detail::requireCIPLabels(mol);
     return v2::detail::bondCIPCode(mol, bond);
   }
 };

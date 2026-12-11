@@ -166,6 +166,12 @@ def with_conformers(mol):
   return mol
 
 
+def has_stereo(mol):
+  """Returns whether any atom of mol has a chiral tag or any bond has stereo."""
+  return (any(atom.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED for atom in mol.GetAtoms())
+          or any(bond.GetStereo() != Chem.BondStereo.STEREONONE for bond in mol.GetBonds()))
+
+
 def full_output():
   output = rdFingerprintGenerator.AdditionalOutput()
   output.AllocateAtomToBits()
@@ -216,13 +222,16 @@ class GeneratorTestCase(unittest.TestCase):
         v2_generator.GetFingerprint(v2_mol, additionalOutput=v2_output, **kwargs)
         self.assertEqual(describe_output(v2_output), describe_output(v1_output))
 
-  def assertChiralityMatches(self, v1_generator, v2_generator):
+  def assertChiralityMatches(self, v1_generator, v2_generator, reads_every_label=True):
     """Checks chirality options against v1's without legacy stereo perception.
 
-    For each test molecule, as parsed and with its stereochemistry unassigned, v2 raises
-    where v1 labels the caller's molecule with CIPLabeler, and otherwise matches v1 and
-    leaves the molecule as it was. With the labels assigned, v2 matches v1, whether or not
-    the stereochemistry is. v2 ignores the legacy setting.
+    For each test molecule, as parsed and with its stereochemistry unassigned, v2 leaves the
+    molecule as it was, and matches v1 except where it reads a label that v1 assigns to the
+    caller's molecule with CIPLabeler: there it raises. With reads_every_label, as for atom
+    pairs and torsions, v1 labels a molecule only to read its labels, so v2 raises wherever
+    v1 labels. Morgan's v1 labels every molecule, and v2 reads labels only in one with
+    stereo, where it raises or matches v1. With the labels assigned, v2 matches v1, whether
+    or not the stereochemistry is. v2 ignores the legacy setting.
     """
     self.assertJSONMatches(v1_generator, v2_generator)
     labeled = molecules(labeled=True)
@@ -248,12 +257,22 @@ class GeneratorTestCase(unittest.TestCase):
         before = Chem.MolToCXSmiles(v2_mol.ToV1())
         for legacy in (False, True):
           with legacy_stereo(legacy):
-            if copy.HasProp("_CIPComputed"):
+            if not copy.HasProp("_CIPComputed") or not (reads_every_label
+                                                        or has_stereo(v1_mol)):
+              self.assertEqual(
+                v2_generator.GetSparseCountFingerprint(v2_mol).GetNonzeroElements(), v1_counts)
+            elif reads_every_label:
               with self.assertRaisesRegex(ValueError, "CIPLabeler's labels"):
                 v2_generator.GetSparseCountFingerprint(v2_mol)
             else:
-              self.assertEqual(
-                v2_generator.GetSparseCountFingerprint(v2_mol).GetNonzeroElements(), v1_counts)
+              # Morgan reads the label of a center whose environment looks chiral or of a stereo
+              # double bond.
+              try:
+                v2_counts = v2_generator.GetSparseCountFingerprint(v2_mol).GetNonzeroElements()
+              except ValueError as error:
+                self.assertIn("CIPLabeler's labels", str(error))
+              else:
+                self.assertEqual(v2_counts, v1_counts)
         after = v2_mol.ToV1()
         self.assertEqual(Chem.MolToCXSmiles(after), before)
         self.assertEqual(after.HasProp("_StereochemDone"), assigned)
@@ -340,19 +359,37 @@ class TestMorgan(GeneratorTestCase):
     for options in ({"includeChirality": True}, {"includeChirality": True, "radius": 3}):
       with self.subTest(**options):
         self.assertChiralityMatches(rdFingerprintGenerator.GetMorganGenerator(**options),
-                                    v2FingerprintGenerator.GetMorganGenerator(**options))
+                                    v2FingerprintGenerator.GetMorganGenerator(**options),
+                                    reads_every_label=False)
     with self.subTest("bond invariants"):
       self.assertChiralityMatches(
         rdFingerprintGenerator.GetMorganGenerator(
           bondInvariantsGenerator=rdFingerprintGenerator.GetMorganBondInvGen(useChirality=True)),
         v2FingerprintGenerator.GetMorganGenerator(
-          bondInvariantsGenerator=v2FingerprintGenerator.GetMorganBondInvGen(useChirality=True)))
+          bondInvariantsGenerator=v2FingerprintGenerator.GetMorganBondInvGen(useChirality=True)),
+        reads_every_label=False)
     with self.subTest("options object"):
       v1_generator = rdFingerprintGenerator.GetMorganGenerator()
       v1_generator.GetOptions().includeChirality = True
       generator = v2FingerprintGenerator.GetMorganGenerator()
       generator.GetOptions().includeChirality = True
-      self.assertChiralityMatches(v1_generator, generator)
+      self.assertChiralityMatches(v1_generator, generator, reads_every_label=False)
+
+  def test_chirality_raises_only_where_labels_are_read(self):
+    v1_generator = rdFingerprintGenerator.GetMorganGenerator(radius=2, includeChirality=True)
+    generator = v2FingerprintGenerator.GetMorganGenerator(radius=2, includeChirality=True)
+    for smiles in ("CCO", "CC(F)Cl", "c1ccccc1O"):
+      with self.subTest(smiles=smiles):
+        v1_mol = Chem.MolFromSmiles(smiles)
+        with legacy_stereo(False):
+          expected = v1_generator.GetSparseCountFingerprint(v1_mol).GetNonzeroElements()
+        self.assertEqual(
+          generator.GetSparseCountFingerprint(v2.MolFromSmiles(smiles)).GetNonzeroElements(),
+          expected)
+    for smiles in ("C[C@H](F)Cl", "F/C=C/Cl"):
+      with self.subTest(smiles=smiles):
+        with self.assertRaisesRegex(ValueError, "CIPLabeler's labels"):
+          generator.GetFingerprint(v2.MolFromSmiles(smiles))
 
   def test_chirality_after_assigning_in_each_version(self):
     """A molecule whose stereochemistry and labels each version assigns gives v1's fingerprint."""
