@@ -463,7 +463,7 @@ TEST_CASE(
 
     const RDMol &constMol = rdmol;
     const auto actual =
-        v2::Chirality::findPotentialStereo(constMol, flagPossible);
+        v2::Chirality::findPotentialStereo(constMol, false, flagPossible);
     const auto expected =
         Chirality::findPotentialStereo(v1Mol, false, flagPossible);
     CHECK(describe(actual) == describe(expected));
@@ -669,4 +669,26 @@ TEST_CASE("Bond handles read the stereo atoms v1's bonds hold") {
   CHECK(atoms[1] == 3);
   CHECK_THROWS_AS(atoms[2], Invar::Invariant);
   CHECK(Shared::BondHandle<const RDMol>(rdmol, 0u).getStereoAtoms().empty());
+}
+
+TEST_CASE("findPotentialStereo's arguments mean the same for a const RDMol") {
+  // C2 is a possible stereo center with no stereo specified, which only
+  // flagPossible reports.
+  std::unique_ptr<RWMol> mol(SmilesToMol("CC(F)Cl"));
+  REQUIRE(mol);
+  RDMol rdmol = v2::toRDMol(*mol);
+  v2::MolOps::symmetrizeSSSR(rdmol);
+  const RDMol &constMol = rdmol;
+  RDMol editable = v2::toRDMol(*mol);
+  CHECK(v2::Chirality::findPotentialStereo(constMol, false).size() == 1);
+  CHECK(v2::Chirality::findPotentialStereo(editable, false).size() == 1);
+  for (const bool flagPossible : {true, false}) {
+    CAPTURE(flagPossible);
+    CHECK(v2::Chirality::findPotentialStereo(constMol, false, flagPossible) ==
+          v2::Chirality::findPotentialStereo(editable, false, flagPossible));
+  }
+  CHECK_THROWS_MATCHES(
+      v2::Chirality::findPotentialStereo(constMol, true), ValueErrorException,
+      Catch::Matchers::MessageMatches(
+          Catch::Matchers::ContainsSubstring("pass a non-const one")));
 }

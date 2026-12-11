@@ -478,17 +478,23 @@ RDKIT_GRAPHMOLV2_EXPORT void cleanupStereoGroups(RDMol &mol);
 //! findPotentialStereo(ROMol &, false, flagPossible) does, leaving the
 //! molecule as it is.
 /*!
+  Takes the arguments of the overload for a molecule that can change, so a
+  call means the same for either.
+
   \param mol the molecule of interest. Its rings are read when they are the
       symmetrized SSSR, and otherwise found for the call.
+  \param cleanIt must be false: cleaning changes the molecule
   \param flagPossible whether to include atoms and bonds that could be stereo
       centers but have no stereo specified
 
   Unlike v1's overload, it sets no properties.
 
-  \throws ValueErrorException if the property cache needs updating.
+  \throws ValueErrorException if \c cleanIt is true or the property cache
+      needs updating.
 */
 RDKIT_GRAPHMOLV2_EXPORT std::vector<RDKit::Chirality::StereoInfo>
-findPotentialStereo(const RDMol &mol, bool flagPossible = true);
+findPotentialStereo(const RDMol &mol, bool cleanIt = false,
+                    bool flagPossible = true);
 
 //! Finds the atoms and bonds that are or could be stereo centers, as v1's
 //! findPotentialStereo(ROMol &, bool, bool) does.

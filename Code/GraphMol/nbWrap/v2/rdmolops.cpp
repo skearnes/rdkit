@@ -263,7 +263,7 @@ void defineStereo(nb::module_ &m) {
           });
         }
         return readMol(holder, [flagPossible](const RDMol &mol) {
-          return Chirality::findPotentialStereo(mol, flagPossible);
+          return Chirality::findPotentialStereo(mol, false, flagPossible);
         });
       },
       "mol"_a, "cleanIt"_a = false, "flagPossible"_a = true,
