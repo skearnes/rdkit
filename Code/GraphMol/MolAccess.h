@@ -407,8 +407,8 @@ class MolHandle<Mol> {
   }
 
   // Entry points.
-  //! Kekulizes a fragment that the SMILES writer copied with getMolFrags,
-  //! which builds each fragment as an RWMol.
+  //! Kekulizes a writer's copy, which is an RWMol: the mol block writer's
+  //! copy, or a fragment that the SMILES writer copied with getMolFrags.
   void kekulizeForWriting() const
     requires(!std::is_const_v<Mol>)
   {
