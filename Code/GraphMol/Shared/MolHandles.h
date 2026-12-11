@@ -39,9 +39,10 @@
 //! MolHandle's members named for an entry point, such as findSSSR, Kekulize,
 //! and sanitizeMol, call that entry point for the molecule type, so a body can
 //! run another algorithm on the molecule. Its hasLegacyModes says whether the
-//! type follows v1's legacy switches, such as
-//! MolOps::getUseLegacyRingFinding(). A body tests it with if constexpr, so
-//! v2's molecule, which has no legacy modes, builds no legacy code.
+//! type follows v1's legacy switches; a body tests it with if constexpr around
+//! code that v2's molecule, which has no legacy modes, must not build. A body
+//! reads a switch through MolHandle's static member for it, such as
+//! useLegacyRingFinding(), which is false for v2's molecule.
 #ifndef RD_SHARED_MOLHANDLES_H
 #define RD_SHARED_MOLHANDLES_H
 
@@ -102,12 +103,23 @@ class HandleBase {
 };
 }  // namespace detail
 
-//! The members of every atom handle. \c getPropIfPresent and \c setProp are
-//! templates over the value type, checked here for int.
+//! The atom handle's members for v1's model: an explicit-hydrogen count beside
+//! the computed one, and query atoms. v2's atom handle emulates them, and a
+//! body that calls them has to change when ROMol is retired.
+template <class H>
+concept V1ModelAtomHandleApi = requires(const H atom, Atom::ValenceType which) {
+  { atom.getNumExplicitHs() } -> std::same_as<unsigned int>;
+  { atom.getNoImplicit() } -> std::same_as<bool>;
+  { atom.getValence(which) } -> std::same_as<unsigned int>;
+  { atom.hasSingleHQuery() } -> std::same_as<bool>;
+};
+
+//! The other members of every atom handle. \c getPropIfPresent and
+//! \c setProp are templates over the value type, checked here for int.
 template <class H>
 concept AtomHandleApi = requires(
     const H atom, const INT_LIST &probe, int &value, std::string_view key,
-    const std::string &name, const RingInfo &rings, Atom::ValenceType which) {
+    const std::string &name, const RingInfo &rings) {
   { atom.descriptor() };
   { atom.getIdx() } -> std::same_as<unsigned int>;
   // Element, charge, and mass.
@@ -126,11 +138,8 @@ concept AtomHandleApi = requires(
   { atom.getTotalDegree() } -> std::same_as<unsigned int>;
   { atom.getTotalNumHs() } -> std::same_as<unsigned int>;
   { atom.getTotalNumHs(true) } -> std::same_as<unsigned int>;
-  { atom.getNumExplicitHs() } -> std::same_as<unsigned int>;
-  { atom.getNoImplicit() } -> std::same_as<bool>;
   { atom.isImplicitHydrogen() } -> std::same_as<bool>;
   { atom.getTotalValence() } -> std::same_as<unsigned int>;
-  { atom.getValence(which) } -> std::same_as<unsigned int>;
   { atom.needsUpdatePropertyCache() } -> std::same_as<bool>;
   // Aromaticity and hybridization.
   { atom.getIsAromatic() } -> std::same_as<bool>;
@@ -147,7 +156,6 @@ concept AtomHandleApi = requires(
   { atom.getPerturbationOrder(probe) } -> std::same_as<int>;
   // Queries.
   { atom.hasQuery() } -> std::same_as<bool>;
-  { atom.hasSingleHQuery() } -> std::same_as<bool>;
   { atom.isComplexQuery() } -> std::same_as<bool>;
   // Properties.
   { atom.hasProp(key) } -> std::same_as<bool>;
@@ -242,7 +250,22 @@ concept WritableBondHandleApi =
       { bond.clearProp(key) } -> std::same_as<void>;
     };
 
-//! The members of every molecule handle, for a \c Mol that may be const.
+//! The molecule handle's members for v1: its legacy switches, and atoms and
+//! bonds without an owning molecule. v2's molecule handle answers them with
+//! constants, and a body that calls them has to change when ROMol is retired.
+template <class Mol>
+concept V1ModelMolHandleApi = requires(
+    const MolHandle<Mol> molecule, typename MolHandle<Mol>::AtomDescriptor atom,
+    typename MolHandle<Mol>::BondDescriptor bond) {
+  typename std::bool_constant<MolHandle<Mol>::hasLegacyModes>;
+  { MolHandle<Mol>::useLegacyRingFinding() } -> std::same_as<bool>;
+  { MolHandle<Mol>::useLegacyStereoPerception() } -> std::same_as<bool>;
+  { molecule.atomHasOwningMol(atom) } -> std::same_as<bool>;
+  { molecule.bondHasOwningMol(bond) } -> std::same_as<bool>;
+};
+
+//! The other members of every molecule handle, for a \c Mol that may be
+//! const.
 //! atoms, bonds, getAtomWithIdx, getBondWithIdx, and getBondBetweenAtoms
 //! make atom and bond handles; noAtom, noBond, and the members for stereo
 //! groups and conformers deal in descriptors and indices.
@@ -259,7 +282,6 @@ concept MolHandleApi = requires(
     const boost::dynamic_bitset<> &bits,
     const std::vector<std::string> *symbols, const VECT_INT_VECT &atomRings,
     VECT_INT_VECT &bondRings) {
-  typename std::bool_constant<MolHandle<Mol>::hasLegacyModes>;
   typename MolHandle<Mol>::MolStack;
   { molecule.mol() } -> std::same_as<Mol &>;
   // Atoms and bonds, as handles.
@@ -278,8 +300,6 @@ concept MolHandleApi = requires(
     molecule.noBond()
   } -> std::same_as<typename MolHandle<Mol>::BondDescriptor>;
   { molecule.hasBond(bond) } -> std::same_as<bool>;
-  { molecule.atomHasOwningMol(atom) } -> std::same_as<bool>;
-  { molecule.bondHasOwningMol(bond) } -> std::same_as<bool>;
   // Rings.
   { molecule.getRingInfo() } -> std::convertible_to<const RingInfo *>;
   { molecule.convertToBonds(atomRings, bondRings) } -> std::same_as<void>;
@@ -408,7 +428,10 @@ concept EditableMolHandleApi =
 //! const \c Mol no mutators. Each MolAccess.h asserts it.
 template <class Mol>
 constexpr bool handlesComplete =
-    WritableMolHandleApi<Mol> && MolHandleApi<const Mol> &&
+    V1ModelMolHandleApi<Mol> && V1ModelMolHandleApi<const Mol> &&
+    V1ModelAtomHandleApi<AtomHandle<Mol>> &&
+    V1ModelAtomHandleApi<AtomHandle<const Mol>> && WritableMolHandleApi<Mol> &&
+    MolHandleApi<const Mol> &&
     !requires(const MolHandle<const Mol> molecule) {
       molecule.setStereochemDone();
     } && WritableAtomHandleApi<AtomHandle<Mol>> &&

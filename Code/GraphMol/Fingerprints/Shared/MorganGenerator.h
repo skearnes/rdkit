@@ -49,16 +49,11 @@ namespace {
 template <class Mol>
 class MorganChirality;
 
-//! Whether the chirality options read CIPLabeler's labels: v1's do unless
-//! legacy stereo perception is on, and v2's, without legacy modes, always
-//! do.
+//! Whether the chirality options read CIPLabeler's labels: they do unless
+//! legacy stereo perception is on, which it never is for v2.
 template <class Mol>
 bool useCIPLabeler() {
-  if constexpr (MolHandle<Mol>::hasLegacyModes) {
-    return !RDKit::Chirality::getUseLegacyStereoPerception();
-  } else {
-    return true;
-  }
+  return !MolHandle<Mol>::useLegacyStereoPerception();
 }
 
 //! The stereo a double bond contributes to its invariant: its bond stereo,

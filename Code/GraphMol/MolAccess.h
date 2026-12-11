@@ -97,6 +97,13 @@ class MolHandle<Mol> {
   using MolStack = Canon::MolStack;
 
   static constexpr bool hasLegacyModes = true;
+  //! v1's legacy switches.
+  static bool useLegacyRingFinding() {
+    return MolOps::getUseLegacyRingFinding();
+  }
+  static bool useLegacyStereoPerception() {
+    return Chirality::getUseLegacyStereoPerception();
+  }
 
   explicit MolHandle(Mol &mol) : d_mol(&mol) {}
 

@@ -79,6 +79,10 @@ int findSSSR(RDMol &mol, VECT_INT_VECT &res, bool includeDativeBonds,
 int symmetrizeSSSR(RDMol &mol, VECT_INT_VECT &res,
                    SymmetrizeSSSRAlgorithm algorithm, bool recalcSSSR,
                    bool includeDativeBonds, bool includeHydrogenBonds) {
+  if (algorithm == SymmetrizeSSSRAlgorithm::LEGACY) {
+    throw ValueErrorException(
+        "v2 has no legacy ring finding: use the RDL or DEFAULT algorithm");
+  }
   return RDKit::Shared::FindRings::symmetrizeSSSR(
       mol, res, algorithm, recalcSSSR, includeDativeBonds,
       includeHydrogenBonds);

@@ -498,12 +498,9 @@ bool canBeStereoBond(const Mol &mol, BondRef descriptor) {
     return false;
   }
   // v1's legacy stereo perception ranks atoms in _CIPRank
-  bool useCIPRank = false;
-  if constexpr (MolHandle<Mol>::hasLegacyModes) {
-    useCIPRank = Chirality::getUseLegacyStereoPerception();
-  }
-  const auto &rankProp = useCIPRank ? common_properties::_CIPRank
-                                    : common_properties::_ChiralAtomRank;
+  const auto &rankProp = MolHandle<Mol>::useLegacyStereoPerception()
+                             ? common_properties::_CIPRank
+                             : common_properties::_ChiralAtomRank;
   const auto bondIdx = bond.getIdx();
   for (const auto atom : {bond.getBeginAtom(), bond.getEndAtom()}) {
     const auto atomIdx = atom.getIdx();

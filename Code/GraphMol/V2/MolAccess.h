@@ -111,6 +111,9 @@ class MolHandle<Mol> {
   using MolStack = std::vector<v2::detail::MolStackElem>;
 
   static constexpr bool hasLegacyModes = false;
+  //! v1's legacy switches, which are always off for v2.
+  static constexpr bool useLegacyRingFinding() { return false; }
+  static constexpr bool useLegacyStereoPerception() { return false; }
 
   explicit MolHandle(Mol &mol) : d_mol(&mol) {}
 
