@@ -518,8 +518,8 @@ TEST_CASE("A molecule without a conformer needs includeStereo false") {
 }
 
 TEST_CASE("Mol blocks ignore legacy stereo perception") {
-  // Each double bond can be written crossed; the first has two neighbors of
-  // equal rank at one end, so it is not.
+  // v1 writes the last two double bonds crossed; the first has two neighbors
+  // of equal rank at one end, so it does not.
   for (const char *smiles : {"CC(C)=CC", "CC=CC", "CC(F)=C(Cl)C"}) {
     CAPTURE(smiles);
     std::unique_ptr<RWMol> mol;
