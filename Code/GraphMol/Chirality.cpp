@@ -41,12 +41,7 @@
 namespace RDKit {
 
 namespace {
-// The molecule a bond belongs to, or an empty one when it belongs to none:
-// the shared bodies then read nothing from the molecule.
-const ROMol &owningMolOrEmpty(const Bond *bond) {
-  static const ROMol noMol;
-  return bond->hasOwningMol() ? bond->getOwningMol() : noMol;
-}
+using Shared::detail::owningMolOrEmpty;
 
 bool shouldDetectDoubleBondStereo(const Bond *bond) {
   const RingInfo *ri = bond->getOwningMol().getRingInfo();

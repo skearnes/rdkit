@@ -174,10 +174,10 @@ static void ensureLabels(const v2::RDMol &mol) {
 
 The ways a port handles a difference, from lightest to heaviest:
 
-1. **A handle member** that each type implements its own way, such as `getValence`.
-2. **A trait** tested with `if constexpr`, such as `hasLegacyModes`.
-3. **Work in the entry point** before or after the body, such as v1's `numPiElectrons` answer for an atom without an owner.
-4. **A per-type class template** that the body calls, such as `MorganChirality`.
+1. **A handle member** that each type implements its own way, such as `getValence`. Where a member would make `GraphMol` include a library above it, each type's library overloads a free function that the body calls unqualified, such as `findAllPathsOfLengthN`.
+2. **A trait** tested with `if constexpr`, such as `hasLegacyModes` or NewCanon's `hasAtomPointers`.
+3. **Work in the entry point** before or after the body, or a callable it passes in, such as v1's `numPiElectrons` answer for an atom without an owner, or the fingerprint bodies' `makeEnvironment`, which builds each type's environment.
+4. **A per-type class template** that the body calls, such as `MorganChirality` or the canonical traversal's `MolStackOps`.
 5. **Separate code under `V2/`** that calls shared pieces, such as v2's fingerprint generator classes.
 
 Sharing pays while the types differ at a few call sites of a long body, as in Kekulize, Sanitize, and Aromaticity. It stops paying where each type would keep more of its own code than it shares, which is level 5.

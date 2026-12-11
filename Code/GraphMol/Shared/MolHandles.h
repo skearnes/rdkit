@@ -58,6 +58,7 @@
 #include <boost/dynamic_bitset.hpp>
 
 #include <concepts>
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <ranges>
@@ -221,6 +222,8 @@ concept BondHandleApi =
       // Stereo.
       { bond.getStereo() } -> std::same_as<Bond::BondStereo>;
       { bond.getStereoAtoms() } -> std::convertible_to<INT_VECT>;
+      { bond.getStereoAtoms().size() } -> std::convertible_to<std::size_t>;
+      { bond.getStereoAtoms()[0] } -> std::convertible_to<int>;
       { bond.stereoAtomSlot(0u) } -> std::same_as<int>;
       // Queries.
       { bond.hasBondTypeQuery() } -> std::same_as<bool>;
@@ -274,9 +277,7 @@ concept V1ModelMolHandleApi = requires(
 //! int.
 template <class Mol>
 concept MolHandleApi = requires(
-    const MolHandle<Mol> molecule, typename MolHandle<Mol>::AtomDescriptor atom,
-    typename MolHandle<Mol>::BondDescriptor bond,
-    typename MolHandle<Mol>::ConformerRef conf,
+    const MolHandle<Mol> molecule, typename MolHandle<Mol>::ConformerRef conf,
     typename MolHandle<Mol>::StereoGroups &groups, int &value,
     std::string_view key, const std::vector<StereoGroupType> &types,
     std::vector<unsigned int> &ids, std::vector<std::vector<int>> &mapping,
@@ -300,7 +301,6 @@ concept MolHandleApi = requires(
   {
     molecule.noBond()
   } -> std::same_as<typename MolHandle<Mol>::BondDescriptor>;
-  { molecule.hasBond(bond) } -> std::same_as<bool>;
   // Rings.
   { molecule.getRingInfo() } -> std::convertible_to<const RingInfo *>;
   { molecule.convertToBonds(atomRings, bondRings) } -> std::same_as<void>;

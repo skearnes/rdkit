@@ -32,9 +32,11 @@
 #include <GraphMol/V2/new_canon.h>
 #include <GraphMol/details.h>
 #include <Geometry/point.h>
+#include <RDGeneral/Invariant.h>
 #include <RDGeneral/types.h>
 #include <RDGeneral/utils.h>
 
+#include <array>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
@@ -93,6 +95,29 @@ RDKIT_GRAPHMOLV2_EXPORT std::vector<JointRingConstraint> collectJRConstraints(
 //! V2/Chirality.cpp, which builds the shared bridgehead finder.
 bool isAtomBridgehead(const RDMol &mol, const RingInfo &rings,
                       atomindex_t atomIdx);
+
+//! A double bond's stereo atoms, none or two, as a range of atom indices that
+//! converts to v1's INT_VECT.
+class BondStereoAtoms {
+ public:
+  BondStereoAtoms() = default;
+  BondStereoAtoms(atomindex_t first, atomindex_t second)
+      : d_atoms{static_cast<int>(first), static_cast<int>(second)}, d_size(2) {}
+
+  const int *begin() const { return d_atoms.data(); }
+  const int *end() const { return d_atoms.data() + d_size; }
+  std::size_t size() const { return d_size; }
+  bool empty() const { return d_size == 0; }
+  int operator[](std::size_t i) const {
+    PRECONDITION(i < d_size, "bad stereo atom index");
+    return d_atoms[i];
+  }
+  operator INT_VECT() const { return {begin(), end()}; }
+
+ private:
+  std::array<int, 2> d_atoms{};
+  std::size_t d_size = 0;
+};
 }  // namespace v2::detail
 
 namespace Shared {
@@ -154,12 +179,9 @@ class MolHandle<Mol> {
   static AtomDescriptor noAtom() {
     return std::numeric_limits<atomindex_t>::max();
   }
-  //! A bond descriptor that hasBond rejects.
+  //! A bond descriptor for no bond.
   static BondDescriptor noBond() {
     return std::numeric_limits<std::uint32_t>::max();
-  }
-  static bool hasBond(std::uint32_t bondIdx) {
-    return bondIdx != std::numeric_limits<std::uint32_t>::max();
   }
   //! Atoms always belong to a molecule in v2.
   static bool atomHasOwningMol(atomindex_t) { return true; }
@@ -381,7 +403,7 @@ class MolHandle<Mol> {
   void clearIsotopicHs() const
     requires(!std::is_const_v<Mol>)
   {
-    mol().clearAtomPropIfPresent(v2::PropToken(common_properties::_isotopicHs));
+    mol().clearAtomPropIfPresent(common_properties::_isotopicHs);
   }
   void setIsotopicHs(unsigned int atomIdx,
                      const std::vector<unsigned int> &isotopes) const
@@ -603,8 +625,8 @@ class MolHandle<Mol> {
   }
   static void setIsotopicHsOn(Mol &mol, unsigned int atomIdx,
                               const std::vector<unsigned int> &isotopes) {
-    mol.setSingleAtomProp(v2::PropToken(common_properties::_isotopicHs),
-                          atomindex_t(atomIdx), isotopes);
+    mol.setSingleAtomProp(common_properties::_isotopicHs, atomindex_t(atomIdx),
+                          isotopes);
   }
   static void kekulizeFragmentForWritingOn(
       Mol &mol, const boost::dynamic_bitset<> &atomsInPlay,
@@ -666,9 +688,8 @@ class AtomHandle<Mol>
     const int atomicNum = atomData().getAtomicNum();
     std::string res;
     if (atomicNum != 0 ||
-        !constMol().getAtomPropIfPresent(
-            v2::PropToken(RDKit::common_properties::dummyLabel), descriptor(),
-            res)) {
+        !constMol().getAtomPropIfPresent(RDKit::common_properties::dummyLabel,
+                                         descriptor(), res)) {
       res = PeriodicTable::getTable()->getElementSymbol(atomicNum);
     }
     return res;
@@ -721,8 +742,8 @@ class AtomHandle<Mol>
   bool getNoImplicit() const { return atomData().getImplicitHsFixed(); }
   //! Whether the atom carries common_properties::isImplicit.
   bool isImplicitHydrogen() const {
-    return constMol().hasAtomProp(
-        v2::PropToken(RDKit::common_properties::isImplicit), descriptor());
+    return constMol().hasAtomProp(RDKit::common_properties::isImplicit,
+                                  descriptor());
   }
   unsigned int getTotalValence() const {
     return constMol().getAtomValence(descriptor());
@@ -908,9 +929,8 @@ class AtomHandle<Mol>
   void setUnknownStereo() const
     requires(!std::is_const_v<Mol>)
   {
-    mol().setSingleAtomProp(
-        v2::PropToken(RDKit::common_properties::_UnknownStereo), descriptor(),
-        1);
+    mol().setSingleAtomProp(RDKit::common_properties::_UnknownStereo,
+                            descriptor(), 1);
   }
   template <class T>
   void setProp(std::string_view key, const T &value, bool computed) const
@@ -1040,12 +1060,12 @@ class BondHandle<Mol>
     return static_cast<Bond::BondStereo>(bondData().getStereo());
   }
   //! The indices of the bond's stereo atoms, or none.
-  INT_VECT getStereoAtoms() const {
+  v2::detail::BondStereoAtoms getStereoAtoms() const {
     if (!constMol().hasBondStereoAtoms(descriptor())) {
       return {};
     }
     const atomindex_t *atoms = constMol().getBondStereoAtoms(descriptor());
-    return {static_cast<int>(atoms[0]), static_cast<int>(atoms[1])};
+    return {atoms[0], atoms[1]};
   }
   //! The slot, 0 or 1, of \c atomIdx among the bond's stereo atoms, or -1.
   int stereoAtomSlot(unsigned int atomIdx) const {

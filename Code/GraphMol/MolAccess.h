@@ -74,6 +74,18 @@ struct MolHandleBodies {
                                       bondsInPlay);
   }
 };
+
+// An unnamed namespace, as around the shared bodies, gives each file that
+// calls it its own empty molecule.
+namespace {
+//! The molecule an atom or bond belongs to, or an empty one when it belongs
+//! to none, for the entry points whose bodies then read nothing from it.
+template <class T>
+const ROMol &owningMolOrEmpty(const T *obj) {
+  static const ROMol noMol;
+  return obj->hasOwningMol() ? obj->getOwningMol() : noMol;
+}
+}  // namespace
 }  // namespace detail
 
 //! An ROMol or RWMol, const or not.
@@ -142,9 +154,8 @@ class MolHandle<Mol> {
   // Descriptors.
   //! An atom descriptor for no atom, as for an implicit hydrogen.
   static AtomDescriptor noAtom() { return nullptr; }
-  //! A bond descriptor that hasBond rejects.
+  //! A bond descriptor for no bond.
   static BondDescriptor noBond() { return nullptr; }
-  static bool hasBond(const Bond *bond) { return bond != nullptr; }
   //! Whether the atom belongs to a molecule. SmilesWrite::GetAtomSmiles
   //! accepts atoms that do not.
   static bool atomHasOwningMol(const Atom *atom) {
