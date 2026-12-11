@@ -30,6 +30,26 @@ struct SmilesOutputOrder {
   std::vector<unsigned int> bonds;
 };
 
+namespace detail {
+//! SmilesWriteParams with the fields that v1's free arguments set.
+inline SmilesWriteParams smilesWriteParams(bool doIsomericSmiles, bool doKekule,
+                                           int rootedAtAtom, bool canonical,
+                                           bool allBondsExplicit,
+                                           bool allHsExplicit, bool doRandom,
+                                           bool ignoreAtomMapNumbers) {
+  SmilesWriteParams params;
+  params.doIsomericSmiles = doIsomericSmiles;
+  params.doKekule = doKekule;
+  params.rootedAtAtom = rootedAtAtom;
+  params.canonical = canonical;
+  params.allBondsExplicit = allBondsExplicit;
+  params.allHsExplicit = allHsExplicit;
+  params.doRandom = doRandom;
+  params.ignoreAtomMapNumbers = ignoreAtomMapNumbers;
+  return params;
+}
+}  // namespace detail
+
 //! Returns the molecule's SMILES, as v1's MolToSmiles.
 /*!
   The writer works on a copy, so the molecule is unchanged, and several
@@ -42,8 +62,23 @@ struct SmilesOutputOrder {
   \throws ValueErrorException if the molecule has query atoms or bonds.
 */
 RDKIT_SMILESPARSEV2_EXPORT std::string MolToSmiles(
-    const RDMol &mol, const SmilesWriteParams &params = {},
+    const RDMol &mol, const SmilesWriteParams &params,
     SmilesOutputOrder *order = nullptr);
+
+//! \overload
+//! Takes v1's free arguments, the SmilesWriteParams fields they set.
+inline std::string MolToSmiles(const RDMol &mol, bool doIsomericSmiles = true,
+                               bool doKekule = false, int rootedAtAtom = -1,
+                               bool canonical = true,
+                               bool allBondsExplicit = false,
+                               bool allHsExplicit = false,
+                               bool doRandom = false,
+                               bool ignoreAtomMapNumbers = false) {
+  return MolToSmiles(
+      mol, detail::smilesWriteParams(doIsomericSmiles, doKekule, rootedAtAtom,
+                                     canonical, allBondsExplicit, allHsExplicit,
+                                     doRandom, ignoreAtomMapNumbers));
+}
 
 //! Returns the SMILES of part of the molecule, as v1's MolFragmentToSmiles.
 /*!
@@ -67,6 +102,24 @@ RDKIT_SMILESPARSEV2_EXPORT std::string MolFragmentToSmiles(
     const std::vector<std::string> *bondSymbols = nullptr,
     SmilesOutputOrder *order = nullptr);
 
+//! \overload
+//! Takes v1's free arguments, the SmilesWriteParams fields they set.
+inline std::string MolFragmentToSmiles(
+    const RDMol &mol, const std::vector<int> &atomsToUse,
+    const std::vector<int> *bondsToUse = nullptr,
+    const std::vector<std::string> *atomSymbols = nullptr,
+    const std::vector<std::string> *bondSymbols = nullptr,
+    bool doIsomericSmiles = true, bool doKekule = false, int rootedAtAtom = -1,
+    bool canonical = true, bool allBondsExplicit = false,
+    bool allHsExplicit = false) {
+  return MolFragmentToSmiles(
+      mol,
+      detail::smilesWriteParams(doIsomericSmiles, doKekule, rootedAtAtom,
+                                canonical, allBondsExplicit, allHsExplicit,
+                                false, false),
+      atomsToUse, bondsToUse, atomSymbols, bondSymbols);
+}
+
 //! Returns canonical CXSMILES for the molecule, as v1's MolToCXSmiles.
 /*!
   Writes SMILES followed by the CXSMILES extensions that \c flags selects,
@@ -79,10 +132,25 @@ RDKIT_SMILESPARSEV2_EXPORT std::string MolFragmentToSmiles(
   \throws ValueErrorException if the molecule has query atoms or bonds.
 */
 RDKIT_SMILESPARSEV2_EXPORT std::string MolToCXSmiles(
-    const RDMol &mol, const SmilesWriteParams &params = {},
+    const RDMol &mol, const SmilesWriteParams &params,
     std::uint32_t flags = SmilesWrite::CXSmilesFields::CX_ALL,
     RestoreBondDirOption restoreBondDirs =
         RestoreBondDirOption::RestoreBondDirOptionClear);
+
+//! \overload
+//! Takes v1's free arguments, the SmilesWriteParams fields they set, and
+//! writes every CXSMILES extension.
+inline std::string MolToCXSmiles(const RDMol &mol, bool doIsomericSmiles = true,
+                                 bool doKekule = false, int rootedAtAtom = -1,
+                                 bool canonical = true,
+                                 bool allBondsExplicit = false,
+                                 bool allHsExplicit = false,
+                                 bool doRandom = false) {
+  return MolToCXSmiles(
+      mol, detail::smilesWriteParams(doIsomericSmiles, doKekule, rootedAtAtom,
+                                     canonical, allBondsExplicit, allHsExplicit,
+                                     doRandom, false));
+}
 
 //! Returns CXSMILES for part of the molecule, as v1's MolFragmentToCXSmiles.
 /*!
@@ -99,6 +167,24 @@ RDKIT_SMILESPARSEV2_EXPORT std::string MolFragmentToCXSmiles(
     const std::vector<std::string> *atomSymbols = nullptr,
     const std::vector<std::string> *bondSymbols = nullptr,
     SmilesOutputOrder *order = nullptr);
+
+//! \overload
+//! Takes v1's free arguments, the SmilesWriteParams fields they set.
+inline std::string MolFragmentToCXSmiles(
+    const RDMol &mol, const std::vector<int> &atomsToUse,
+    const std::vector<int> *bondsToUse = nullptr,
+    const std::vector<std::string> *atomSymbols = nullptr,
+    const std::vector<std::string> *bondSymbols = nullptr,
+    bool doIsomericSmiles = true, bool doKekule = false, int rootedAtAtom = -1,
+    bool canonical = true, bool allBondsExplicit = false,
+    bool allHsExplicit = false) {
+  return MolFragmentToCXSmiles(
+      mol,
+      detail::smilesWriteParams(doIsomericSmiles, doKekule, rootedAtAtom,
+                                canonical, allBondsExplicit, allHsExplicit,
+                                false, false),
+      atomsToUse, bondsToUse, atomSymbols, bondSymbols);
+}
 
 //! Returns \c numSmiles random SMILES of the molecule, which may repeat, as
 //! v1's MolToRandomSmilesVect.

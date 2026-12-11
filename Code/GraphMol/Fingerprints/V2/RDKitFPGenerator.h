@@ -107,6 +107,31 @@ getRDKitFPGenerator(
     const RDKitFPArguments &args,
     const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr);
 
+//! \overload
+/*!
+  \param minPath the fewest bonds in a path
+  \param maxPath the most bonds in a path
+  \param useHs whether paths include the molecule's explicit hydrogens
+  \param branchedPaths whether to use branched subgraphs, not only linear
+      paths
+  \param useBondOrder whether bond orders enter the path hashes
+  \param atomInvariantsGenerator if given, computes the atom invariants
+  \param countSimulation whether the bit fingerprints simulate counts
+  \param countBounds the counts at which simulated counts set each bit
+  \param fpSize the size of the bit and count fingerprints
+  \param numBitsPerFeature the number of bits each path sets in the bit
+      fingerprints
+*/
+template <typename OutputType>
+RDKIT_FINGERPRINTSV2_EXPORT std::unique_ptr<FingerprintGenerator<OutputType>>
+getRDKitFPGenerator(
+    unsigned int minPath = 1, unsigned int maxPath = 7, bool useHs = true,
+    bool branchedPaths = true, bool useBondOrder = true,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
+    bool countSimulation = false,
+    std::vector<std::uint32_t> countBounds = {1, 2, 4, 8},
+    std::uint32_t fpSize = 2048, std::uint32_t numBitsPerFeature = 2);
+
 }  // namespace RDKit::v2::RDKitFP
 
 #endif

@@ -90,6 +90,23 @@ getTopologicalTorsionGenerator(
     const TopologicalTorsionArguments &args,
     const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr);
 
+//! \overload
+/*!
+  \param includeChirality whether bit IDs include chirality
+  \param torsionAtomCount the number of atoms in a torsion
+  \param atomInvariantsGenerator if given, computes the atom invariants
+  \param countSimulation whether the bit fingerprints simulate counts
+  \param fpSize the size of the bit and count fingerprints
+  \param countBounds the counts at which simulated counts set each bit
+*/
+template <typename OutputType>
+RDKIT_FINGERPRINTSV2_EXPORT std::unique_ptr<FingerprintGenerator<OutputType>>
+getTopologicalTorsionGenerator(
+    bool includeChirality = false, std::uint32_t torsionAtomCount = 4,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
+    bool countSimulation = true, std::uint32_t fpSize = 2048,
+    std::vector<std::uint32_t> countBounds = {1, 2, 4, 8});
+
 }  // namespace RDKit::v2::TopologicalTorsion
 
 #endif

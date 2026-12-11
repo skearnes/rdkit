@@ -200,6 +200,21 @@ std::unique_ptr<FingerprintGenerator<OutputType>> getMorganGenerator(
       std::move(bondInvariants));
 }
 
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>> getMorganGenerator(
+    unsigned int radius, bool countSimulation, bool includeChirality,
+    bool useBondTypes, bool onlyNonzeroInvariants,
+    bool includeRedundantEnvironments,
+    const AtomInvariantsGenerator *atomInvariantsGenerator,
+    const BondInvariantsGenerator *bondInvariantsGenerator,
+    std::uint32_t fpSize, std::vector<std::uint32_t> countBounds) {
+  MorganArguments arguments(radius, countSimulation, includeChirality,
+                            onlyNonzeroInvariants, countBounds, fpSize,
+                            includeRedundantEnvironments, useBondTypes);
+  return getMorganGenerator<OutputType>(arguments, atomInvariantsGenerator,
+                                        bondInvariantsGenerator);
+}
+
 template class MorganAtomEnv<std::uint32_t>;
 template class MorganAtomEnv<std::uint64_t>;
 template class MorganEnvGenerator<std::uint32_t>;
@@ -213,6 +228,18 @@ template RDKIT_FINGERPRINTSV2_EXPORT
     std::unique_ptr<FingerprintGenerator<std::uint64_t>>
     getMorganGenerator(const MorganArguments &, const AtomInvariantsGenerator *,
                        const BondInvariantsGenerator *);
+template RDKIT_FINGERPRINTSV2_EXPORT
+    std::unique_ptr<FingerprintGenerator<std::uint32_t>>
+    getMorganGenerator(unsigned int, bool, bool, bool, bool, bool,
+                       const AtomInvariantsGenerator *,
+                       const BondInvariantsGenerator *, std::uint32_t,
+                       std::vector<std::uint32_t>);
+template RDKIT_FINGERPRINTSV2_EXPORT
+    std::unique_ptr<FingerprintGenerator<std::uint64_t>>
+    getMorganGenerator(unsigned int, bool, bool, bool, bool, bool,
+                       const AtomInvariantsGenerator *,
+                       const BondInvariantsGenerator *, std::uint32_t,
+                       std::vector<std::uint32_t>);
 
 }  // namespace v2::MorganFingerprint
 }  // namespace RDKit

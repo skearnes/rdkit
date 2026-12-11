@@ -90,28 +90,34 @@ SmilesParse::SmilesParserParams fromV1(
 const char *molFromSmilesDoc =
     R"DOC(Returns a v2.Mol parsed from a SMILES, or None on failure.
 
-Takes a Chem.SmilesParserParams, or None for its defaults, and replacements,
-which Chem.SmilesParserParams does not hold. The SMILES is parsed as
-Chem.MolFromSmiles parses it, so the result is None wherever v1's is, but the
-stereo is perceived without legacy mode, whatever
-Chem.SetUseLegacyStereoPerception says. A molecule with query atoms or bonds,
-such as one with a ~ bond, raises ValueError, since v2.Mol cannot hold it.)DOC";
+Takes Chem.MolFromSmiles's arguments: a Chem.SmilesParserParams, or sanitize
+and replacements. The SMILES is parsed as Chem.MolFromSmiles parses it, so the
+result is None wherever v1's is, but the stereo is perceived without legacy
+mode, whatever Chem.SetUseLegacyStereoPerception says. A molecule with query
+atoms or bonds, such as one with a ~ bond, raises ValueError, since v2.Mol
+cannot hold it.)DOC";
 
 void defineSmiles(nb::module_ &m) {
   m.def(
       "MolFromSmiles",
-      [](const std::string &smiles, const RDKit::v1::SmilesParserParams *params,
-         const Replacements &replacements) {
-        auto parserParams =
-            fromV1(params ? *params : RDKit::v1::SmilesParserParams());
-        if (!replacements.empty()) {
-          parserParams.replacements = replacements;
-        }
-        return molFromSmiles(smiles, parserParams);
+      [](const std::string &smiles,
+         const RDKit::v1::SmilesParserParams &params) {
+        return molFromSmiles(smiles, fromV1(params));
       },
-      "SMILES"_a, "params"_a.none() = nb::none(),
-      "replacements"_a = Replacements(), nb::rv_policy::take_ownership,
-      molFromSmilesDoc);
+      "SMILES"_a, "params"_a, nb::rv_policy::take_ownership, molFromSmilesDoc);
+  m.def(
+      "MolFromSmiles",
+      [](const std::string &smiles, bool sanitize,
+         const Replacements &replacements) {
+        // As for v1, sanitize also decides whether hydrogens are removed.
+        SmilesParse::SmilesParserParams params;
+        params.sanitize = sanitize;
+        params.removeHs = sanitize;
+        params.replacements = replacements;
+        return molFromSmiles(smiles, params);
+      },
+      "SMILES"_a, "sanitize"_a = true, "replacements"_a = Replacements(),
+      nb::rv_policy::take_ownership, molFromSmilesDoc);
 }
 
 //! Returns the items of \c obj as indices, or none for None.
@@ -256,11 +262,19 @@ SmilesWithOrder withOrder(std::string smiles, SmilesOutputOrder &order) {
 
 // The writers take params by value: the copy is made with the GIL held, so
 // another Python thread cannot change it while they write.
-std::string molToSmiles(MolHolder &holder, SmilesWriteParams params,
-                        SmilesOutputOrder *order = nullptr) {
+std::string molToSmiles(MolHolder &holder, SmilesWriteParams params) {
   return writeSmiles(holder, params.doRandom, [&](const RDMol &mol) {
-    return v2::MolToSmiles(mol, params, order);
+    return v2::MolToSmiles(mol, params);
   });
+}
+
+SmilesWithOrder molToSmilesWithOrder(MolHolder &holder,
+                                     SmilesWriteParams params) {
+  SmilesOutputOrder order;
+  auto smiles = writeSmiles(holder, params.doRandom, [&](const RDMol &mol) {
+    return v2::MolToSmiles(mol, params, &order);
+  });
+  return withOrder(std::move(smiles), order);
 }
 
 std::string molToCXSmiles(MolHolder &holder, SmilesWriteParams params,
@@ -344,7 +358,7 @@ SmilesWithOrder molFragmentToSmilesWithOrder(MolHolder &holder,
 const char *molToSmilesDoc =
     R"DOC(Returns a v2.Mol's SMILES, as Chem.MolToSmiles does.
 
-Takes a Chem.SmilesWriteParams, or None for its defaults. Other Python
+Takes Chem.MolToSmiles's arguments, or a Chem.SmilesWriteParams. Other Python
 threads run while it writes, except while it writes random SMILES (doRandom):
 those draw from the generator that v1's writers share, so they are written
 with the GIL held.)DOC";
@@ -352,16 +366,17 @@ with the GIL held.)DOC";
 const char *molFragmentToSmilesDoc =
     R"DOC(Returns a fragment's SMILES, as Chem.MolFragmentToSmiles does.
 
-Takes a Chem.SmilesWriteParams. The fragment is the atoms in atomsToUse and
-the bonds in bondsToUse, or without it the bonds between those atoms.
-atomSymbols and bondSymbols hold a symbol for each of the molecule's atoms and
-bonds, written in place of its own. A negative index raises ValueError. Random
-SMILES are written with the GIL held, as for MolToSmiles.)DOC";
+Takes Chem.MolFragmentToSmiles's arguments, or a Chem.SmilesWriteParams
+before the fragment's. The fragment is the atoms in atomsToUse and the bonds in
+bondsToUse, or without it the bonds between those atoms. atomSymbols and
+bondSymbols hold a symbol for each of the molecule's atoms and bonds, written
+in place of its own. A negative index raises ValueError. Random SMILES are
+written with the GIL held, as for MolToSmiles.)DOC";
 
 const char *molToCXSmilesDoc =
     R"DOC(Returns a v2.Mol's CXSMILES, as Chem.MolToCXSmiles does.
 
-Takes a Chem.SmilesWriteParams, or None for its defaults, with the
+Takes Chem.MolToCXSmiles's arguments, or a Chem.SmilesWriteParams with the
 extensions to write (Chem.CXSmilesFields) and whether to restore the bond
 directions from a mol block's wedging or clear them
 (Chem.RestoreBondDirOption). It writes from a copy and leaves the molecule as
@@ -370,8 +385,9 @@ it is. Random CXSMILES are written with the GIL held, as for MolToSmiles.)DOC";
 const char *molFragmentToCXSmilesDoc =
     R"DOC(Returns a fragment's CXSMILES, as Chem.MolFragmentToCXSmiles does.
 
-Takes a Chem.SmilesWriteParams and writes every CXSMILES extension. It picks
-the wedges on a copy and leaves the molecule as it is, where v1 wedges the
+Takes Chem.MolFragmentToCXSmiles's arguments, or a Chem.SmilesWriteParams
+before the fragment's, and writes every CXSMILES extension. It picks the
+wedges on a copy and leaves the molecule as it is, where v1 wedges the
 molecule's bonds. A negative index raises ValueError. Random CXSMILES are
 written with the GIL held, as for MolToSmiles.)DOC";
 
@@ -397,51 +413,86 @@ Returns (smiles, atomOrder, bondOrder), as MolToSmilesWithOrder does, for the
 CXSMILES that MolFragmentToCXSmiles writes. Takes what MolFragmentToCXSmiles
 takes.)DOC";
 
+//! Defines \c writer under \c name with v1's two overloads: one that takes a
+//! SmilesWriteParams, and one that takes v1's keywords for its fields.
+template <auto writer>
+void defineMolWriter(nb::module_ &m, const char *name, const char *doc) {
+  m.def(name, writer, "mol"_a, "params"_a, doc);
+  m.def(
+      name,
+      [](MolHolder &holder, bool isomericSmiles, bool kekuleSmiles,
+         int rootedAtAtom, bool canonical, bool allBondsExplicit,
+         bool allHsExplicit, bool doRandom, bool ignoreAtomMapNumbers) {
+        return writer(holder, v2::detail::smilesWriteParams(
+                                  isomericSmiles, kekuleSmiles, rootedAtAtom,
+                                  canonical, allBondsExplicit, allHsExplicit,
+                                  doRandom, ignoreAtomMapNumbers));
+      },
+      "mol"_a, "isomericSmiles"_a = true, "kekuleSmiles"_a = false,
+      "rootedAtAtom"_a = -1, "canonical"_a = true, "allBondsExplicit"_a = false,
+      "allHsExplicit"_a = false, "doRandom"_a = false,
+      "ignoreAtomMapNumbers"_a = false, doc);
+}
+
+//! Defines the fragment writer \c writer under \c name with v1's two
+//! overloads, as defineMolWriter does.
+template <auto writer>
+void defineFragmentWriter(nb::module_ &m, const char *name, const char *doc) {
+  m.def(name, writer, "mol"_a, "params"_a, "atomsToUse"_a,
+        "bondsToUse"_a = nb::none(), "atomSymbols"_a = nb::none(),
+        "bondSymbols"_a = nb::none(), doc);
+  m.def(
+      name,
+      [](MolHolder &holder, const nb::object &atomsToUse,
+         const nb::object &bondsToUse, const nb::object &atomSymbols,
+         const nb::object &bondSymbols, bool isomericSmiles, bool kekuleSmiles,
+         int rootedAtAtom, bool canonical, bool allBondsExplicit,
+         bool allHsExplicit) {
+        return writer(holder,
+                      v2::detail::smilesWriteParams(
+                          isomericSmiles, kekuleSmiles, rootedAtAtom, canonical,
+                          allBondsExplicit, allHsExplicit, false, false),
+                      atomsToUse, bondsToUse, atomSymbols, bondSymbols);
+      },
+      "mol"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
+      "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
+      "isomericSmiles"_a = true, "kekuleSmiles"_a = false,
+      "rootedAtAtom"_a = -1, "canonical"_a = true, "allBondsExplicit"_a = false,
+      "allHsExplicit"_a = false, doc);
+}
+
 void defineWriters(nb::module_ &m) {
-  m.def(
-      "MolToSmiles",
-      [](MolHolder &holder, const SmilesWriteParams *params) {
-        return molToSmiles(holder, params ? *params : SmilesWriteParams());
-      },
-      "mol"_a, "params"_a.none() = nb::none(), molToSmilesDoc);
-  m.def(
-      "MolToSmilesWithOrder",
-      [](MolHolder &holder, const SmilesWriteParams *params) {
-        SmilesOutputOrder order;
-        auto smiles =
-            molToSmiles(holder, params ? *params : SmilesWriteParams(), &order);
-        return withOrder(std::move(smiles), order);
-      },
-      "mol"_a, "params"_a.none() = nb::none(), molToSmilesWithOrderDoc);
-  m.def("MolFragmentToSmiles", molFragmentToSmiles<v2::MolFragmentToSmiles>,
-        "mol"_a, "params"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
-        "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
-        molFragmentToSmilesDoc);
-  m.def("MolFragmentToSmilesWithOrder",
-        molFragmentToSmilesWithOrder<v2::MolFragmentToSmiles>, "mol"_a,
-        "params"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
-        "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
-        molFragmentToSmilesWithOrderDoc);
+  defineMolWriter<molToSmiles>(m, "MolToSmiles", molToSmilesDoc);
+  defineMolWriter<molToSmilesWithOrder>(m, "MolToSmilesWithOrder",
+                                        molToSmilesWithOrderDoc);
+  defineFragmentWriter<molFragmentToSmiles<v2::MolFragmentToSmiles>>(
+      m, "MolFragmentToSmiles", molFragmentToSmilesDoc);
+  defineFragmentWriter<molFragmentToSmilesWithOrder<v2::MolFragmentToSmiles>>(
+      m, "MolFragmentToSmilesWithOrder", molFragmentToSmilesWithOrderDoc);
+  m.def("MolToCXSmiles", molToCXSmiles, "mol"_a, "params"_a,
+        "flags"_a = SmilesWrite::CXSmilesFields::CX_ALL,
+        "restoreBondDirs"_a = RestoreBondDirOption::RestoreBondDirOptionClear,
+        molToCXSmilesDoc);
   m.def(
       "MolToCXSmiles",
-      [](MolHolder &holder, const SmilesWriteParams *params,
-         std::uint32_t flags, RestoreBondDirOption restoreBondDirs) {
-        return molToCXSmiles(holder, params ? *params : SmilesWriteParams(),
-                             flags, restoreBondDirs);
+      [](MolHolder &holder, bool isomericSmiles, bool kekuleSmiles,
+         int rootedAtAtom, bool canonical, bool allBondsExplicit,
+         bool allHsExplicit, bool doRandom) {
+        return molToCXSmiles(
+            holder,
+            v2::detail::smilesWriteParams(
+                isomericSmiles, kekuleSmiles, rootedAtAtom, canonical,
+                allBondsExplicit, allHsExplicit, doRandom, false),
+            SmilesWrite::CXSmilesFields::CX_ALL,
+            RestoreBondDirOption::RestoreBondDirOptionClear);
       },
-      "mol"_a, "params"_a.none() = nb::none(),
-      "flags"_a = SmilesWrite::CXSmilesFields::CX_ALL,
-      "restoreBondDirs"_a = RestoreBondDirOption::RestoreBondDirOptionClear,
-      molToCXSmilesDoc);
-  m.def("MolFragmentToCXSmiles", molFragmentToSmiles<v2::MolFragmentToCXSmiles>,
-        "mol"_a, "params"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
-        "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
-        molFragmentToCXSmilesDoc);
-  m.def("MolFragmentToCXSmilesWithOrder",
-        molFragmentToSmilesWithOrder<v2::MolFragmentToCXSmiles>, "mol"_a,
-        "params"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
-        "atomSymbols"_a = nb::none(), "bondSymbols"_a = nb::none(),
-        molFragmentToCXSmilesWithOrderDoc);
+      "mol"_a, "isomericSmiles"_a = true, "kekuleSmiles"_a = false,
+      "rootedAtAtom"_a = -1, "canonical"_a = true, "allBondsExplicit"_a = false,
+      "allHsExplicit"_a = false, "doRandom"_a = false, molToCXSmilesDoc);
+  defineFragmentWriter<molFragmentToSmiles<v2::MolFragmentToCXSmiles>>(
+      m, "MolFragmentToCXSmiles", molFragmentToCXSmilesDoc);
+  defineFragmentWriter<molFragmentToSmilesWithOrder<v2::MolFragmentToCXSmiles>>(
+      m, "MolFragmentToCXSmilesWithOrder", molFragmentToCXSmilesWithOrderDoc);
 }
 
 // The mol block writers copy params with the GIL held, so another Python
@@ -467,22 +518,23 @@ void molFile(MolHolder &holder, const std::string &filename,
 const char *molToMolBlockDoc =
     R"DOC(Returns a v2.Mol's mol block, as Chem.MolToMolBlock does.
 
-Takes a Chem.MolWriterParams, or None for its defaults, and the ID of the
-conformer to write, or -1 for the first. With includeStereo set, a molecule
-without a conformer raises ValueError, where v1 computes 2D coordinates. A
-missing conformer raises Chem.ConformerException. Other Python threads run
-while it writes.)DOC";
+Takes Chem.MolToMolBlock's arguments: a Chem.MolWriterParams or v1's keywords
+for its fields, and the ID of the conformer to write, or -1 for the first.
+With includeStereo set, a molecule without a conformer raises ValueError,
+where v1 computes 2D coordinates. A missing conformer raises
+Chem.ConformerException. Other Python threads run while it writes.)DOC";
 
 const char *molToV2KMolBlockDoc =
     R"DOC(Returns a v2.Mol's V2000 mol block, as Chem.MolToV2KMolBlock does.
 
-Takes the arguments MolToMolBlock does. More than 999 atoms, bonds, or
-substance groups raise ValueError.)DOC";
+Takes Chem.MolToV2KMolBlock's arguments: a Chem.MolWriterParams, or None for
+its defaults, and a conformer ID. More than 999 atoms, bonds, or substance
+groups raise ValueError.)DOC";
 
 const char *molToV3KMolBlockDoc =
     R"DOC(Returns a v2.Mol's V3000 mol block, as Chem.MolToV3KMolBlock does.
 
-Takes the arguments MolToMolBlock does.)DOC";
+Takes the arguments MolToMolBlock does, but forceV3000.)DOC";
 
 const char *molToMolFileDoc =
     R"DOC(Writes a v2.Mol's mol block to a file, as Chem.MolToMolFile does.
@@ -495,19 +547,54 @@ where v1 leaves an empty one.)DOC";
 const char *molToV3KMolFileDoc =
     R"DOC(Writes a V3000 mol block to a file, as Chem.MolToV3KMolFile does.
 
-Takes the arguments MolToMolFile does.)DOC";
+Takes the arguments MolToMolFile does, but forceV3000.)DOC";
 
 void defineMolBlockWriters(nb::module_ &m) {
-  m.def("MolToMolBlock", molBlock<v2::MolToMolBlock>, "mol"_a,
-        "params"_a.none() = nb::none(), "confId"_a = -1, molToMolBlockDoc);
+  m.def("MolToMolBlock", molBlock<v2::MolToMolBlock>, "mol"_a, "params"_a,
+        "confId"_a = -1, molToMolBlockDoc);
+  m.def(
+      "MolToMolBlock",
+      [](MolHolder &holder, bool includeStereo, int confId, bool kekulize,
+         bool forceV3000) {
+        const MolWriterParams params{includeStereo, kekulize, forceV3000};
+        return molBlock<v2::MolToMolBlock>(holder, &params, confId);
+      },
+      "mol"_a, "includeStereo"_a = true, "confId"_a = -1, "kekulize"_a = true,
+      "forceV3000"_a = false, molToMolBlockDoc);
   m.def("MolToV2KMolBlock", molBlock<v2::MolToV2KMolBlock>, "mol"_a,
         "params"_a.none() = nb::none(), "confId"_a = -1, molToV2KMolBlockDoc);
-  m.def("MolToV3KMolBlock", molBlock<v2::MolToV3KMolBlock>, "mol"_a,
-        "params"_a.none() = nb::none(), "confId"_a = -1, molToV3KMolBlockDoc);
+  m.def("MolToV3KMolBlock", molBlock<v2::MolToV3KMolBlock>, "mol"_a, "params"_a,
+        "confId"_a = -1, molToV3KMolBlockDoc);
+  m.def(
+      "MolToV3KMolBlock",
+      [](MolHolder &holder, bool includeStereo, int confId, bool kekulize) {
+        const MolWriterParams params{includeStereo, kekulize, true};
+        return molBlock<v2::MolToV3KMolBlock>(holder, &params, confId);
+      },
+      "mol"_a, "includeStereo"_a = true, "confId"_a = -1, "kekulize"_a = true,
+      molToV3KMolBlockDoc);
   m.def("MolToMolFile", molFile<v2::MolToMolFile>, "mol"_a, "filename"_a,
-        "params"_a.none() = nb::none(), "confId"_a = -1, molToMolFileDoc);
+        "params"_a, "confId"_a = -1, molToMolFileDoc);
+  m.def(
+      "MolToMolFile",
+      [](MolHolder &holder, const std::string &filename, bool includeStereo,
+         int confId, bool kekulize, bool forceV3000) {
+        const MolWriterParams params{includeStereo, kekulize, forceV3000};
+        molFile<v2::MolToMolFile>(holder, filename, &params, confId);
+      },
+      "mol"_a, "filename"_a, "includeStereo"_a = true, "confId"_a = -1,
+      "kekulize"_a = true, "forceV3000"_a = false, molToMolFileDoc);
   m.def("MolToV3KMolFile", molFile<v2::MolToV3KMolFile>, "mol"_a, "filename"_a,
-        "params"_a.none() = nb::none(), "confId"_a = -1, molToV3KMolFileDoc);
+        "params"_a, "confId"_a = -1, molToV3KMolFileDoc);
+  m.def(
+      "MolToV3KMolFile",
+      [](MolHolder &holder, const std::string &filename, bool includeStereo,
+         int confId, bool kekulize) {
+        const MolWriterParams params{includeStereo, kekulize, true};
+        molFile<v2::MolToV3KMolFile>(holder, filename, &params, confId);
+      },
+      "mol"_a, "filename"_a, "includeStereo"_a = true, "confId"_a = -1,
+      "kekulize"_a = true, molToV3KMolFileDoc);
 }
 
 }  // namespace

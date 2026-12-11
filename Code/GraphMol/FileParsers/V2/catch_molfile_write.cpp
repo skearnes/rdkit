@@ -269,6 +269,42 @@ TEST_CASE("MolToV3KMolBlock matches v1 for each write parameter") {
       });
 }
 
+TEST_CASE("The mol block writers take v1's free arguments") {
+  UseLegacyStereoPerceptionFixture stereo(false);
+  unsigned int written = 0;
+  for (size_t idx = 0; idx < inputs().size(); idx += 10) {
+    const auto &[mol, rdmol] = inputs()[idx];
+    if (!mol->getNumConformers()) {
+      continue;
+    }
+    CAPTURE(MolToSmiles(*mol));
+    CHECK(v2::MolToMolBlock(rdmol) == MolToMolBlock(*mol));
+    CHECK(v2::MolToV3KMolBlock(rdmol) == MolToV3KMolBlock(*mol));
+    for (unsigned int mask = 0; mask < 8; ++mask) {
+      const bool includeStereo = !(mask & 1);
+      const bool kekulize = !(mask & 2);
+      const bool forceV3000 = mask & 4;
+      CAPTURE(mask);
+      const auto expected = resultOrError([&] {
+        return MolToMolBlock(*mol, includeStereo, -1, kekulize, forceV3000);
+      });
+      CHECK(resultOrError([&] {
+              return v2::MolToMolBlock(rdmol, includeStereo, -1, kekulize,
+                                       forceV3000);
+            }) == expected);
+      CHECK(resultOrError([&] {
+              return v2::MolToV3KMolBlock(rdmol, includeStereo, -1, kekulize);
+            }) == resultOrError([&] {
+              return MolToV3KMolBlock(*mol, includeStereo, -1, kekulize);
+            }));
+      if (!expected.starts_with("exception: ")) {
+        ++written;
+      }
+    }
+  }
+  CHECK(written > 100);
+}
+
 TEST_CASE("The mol block writers match v1 for each conformer") {
   UseLegacyStereoPerceptionFixture stereo(false);
   std::unique_ptr<RWMol> mol(SmilesToMol("C[C@H](F)C/C=C/[C@@H](Cl)O"));
@@ -599,6 +635,12 @@ TEST_CASE("Mol files match v1's") {
   v2::MolToV3KMolFile(rdmol, v2Path, params);
   CHECK(read(v2Path) == read(v1Path));
   CHECK(read(v2Path).find("V3000") != std::string::npos);
+  MolToMolFile(*mol, v1Path, true, -1, false, true);
+  v2::MolToMolFile(rdmol, v2Path, true, -1, false, true);
+  CHECK(read(v2Path) == read(v1Path));
+  MolToV3KMolFile(*mol, v1Path, false, -1, false);
+  v2::MolToV3KMolFile(rdmol, v2Path, false, -1, false);
+  CHECK(read(v2Path) == read(v1Path));
 
   const auto missing = (directory / "missing" / "v2.mol").string();
   CHECK_THROWS_MATCHES(v2::MolToMolFile(rdmol, missing), BadFileException,

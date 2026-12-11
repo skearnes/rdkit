@@ -5,7 +5,7 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 ## Checklist
 
 1. Parse with `v2.MolFromSmiles(smiles)`, or convert a v1 molecule with `v2.Mol(mol)`.
-2. Replace `Chem.F(mol, ...)` with `v2.F(mol, ...)` for each function v2 binds. Arguments, keywords, and defaults are unchanged, except that a function with a parameter class takes only that object, not v1's keywords for its fields.
+2. Replace `Chem.F(mol, ...)` with `v2.F(mol, ...)` for each function v2 binds. Arguments, keywords, and defaults are unchanged.
 3. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
 4. Convert back with `mol.ToV1()` for everything else, such as reading properties.
 
@@ -83,13 +83,11 @@ array([6, 6, 8], dtype=uint8)
 
 ## SMILES and canonical ranking
 
-The SMILES and CXSMILES writers take a `Chem.SmilesWriteParams`, the canonical ranking functions take v1's arguments, and both give v1's results. They leave the molecule as it is, where v1 stores the output order on it; `MolToSmilesWithOrder`, `MolFragmentToSmilesWithOrder`, and `MolFragmentToCXSmilesWithOrder` return the order with the SMILES instead.
+The SMILES and CXSMILES writers and the canonical ranking functions take v1's arguments and give v1's results. They leave the molecule as it is, where v1 stores the output order on it; `MolToSmilesWithOrder`, `MolFragmentToSmilesWithOrder`, and `MolFragmentToCXSmilesWithOrder` return the order with the SMILES instead.
 
 ```pycon
 >>> serine = v2.MolFromSmiles("N[C@@H](CO)C(=O)O")
->>> params = Chem.SmilesWriteParams()
->>> params.doIsomericSmiles = False
->>> v2.MolToSmiles(serine, params)
+>>> v2.MolToSmiles(serine, isomericSmiles=False)
 'NC(CO)C(=O)O'
 >>> v2.MolToCXSmiles(v2.MolFromSmiles("C[C@H](O)C(=O)O |&1:1|"))
 'C[C@H](O)C(=O)O |&1:1|'
@@ -106,7 +104,7 @@ The SMILES and CXSMILES writers take a `Chem.SmilesWriteParams`, the canonical r
 
 ## Mol blocks
 
-`MolToMolBlock`, `MolToV2KMolBlock`, `MolToV3KMolBlock`, `MolToMolFile`, and `MolToV3KMolFile` take a `Chem.MolWriterParams`, or None for its defaults, and a conformer ID. v2 has no depictor: where v1 computes 2D coordinates to write stereo, v2 raises `ValueError`, so add coordinates to the v1 molecule before converting it.
+`MolToMolBlock`, `MolToV2KMolBlock`, `MolToV3KMolBlock`, `MolToMolFile`, and `MolToV3KMolFile` take v1's arguments: a `Chem.MolWriterParams` or v1's keywords for its fields, and a conformer ID. v2 has no depictor: where v1 computes 2D coordinates to write stereo, v2 raises `ValueError`, so add coordinates to the v1 molecule before converting it.
 
 ```pycon
 >>> from rdkit.Chem import rdDepictor
@@ -117,9 +115,7 @@ Traceback (most recent call last):
 rdkit.rdBase.ValueErrorException: v2's mol block writer cannot compute coordinates: the molecule needs a conformer, or includeStereo false
 >>> rdDepictor.Compute2DCoords(ethanol)
 0
->>> params = Chem.MolWriterParams()
->>> params.forceV3000 = True
->>> v2.MolToMolBlock(v2.Mol(ethanol), params) == Chem.MolToMolBlock(ethanol, params)
+>>> v2.MolToMolBlock(v2.Mol(ethanol), forceV3000=True) == Chem.MolToMolBlock(ethanol, forceV3000=True)
 True
 ```
 

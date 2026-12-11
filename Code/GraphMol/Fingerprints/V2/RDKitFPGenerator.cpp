@@ -109,6 +109,18 @@ std::unique_ptr<FingerprintGenerator<OutputType>> getRDKitFPGenerator(
       std::make_unique<RDKitFPArguments>(args), std::move(atomInvariants));
 }
 
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>> getRDKitFPGenerator(
+    unsigned int minPath, unsigned int maxPath, bool useHs, bool branchedPaths,
+    bool useBondOrder, const AtomInvariantsGenerator *atomInvariantsGenerator,
+    bool countSimulation, std::vector<std::uint32_t> countBounds,
+    std::uint32_t fpSize, std::uint32_t numBitsPerFeature) {
+  RDKitFPArguments arguments(minPath, maxPath, useHs, branchedPaths,
+                             useBondOrder, countSimulation,
+                             std::move(countBounds), fpSize, numBitsPerFeature);
+  return getRDKitFPGenerator<OutputType>(arguments, atomInvariantsGenerator);
+}
+
 template class RDKitFPAtomEnv<std::uint32_t>;
 template class RDKitFPAtomEnv<std::uint64_t>;
 template class RDKitFPEnvGenerator<std::uint32_t>;
@@ -122,5 +134,17 @@ template RDKIT_FINGERPRINTSV2_EXPORT
     std::unique_ptr<FingerprintGenerator<std::uint64_t>>
     getRDKitFPGenerator(const RDKitFPArguments &,
                         const AtomInvariantsGenerator *);
+template RDKIT_FINGERPRINTSV2_EXPORT
+    std::unique_ptr<FingerprintGenerator<std::uint32_t>>
+    getRDKitFPGenerator(unsigned int, unsigned int, bool, bool, bool,
+                        const AtomInvariantsGenerator *, bool,
+                        std::vector<std::uint32_t>, std::uint32_t,
+                        std::uint32_t);
+template RDKIT_FINGERPRINTSV2_EXPORT
+    std::unique_ptr<FingerprintGenerator<std::uint64_t>>
+    getRDKitFPGenerator(unsigned int, unsigned int, bool, bool, bool,
+                        const AtomInvariantsGenerator *, bool,
+                        std::vector<std::uint32_t>, std::uint32_t,
+                        std::uint32_t);
 
 }  // namespace RDKit::v2::RDKitFP
