@@ -545,11 +545,10 @@ The loop bounds stay on the accessor, as members of the molecule as a whole.
 
 ### What the handles change
 
-- **Calls.** `Shared/Kekulize.h` makes 29 accessor calls, all for the molecule as a whole, where it made 129 through the accessor alone (counted 2026-12-10).
+- **Calls.** `Shared/Kekulize.h` makes 29 accessor calls, all for the molecule as a whole, against 129 in the accessor form (counted 2026-12-10).
 - **Indices and missing bonds.** `bond.index()` replaces `A::bondIndex(mol, bond)`, and a `BondHandle` tests false where `A::hasBond` would.
-- **`const`.** A handle of a `const` molecule has no mutators, so the error names the missing member at the call.
+- **`const`.** A mutator called through a handle of a `const` molecule fails at the call, naming the member and its unmet constraint.
 - **Object code.** Built at `-O3` against the accessor version, 96 of v1's 98 functions in `Kekulize.cpp` compile to the same instructions. `kekulizeWorker` gains three unconditional branches from a different block order, and a `std::map` helper loses three alignment `nop`s. No single line of `kekulizeWorker` causes the change: putting its handle calls back on the accessor a few at a time leaves it, and putting the whole function back removes it. v2's `kekulizeWorker` gains the same three branches, `KekulizeFragment` keeps its instruction count with registers and scheduling moved, and `KekulizeIfPossible` drops one register move (measured 2026-12-10, conda-forge clang, arm64).
-- **Hooks.** `KekuleHydrogens` keeps only `makeCountComputed`: Kekulize reads the implicit valence through `atom.implicitValence()`, which `MolAccessor::implicitValence` already gives for both types.
 
 ## Rules, and what checks them
 

@@ -11,7 +11,7 @@
 //! Atom and bond handles for the bodies in Shared/: each binds a
 //! MolAccessor descriptor to its molecule, so a body reads atom.atomicNum()
 //! for A::atomicNum(mol, atom). Every member forwards to MolAccessor<Mol>,
-//! which stays where each molecule type implements it.
+//! where each molecule type implements it.
 //!
 //! A handle holds a pointer to the molecule and the descriptor. A container
 //! that outlives a loop holds descriptors, from descriptor(), or indices.
@@ -69,17 +69,16 @@ class AtomHandle {
   //! The number of bonds in the graph, without implicit hydrogens.
   unsigned int degree() const { return A::degree(*d_mol, d_atom); }
 
-  //! The hydrogens on the atom that are not in the graph.
+  //! The number of hydrogens on the atom that are not in the graph.
   unsigned int totalNumHs() const { return A::totalNumHs(*d_mol, d_atom); }
   unsigned int totalValence() const { return A::totalValence(*d_mol, d_atom); }
 
-  //! v1's explicit-hydrogen count, as MolAccessor::numExplicitHs gives it.
+  //! v1's explicit-hydrogen count.
   unsigned int numExplicitHs() const {
     return A::numExplicitHs(*d_mol, d_atom);
   }
 
-  //! v1's implicit valence, as MolAccessor::implicitValence gives it. Needs
-  //! the implicit valence computed.
+  //! v1's implicit valence. Needs the implicit valence computed.
   unsigned int implicitValence() const {
     return A::implicitValence(*d_mol, d_atom);
   }
@@ -146,7 +145,7 @@ class BondHandle {
 
   bool operator==(const BondHandle &) const = default;
 
-  //! False for the handle bondBetween gives atoms without a bond.
+  //! False when bondBetween found no bond between its atoms.
   explicit operator bool() const { return A::hasBond(d_bond); }
 
   BondDescriptor<Mol> descriptor() const { return d_bond; }
