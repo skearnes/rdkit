@@ -364,8 +364,9 @@ void assignCIPLabels(Mol &mol, const boost::dynamic_bitset<> &atoms,
 //! The body of CIPLabeler::assignCIPLabels for every atom and bond.
 template <class Mol>
 void assignCIPLabels(Mol &mol, unsigned int maxRecursiveIterations) {
-  boost::dynamic_bitset<> atoms(MolAccessor<Mol>::numAtoms(mol));
-  boost::dynamic_bitset<> bonds(MolAccessor<Mol>::numBonds(mol));
+  const MolHandle molecule(mol);
+  boost::dynamic_bitset<> atoms(molecule.numAtoms());
+  boost::dynamic_bitset<> bonds(molecule.numBonds());
   atoms.set();
   bonds.set();
   assignCIPLabels(mol, atoms, bonds, maxRecursiveIterations);

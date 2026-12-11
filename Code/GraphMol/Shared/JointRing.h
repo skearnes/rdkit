@@ -10,13 +10,12 @@
 //
 //! \file Shared/JointRing.h
 //! The body of collectJRConstraints, as a template over the molecule type.
-//! JointRing.cpp builds it for v1's molecules; it includes its MolAccessor
-//! specialization first.
+//! JointRing.cpp builds it for v1's molecules; it includes its handle
+//! specializations first.
 #ifndef RD_SHARED_JOINTRING_H
 #define RD_SHARED_JOINTRING_H
 
 #include <GraphMol/JointRing.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/types.h>
 
@@ -30,6 +29,7 @@ namespace {
 //! name it as joint and as excluded.
 template <class Mol>
 std::vector<JointRingConstraint> collectJRConstraints(const Mol &mol) {
+  const MolHandle molecule(mol);
   std::vector<JointRingConstraint> jrToAtomIdx;
   auto transfer = [&jrToAtomIdx](const auto &b, const auto value,
                                  const bool exclude = false) {
@@ -44,7 +44,7 @@ std::vector<JointRingConstraint> collectJRConstraints(const Mol &mol) {
       }
     }
   };
-  for (const auto atom : atomsOf(mol)) {
+  for (const auto atom : molecule.atoms()) {
     JointRingIds jrIndices;
     if (!atom.propIfPresent(common_properties::_CXJointRingIDs, jrIndices)) {
       continue;

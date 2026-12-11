@@ -11,8 +11,8 @@
 //! The bodies of cleanUp, cleanUpOrganometallics, adjustHs, assignRadicals,
 //! sanitizeMol, cleanupAtropisomers, and Hybridizations' constructor, as
 //! templates over the molecule type. MolOps.cpp builds them for RWMol and
-//! V2/MolOps.cpp for v2's molecule; each includes its MolAccessor
-//! specialization first and specializes LostHydrogens.
+//! V2/MolOps.cpp for v2's molecule; each includes its handle
+//! specializations first and specializes LostHydrogens.
 #ifndef RD_SHARED_SANITIZE_H
 #define RD_SHARED_SANITIZE_H
 
@@ -22,7 +22,6 @@
 #include <GraphMol/MolOps.h>
 #include <GraphMol/PeriodicTable.h>
 #include <GraphMol/RingInfo.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/RDLog.h>
 #include <RDGeneral/types.h>
@@ -42,7 +41,7 @@ using BondType = Bond::BondType;
 namespace {
 template <class Mol>
 void nitrogensCleanup(Mol &mol) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   // conversions here:
   // - neutral 5 coordinate Ns with double bonds to Os to the
   //   zwitterionic form.  e.g.:
@@ -53,8 +52,8 @@ void nitrogensCleanup(Mol &mol) {
   //   zwitterionic form.  e.g.:
   //   C-N=N#N -> C-N=[N+]=[N-]
 
-  boost::dynamic_bitset<> nitrogensToConsider(A::numAtoms(mol));
-  for (auto atom : atomsOf(mol)) {
+  boost::dynamic_bitset<> nitrogensToConsider(molecule.numAtoms());
+  for (auto atom : molecule.atoms()) {
     if (atom.atomicNum() != 7) {
       continue;
     }
@@ -83,9 +82,10 @@ void nitrogensCleanup(Mol &mol) {
     bool updateNeeded = false;
     for (const auto nbr : atom.neighbors()) {
       if ((nbr.atomicNum() == 8) && (nbr.formalCharge() == 0) &&
-          (bondBetween(mol, aid, nbr.index()).bondType() == BondType::DOUBLE)) {
+          (molecule.bondBetween(aid, nbr.index()).bondType() ==
+           BondType::DOUBLE)) {
         // here's the double bonded oxygen
-        auto b = bondBetween(mol, aid, nbr.index());
+        auto b = molecule.bondBetween(aid, nbr.index());
         b.setBondType(BondType::SINGLE);
         atom.setFormalCharge(1);
         nbr.setFormalCharge(-1);
@@ -104,15 +104,16 @@ void nitrogensCleanup(Mol &mol) {
   for (auto aid = nitrogensToConsider.find_first();
        aid != boost::dynamic_bitset<>::npos;
        aid = nitrogensToConsider.find_next(aid)) {
-    auto atom = atomAt(mol, aid);
+    auto atom = molecule.atom(aid);
     auto aromHolder = atom.isAromatic();
     atom.setIsAromatic(false);
     bool updateNeeded = false;
     for (const auto nbr : atom.neighbors()) {
       if ((nbr.atomicNum() == 7) && (nbr.formalCharge() == 0) &&
-          (bondBetween(mol, aid, nbr.index()).bondType() == BondType::TRIPLE)) {
+          (molecule.bondBetween(aid, nbr.index()).bondType() ==
+           BondType::TRIPLE)) {
         // here's the triple bonded nitrogen
-        auto b = bondBetween(mol, aid, nbr.index());
+        auto b = molecule.bondBetween(aid, nbr.index());
         b.setBondType(BondType::DOUBLE);
         atom.setFormalCharge(1);
         nbr.setFormalCharge(-1);
@@ -130,7 +131,7 @@ void nitrogensCleanup(Mol &mol) {
 
 template <class Mol, class AtomRef>
 void phosphorusCleanup(Mol &mol, AtomRef atomRef) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   const AtomHandle<Mol> atom(mol, atomRef);
   // conversions here:
   // - neutral 5 coordinate Ps with one double bonds to an Os
@@ -148,23 +149,24 @@ void phosphorusCleanup(Mol &mol, AtomRef atomRef) {
   // the sanitization process):
   if (atom.calcExplicitValence() == 5 && atom.degree() == 3) {
     unsigned int aid = atom.index();
-    auto dbl_to_O = A::noBond(mol);
+    auto dbl_to_O = molecule.noBond();
     AtomRef O_atom{};
     bool hasDoubleToCorN = false;
     for (const auto nbr : atom.neighbors()) {
       if ((nbr.atomicNum() == 8) && (nbr.formalCharge() == 0) &&
-          (bondBetween(mol, aid, nbr.index()).bondType() == BondType::DOUBLE)) {
+          (molecule.bondBetween(aid, nbr.index()).bondType() ==
+           BondType::DOUBLE)) {
         // here's the double bonded oxygen
-        dbl_to_O = bondBetween(mol, aid, nbr.index()).descriptor();
+        dbl_to_O = molecule.bondBetween(aid, nbr.index()).descriptor();
         O_atom = nbr.descriptor();
       } else if ((nbr.atomicNum() == 6 || nbr.atomicNum() == 7) &&
                  (nbr.degree() >= 2) &&
-                 (bondBetween(mol, aid, nbr.index()).bondType() ==
+                 (molecule.bondBetween(aid, nbr.index()).bondType() ==
                   BondType::DOUBLE)) {
         hasDoubleToCorN = true;
       }
     }  // end of loop over the first neigh
-    if (hasDoubleToCorN && A::hasBond(dbl_to_O)) {
+    if (hasDoubleToCorN && MolHandle<Mol>::hasBond(dbl_to_O)) {
       AtomHandle<Mol>(mol, O_atom).setFormalCharge(-1);
       BondHandle<Mol>(mol, dbl_to_O).setBondType(BondType::SINGLE);
       atom.setFormalCharge(1);
@@ -270,6 +272,7 @@ bool noDative(const Mol &mol, AtomRef atomRef) {
 template <class Mol, class AtomRef>
 void metalBondCleanup(Mol &mol, AtomRef atomRef,
                       const std::vector<unsigned int> &ranks) {
+  const MolHandle molecule(mol);
   const AtomHandle<Mol> atom(mol, atomRef);
   // The IUPAC recommendation for ligand->metal coordination bonds is that
   // they be single.  This upsets the RDKit valence model, as seen in
@@ -301,8 +304,8 @@ void metalBondCleanup(Mol &mol, AtomRef atomRef,
                     return nda1 < nda2;
                   }
                 });
-      auto bond = bondBetween(mol, atom.index(),
-                              AtomHandle<Mol>(mol, metals.front()).index());
+      auto bond = molecule.bondBetween(
+          atom.index(), AtomHandle<Mol>(mol, metals.front()).index());
       if (bond) {
         bond.setBondType(BondType::DATIVE);
         bond.setBeginAtom(atom);
@@ -314,8 +317,9 @@ void metalBondCleanup(Mol &mol, AtomRef atomRef,
 
 template <class Mol>
 void cleanUp(Mol &mol) {
+  const MolHandle molecule(mol);
   nitrogensCleanup(mol);
-  for (auto atom : atomsOf(mol)) {
+  for (auto atom : molecule.atoms()) {
     switch (atom.atomicNum()) {
       case 15:
         phosphorusCleanup(mol, atom.descriptor());
@@ -331,13 +335,13 @@ void cleanUp(Mol &mol) {
 
 template <class Mol>
 void cleanUpOrganometallics(Mol &mol) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   // At present all this does is look for single bonds between
   // non-metals and metals where the non-metal exceeds one of
   // its normal valence states, and replaces that bond with
   // a dative one from the non-metal to the metal.
   bool needsFixing = false;
-  for (const auto atom : atomsOf(mol)) {
+  for (const auto atom : molecule.atoms()) {
     if (isHypervalentNonMetal(mol, atom.descriptor()) &&
         !noDative(mol, atom.descriptor())) {
       // see if there are any metals bonded to it by a single bond
@@ -357,10 +361,10 @@ void cleanUpOrganometallics(Mol &mol) {
     return;
   }
 
-  A::updatePropertyCaches(mol, false);
+  molecule.updatePropertyCaches(false);
   // First see if anything needs doing
-  std::vector<unsigned int> ranks(A::numAtoms(mol));
-  A::rankMolAtoms(mol, ranks);
+  std::vector<unsigned int> ranks(molecule.numAtoms());
+  molecule.rankMolAtoms(ranks);
   std::vector<std::pair<int, int>> atom_ranks;
   for (size_t i = 0; i < ranks.size(); ++i) {
     atom_ranks.push_back(std::make_pair(i, ranks[i]));
@@ -370,7 +374,7 @@ void cleanUpOrganometallics(Mol &mol) {
               return p1.second < p2.second;
             });
   for (auto ar : atom_ranks) {
-    auto atom = atomAt(mol, ar.first);
+    auto atom = molecule.atom(ar.first);
     metalBondCleanup(mol, atom.descriptor(), ranks);
   }
 }
@@ -385,6 +389,7 @@ struct LostHydrogens;
 
 template <class Mol>
 void adjustHs(Mol &mol, const boost::dynamic_bitset<> *atomsToAdjust) {
+  const MolHandle molecule(mol);
   //
   //  Go through and adjust the number of implicit and explicit Hs
   //  on each atom in the molecule.
@@ -395,7 +400,7 @@ void adjustHs(Mol &mol, const boost::dynamic_bitset<> *atomsToAdjust) {
   //  sanitized, aromaticity has been perceived, and the implicit
   //  valence of everything has been calculated.
   //
-  for (auto atom : atomsOf(mol)) {
+  for (auto atom : molecule.atoms()) {
     if (atomsToAdjust && !(*atomsToAdjust)[atom.index()]) {
       continue;
     }
@@ -430,12 +435,13 @@ void adjustHs(Mol &mol, const boost::dynamic_bitset<> *atomsToAdjust) {
 template <class Mol>
 void includeAromaticAtoms(const Mol &mol,
                           boost::dynamic_bitset<> &atomsToAdjust) {
-  for (const auto atom : atomsOf(mol)) {
+  const MolHandle molecule(mol);
+  for (const auto atom : molecule.atoms()) {
     if (atom.isAromatic()) {
       atomsToAdjust[atom.index()] = 1;
     }
   }
-  for (const auto bond : bondsOf(mol)) {
+  for (const auto bond : molecule.bonds()) {
     if (bond.isAromatic()) {
       atomsToAdjust[bond.beginAtomIndex()] = 1;
       atomsToAdjust[bond.endAtomIndex()] = 1;
@@ -445,7 +451,8 @@ void includeAromaticAtoms(const Mol &mol,
 
 template <class Mol>
 void assignRadicals(Mol &mol) {
-  for (auto atom : atomsOf(mol)) {
+  const MolHandle molecule(mol);
+  for (auto atom : molecule.atoms()) {
     // we only automatically assign radicals to atoms whose
     // hydrogen count is fixed (v1's noImplicit):
     if (!atom.hydrogenCountFixed() || !atom.atomicNum()) {
@@ -517,16 +524,17 @@ void assignRadicals(Mol &mol) {
 // sanitizing a copy for conjugation and hybridization gives.
 template <class Mol, class T>
 void hybridizationsOf(const Mol &mol, std::vector<T> &res) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   res.clear();
   // see if the mol already has computed hybridizations:
 
-  if (A::numAtoms(mol) == 0) {
+  if (molecule.numAtoms() == 0) {
     return;
   }
 
-  if (atomAt(mol, 0).hybridization() != Atom::HybridizationType::UNSPECIFIED) {
-    for (const auto atom : atomsOf(mol)) {
+  if (molecule.atom(0).hybridization() !=
+      Atom::HybridizationType::UNSPECIFIED) {
+    for (const auto atom : molecule.atoms()) {
       res.push_back(static_cast<T>(atom.hybridization()));
     }
     return;
@@ -534,13 +542,13 @@ void hybridizationsOf(const Mol &mol, std::vector<T> &res) {
 
   // compute them in a copy of the mol, so as not to change the mol passed in
 
-  auto molCopy = A::editableCopy(mol);
-  using C = MolAccessor<decltype(molCopy)>;
+  auto molCopy = molecule.editableCopy();
   unsigned int operationThatFailed;
   unsigned int santitizeOps =
       MolOps::SANITIZE_SETCONJUGATION | MolOps::SANITIZE_SETHYBRIDIZATION;
-  C::sanitizeMol(molCopy, operationThatFailed, santitizeOps);
-  for (const auto atom : atomsOf(molCopy)) {
+  const MolHandle copy(molCopy);
+  copy.sanitizeMol(operationThatFailed, santitizeOps);
+  for (const auto atom : copy.atoms()) {
     res.push_back(static_cast<T>(atom.hybridization()));
   }
 }
@@ -549,14 +557,14 @@ void hybridizationsOf(const Mol &mol, std::vector<T> &res) {
 // that is in a ring too small for it, and returns whether it did.
 template <class Mol, class BondRef, class Hybs>
 bool checkBond(Mol &mol, BondRef bondRef, Hybs &hybs) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   const BondHandle<Mol> bond(mol, bondRef);
   // make sure that ring info is available
   // (defensive, current calls have it available)
-  if (!A::ringInfo(mol)->isSssrOrBetter()) {
-    A::findSSSR(mol);
+  if (!molecule.ringInfo()->isSssrOrBetter()) {
+    molecule.findSSSR();
   }
-  const auto *ri = A::ringInfo(mol);
+  const auto *ri = molecule.ringInfo();
   const auto bondIdx = bond.index();
   if (static_cast<Atom::HybridizationType>(hybs[bond.beginAtomIndex()]) !=
           Atom::HybridizationType::SP2 ||
@@ -576,9 +584,9 @@ bool checkBond(Mol &mol, BondRef bondRef, Hybs &hybs) {
 // The body of MolOps::cleanupAtropisomers.
 template <class Mol, class Hybs>
 void cleanupAtropisomersWithHybridizations(Mol &mol, Hybs &hybs) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   bool needCleanupAtropisomerStereoGroups = false;
-  for (const auto bond : bondsOf(mol)) {
+  for (const auto bond : molecule.bonds()) {
     switch (bond.bondStereo()) {
       case Bond::BondStereo::STEREOATROPCW:
       case Bond::BondStereo::STEREOATROPCCW:
@@ -592,7 +600,7 @@ void cleanupAtropisomersWithHybridizations(Mol &mol, Hybs &hybs) {
   }
 
   if (needCleanupAtropisomerStereoGroups) {
-    A::cleanupAtropisomerStereoGroups(mol);
+    molecule.cleanupAtropisomerStereoGroups();
   }
 }
 
@@ -608,18 +616,18 @@ void cleanupAtropisomersWithHybridizations(Mol &mol, Hybs &hybs) {
 // concluding that the molecule really can't be kekulized.
 template <class Mol>
 void kekulizeForSanitize(Mol &mol) {
-  using A = MolAccessor<Mol>;
-  if (!A::KekulizeIfPossible(mol, true, false)) {
-    A::Kekulize(mol, true, true);
+  const MolHandle molecule(mol);
+  if (!molecule.KekulizeIfPossible(true, false)) {
+    molecule.Kekulize(true, true);
   }
 }
 
 template <class Mol>
 void sanitizeMol(Mol &mol, unsigned int &operationThatFailed,
                  unsigned int sanitizeOps) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   // clear out any cached properties
-  A::clearComputedProps(mol, true);
+  molecule.clearComputedProps(true);
 
   operationThatFailed = MolOps::SANITIZE_CLEANUP;
   if (sanitizeOps & operationThatFailed) {
@@ -636,9 +644,9 @@ void sanitizeMol(Mol &mol, unsigned int &operationThatFailed,
   // update computed properties on atoms and bonds:
   operationThatFailed = MolOps::SANITIZE_PROPERTIES;
   if (sanitizeOps & operationThatFailed) {
-    A::updatePropertyCaches(mol, true);
+    molecule.updatePropertyCaches(true);
   } else {
-    A::updatePropertyCaches(mol, false);
+    molecule.updatePropertyCaches(false);
   }
 
   const bool trackAromaticAtomsForAdjustHs =
@@ -646,7 +654,7 @@ void sanitizeMol(Mol &mol, unsigned int &operationThatFailed,
       (sanitizeOps &
        (MolOps::SANITIZE_KEKULIZE | MolOps::SANITIZE_SETAROMATICITY));
   boost::dynamic_bitset<> atomsToAdjustHs(
-      trackAromaticAtomsForAdjustHs ? A::numAtoms(mol) : 0);
+      trackAromaticAtomsForAdjustHs ? molecule.numAtoms() : 0);
   if (trackAromaticAtomsForAdjustHs) {
     includeAromaticAtoms(mol, atomsToAdjustHs);
   }
@@ -661,8 +669,8 @@ void sanitizeMol(Mol &mol, unsigned int &operationThatFailed,
   if (sanitizeOps & operationThatFailed) {
     VECT_INT_VECT arings;
     bool recalcSSSR = false;
-    A::symmetrizeSSSR(mol, arings, MolOps::SymmetrizeSSSRAlgorithm::DEFAULT,
-                   recalcSSSR);
+    molecule.symmetrizeSSSR(arings, MolOps::SymmetrizeSSSRAlgorithm::DEFAULT,
+                            recalcSSSR);
   }
 
   // look for radicals:
@@ -681,7 +689,7 @@ void sanitizeMol(Mol &mol, unsigned int &operationThatFailed,
   // then do aromaticity perception
   operationThatFailed = MolOps::SANITIZE_SETAROMATICITY;
   if (sanitizeOps & operationThatFailed) {
-    A::setAromaticity(mol);
+    molecule.setAromaticity();
     if (trackAromaticAtomsForAdjustHs) {
       includeAromaticAtoms(mol, atomsToAdjustHs);
     }
@@ -690,24 +698,24 @@ void sanitizeMol(Mol &mol, unsigned int &operationThatFailed,
   // set conjugation
   operationThatFailed = MolOps::SANITIZE_SETCONJUGATION;
   if (sanitizeOps & operationThatFailed) {
-    A::setConjugation(mol);
+    molecule.setConjugation();
   }
 
   // set hybridization
   operationThatFailed = MolOps::SANITIZE_SETHYBRIDIZATION;
   if (sanitizeOps & operationThatFailed) {
-    A::setHybridization(mol);
+    molecule.setHybridization();
   }
 
   operationThatFailed = MolOps::SANITIZE_CLEANUPATROPISOMERS;
   if (sanitizeOps & operationThatFailed) {
-    A::cleanupAtropisomers(mol);
+    molecule.cleanupAtropisomers();
   }
 
   // remove bogus chirality specs:
   operationThatFailed = MolOps::SANITIZE_CLEANUPCHIRALITY;
   if (sanitizeOps & operationThatFailed) {
-    A::cleanupChirality(mol);
+    molecule.cleanupChirality();
   }
 
   // adjust Hydrogen counts:
@@ -724,7 +732,7 @@ void sanitizeMol(Mol &mol, unsigned int &operationThatFailed,
   // computed valences on atoms and bonds one more time
   operationThatFailed = MolOps::SANITIZE_PROPERTIES;
   if (sanitizeOps & operationThatFailed) {
-    A::updatePropertyCaches(mol, true);
+    molecule.updatePropertyCaches(true);
   }
   operationThatFailed = 0;
 }

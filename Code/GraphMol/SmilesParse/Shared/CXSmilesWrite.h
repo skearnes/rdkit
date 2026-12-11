@@ -10,7 +10,7 @@
 //! \file SmilesParse/Shared/CXSmilesWrite.h
 //! The body of SmilesWrite::getCXExtensions for one molecule, with the blocks
 //! it writes, as templates over the molecule type. CXSmilesOps.cpp builds it
-//! for v1's molecules; it includes its MolAccessor specialization first.
+//! for v1's molecules; it includes its handle specializations first.
 //!
 //! The body picks the bonds to wedge, which sets bond directions, swaps the
 //! atoms of the bonds it wedges, and finds rings, so it takes a molecule it
@@ -27,7 +27,6 @@
 #include <GraphMol/MolOps.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/Atropisomers.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/Shared/WedgeBonds.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
@@ -114,10 +113,10 @@ inline std::string quoteString(const std::string &txt,
 template <class Mol>
 std::string getJointRingAtoms(const Mol &mol,
                               const std::vector<unsigned int> &atomOrder) {
-  using A = MolAccessor<Mol>;
-  std::vector<JointRingConstraint> jointRings = A::collectJRConstraints(mol);
+  const MolHandle molecule(mol);
+  std::vector<JointRingConstraint> jointRings = molecule.collectJRConstraints();
 
-  std::vector<unsigned int> revOrder(A::numAtoms(mol), atomOrder.size());
+  std::vector<unsigned int> revOrder(molecule.numAtoms(), atomOrder.size());
   for (unsigned int i = 0; i < atomOrder.size(); ++i) {
     revOrder[atomOrder[i]] = i;
   }
@@ -161,15 +160,15 @@ template <class Mol>
 std::string getEnhancedStereoBlock(const Mol &mol,
                                    const std::vector<unsigned int> &atomOrder,
                                    const WedgeInfoMap &wedgeBonds) {
-  using A = MolAccessor<Mol>;
-  const unsigned int numGroups = A::numStereoGroups(mol);
+  const MolHandle molecule(mol);
+  const unsigned int numGroups = molecule.numStereoGroups();
   if (!numGroups) {
     return "";
   }
   std::stringstream res;
   // we need a map from original atom idx to output idx:
   // TODO(skearnes/rdkit#101): an atom outside the output maps to 0.
-  std::vector<unsigned int> revOrder(A::numAtoms(mol));
+  std::vector<unsigned int> revOrder(molecule.numAtoms());
   for (unsigned i = 0; i < atomOrder.size(); ++i) {
     revOrder[atomOrder[i]] = i;
   }
@@ -179,12 +178,12 @@ std::string getEnhancedStereoBlock(const Mol &mol,
   for (unsigned int groupIdx = 0; groupIdx < numGroups; ++groupIdx) {
     std::vector<unsigned int> atomIds;
     AtropisomerWedging::getAllAtomIdsForStereoGroup(
-        mol, A::stereoGroupAtoms(mol, groupIdx),
-        A::stereoGroupBonds(mol, groupIdx), atomIds, wedgeBonds);
+        mol, molecule.stereoGroupAtoms(groupIdx),
+        molecule.stereoGroupBonds(groupIdx), atomIds, wedgeBonds);
     auto newAtomIndexes = getSortedMappedIndexes(atomIds, revOrder);
     if (!newAtomIndexes.empty()) {
-      groups.push_back({A::stereoGroupType(mol, groupIdx),
-                        A::stereoGroupWriteId(mol, groupIdx),
+      groups.push_back({molecule.stereoGroupType(groupIdx),
+                        molecule.stereoGroupWriteId(groupIdx),
                         std::move(newAtomIndexes)});
     }
   }
@@ -209,7 +208,7 @@ std::string getEnhancedStereoBlock(const Mol &mol,
     types.push_back(group.type);
     writeIds.push_back(group.writeId);
   }
-  A::assignStereoGroupWriteIds(mol, types, writeIds);
+  molecule.assignStereoGroupWriteIds(types, writeIds);
 
   for (unsigned int i = 0; i < groups.size(); ++i) {
     switch (groups[i].type) {
@@ -255,8 +254,8 @@ unsigned int substanceGroupId(const SubstanceGroupT &sg) {
 template <class Mol>
 std::string getSgroupHierarchyBlock(const Mol &mol,
                                     const SubstanceGroupNumbering &numbering) {
-  using A = MolAccessor<Mol>;
-  const auto &sgs = A::substanceGroups(mol);
+  const MolHandle molecule(mol);
+  const auto &sgs = molecule.substanceGroups();
   if (sgs.empty()) {
     return "";
   }
@@ -314,8 +313,8 @@ std::string getSgroupPolymerBlock(const Mol &mol,
                                   const std::vector<unsigned int> &atomOrder,
                                   const std::vector<unsigned int> &bondOrder,
                                   SubstanceGroupNumbering &numbering) {
-  using A = MolAccessor<Mol>;
-  const auto &sgs = A::substanceGroups(mol);
+  const MolHandle molecule(mol);
+  const auto &sgs = molecule.substanceGroups();
   if (sgs.empty()) {
     return "";
   }
@@ -323,7 +322,7 @@ std::string getSgroupPolymerBlock(const Mol &mol,
   std::stringstream res;
   // we need a map from original atom idx to output idx:
   // TODO(skearnes/rdkit#101): an atom outside the output maps to 0.
-  std::vector<unsigned int> revAtomOrder(A::numAtoms(mol));
+  std::vector<unsigned int> revAtomOrder(molecule.numAtoms());
   for (unsigned i = 0; i < atomOrder.size(); ++i) {
     revAtomOrder[atomOrder[i]] = i;
   }
@@ -412,8 +411,8 @@ template <class Mol>
 std::string getSgroupDataBlock(const Mol &mol,
                                const std::vector<unsigned int> &atomOrder,
                                SubstanceGroupNumbering &numbering) {
-  using A = MolAccessor<Mol>;
-  const auto &sgs = A::substanceGroups(mol);
+  const MolHandle molecule(mol);
+  const auto &sgs = molecule.substanceGroups();
   if (sgs.empty()) {
     return "";
   }
@@ -422,7 +421,7 @@ std::string getSgroupDataBlock(const Mol &mol,
   std::stringstream res;
   // we need a map from original atom idx to output idx:
   // TODO(skearnes/rdkit#101): an atom outside the output maps to 0.
-  std::vector<unsigned int> revOrder(A::numAtoms(mol));
+  std::vector<unsigned int> revOrder(molecule.numAtoms());
   for (unsigned i = 0; i < atomOrder.size(); ++i) {
     revOrder[atomOrder[i]] = i;
   }
@@ -483,6 +482,7 @@ std::string getSgroupDataBlock(const Mol &mol,
 template <class Mol>
 std::string getAtomLabelBlock(const Mol &mol,
                               const std::vector<unsigned int> &atomOrder) {
+  const MolHandle molecule(mol);
   std::string res = "";
   for (auto idx : atomOrder) {
     if (idx != atomOrder.front()) {
@@ -490,7 +490,7 @@ std::string getAtomLabelBlock(const Mol &mol,
     }
     std::string lbl;
     int val;
-    const auto atom = atomAt(mol, idx);
+    const auto atom = molecule.atom(idx);
     if (atom.propIfPresent(common_properties::_QueryAtomGenericLabel, lbl)) {
       res += quoteString(lbl + "_p", labelAllowedSpecialChars);
     } else if (!atom.atomicNum() &&
@@ -520,6 +520,7 @@ template <class Mol>
 std::string getValueBlock(const Mol &mol,
                           const std::vector<unsigned int> &atomOrder,
                           std::string_view prop) {
+  const MolHandle molecule(mol);
   std::string res = "";
   bool first = true;
   for (auto idx : atomOrder) {
@@ -529,7 +530,7 @@ std::string getValueBlock(const Mol &mol,
       first = false;
     }
     std::string lbl;
-    if (atomAt(mol, idx).propIfPresent(prop, lbl)) {
+    if (molecule.atom(idx).propIfPresent(prop, lbl)) {
       res += quoteString(lbl, atomPropAllowedSpecialChars);
     }
   }
@@ -539,11 +540,12 @@ std::string getValueBlock(const Mol &mol,
 template <class Mol>
 std::string getRadicalBlock(const Mol &mol,
                             const std::vector<unsigned int> &atomOrder) {
+  const MolHandle molecule(mol);
   std::string res = "";
   std::map<unsigned int, std::vector<unsigned int>> rads;
   for (unsigned int i = 0; i < atomOrder.size(); ++i) {
     auto idx = atomOrder[i];
-    auto nrad = atomAt(mol, idx).numRadicalElectrons();
+    auto nrad = molecule.atom(idx).numRadicalElectrons();
     if (nrad) {
       rads[nrad].push_back(i);
     }
@@ -583,12 +585,12 @@ template <class Mol, class ConfRef>
 std::string getCoordsBlock(const Mol &mol,
                            const std::vector<unsigned int> &atomOrder,
                            ConfRef conf) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   std::string res = "";
-  const bool is3D = A::conformerIs3D(mol, conf);
+  const bool is3D = molecule.conformerIs3D(conf);
   bool first = true;
   for (auto idx : atomOrder) {
-    const auto pt = A::conformerAtomPos(mol, conf, idx);
+    const auto pt = molecule.conformerAtomPos(conf, idx);
     if (!first) {
       res += ";";
     } else {
@@ -609,6 +611,7 @@ std::string getCoordsBlock(const Mol &mol,
 template <class Mol>
 std::string getAtomPropsBlock(const Mol &mol,
                               const std::vector<unsigned int> &atomOrder) {
+  const MolHandle molecule(mol);
   constexpr std::array<std::string_view, 7> skip = {
       common_properties::atomLabel,       common_properties::molFileValue,
       common_properties::molParity,       common_properties::molAtomMapNumber,
@@ -617,7 +620,7 @@ std::string getAtomPropsBlock(const Mol &mol,
   std::string res = "";
   unsigned int which = 0;
   for (auto idx : atomOrder) {
-    const auto atom = atomAt(mol, idx);
+    const auto atom = molecule.atom(idx);
     bool isAttachmentPoint =
         !atom.atomicNum() && atom.hasProp(common_properties::_fromAttachPoint);
     for (const auto &pn : atom.propNames()) {
@@ -656,10 +659,11 @@ std::string getBondConfigBlock(Mol &mol,
                                bool coordsIncluded, ConfRef conf,
                                const WedgeInfoMap &wedgeBonds,
                                bool atropisomerOnly = false) {
+  const MolHandle molecule(mol);
   std::map<std::string, std::vector<std::string>> wParts;
   for (unsigned int i = 0; i < bondOrder.size(); ++i) {
     auto idx = bondOrder[i];
-    const auto bond = bondAt(mol, idx);
+    const auto bond = molecule.bond(idx);
     unsigned int wedgeStartAtomIdx = bond.beginAtomIndex();
 
     if (!Wedging::canHaveDirection(mol, bond.descriptor())) {
@@ -835,9 +839,10 @@ std::string getCoordOrHydrogenBondsBlock(
     const Mol &mol, Bond::BondType bondType, const std::string &symbol,
     const std::vector<unsigned int> &atomOrder,
     const std::vector<unsigned int> &bondOrder) {
+  const MolHandle molecule(mol);
   std::string res = "";
   for (unsigned int i = 0; i < bondOrder.size(); ++i) {
-    const auto bond = bondAt(mol, bondOrder[i]);
+    const auto bond = molecule.bond(bondOrder[i]);
     if (bond.bondType() != bondType) {
       continue;
     }
@@ -855,9 +860,10 @@ std::string getCoordOrHydrogenBondsBlock(
 template <class Mol>
 std::string getZeroBondsBlock(const Mol &mol,
                               const std::vector<unsigned int> &bondOrder) {
+  const MolHandle molecule(mol);
   std::string res = "";
   for (unsigned int i = 0; i < bondOrder.size(); ++i) {
-    const auto bond = bondAt(mol, bondOrder[i]);
+    const auto bond = molecule.bond(bondOrder[i]);
     if (bond.bondType() != Bond::BondType::ZERO) {
       continue;
     }
@@ -875,8 +881,8 @@ template <class Mol>
 std::string getRingBondCisTransBlock(
     const Mol &mol, const std::vector<unsigned int> &atomOrder,
     const std::vector<unsigned int> &bondOrder) {
-  using A = MolAccessor<Mol>;
-  const auto rinfo = A::ringInfo(mol);
+  const MolHandle molecule(mol);
+  const auto rinfo = molecule.ringInfo();
   if (!rinfo->isInitialized()) {
     return "";
   }
@@ -890,7 +896,7 @@ std::string getRingBondCisTransBlock(
       // we only do ring bonds of a minimum size
       continue;
     }
-    const auto bond = bondAt(mol, idx);
+    const auto bond = molecule.bond(idx);
     const auto bondType = bond.bondType();
     if (bondType != Bond::BondType::DOUBLE &&
         bondType != Bond::BondType::AROMATIC) {
@@ -969,9 +975,9 @@ std::string getRingBondCisTransBlock(
 template <class Mol>
 std::string getLinkNodesBlock(const Mol &mol,
                               const std::vector<unsigned int> &atomOrder) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   std::string pval;
-  if (!A::molPropIfPresent(mol, common_properties::molFileLinkNodes, pval)) {
+  if (!molecule.propIfPresent(common_properties::molFileLinkNodes, pval)) {
     return "";
   }
   bool strict = false;
@@ -980,15 +986,15 @@ std::string getLinkNodesBlock(const Mol &mol,
       [](unsigned int number) -> std::optional<unsigned int> {
         return number - 1;
       },
-      [&mol](unsigned int atom1, unsigned int atom2) {
-        return static_cast<bool>(bondBetween(mol, atom1, atom2));
+      [molecule](unsigned int atom1, unsigned int atom2) {
+        return static_cast<bool>(molecule.bondBetween(atom1, atom2));
       });
   if (linkNodes.empty()) {
     return "";
   }
   // we need a map from original atom idx to output idx:
   // TODO(skearnes/rdkit#101): an atom outside the output maps to 0.
-  std::vector<unsigned int> revOrder(A::numAtoms(mol));
+  std::vector<unsigned int> revOrder(molecule.numAtoms());
   for (unsigned i = 0; i < atomOrder.size(); ++i) {
     revOrder[atomOrder[i]] = i;
   }
@@ -998,7 +1004,7 @@ std::string getLinkNodesBlock(const Mol &mol,
   for (const auto &ln : linkNodes) {
     unsigned int atomIdx = revOrder[ln.bondAtoms[0].first];
     res << atomIdx << ":" << ln.minRep << "." << ln.maxRep;
-    if (atomAt(mol, ln.bondAtoms[0].first).degree() > 2) {
+    if (molecule.atom(ln.bondAtoms[0].first).degree() > 2) {
       // include the outer atom indices
       res << "." << revOrder[ln.bondAtoms[0].second] << "."
           << revOrder[ln.bondAtoms[1].second];
@@ -1032,13 +1038,13 @@ std::string getCXExtensions(Mol &mol,
                             const std::vector<unsigned int> &atomOrder,
                             const std::vector<unsigned int> &bondOrder,
                             ConfRef firstConf, std::uint32_t flags) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   std::string res = "|";
 
   bool needLabels = false;
   bool needValues = false;
   for (auto idx : atomOrder) {
-    const auto at = atomAt(mol, idx);
+    const auto at = molecule.atom(idx);
     if (at.hasProp(common_properties::atomLabel) ||
         at.hasProp(common_properties::_QueryAtomGenericLabel) ||
         at.hasProp(common_properties::dummyLabel) ||
@@ -1050,7 +1056,7 @@ std::string getCXExtensions(Mol &mol,
     }
   }
   const bool includeCoords =
-      (flags & CXFields::CX_COORDS) && A::hasConformer(mol, firstConf);
+      (flags & CXFields::CX_COORDS) && molecule.hasConformer(firstConf);
   if (includeCoords) {
     res += "(" + getCoordsBlock(mol, atomOrder, firstConf) + ")";
   }
@@ -1094,7 +1100,7 @@ std::string getCXExtensions(Mol &mol,
 
   WedgeInfoMap wedgeBonds;
   if (flags & CXFields::CX_BOND_CFG) {
-    wedgeBonds = A::pickBondsToWedge(mol, conf);
+    wedgeBonds = molecule.pickBondsToWedge(conf);
 
     const auto cfgblock = getBondConfigBlock(mol, atomOrder, bondOrder,
                                              includeCoords, conf, wedgeBonds);
@@ -1107,7 +1113,7 @@ std::string getCXExtensions(Mol &mol,
   // do the CX_BOND_ATROPISOMER only if CX_BOND_CFG s not done.  CX_BOND_CFG
   // includes the atropisomer wedging
   else if (flags & CXFields::CX_BOND_ATROPISOMER) {
-    A::wedgeBondsFromAtropisomers(mol, conf, wedgeBonds);
+    molecule.wedgeBondsFromAtropisomers(conf, wedgeBonds);
     const auto cfgblock = getBondConfigBlock(
         mol, atomOrder, bondOrder, includeCoords, conf, wedgeBonds, true);
     appendToCXExtension(cfgblock, res);

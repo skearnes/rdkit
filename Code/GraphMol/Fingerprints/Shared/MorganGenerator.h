@@ -11,7 +11,7 @@
 //! The bodies of the Morgan generator's environments, bond invariants, and
 //! additional output, templates over the molecule type. MorganGenerator.cpp
 //! builds them for ROMol and V2/MorganGenerator.cpp for v2's molecule, each
-//! after including its MolAccessor specialization and specializing
+//! after including its handle specializations and specializing
 //! MorganChirality.
 #ifndef RD_SHARED_MORGANGENERATOR_H
 #define RD_SHARED_MORGANGENERATOR_H
@@ -21,7 +21,6 @@
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
 #include <GraphMol/Fingerprints/MorganGenerator.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/hash/hash.hpp>
@@ -55,7 +54,7 @@ class MorganChirality;
 //! do.
 template <class Mol>
 bool useCIPLabeler() {
-  if constexpr (MolAccessor<Mol>::hasLegacyModes) {
+  if constexpr (MolHandle<Mol>::hasLegacyModes) {
     return !RDKit::Chirality::getUseLegacyStereoPerception();
   } else {
     return true;
@@ -87,9 +86,9 @@ int32_t doubleBondStereo(BondHandle<const Mol> bond) {
 template <class Mol>
 void getBondInvariants(const Mol &mol, std::vector<std::uint32_t> &result,
                        bool useBondTypes, bool useChirality) {
-  using A = MolAccessor<Mol>;
-  for (unsigned int i = 0; i < A::numBonds(mol); ++i) {
-    const auto bond = bondAt(mol, i);
+  const MolHandle molecule(mol);
+  for (unsigned int i = 0; i < molecule.numBonds(); ++i) {
+    const auto bond = molecule.bond(i);
     int32_t bondInvariant = 1;
     if (useBondTypes) {
       if (!useChirality || bond.bondType() != Bond::DOUBLE ||
@@ -153,17 +152,19 @@ std::vector<Environment> getEnvironments(
     const std::vector<std::uint32_t> *atomInvariants,
     const std::vector<std::uint32_t> *bondInvariants,
     MakeEnvironment makeEnvironment) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   using MorganFingerprint::MorganArguments;
   using MorganFingerprints::AccumTuple;
-  PRECONDITION(atomInvariants && (atomInvariants->size() >= A::numAtoms(mol)),
-               "bad atom invariants size");
-  PRECONDITION(bondInvariants && (bondInvariants->size() >= A::numBonds(mol)),
-               "bad bond invariants size");
+  PRECONDITION(
+      atomInvariants && (atomInvariants->size() >= molecule.numAtoms()),
+      "bad atom invariants size");
+  PRECONDITION(
+      bondInvariants && (bondInvariants->size() >= molecule.numBonds()),
+      "bad bond invariants size");
   auto *morganArguments = dynamic_cast<MorganArguments *>(arguments);
   PRECONDITION(morganArguments, "bad arguments type");
 
-  unsigned int nAtoms = A::numAtoms(mol);
+  unsigned int nAtoms = molecule.numAtoms();
   const unsigned int maxNumResults = (morganArguments->d_radius + 1) * nAtoms;
 
   std::vector<Environment> result = std::vector<Environment>();
@@ -205,7 +206,7 @@ std::vector<Environment> getEnvironments(
   neighborhoods.reserve(maxNumResults);
   // these are the environments around each atom:
   std::vector<boost::dynamic_bitset<>> atomNeighborhoods(
-      nAtoms, boost::dynamic_bitset<>(A::numBonds(mol)));
+      nAtoms, boost::dynamic_bitset<>(molecule.numBonds()));
   // holds atoms in the environment (neighborhood) for the current layer for
   // each atom, starts with the immediate neighbors of atoms and expands
   // with every iteration
@@ -252,7 +253,7 @@ std::vector<Environment> getEnvironments(
       // skip atoms which will not generate unique environments
       // (neighborhoods) anymore
       if (!deadAtoms[atomIdx]) {
-        const auto tAtom = atomAt(mol, atomIdx);
+        const auto tAtom = molecule.atom(atomIdx);
         if (!tAtom.degree()) {
           deadAtoms.set(atomIdx, 1);
           continue;

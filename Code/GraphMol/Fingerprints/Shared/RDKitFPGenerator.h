@@ -12,7 +12,7 @@
 //! query bonds, bond hashes, environments, and additional output, templates
 //! over the molecule type. FingerprintUtil.cpp and RDKitFPGenerator.cpp build
 //! them for ROMol and V2/RDKitFPGenerator.cpp for v2's molecule, each after
-//! including its MolAccessor specialization and its
+//! including its handle specializations and its
 //! findAllSubgraphsOfLengthsMtoN and findAllPathsOfLengthsMtoN, which the
 //! calls here find by argument type. The namespace is not Shared::RDKitFP,
 //! which would hide RDKit::RDKitFP from code in RDKit::Shared.
@@ -22,7 +22,6 @@
 #include <GraphMol/Bond.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/RDKitFPGenerator.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/Subgraphs/Subgraphs.h>
 #include <RDGeneral/Invariant.h>
@@ -47,11 +46,11 @@ namespace {
 template <class Mol>
 void defaultAtomInvariants(const Mol &mol,
                            std::vector<std::uint32_t> &invariants) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   invariants.clear();
-  invariants.reserve(A::numAtoms(mol));
-  for (unsigned int i = 0; i < A::numAtoms(mol); ++i) {
-    const auto atom = atomAt(mol, i);
+  invariants.reserve(molecule.numAtoms());
+  for (unsigned int i = 0; i < molecule.numAtoms(); ++i) {
+    const auto atom = molecule.atom(i);
     unsigned int aHash = (atom.atomicNum() % 128) << 1 |
                          static_cast<unsigned int>(atom.isAromatic());
     invariants.push_back(aHash);
@@ -65,8 +64,8 @@ void enumerateAllPaths(const Mol &mol, INT_PATH_LIST_MAP &allPaths,
                        const std::vector<std::uint32_t> *fromAtoms,
                        bool branchedPaths, bool useHs, unsigned int minPath,
                        unsigned int maxPath, IgnoreAtoms ignoreAtoms) {
-  using A = MolAccessor<Mol>;
-  PRECONDITION(!ignoreAtoms || ignoreAtoms->size() == A::numAtoms(mol),
+  const MolHandle molecule(mol);
+  PRECONDITION(!ignoreAtoms || ignoreAtoms->size() == molecule.numAtoms(),
                "bad ignoreAtoms size");
   if (!fromAtoms) {
     if (branchedPaths) {
@@ -110,19 +109,19 @@ void enumerateAllPaths(const Mol &mol, INT_PATH_LIST_MAP &allPaths,
 template <class Mol, class BondCache>
 void identifyQueryBonds(const Mol &mol, BondCache &bondCache,
                         std::vector<short> &isQueryBond) {
-  using A = MolAccessor<Mol>;
-  bondCache.resize(A::numBonds(mol));
-  for (unsigned int i = 0; i < A::numBonds(mol); ++i) {
-    const auto bond = bondAt(mol, i);
+  const MolHandle molecule(mol);
+  bondCache.resize(molecule.numBonds());
+  for (unsigned int i = 0; i < molecule.numBonds(); ++i) {
+    const auto bond = molecule.bond(i);
     isQueryBond[i] = 0x0;
     bondCache[i] = bond.descriptor();
     if (bond.isComplexQuery()) {
       isQueryBond[i] = 0x1;
     }
-    if (atomAt(mol, bond.beginAtomIndex()).isComplexQuery()) {
+    if (molecule.atom(bond.beginAtomIndex()).isComplexQuery()) {
       isQueryBond[i] |= 0x2;
     }
-    if (atomAt(mol, bond.endAtomIndex()).isComplexQuery()) {
+    if (molecule.atom(bond.endAtomIndex()).isComplexQuery()) {
       isQueryBond[i] |= 0x4;
     }
   }
@@ -137,14 +136,14 @@ std::vector<unsigned int> generateBondHashes(
     const BondCache &bondCache, const std::vector<short> &isQueryBond,
     const PATH_TYPE &path, bool useBondOrder,
     const std::vector<std::uint32_t> *atomInvariants) {
-  using A = MolAccessor<Mol>;
-  PRECONDITION(!atomInvariants || atomInvariants->size() >= A::numAtoms(mol),
+  const MolHandle molecule(mol);
+  PRECONDITION(!atomInvariants || atomInvariants->size() >= molecule.numAtoms(),
                "bad atomInvariants size");
 
   std::vector<unsigned int> bondHashes;
   atomsInPath.reset();
   bool queryInPath = false;
-  std::vector<unsigned int> atomDegrees(A::numAtoms(mol), 0);
+  std::vector<unsigned int> atomDegrees(molecule.numAtoms(), 0);
   for (unsigned int i = 0; i < path.size() && !queryInPath; ++i) {
     const BondHandle<const Mol> bi(mol, bondCache[path[i]]);
     CHECK_INVARIANT(bi, "bond not in cache");
@@ -256,8 +255,8 @@ std::vector<Environment> getEnvironments(
     const std::vector<std::uint32_t> *ignoreAtoms,
     const std::vector<std::uint32_t> *atomInvariants,
     MakeEnvironment makeEnvironment) {
-  using A = MolAccessor<Mol>;
-  PRECONDITION(!atomInvariants || atomInvariants->size() >= A::numAtoms(mol),
+  const MolHandle molecule(mol);
+  PRECONDITION(!atomInvariants || atomInvariants->size() >= molecule.numAtoms(),
                "bad atomInvariants size");
 
   auto *fpArguments = dynamic_cast<RDKitFP::RDKitFPArguments *>(arguments);
@@ -269,7 +268,7 @@ std::vector<Environment> getEnvironments(
 
   boost::dynamic_bitset<> ignoreAtomsBitset;
   if (ignoreAtoms) {
-    ignoreAtomsBitset.resize(A::numAtoms(mol));
+    ignoreAtomsBitset.resize(molecule.numAtoms());
     std::ranges::for_each(*ignoreAtoms, [&](const auto atomIdx) {
       ignoreAtomsBitset.set(atomIdx);
     });
@@ -279,11 +278,11 @@ std::vector<Environment> getEnvironments(
                     fpArguments->d_maxPath,
                     ignoreAtoms ? &ignoreAtomsBitset : nullptr);
 
-  std::vector<short> isQueryBond(A::numBonds(mol), 0);
+  std::vector<short> isQueryBond(molecule.numBonds(), 0);
   std::vector<BondDescriptor<const Mol>> bondCache;
   identifyQueryBonds(mol, bondCache, isQueryBond);
 
-  boost::dynamic_bitset<> atomsInPath(A::numAtoms(mol));
+  boost::dynamic_bitset<> atomsInPath(molecule.numAtoms());
   for (INT_PATH_LIST_MAP_CI paths = allPaths.begin(); paths != allPaths.end();
        paths++) {
     for (const auto &path : paths->second) {

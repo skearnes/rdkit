@@ -11,14 +11,13 @@
 //! The bodies of setConjugation, setHybridization, and atomHasConjugatedBond,
 //! templates over the molecule type. ConjugHybrid.cpp builds them for ROMol
 //! and V2/ConjugHybrid.cpp for v2's molecule, each after including its
-//! MolAccessor specialization.
+//! handle specializations.
 #ifndef RD_SHARED_CONJUGHYBRID_H
 #define RD_SHARED_CONJUGHYBRID_H
 
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
 #include <GraphMol/PeriodicTable.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 
 #include <span>
@@ -64,10 +63,10 @@ bool isAtomConjugCand(const Mol &mol, AtomRef atomRef) {
 
 template <class Mol>
 std::vector<ConjAtomInfo> conjAtomInfo(const Mol &mol) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   std::vector<ConjAtomInfo> atomInfo;
-  atomInfo.reserve(A::numAtoms(mol));
-  for (const auto atom : atomsOf(mol)) {
+  atomInfo.reserve(molecule.numAtoms());
+  for (const auto atom : molecule.atoms()) {
     const auto isCandidate = isAtomConjugCand(mol, atom.descriptor());
     atomInfo.push_back({isCandidate ? atom.totalDegree() : 0u, isCandidate});
   }
@@ -156,9 +155,10 @@ bool atomHasConjugatedBond(const Mol &mol, AtomRef atomRef) {
 
 template <class Mol>
 void setConjugation(Mol &mol) {
+  const MolHandle molecule(mol);
   // start with all bonds being marked unconjugated
   // except for aromatic bonds
-  for (const auto bond : bondsOf(mol)) {
+  for (const auto bond : molecule.bonds()) {
     bond.setIsConjugated(bond.isAromatic());
   }
 
@@ -166,14 +166,15 @@ void setConjugation(Mol &mol) {
 
   // loop over each atom and check if the bonds connecting to it can
   // be conjugated
-  for (const auto atom : atomsOf(mol)) {
+  for (const auto atom : molecule.atoms()) {
     markConjAtomBonds(mol, atom.descriptor(), atomInfo);
   }
 }
 
 template <class Mol>
 void setHybridization(Mol &mol) {
-  for (const auto atom : atomsOf(mol)) {
+  const MolHandle molecule(mol);
+  for (const auto atom : molecule.atoms()) {
     if (atom.atomicNum() == 0) {
       atom.setHybridization(HybridizationType::UNSPECIFIED);
     } else {

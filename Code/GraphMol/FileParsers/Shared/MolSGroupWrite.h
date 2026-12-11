@@ -11,11 +11,11 @@
 //! The V2000 and V3000 substance-group writers of the mol block writer, as
 //! templates over the molecule type and its substance-group type.
 //! MolSGroupWriting.cpp builds them for v1's molecules; it includes its
-//! MolAccessor specialization first.
+//! handle specializations first.
 #ifndef RD_SHARED_MOLSGROUPWRITE_H
 #define RD_SHARED_MOLSGROUPWRITE_H
 
-#include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/SubstanceGroup.h>
 #include <RDGeneral/types.h>
 
@@ -77,12 +77,13 @@ inline std::string FormatV3000DoubleField(double value) {
 
 template <class Mol>
 std::string BuildV2000STYLines(const Mol &mol) {
+  const MolHandle molecule(mol);
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
 
-  const auto &sgroups = MolAccessor<Mol>::substanceGroups(mol);
+  const auto &sgroups = molecule.substanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     temp << FormatV2000IntField(1 + (sg - sgroups.begin()))
          << FormatV2000StringField(sg->template getProp<std::string>("TYPE"), 3,
@@ -106,11 +107,12 @@ std::string BuildV2000StringPropLines(const unsigned int entriesPerLine,
                                       const std::string &propName,
                                       const std::string &propCode,
                                       const unsigned int fieldWitdh) {
+  const MolHandle molecule(mol);
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = MolAccessor<Mol>::substanceGroups(mol);
+  const auto &sgroups = molecule.substanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     std::string propValue;
     // Write field only if defined
@@ -135,11 +137,12 @@ std::string BuildV2000StringPropLines(const unsigned int entriesPerLine,
 
 template <class Mol>
 std::string BuildV2000SLBLines(const Mol &mol) {
+  const MolHandle molecule(mol);
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = MolAccessor<Mol>::substanceGroups(mol);
+  const auto &sgroups = molecule.substanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     unsigned int id;
     // Write value if assigned, else 0
@@ -162,11 +165,12 @@ std::string BuildV2000SLBLines(const Mol &mol) {
 
 template <class Mol>
 std::string BuildV2000SDSLines(const Mol &mol) {
+  const MolHandle molecule(mol);
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = MolAccessor<Mol>::substanceGroups(mol);
+  const auto &sgroups = molecule.substanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     // Write field only if defined
     std::string eState;
@@ -190,11 +194,12 @@ std::string BuildV2000SDSLines(const Mol &mol) {
 
 template <class Mol>
 std::string BuildV2000SPLLines(const Mol &mol) {
+  const MolHandle molecule(mol);
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = MolAccessor<Mol>::substanceGroups(mol);
+  const auto &sgroups = molecule.substanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     // Write field only if a parent is defined
     unsigned int parentIdx = -1;
@@ -217,11 +222,12 @@ std::string BuildV2000SPLLines(const Mol &mol) {
 
 template <class Mol>
 std::string BuildV2000SNCLines(const Mol &mol) {
+  const MolHandle molecule(mol);
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = MolAccessor<Mol>::substanceGroups(mol);
+  const auto &sgroups = molecule.substanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     unsigned int compno;
     // Write field only if compno is set
@@ -244,11 +250,12 @@ std::string BuildV2000SNCLines(const Mol &mol) {
 
 template <class Mol>
 std::string BuildV2000SBTLines(const Mol &mol) {
+  const MolHandle molecule(mol);
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = MolAccessor<Mol>::substanceGroups(mol);
+  const auto &sgroups = molecule.substanceGroups();
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     std::string bracketType;
     if (sg->getPropIfPresent("BRKTYP", bracketType)) {
@@ -472,6 +479,7 @@ std::string BuildV2000SCLLine(const int idx, const SubstanceGroupT &sgroup) {
 //! The V2000 property lines for the molecule's substance groups.
 template <class Mol>
 std::string GetMolFileSGroupInfo(const Mol &mol) {
+  const MolHandle molecule(mol);
   std::ostringstream ret;
 
   // multiple group per line properties
@@ -486,7 +494,7 @@ std::string GetMolFileSGroupInfo(const Mol &mol) {
 
   // single group per line properties
   unsigned int idx = 0;
-  for (const auto &sgroup : MolAccessor<Mol>::substanceGroups(mol)) {
+  for (const auto &sgroup : molecule.substanceGroups()) {
     ++idx;
     ret << BuildV2000IdxVectorDataLines(15, idx, "SAL", sgroup.getAtoms());
 

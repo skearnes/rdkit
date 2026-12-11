@@ -10,7 +10,7 @@
 //! \file Shared/AddHs.h
 //! The body of removeHs, a template over the molecule type. AddHs.cpp builds
 //! it for RWMol and V2/AddHs.cpp for v2's molecule, each after including its
-//! MolAccessor specialization and specializing HydrogenCounts.
+//! handle specializations and specializing HydrogenCounts.
 #ifndef RD_SHARED_ADDHS_H
 #define RD_SHARED_ADDHS_H
 
@@ -18,7 +18,6 @@
 #include <GraphMol/Bond.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/PeriodicTable.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
@@ -51,12 +50,12 @@ class HydrogenCounts;
 
 template <class Mol>
 std::map<unsigned int, std::vector<unsigned int>> getIsoMap(Mol &mol) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   std::map<unsigned int, std::vector<unsigned int>> isoMap;
-  A::clearIsotopicHs(mol);
-  for (const auto bond : bondsOf(mol)) {
-    const auto ba = atomAt(mol, bond.beginAtomIndex());
-    const auto ea = atomAt(mol, bond.endAtomIndex());
+  molecule.clearIsotopicHs();
+  for (const auto bond : molecule.bonds()) {
+    const auto ba = molecule.atom(bond.beginAtomIndex());
+    const auto ea = molecule.atom(bond.endAtomIndex());
     int ha = -1;
     unsigned int iso = 0;
     if (ba.atomicNum() == 1 && ba.isotope() && ea.atomicNum() != 1) {
@@ -98,6 +97,7 @@ bool may_need_extra_H(const Mol &mol, AtomRef descriptor,
 template <class Mol, class AtomRef>
 bool adjustStereoAtomsIfRequired(Mol &mol, AtomRef atomDescriptor,
                                  AtomRef heavyAtomDescriptor) {
+  const MolHandle molecule(mol);
   const AtomHandle<Mol> atom(mol, atomDescriptor);
   const AtomHandle<Mol> heavyAtom(mol, heavyAtomDescriptor);
   // nothing we can do if the degree is only 2 (and we should have covered
@@ -107,7 +107,7 @@ bool adjustStereoAtomsIfRequired(Mol &mol, AtomRef atomDescriptor,
   }
   const unsigned int atomIdx = atom.index();
   const unsigned int heavyAtomIdx = heavyAtom.index();
-  if (!bondBetween(mol, atomIdx, heavyAtomIdx)) {
+  if (!molecule.bondBetween(atomIdx, heavyAtomIdx)) {
     return false;
   }
   for (const auto bnd : heavyAtom.bonds()) {
@@ -149,8 +149,8 @@ bool adjustStereoAtomsIfRequired(Mol &mol, AtomRef atomDescriptor,
 template <class Mol>
 void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
                 HydrogenCounts<Mol> &counts) {
-  using A = MolAccessor<Mol>;
-  const auto atom = atomAt(mol, idx);
+  const MolHandle molecule(mol);
+  const auto atom = molecule.atom(idx);
   PRECONDITION(atom.atomicNum() == 1, "idx corresponds to a non-Hydrogen");
   for (const auto bond : atom.bonds()) {
     const auto heavyAtom = bond.otherAtom(atom);
@@ -269,7 +269,7 @@ void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
     }
 
     // remove the bond from any SGroups that might include it.
-    for (auto &sg : A::substanceGroups(mol)) {
+    for (auto &sg : molecule.substanceGroups()) {
       sg.removeBondWithIdx(bond.index());
     }
   }
@@ -277,7 +277,7 @@ void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
   // Finally, remove the atom from any SGroups that might include it, so that
   // the SGroups don't get removed in removeAtom(). Since we allow removing
   // SGroup SAP lvidx H atoms, we need to check for those and update them.
-  for (auto &sg : A::substanceGroups(mol)) {
+  for (auto &sg : molecule.substanceGroups()) {
     sg.removeAtomWithIdx(idx);
     sg.removeParentAtomWithIdx(idx);
 
@@ -288,14 +288,14 @@ void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
     }
   }
   // computed properties will be cleared after all hydrogens are removed
-  A::removeAtom(mol, atom.descriptor());
+  molecule.removeAtom(atom.descriptor());
   counts.atomRemoved(idx);
 }
 
 template <class Mol, class AtomRef>
 bool shouldRemoveH(const Mol &mol, AtomRef descriptor,
                    const RemoveHsParameters &ps) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   const AtomHandle<const Mol> atom(mol, descriptor);
   if (atom.atomicNum() != 1) {
     return false;
@@ -328,13 +328,13 @@ bool shouldRemoveH(const Mol &mol, AtomRef descriptor,
   if (ps.removeInSGroups) {
     // If removing H in SGroups, do not remove H atoms in special
     // roles in the SGroup
-    for (const auto &sg : A::substanceGroups(mol)) {
+    for (const auto &sg : molecule.substanceGroups()) {
       using SubstanceGroupType = std::remove_cvref_t<decltype(sg)>;
       // The H atom is one of the "caps" of the SGroup. Technically,
       // it's not part of the group, but it defines its boundaries.
       for (const auto &bond_idx : sg.getBonds()) {
         if (sg.getBondType(bond_idx) == SubstanceGroupType::BondType::XBOND) {
-          auto bond = bondAt(mol, bond_idx);
+          auto bond = molecule.bond(bond_idx);
           if (bond.beginAtomIndex() == atomIdx ||
               bond.endAtomIndex() == atomIdx) {
             return false;
@@ -352,7 +352,7 @@ bool shouldRemoveH(const Mol &mol, AtomRef descriptor,
 
       for (const auto &cs : sg.getCStates()) {
         // The bond to the H atom defines a CState
-        auto bond = bondAt(mol, cs.bondIdx);
+        auto bond = molecule.bond(cs.bondIdx);
         if (bond.beginAtomIndex() == atomIdx ||
             bond.endAtomIndex() == atomIdx) {
           return false;
@@ -360,7 +360,7 @@ bool shouldRemoveH(const Mol &mol, AtomRef descriptor,
       }
     }
   } else {
-    for (const auto &sg : A::substanceGroups(mol)) {
+    for (const auto &sg : molecule.substanceGroups()) {
       if (sg.includesAtom(atomIdx)) {
         return false;
       }
@@ -400,7 +400,7 @@ bool shouldRemoveH(const Mol &mol, AtomRef descriptor,
       }
       const unsigned int nbrIdx = nbr.index();
       if (!ps.removeWithWedgedBond) {
-        const auto bnd = bondBetween(mol, atomIdx, nbrIdx);
+        const auto bnd = molecule.bondBetween(atomIdx, nbrIdx);
         if (bnd.bondDir() == BondDir::BEGINDASH ||
             bnd.bondDir() == BondDir::BEGINWEDGE) {
           if (ps.showWarnings) {
@@ -417,7 +417,8 @@ bool shouldRemoveH(const Mol &mol, AtomRef descriptor,
         for (const auto bnd : nbr.bonds()) {
           if (bnd.bondType() == BondType::DOUBLE &&
               (bnd.bondStereo() > BondStereo::STEREOANY ||
-               bondBetween(mol, atomIdx, nbrIdx).bondDir() > BondDir::NONE)) {
+               molecule.bondBetween(atomIdx, nbrIdx).bondDir() >
+                   BondDir::NONE)) {
             return false;
           }
         }
@@ -434,8 +435,8 @@ bool shouldRemoveH(const Mol &mol, AtomRef descriptor,
 template <class Mol>
 void filter_sgroup_emptying_hydrogens(const Mol &mol,
                                       boost::dynamic_bitset<> &atomsToRemove) {
-  using A = MolAccessor<Mol>;
-  for (const auto &sg : A::substanceGroups(mol)) {
+  const MolHandle molecule(mol);
+  for (const auto &sg : molecule.substanceGroups()) {
     const auto &atoms = sg.getAtoms();
     const auto &patoms = sg.getParentAtoms();
 
@@ -488,12 +489,12 @@ inline RemoveHsParameters removeAllHsParameters() {
 template <class Mol>
 void removeHydrogens(Mol &mol, const RemoveHsParameters &ps, bool sanitize,
                      HydrogenCounts<Mol> &counts) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   if (ps.removeAndTrackIsotopes) {
     // if there are any non-isotopic Hs remove them first
     // to make sure chirality is preserved
     bool needRemoveHs = false;
-    for (const auto atom : atomsOf(mol)) {
+    for (const auto atom : molecule.atoms()) {
       if (atom.atomicNum() == 1 && atom.isotope() == 0) {
         needRemoveHs = true;
         break;
@@ -506,18 +507,18 @@ void removeHydrogens(Mol &mol, const RemoveHsParameters &ps, bool sanitize,
       removeHydrogens(mol, psCopy, false, counts);
     }
   }
-  for (const auto atom : atomsOf(mol)) {
+  for (const auto atom : molecule.atoms()) {
     atom.updatePropertyCache();
     counts.cacheValence(mol, atom.descriptor());
   }
   if (ps.removeAndTrackIsotopes) {
     for (const auto &pair : getIsoMap(mol)) {
-      A::setIsotopicHs(mol, pair.first, pair.second);
+      molecule.setIsotopicHs(pair.first, pair.second);
     }
   }
-  boost::dynamic_bitset<> atomsToRemove{A::numAtoms(mol), 0};
+  boost::dynamic_bitset<> atomsToRemove{molecule.numAtoms(), 0};
 
-  for (const auto atom : atomsOf(mol)) {
+  for (const auto atom : molecule.atoms()) {
     if (shouldRemoveH(mol, atom.descriptor(), ps)) {
       atomsToRemove.set(atom.index());
     }
@@ -532,13 +533,13 @@ void removeHydrogens(Mol &mol, const RemoveHsParameters &ps, bool sanitize,
   // now that we know which atoms need to be removed, go ahead and remove them
   // NOTE: there's too much complexity around stereochemistry here
   // to be able to safely use batch editing.
-  for (int idx = A::numAtoms(mol) - 1; idx >= 0; --idx) {
+  for (int idx = molecule.numAtoms() - 1; idx >= 0; --idx) {
     if (atomsToRemove[idx]) {
       molRemoveH(mol, idx, ps.updateExplicitCount, counts);
     }
   }
   counts.finishRemoval(mol);
-  A::clearComputedProps(mol, true);
+  molecule.clearComputedProps(true);
   //
   //  If we didn't only remove implicit Hs, which are guaranteed to
   //  be the highest numbered atoms, we may have altered atom indices.
@@ -546,7 +547,7 @@ void removeHydrogens(Mol &mol, const RemoveHsParameters &ps, bool sanitize,
   //  do some checks:
   //
   if (!atomsToRemove.empty() && ps.removeNonimplicit && sanitize) {
-    A::sanitizeMol(mol);
+    molecule.sanitizeMol();
   }
 
   // if we removed Hs and any chiral atoms now have more than 1 explict H,

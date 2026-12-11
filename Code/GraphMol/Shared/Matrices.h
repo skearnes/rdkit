@@ -11,11 +11,10 @@
 //! The bodies of getDistanceMat and get3DDistanceMat, templates over the
 //! molecule type, and the Floyd-Warshall search getDistanceMat runs.
 //! Matrices.cpp builds them for ROMol and V2/Matrices.cpp for v2's molecule,
-//! each after including its MolAccessor specialization.
+//! each after including its handle specializations.
 #ifndef RD_SHARED_MATRICES_H
 #define RD_SHARED_MATRICES_H
 
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 
 #include <cstring>
@@ -110,8 +109,8 @@ void FloydWarshall(int dim, T *adjMat, int *pathMat) {
 template <class Mol>
 void getDistanceMat(const Mol &mol, bool useBO, bool useAtomWts, double *dMat,
                     int *pathMat) {
-  using A = MolAccessor<Mol>;
-  int nAts = A::numAtoms(mol);
+  const MolHandle molecule(mol);
+  int nAts = molecule.numAtoms();
   int i, j;
   // initialize off diagonals to LOCAL_INF and diagonals to 0
   for (i = 0; i < nAts * nAts; i++) {
@@ -121,7 +120,7 @@ void getDistanceMat(const Mol &mol, bool useBO, bool useAtomWts, double *dMat,
     dMat[i * nAts + i] = 0.0;
   }
 
-  for (const auto bond : bondsOf(mol)) {
+  for (const auto bond : molecule.bonds()) {
     i = bond.beginAtomIndex();
     j = bond.endAtomIndex();
     double contrib;
@@ -143,7 +142,7 @@ void getDistanceMat(const Mol &mol, bool useBO, bool useAtomWts, double *dMat,
 
   if (useAtomWts) {
     for (i = 0; i < nAts; i++) {
-      int anum = atomAt(mol, i).atomicNum();
+      int anum = molecule.atom(i).atomicNum();
       dMat[i * nAts + i] = 6.0 / anum;
     }
   }
@@ -155,11 +154,11 @@ void getDistanceMat(const Mol &mol, bool useBO, bool useAtomWts, double *dMat,
 template <class Mol, class PositionOf>
 void get3DDistanceMat(const Mol &mol, PositionOf positionOf, bool useAtomWts,
                       double *dMat) {
-  using A = MolAccessor<Mol>;
-  unsigned int nAts = A::numAtoms(mol);
+  const MolHandle molecule(mol);
+  unsigned int nAts = molecule.numAtoms();
   for (unsigned int i = 0; i < nAts; ++i) {
     if (useAtomWts) {
-      dMat[i * nAts + i] = 6.0 / atomAt(mol, i).atomicNum();
+      dMat[i * nAts + i] = 6.0 / molecule.atom(i).atomicNum();
     } else {
       dMat[i * nAts + i] = 0.0;
     }

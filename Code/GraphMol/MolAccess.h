@@ -8,8 +8,8 @@
 //  of the RDKit source tree.
 //
 //! \file MolAccess.h
-//! MolAccessor for ROMol and RWMol, through which a v1 file builds an
-//! algorithm body from Shared/. Shared/MolAccessor.h describes the members.
+//! The handles of ROMol and RWMol, through which a v1 file builds an
+//! algorithm body from Shared/. Shared/MolHandles.h describes the members.
 #ifndef RD_MOLACCESS_H
 #define RD_MOLACCESS_H
 
@@ -27,7 +27,6 @@
 #include <GraphMol/RWMol.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Rings.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>
@@ -50,405 +49,33 @@ namespace Canon::details {
 RDKIT_GRAPHMOL_EXPORT bool hasSingleHQuery(const Atom::QUERYATOM_QUERY *q);
 }  // namespace Canon::details
 
-template <>
-struct MolAccessor<ROMol> {
-  static constexpr bool hasLegacyModes = true;
-
-  //! The canonical traversal's stack for this molecule type.
-  using MolStack = Canon::MolStack;
-
-  // Topology
-
-  static auto atoms(ROMol &mol) { return mol.atoms(); }
-  static auto atoms(const ROMol &mol) { return mol.atoms(); }
-
-  static auto bonds(ROMol &mol) { return mol.bonds(); }
-  static auto bonds(const ROMol &mol) { return mol.bonds(); }
-
-  static unsigned int numAtoms(const ROMol &mol) { return mol.getNumAtoms(); }
-  static unsigned int numBonds(const ROMol &mol) { return mol.getNumBonds(); }
-
-  static Atom *atomWithIndex(ROMol &mol, unsigned int atomIdx) {
-    return mol.getAtomWithIdx(atomIdx);
-  }
-  static const Atom *atomWithIndex(const ROMol &mol, unsigned int atomIdx) {
-    return mol.getAtomWithIdx(atomIdx);
-  }
-
-  //! The bond with index \c bondIdx, found in linear time.
-  static Bond *bondWithIndex(ROMol &mol, unsigned int bondIdx) {
-    return mol.getBondWithIdx(bondIdx);
-  }
-  static const Bond *bondWithIndex(const ROMol &mol, unsigned int bondIdx) {
-    return mol.getBondWithIdx(bondIdx);
-  }
-
-  //! The bond between two atoms, or a descriptor that hasBond rejects.
-  static Bond *bondBetween(ROMol &mol, unsigned int atom1,
-                           unsigned int atom2) {
-    return mol.getBondBetweenAtoms(atom1, atom2);
-  }
-  static const Bond *bondBetween(const ROMol &mol, unsigned int atom1,
-                                 unsigned int atom2) {
-    return mol.getBondBetweenAtoms(atom1, atom2);
-  }
-  static bool hasBond(const Bond *bond) { return bond != nullptr; }
-
-  //! A bond descriptor that hasBond rejects.
-  static Bond *noBond(ROMol &) { return nullptr; }
-  static const Bond *noBond(const ROMol &) { return nullptr; }
-
-  //! An atom descriptor for no atom, as for an implicit hydrogen.
-  static Atom *noAtom(ROMol &) { return nullptr; }
-  static const Atom *noAtom(const ROMol &) { return nullptr; }
-
-  //! The ring information, writable even through a const ROMol.
-  static RingInfo *ringInfo(const ROMol &mol) { return mol.getRingInfo(); }
-
-  //! Whether the atom is a bridgehead, found in the molecule's own rings,
-  //! which queryIsAtomBridgehead symmetrizes first if needed. \c rings, the
-  //! same rings, goes unused.
-  static bool isAtomBridgehead(const ROMol &, const RingInfo &,
-                               const Atom *atom) {
-    return queryIsAtomBridgehead(atom);
-  }
-
-  // Stereo groups, by index. The atoms and bonds of a group are descriptors.
-
-  static unsigned int numStereoGroups(const ROMol &mol) {
-    return mol.getStereoGroups().size();
-  }
-
-  static StereoGroupType stereoGroupType(const ROMol &mol,
-                                         unsigned int groupIdx) {
-    return mol.getStereoGroups()[groupIdx].getGroupType();
-  }
-
-  static unsigned int stereoGroupReadId(const ROMol &mol,
-                                        unsigned int groupIdx) {
-    return mol.getStereoGroups()[groupIdx].getReadId();
-  }
-
-  static unsigned int stereoGroupWriteId(const ROMol &mol,
-                                         unsigned int groupIdx) {
-    return mol.getStereoGroups()[groupIdx].getWriteId();
-  }
-
-  //! Assigns write IDs, as assignStereoGroupIds does, to groups of the given
-  //! types whose write IDs are \c writeIds, in that order: a duplicate ID or
-  //! a zero gets the next free one.
-  static void assignStereoGroupWriteIds(
-      const ROMol &, const std::vector<StereoGroupType> &types,
-      std::vector<unsigned int> &writeIds) {
-    std::vector<StereoGroup> groups;
-    groups.reserve(types.size());
-    for (unsigned int i = 0; i < types.size(); ++i) {
-      groups.emplace_back(types[i], std::vector<Atom *>{},
-                          std::vector<Bond *>{});
-      groups.back().setWriteId(writeIds[i]);
-    }
-    assignStereoGroupIds(groups);
-    for (unsigned int i = 0; i < groups.size(); ++i) {
-      writeIds[i] = groups[i].getWriteId();
-    }
-  }
-
-  static const std::vector<Atom *> &stereoGroupAtoms(const ROMol &mol,
-                                                     unsigned int groupIdx) {
-    return mol.getStereoGroups()[groupIdx].getAtoms();
-  }
-
-  static const std::vector<Bond *> &stereoGroupBonds(const ROMol &mol,
-                                                     unsigned int groupIdx) {
-    return mol.getStereoGroups()[groupIdx].getBonds();
-  }
-
-  //! An empty set of stereo groups for the molecule, which copyStereoGroup
-  //! and addStereoGroup fill and setStereoGroups installs.
-  static std::vector<StereoGroup> newStereoGroups(const ROMol &) { return {}; }
-
-  //! Appends a copy of one of the molecule's stereo groups, IDs included.
-  static void copyStereoGroup(const ROMol &mol, unsigned int groupIdx,
-                              std::vector<StereoGroup> &groups) {
-    groups.push_back(mol.getStereoGroups()[groupIdx]);
-  }
-
-  //! Appends a stereo group with the given read ID and no write ID.
-  static void addStereoGroup(std::vector<StereoGroup> &groups,
-                             StereoGroupType type, std::vector<Atom *> &&atoms,
-                             std::vector<Bond *> &&bonds,
-                             unsigned int readId = 0) {
-    groups.emplace_back(type, std::move(atoms), std::move(bonds), readId);
-  }
-
-  //! Replaces the molecule's stereo groups.
+namespace Shared {
+namespace detail {
+//! The bodies of MolHandle members the compiler may keep out of line, shared
+//! by ROMol and RWMol. A static member takes the molecule in a register, where
+//! a handle member would take the handle by address and make each caller
+//! store it on the stack.
+struct MolHandleBodies {
+  static int symmetrizeSSSR(ROMol &mol) { return MolOps::symmetrizeSSSR(mol); }
   static void setStereoGroups(ROMol &mol, std::vector<StereoGroup> &&groups) {
     mol.setStereoGroups(std::move(groups));
   }
-
-  // Conformers. v1 names one by pointer, null for none.
-
-  static bool hasConformer(const ROMol &, const Conformer *conf) {
-    return conf != nullptr;
-  }
-
-  static bool conformerIs3D(const ROMol &, const Conformer *conf) {
-    return conf->is3D();
-  }
-
-  static const RDGeom::Point3D &conformerAtomPos(const ROMol &,
-                                                 const Conformer *conf,
-                                                 unsigned int atomIdx) {
-    return conf->getAtomPos(atomIdx);
-  }
-
-  // The molecule
-
-  static auto &substanceGroups(ROMol &mol) { return getSubstanceGroups(mol); }
-  static auto &substanceGroups(const ROMol &mol) {
-    return getSubstanceGroups(mol);
-  }
-
-  //! Removes common_properties::_isotopicHs from every atom.
-  static void clearIsotopicHs(ROMol &mol) {
-    for (auto atom : mol.atoms()) {
-      if (atom->hasProp(common_properties::_isotopicHs)) {
-        atom->clearProp(common_properties::_isotopicHs);
-      }
-    }
-  }
-
   static void setIsotopicHs(ROMol &mol, unsigned int atomIdx,
                             const std::vector<unsigned int> &isotopes) {
     mol.getAtomWithIdx(atomIdx)->setProp(common_properties::_isotopicHs,
                                          isotopes);
   }
-
-  static void clearComputedProps(ROMol &mol, bool includeRings) {
-    mol.clearComputedProps(includeRings);
-  }
-
-  //! Whether the molecule as a whole has the property.
-  static bool hasMolProp(const ROMol &mol, std::string_view key) {
-    return mol.hasProp(key);
-  }
-
-  //! Reads the molecule's property into \c value, if it has it.
-  template <class T>
-  static bool molPropIfPresent(const ROMol &mol, std::string_view key,
-                               T &value) {
-    return mol.getPropIfPresent(key, value);
-  }
-
-  //! Sets a property of the molecule as a whole.
-  template <class T>
-  static void setMolProp(ROMol &mol, std::string_view key, const T &value,
-                         bool computed) {
-    mol.setProp(key, value, computed);
-  }
-
-  static void clearMolProp(ROMol &mol, std::string_view key) {
-    mol.clearProp(key);
-  }
-
-  //! Updates every atom's cached valences, checking them when \c strict.
-  static void updatePropertyCaches(ROMol &mol, bool strict) {
-    mol.updatePropertyCache(strict);
-  }
-
-  //! Whether any atom's cached valences are missing or stale.
-  static bool needsUpdatePropertyCaches(const ROMol &mol) {
-    return mol.needsUpdatePropertyCache();
-  }
-
-  //! A copy of the molecule that can be edited.
-  static RWMol editableCopy(const ROMol &mol) { return RWMol(mol); }
-
-  //! A copy without conformers, substance groups, bookmarks, or the
-  //! molecule's properties: ROMol's quick copy.
-  static ROMol quickCopy(const ROMol &mol) { return ROMol(mol, true); }
-
-  //! A copy of each fragment, with \c atomMapping holding each fragment's
-  //! atom indices in the molecule.
-  static std::vector<boost::shared_ptr<ROMol>> fragmentCopies(
-      const ROMol &mol, std::vector<std::vector<int>> &atomMapping) {
-    return MolOps::getMolFrags(mol, false, nullptr, &atomMapping, false);
-  }
-
-  //! The number of fragments. Copies and sanitizes each fragment to count it.
-  static unsigned int numFragments(const ROMol &mol) {
-    return MolOps::getMolFrags(mol).size();
-  }
-
-  //! Whether the atom belongs to a molecule. SmilesWrite::GetAtomSmiles
-  //! accepts atoms that do not.
-  static bool atomHasOwningMol(const ROMol &, const Atom *atom) {
-    return atom->hasOwningMol();
-  }
-
-  //! Whether the bond belongs to a molecule. SmilesWrite::GetBondSmiles
-  //! accepts bonds that do not.
-  static bool bondHasOwningMol(const ROMol &, const Bond *bond) {
-    return bond->hasOwningMol();
-  }
-
-  //! Kekulizes a fragment that the SMILES writer copied with getMolFrags,
-  //! which builds each fragment as an RWMol.
-  static void kekulizeForWriting(ROMol &mol) {
-    MolOps::Kekulize(static_cast<RWMol &>(mol));
-  }
-
-  //! Kekulizes the atoms and bonds in play of a copy that the SMILES writer
-  //! made. TODO(skearnes/rdkit#92): MolFragmentToSmiles's copy is an ROMol,
-  //! so this cast is undefined behavior.
+  //! TODO(skearnes/rdkit#92): MolFragmentToSmiles's copy is an ROMol, so
+  //! this cast is undefined behavior.
   static void kekulizeFragmentForWriting(
       ROMol &mol, const boost::dynamic_bitset<> &atomsInPlay,
       const boost::dynamic_bitset<> &bondsInPlay) {
     MolOps::details::KekulizeFragment(static_cast<RWMol &>(mol), atomsInPlay,
                                       bondsInPlay);
   }
-
-  static void canonicalizeEnhancedStereo(
-      ROMol &mol, const std::vector<unsigned int> *atomRanks) {
-    Canon::canonicalizeEnhancedStereo(mol, atomRanks);
-  }
-
-  // Other entry points
-
-  static int findSSSR(const ROMol &mol) { return MolOps::findSSSR(mol); }
-
-  static void fastFindRings(const ROMol &mol) { MolOps::fastFindRings(mol); }
-
-  static int symmetrizeSSSR(ROMol &mol, VECT_INT_VECT &res,
-                            MolOps::SymmetrizeSSSRAlgorithm algorithm,
-                            bool recalcSSSR) {
-    return MolOps::symmetrizeSSSR(mol, res, algorithm, recalcSSSR);
-  }
-
-  static int symmetrizeSSSR(ROMol &mol) { return MolOps::symmetrizeSSSR(mol); }
-
-  //! Converts each ring from atom indices to bond indices.
-  static void convertToBonds(const ROMol &mol, const VECT_INT_VECT &atomRings,
-                             VECT_INT_VECT &bondRings) {
-    RingUtils::convertToBonds(atomRings, bondRings, mol);
-  }
-
-  static void setConjugation(ROMol &mol) { MolOps::setConjugation(mol); }
-
-  //! Whether stereochemistry has been assigned:
-  //! common_properties::_StereochemDone.
-  static bool isStereochemDone(const ROMol &mol) {
-    return mol.hasProp(common_properties::_StereochemDone);
-  }
-
-  //! Marks stereochemistry as assigned, so that assignStereochemistry skips
-  //! the molecule.
-  static void setStereochemDone(ROMol &mol) {
-    mol.setProp(common_properties::_StereochemDone, 1);
-  }
-
-  static void assignStereochemistry(ROMol &mol, bool cleanIt) {
-    MolOps::assignStereochemistry(mol, cleanIt);
-  }
-
-  static void setHybridization(ROMol &mol) { MolOps::setHybridization(mol); }
-
-  //! Ranks the atoms canonically.
-  static void rankMolAtoms(const ROMol &mol, std::vector<unsigned int> &ranks) {
-    Canon::rankMolAtoms(mol, ranks);
-  }
-
-  //! Ranks the atoms canonically, with the invariants the options choose.
-  static void rankMolAtoms(const ROMol &mol, std::vector<unsigned int> &ranks,
-                           bool breakTies, bool includeChirality,
-                           bool includeIsotopes, bool includeAtomMaps,
-                           bool includeChiralPresence, bool includeStereoGroups,
-                           bool useNonStereoRanks) {
-    Canon::rankMolAtoms(mol, ranks, breakTies, includeChirality,
-                        includeIsotopes, includeAtomMaps, includeChiralPresence,
-                        includeStereoGroups, useNonStereoRanks);
-  }
-
-  //! Ranks the atoms of a fragment canonically.
-  static void rankFragmentAtoms(const ROMol &mol,
-                                std::vector<unsigned int> &ranks,
-                                const boost::dynamic_bitset<> &atomsInPlay,
-                                const boost::dynamic_bitset<> &bondsInPlay) {
-    Canon::rankFragmentAtoms(mol, ranks, atomsInPlay, bondsInPlay);
-  }
-
-  //! Ranks the atoms of a fragment canonically, with the invariants the
-  //! options choose.
-  static void rankFragmentAtoms(const ROMol &mol,
-                                std::vector<unsigned int> &ranks,
-                                const boost::dynamic_bitset<> &atomsInPlay,
-                                const boost::dynamic_bitset<> &bondsInPlay,
-                                const std::vector<std::string> *atomSymbols,
-                                const std::vector<std::string> *bondSymbols,
-                                bool breakTies, bool includeChirality,
-                                bool includeIsotopes, bool includeAtomMaps,
-                                bool includeChiralPresence,
-                                bool includeRingStereo) {
-    Canon::rankFragmentAtoms(mol, ranks, atomsInPlay, bondsInPlay, atomSymbols,
-                             bondSymbols, breakTies, includeChirality,
-                             includeIsotopes, includeAtomMaps,
-                             includeChiralPresence, includeRingStereo);
-  }
-
-  static void cleanupAtropisomerStereoGroups(ROMol &mol) {
-    Atropisomers::cleanupAtropisomerStereoGroups(mol);
-  }
-
-  static void wedgeBondsFromAtropisomers(
-      ROMol &mol, const Conformer *conf,
-      std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> &wedgeBonds) {
-    Atropisomers::wedgeBondsFromAtropisomers(mol, conf, wedgeBonds);
-  }
-
-  static std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>>
-  pickBondsToWedge(ROMol &mol, const Conformer *conf) {
-    return Chirality::pickBondsToWedge(mol, nullptr, conf);
-  }
-
-  static std::vector<JointRingConstraint> collectJRConstraints(
-      const ROMol &mol) {
-    return RDKit::collectJRConstraints(mol);
-  }
 };
+}  // namespace detail
 
-template <>
-struct MolAccessor<RWMol> : MolAccessor<ROMol> {
-  //! Removes the atom and its bonds, leaving computed properties for the
-  //! caller to clear.
-  static void removeAtom(RWMol &mol, Atom *atom) {
-    mol.removeAtom(atom, false);
-  }
-
-  static void sanitizeMol(RWMol &mol) { MolOps::sanitizeMol(mol); }
-  static void sanitizeMol(RWMol &mol, unsigned int &operationThatFailed,
-                          unsigned int sanitizeOps) {
-    MolOps::sanitizeMol(mol, operationThatFailed, sanitizeOps);
-  }
-
-  static void Kekulize(RWMol &mol, bool markAtomsBonds, bool canonical) {
-    MolOps::Kekulize(mol, markAtomsBonds, canonical);
-  }
-
-  static bool KekulizeIfPossible(RWMol &mol, bool markAtomsBonds,
-                                 bool canonical) {
-    return MolOps::KekulizeIfPossible(mol, markAtomsBonds, canonical);
-  }
-
-  static void setAromaticity(RWMol &mol) { MolOps::setAromaticity(mol); }
-
-  static void cleanupChirality(RWMol &mol) { MolOps::cleanupChirality(mol); }
-
-  static void cleanupAtropisomers(RWMol &mol) {
-    MolOps::cleanupAtropisomers(mol);
-  }
-};
-
-namespace Shared {
 //! An ROMol or RWMol, const or not.
 template <class Mol>
   requires std::derived_from<std::remove_const_t<Mol>, ROMol>
@@ -544,7 +171,7 @@ class MolHandle<Mol> {
   int symmetrizeSSSR() const
     requires(!std::is_const_v<Mol>)
   {
-    return MolOps::symmetrizeSSSR(mol());
+    return detail::MolHandleBodies::symmetrizeSSSR(mol());
   }
 
   // Stereo groups, by index. The atoms and bonds of a group are descriptors.
@@ -602,7 +229,7 @@ class MolHandle<Mol> {
   void setStereoGroups(StereoGroups &&groups) const
     requires(!std::is_const_v<Mol>)
   {
-    mol().setStereoGroups(std::move(groups));
+    detail::MolHandleBodies::setStereoGroups(mol(), std::move(groups));
   }
   //! Whether stereochemistry has been assigned:
   //! common_properties::_StereochemDone.
@@ -694,8 +321,7 @@ class MolHandle<Mol> {
                      const std::vector<unsigned int> &isotopes) const
     requires(!std::is_const_v<Mol>)
   {
-    mol().getAtomWithIdx(atomIdx)->setProp(common_properties::_isotopicHs,
-                                           isotopes);
+    detail::MolHandleBodies::setIsotopicHs(mol(), atomIdx, isotopes);
   }
   //! Updates every atom's cached valences, checking them when \c strict.
   void updatePropertyCaches(bool strict) const
@@ -769,15 +395,14 @@ class MolHandle<Mol> {
     MolOps::Kekulize(static_cast<RWMol &>(mol()));
   }
   //! Kekulizes the atoms and bonds in play of a copy that the SMILES writer
-  //! made. TODO(skearnes/rdkit#92): MolFragmentToSmiles's copy is an ROMol,
-  //! so this cast is undefined behavior.
+  //! made.
   void kekulizeFragmentForWriting(
       const boost::dynamic_bitset<> &atomsInPlay,
       const boost::dynamic_bitset<> &bondsInPlay) const
     requires(!std::is_const_v<Mol>)
   {
-    MolOps::details::KekulizeFragment(static_cast<RWMol &>(mol()), atomsInPlay,
-                                      bondsInPlay);
+    detail::MolHandleBodies::kekulizeFragmentForWriting(mol(), atomsInPlay,
+                                                        bondsInPlay);
   }
   void setConjugation() const
     requires(!std::is_const_v<Mol>)

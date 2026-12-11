@@ -20,7 +20,8 @@ namespace RDKit::Shared::FindRings {
 namespace {
 template <>
 VECT_INT_VECT molFrags(const v2::RDMol &mol) {
-  const unsigned int nats = mol.getNumAtoms();
+  const MolHandle molecule(mol);
+  const unsigned int nats = molecule.numAtoms();
   std::vector<int> mapping(nats, -1);
   int numFrags = 0;
   std::vector<atomindex_t> stack;
@@ -33,7 +34,7 @@ VECT_INT_VECT molFrags(const v2::RDMol &mol) {
     while (!stack.empty()) {
       const auto curr = stack.back();
       stack.pop_back();
-      for (const auto nbr : atomAt(mol, curr).neighbors()) {
+      for (const auto nbr : molecule.atom(curr).neighbors()) {
         if (mapping[nbr.index()] < 0) {
           mapping[nbr.index()] = numFrags;
           stack.push_back(nbr.index());

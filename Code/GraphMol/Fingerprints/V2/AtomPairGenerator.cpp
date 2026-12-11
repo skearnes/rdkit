@@ -29,8 +29,9 @@ std::vector<std::uint32_t> AtomPairAtomInvGenerator::getAtomInvariants(
     const RDMol &mol) const {
   std::vector<std::uint32_t> invariants(mol.getNumAtoms());
   std::string cipCode;
+  const RDKit::Shared::MolHandle molecule(mol);
   for (atomindex_t i = 0; i < mol.getNumAtoms(); ++i) {
-    const auto atom = RDKit::Shared::atomAt(mol, i);
+    const auto atom = molecule.atom(i);
     if (df_includeChirality) {
       // v1 assigns the labels with CIPLabeler on reaching a chiral atom.
       if (atom.chiralTag() != Atom::CHI_UNSPECIFIED) {

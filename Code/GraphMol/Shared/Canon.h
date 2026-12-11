@@ -12,8 +12,8 @@
 //! fragment's atoms and bonds for writing, and of
 //! Canon::chiralAtomNeedsTagInversion and Canon::canonicalizeEnhancedStereo,
 //! as templates over the molecule type.
-//! Canon.cpp builds them for v1's molecules; it includes its MolAccessor
-//! specialization first. The namespace is not Shared::Canon, which would hide
+//! Canon.cpp builds them for v1's molecules; it includes its handle
+//! specializations first. The namespace is not Shared::Canon, which would hide
 //! RDKit::Canon from the other Shared namespaces.
 //!
 //! The traversal fills a stack whose elements it builds and reads through
@@ -30,7 +30,6 @@
 #include <GraphMol/Chirality.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/FindStereo.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
@@ -126,7 +125,7 @@ constexpr Bond::BondDir flipStereoBondDir(Bond::BondDir bondDir) {
 template <class Mol>
 void checkDirCounts(const Mol &mol, const std::vector<int8_t> &bondDirCounts,
                     const std::vector<int8_t> &atomDirCounts) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   // atoms at the end of double bonds can only have 2 bonds with directions
   for (auto atomCount : atomDirCounts) {
     if (atomCount < 0 || atomCount > 2) {
@@ -135,8 +134,8 @@ void checkDirCounts(const Mol &mol, const std::vector<int8_t> &bondDirCounts,
     }
   }
 
-  std::vector<int8_t> numDblBondsPerAtom(A::numAtoms(mol), 0);
-  for (const auto bond : bondsOf(mol)) {
+  std::vector<int8_t> numDblBondsPerAtom(molecule.numAtoms(), 0);
+  for (const auto bond : molecule.bonds()) {
     if (bond.bondType() == Bond::DOUBLE &&
         bond.bondStereo() > Bond::STEREOANY) {
       for (auto atomIdx : {bond.beginAtomIndex(), bond.endAtomIndex()}) {
@@ -147,7 +146,7 @@ void checkDirCounts(const Mol &mol, const std::vector<int8_t> &bondDirCounts,
     }
   }
 
-  for (const auto bond : bondsOf(mol)) {
+  for (const auto bond : molecule.bonds()) {
     // typical value is 2; can be higher in rare cases with directly
     // adjacent stereo bonds.
     auto maxBondCount = numDblBondsPerAtom[bond.beginAtomIndex()] +
@@ -280,11 +279,12 @@ bool handleDirConflictsAcrossDoubleBond(
     bool isFirstFromAtom2Flipped, BondRef secondFromAtom2,
     bool isSecondFromAtom2Flipped, std::vector<int8_t> &bondDirCounts,
     std::vector<int8_t> &atomDirCounts) {
-  using A = MolAccessor<Mol>;
-  PRECONDITION(atom1DirsAreConsistent || A::hasBond(secondFromAtom1),
-               "bad second bond");
-  PRECONDITION(atom2DirsAreConsistent || A::hasBond(secondFromAtom2),
-               "bad second bond");
+  PRECONDITION(
+      atom1DirsAreConsistent || MolHandle<Mol>::hasBond(secondFromAtom1),
+      "bad second bond");
+  PRECONDITION(
+      atom2DirsAreConsistent || MolHandle<Mol>::hasBond(secondFromAtom2),
+      "bad second bond");
 
   if (atom1DirsAreConsistent && atom2DirsAreConsistent) {
     // The directions on each side are consistent, so if they are also
@@ -434,7 +434,6 @@ void canonicalizeDoubleBond(BondHandle<Mol> dblBond,
                             const UINT_VECT &atomVisitOrders,
                             std::vector<int8_t> &bondDirCounts,
                             std::vector<int8_t> &atomDirCounts) {
-  using A = MolAccessor<Mol>;
   auto &mol = dblBond.mol();
   PRECONDITION(dblBond.bondType() == Bond::DOUBLE, "bad bond order");
   PRECONDITION(dblBond.bondStereo() > Bond::STEREOANY, "bad bond stereo");
@@ -458,10 +457,10 @@ void canonicalizeDoubleBond(BondHandle<Mol> dblBond,
     std::swap(atom1, atom2);
   }
 
-  auto firstFromAtom1Descriptor = A::noBond(mol);
-  auto secondFromAtom1Descriptor = A::noBond(mol);
-  auto firstFromAtom2Descriptor = A::noBond(mol);
-  auto secondFromAtom2Descriptor = A::noBond(mol);
+  auto firstFromAtom1Descriptor = MolHandle<Mol>::noBond();
+  auto secondFromAtom1Descriptor = MolHandle<Mol>::noBond();
+  auto firstFromAtom2Descriptor = MolHandle<Mol>::noBond();
+  auto secondFromAtom2Descriptor = MolHandle<Mol>::noBond();
 
   // -------------------------------------------------------
   // find the lowest visit order bonds from each end and determine
@@ -471,7 +470,7 @@ void canonicalizeDoubleBond(BondHandle<Mol> dblBond,
   auto findNeighborBonds = [&mol, &dblBond, &bondDirCounts, &bondVisitOrders](
                                auto atom, auto &firstNeighborBond,
                                auto &secondNeighborBond, auto &dirSet) {
-    auto firstVisitOrder = A::numBonds(mol) + 1;
+    auto firstVisitOrder = MolHandle(mol).numBonds() + 1;
     for (const auto bond : atom.bonds()) {
       if (bond.descriptor() == dblBond.descriptor() ||
           !canSetDoubleBondStereo(bond)) {
@@ -482,9 +481,9 @@ void canonicalizeDoubleBond(BondHandle<Mol> dblBond,
       if (bondDirCounts[bondIdx] > 0) {
         dirSet = true;
       }
-      if (!A::hasBond(firstNeighborBond) ||
+      if (!MolHandle<Mol>::hasBond(firstNeighborBond) ||
           bondVisitOrders[bondIdx] < firstVisitOrder) {
-        if (A::hasBond(firstNeighborBond)) {
+        if (MolHandle<Mol>::hasBond(firstNeighborBond)) {
           secondNeighborBond = firstNeighborBond;
         }
         firstNeighborBond = bond.descriptor();
@@ -504,8 +503,8 @@ void canonicalizeDoubleBond(BondHandle<Mol> dblBond,
   //   This really shouldn't be a problem, but molecules can end up in odd
   //   states; for example, allenes can end up here. Instead of checking for
   //   them explicitly, exit early in any such possible state.
-  if (!A::hasBond(firstFromAtom1Descriptor) ||
-      !A::hasBond(firstFromAtom2Descriptor)) {
+  if (!MolHandle<Mol>::hasBond(firstFromAtom1Descriptor) ||
+      !MolHandle<Mol>::hasBond(firstFromAtom2Descriptor)) {
     return;
   }
   const auto firstFromAtom1 = BondHandle<Mol>(mol, firstFromAtom1Descriptor);
@@ -806,7 +805,7 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
                              std::vector<int8_t> &bondDirCounts,
                              std::vector<int8_t> &atomDirCounts,
                              const Stack &molStack) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   using Ops = MolStackOps<typename Stack::value_type>;
   using BondRef = BondDescriptor<Mol>;
   // start by removing the current directions on single bonds
@@ -826,7 +825,7 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
         return bond.descriptor();
       }
     }
-    return A::noBond(mol);
+    return MolHandle<Mol>::noBond();
   };
 
   std::greater<const unsigned int &> molStackComparer;
@@ -885,7 +884,7 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
           continue;
         }
         auto nbrDblBnd = getNeighboringStereoBond(dblBondAtom, nbrBond);
-        if (A::hasBond(nbrDblBnd)) {
+        if (MolHandle<Mol>::hasBond(nbrDblBnd)) {
           currentNbrs.push_back(nbrDblBnd);
         }
       }
@@ -908,7 +907,7 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
 
   // Now that we have bonds in the order we want to handle them,
   // do the canonicalization
-  std::vector<bool> seen_bonds(A::numBonds(mol));
+  std::vector<bool> seen_bonds(molecule.numBonds());
   while (!q.empty()) {
     const auto bond = q.top();
     q.pop();
@@ -972,11 +971,11 @@ void dfsFindCycles(Mol &mol, int atomIdx, int inBondIdx,
                    const UINT_VECT &ranks, VECT_INT_VECT &atomRingClosures,
                    const boost::dynamic_bitset<> *bondsInPlay,
                    const std::vector<std::string> *bondSymbols, bool doRandom) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   using Canon::MAX_BONDTYPE;
   using Canon::MAX_NATOMS;
-  const auto atom = atomAt(mol, atomIdx);
-  const auto rings = A::ringInfo(mol);
+  const auto atom = molecule.atom(atomIdx);
+  const auto rings = molecule.ringInfo();
 
   colors[atomIdx] = Canon::GREY_NODE;
 
@@ -1083,12 +1082,12 @@ void dfsBuildStack(Mol &mol, int atomIdx, int inBondIdx,
                    std::vector<INT_LIST> &atomTraversalBondOrder,
                    const boost::dynamic_bitset<> *bondsInPlay,
                    const std::vector<std::string> *bondSymbols, bool doRandom) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   using Ops = MolStackOps<typename Stack::value_type>;
   using Canon::MAX_NATOMS;
-  const auto atom = atomAt(mol, atomIdx);
-  const auto rings = A::ringInfo(mol);
-  boost::dynamic_bitset<> seenFromHere(A::numAtoms(mol));
+  const auto atom = molecule.atom(atomIdx);
+  const auto rings = molecule.ringInfo();
+  boost::dynamic_bitset<> seenFromHere(molecule.numAtoms());
 
   seenFromHere.set(atomIdx);
   molStack.push_back(Ops::atom(atom.descriptor()));
@@ -1108,7 +1107,7 @@ void dfsBuildStack(Mol &mol, int atomIdx, int inBondIdx,
     std::vector<unsigned int> ringsClosed;
     for (auto bIdx : atomRingClosures[atomIdx]) {
       travList.push_back(bIdx);
-      const auto bond = bondAt(mol, bIdx);
+      const auto bond = molecule.bond(bIdx);
       seenFromHere.set(bond.otherAtomIndex(atomIdx));
       unsigned int ringIdx = std::numeric_limits<unsigned int>::max();
       if (bond.propIfPresent(common_properties::_TraversalRingClosureBond,
@@ -1211,7 +1210,7 @@ void dfsBuildStack(Mol &mol, int atomIdx, int inBondIdx,
     const auto bond = BondHandle<Mol>(mol, std::get<2>(*possiblesIt));
     const auto bondIdx = bond.index();
     // ww might have some residual data from earlier calls, clean that up:
-    atomAt(mol, possibleIdx)
+    molecule.atom(possibleIdx)
         .clearProp(common_properties::_TraversalBondIndexOrder);
     travList.push_back(bondIdx);
     if (possiblesIt + 1 != possibles.end()) {
@@ -1242,15 +1241,16 @@ void canonicalDFSTraversal(Mol &mol, int atomIdx, int inBondIdx,
                            const boost::dynamic_bitset<> *bondsInPlay,
                            const std::vector<std::string> *bondSymbols,
                            bool doRandom) {
-  using A = MolAccessor<Mol>;
-  PRECONDITION(colors.size() >= A::numAtoms(mol), "vector too small");
-  PRECONDITION(ranks.size() >= A::numAtoms(mol), "vector too small");
-  PRECONDITION(atomRingClosures.size() >= A::numAtoms(mol), "vector too small");
-  PRECONDITION(atomTraversalBondOrder.size() >= A::numAtoms(mol),
+  const MolHandle molecule(mol);
+  PRECONDITION(colors.size() >= molecule.numAtoms(), "vector too small");
+  PRECONDITION(ranks.size() >= molecule.numAtoms(), "vector too small");
+  PRECONDITION(atomRingClosures.size() >= molecule.numAtoms(),
                "vector too small");
-  PRECONDITION(!bondsInPlay || bondsInPlay->size() >= A::numBonds(mol),
+  PRECONDITION(atomTraversalBondOrder.size() >= molecule.numAtoms(),
+               "vector too small");
+  PRECONDITION(!bondsInPlay || bondsInPlay->size() >= molecule.numBonds(),
                "bondsInPlay too small");
-  PRECONDITION(!bondSymbols || bondSymbols->size() >= A::numBonds(mol),
+  PRECONDITION(!bondSymbols || bondSymbols->size() >= molecule.numBonds(),
                "bondSymbols too small");
 
   std::vector<Canon::AtomColors> tcolors(colors.begin(), colors.end());
@@ -1268,8 +1268,7 @@ template <class Mol>
 void clearBondDirs(BondHandle<Mol> refBond, AtomHandle<Mol> fromAtom,
                    std::vector<int8_t> &bondDirCounts,
                    std::vector<int8_t> &atomDirCounts) {
-  using A = MolAccessor<Mol>;
-  PRECONDITION(bondDirCounts.size() >= A::numBonds(refBond.mol()),
+  PRECONDITION(bondDirCounts.size() >= MolHandle(refBond.mol()).numBonds(),
                "bad dirCount size");
 
   auto clearDirection = [&atomDirCounts, &bondDirCounts](
@@ -1317,9 +1316,10 @@ void removeUnwantedBondDirSpecs(Mol &mol, Stack &molStack,
                                 std::vector<int8_t> &bondDirCounts,
                                 std::vector<int8_t> &atomDirCounts,
                                 std::vector<unsigned int> &bondVisitOrders) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   using Ops = MolStackOps<typename Stack::value_type>;
-  PRECONDITION(bondDirCounts.size() >= A::numBonds(mol), "bad dirCount size");
+  PRECONDITION(bondDirCounts.size() >= molecule.numBonds(),
+               "bad dirCount size");
 
   for (auto &msI : molStack) {
     if (msI.type != Canon::MOL_STACK_BOND) {
@@ -1397,7 +1397,7 @@ void removeUnwantedBondDirSpecs(Mol &mol, Stack &molStack,
 
     for (auto candidateDescriptor : removalCandidates) {
       const auto candidateBond = BondHandle<Mol>(mol, candidateDescriptor);
-      auto otherAtom = AtomHandle<Mol>(mol, A::noAtom(mol));
+      auto otherAtom = AtomHandle<Mol>(mol, molecule.noAtom());
       if (candidateBond.beginAtom().descriptor() == firstAtom.descriptor() ||
           candidateBond.endAtom().descriptor() == firstAtom.descriptor()) {
         otherAtom = candidateBond.otherAtom(firstAtom);
@@ -1428,9 +1428,10 @@ template <class Mol, class Stack>
 void removeRedundantBondDirSpecs(Mol &mol, Stack &molStack,
                                  std::vector<int8_t> &bondDirCounts,
                                  std::vector<int8_t> &atomDirCounts) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   using Ops = MolStackOps<typename Stack::value_type>;
-  PRECONDITION(bondDirCounts.size() >= A::numBonds(mol), "bad dirCount size");
+  PRECONDITION(bondDirCounts.size() >= molecule.numBonds(),
+               "bad dirCount size");
 
   auto clearBondDirsFromAtom = [&mol, &bondDirCounts, &atomDirCounts](
                                    auto tBondDescriptor, auto atomDescriptor) {
@@ -1459,8 +1460,8 @@ void removeRedundantBondDirSpecs(Mol &mol, Stack &molStack,
       continue;
     }
     const auto tBond = BondHandle<Mol>(mol, Ops::bondOf(msI));
-    const auto canonBeginAtom = atomAt(mol, msI.number);
-    const auto canonEndAtom = atomAt(mol, tBond.otherAtomIndex(msI.number));
+    const auto canonBeginAtom = molecule.atom(msI.number);
+    const auto canonEndAtom = molecule.atom(tBond.otherAtomIndex(msI.number));
     if (canHaveDirection(tBond) && bondDirCounts[tBond.index()]) {
       clearBondDirsFromAtom(tBond.descriptor(), canonBeginAtom.descriptor());
       clearBondDirsFromAtom(tBond.descriptor(), canonEndAtom.descriptor());
@@ -1496,32 +1497,32 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
                           const std::vector<std::string> *bondSymbols,
                           bool doIsomericSmiles, bool doRandom,
                           bool doChiralInversions) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   using Ops = MolStackOps<typename Stack::value_type>;
-  PRECONDITION(colors.size() >= A::numAtoms(mol), "vector too small");
-  PRECONDITION(ranks.size() >= A::numAtoms(mol), "vector too small");
-  PRECONDITION(!atomsInPlay || atomsInPlay->size() >= A::numAtoms(mol),
+  PRECONDITION(colors.size() >= molecule.numAtoms(), "vector too small");
+  PRECONDITION(ranks.size() >= molecule.numAtoms(), "vector too small");
+  PRECONDITION(!atomsInPlay || atomsInPlay->size() >= molecule.numAtoms(),
                "atomsInPlay too small");
-  PRECONDITION(!bondsInPlay || bondsInPlay->size() >= A::numBonds(mol),
+  PRECONDITION(!bondsInPlay || bondsInPlay->size() >= molecule.numBonds(),
                "bondsInPlay too small");
-  PRECONDITION(!bondSymbols || bondSymbols->size() >= A::numBonds(mol),
+  PRECONDITION(!bondSymbols || bondSymbols->size() >= molecule.numBonds(),
                "bondSymbols too small");
-  unsigned int nAtoms = A::numAtoms(mol);
+  unsigned int nAtoms = molecule.numAtoms();
 
   // make sure that we've done the stereo perception:
-  if (!A::isStereochemDone(mol)) {
-    A::assignStereochemistry(mol, false);
+  if (!molecule.isStereochemDone()) {
+    molecule.assignStereochemistry(false);
   }
 
   // we need ring information; make sure findSSSR has been called before
   // if not call now
   // NOTE: if called from the SMARTS code, the ring info will be set to SSSR,
   // but no ring infor in actually set
-  if (!A::ringInfo(mol)->isSymmSssr()) {
-    A::findSSSR(mol);
+  if (!molecule.ringInfo()->isSymmSssr()) {
+    molecule.findSSSR();
   }
-  atomAt(mol, atomIdx)
-      .setProp(common_properties::_TraversalStartPoint, true, false);
+  molecule.atom(atomIdx).setProp(common_properties::_TraversalStartPoint, true,
+                                 false);
 
   VECT_INT_VECT atomRingClosures(nAtoms);
   std::vector<INT_LIST> atomTraversalBondOrder(nAtoms);
@@ -1537,7 +1538,7 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
   boost::dynamic_bitset<> numSwapsChiralAtoms(nAtoms);
   std::vector<int> atomPermutationIndices(nAtoms, 0);
   if (doIsomericSmiles) {
-    for (const auto atom : atomsOf(mol)) {
+    for (const auto atom : molecule.atoms()) {
       const auto idx = atom.index();
       if (atomsInPlay && !(*atomsInPlay)[idx]) {
         continue;
@@ -1555,8 +1556,8 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
         }
 
         // Extra check needed if/when @AL1/@AL2 supported
-        if (FindStereo::isAtomPotentialTetrahedralCenter(mol, *A::ringInfo(mol),
-                                                         atom.descriptor()) ||
+        if (FindStereo::isAtomPotentialTetrahedralCenter(
+                mol, *molecule.ringInfo(), atom.descriptor()) ||
             atom.hasNonTetrahedralStereo()) {
           int perm = 0;
           if (atom.hasNonTetrahedralStereo()) {
@@ -1621,8 +1622,8 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
     }
   }
 
-  std::vector<unsigned int> atomVisitOrders(A::numAtoms(mol), 0);
-  std::vector<unsigned int> bondVisitOrders(A::numBonds(mol), 0);
+  std::vector<unsigned int> atomVisitOrders(molecule.numAtoms(), 0);
+  std::vector<unsigned int> bondVisitOrders(molecule.numBonds(), 0);
 
   unsigned int pos =
       1;  // start at 1 since we use 0 to detect unvisited atoms/bonds
@@ -1640,7 +1641,7 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
     ++pos;
   }
 
-  std::vector<int8_t> bondDirCounts(A::numBonds(mol), 0);
+  std::vector<int8_t> bondDirCounts(molecule.numBonds(), 0);
   std::vector<int8_t> atomDirCounts(nAtoms, 0);
   canonicalizeDoubleBonds(mol, bondVisitOrders, atomVisitOrders, bondDirCounts,
                           atomDirCounts, molStack);
@@ -1673,7 +1674,7 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
           // the first one
           if (!ringStereoChemAdjusted[nbrIdx] &&
               atomVisitOrders[nbrIdx] > atomVisitOrders[idx]) {
-            const auto nbr = atomAt(mol, nbrIdx);
+            const auto nbr = molecule.atom(nbrIdx);
             nbr.setChiralTag(atom.chiralTag());
             if (nbrV < 0) {
               nbr.invertChirality();
@@ -1700,14 +1701,14 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
           }
         }
       } else if (atom.propIfPresent("_stereoGroup", sgidx) &&
-                 A::numStereoGroups(mol) > sgidx) {
+                 molecule.numStereoGroups() > sgidx) {
         // make sure that the reference atom in the stereogroup is CCW
         bool swapIt = atom.chiralTag() == Atom::CHI_TETRAHEDRAL_CW;
         if (swapIt) {
           atom.invertChirality();
         }
         if (swapIt || numSwapsChiralAtoms[idx]) {
-          for (const auto at : A::stereoGroupAtoms(mol, sgidx)) {
+          for (const auto at : molecule.stereoGroupAtoms(sgidx)) {
             if (at == atom.descriptor()) {
               continue;
             }
@@ -1748,14 +1749,14 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
                           const std::vector<std::string> *bondSymbols,
                           bool doIsomericSmiles, bool doRandom,
                           bool doChiralInversions) {
-  using A = MolAccessor<Mol>;
-  boost::dynamic_bitset<> atomsInPlay(A::numAtoms(mol));
+  const MolHandle molecule(mol);
+  boost::dynamic_bitset<> atomsInPlay(molecule.numAtoms());
   if (!bondsInPlay) {
     // if we weren't given a bondsInPlay, then all bonds are in play, so we need
     // to set both those and the atomsInPlay here:
     atomsInPlay.set();
   } else {
-    for (const auto bnd : bondsOf(mol)) {
+    for (const auto bnd : molecule.bonds()) {
       if ((*bondsInPlay)[bnd.index()]) {
         atomsInPlay.set(bnd.beginAtomIndex());
         atomsInPlay.set(bnd.endAtomIndex());
@@ -1776,19 +1777,19 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
 template <class Mol>
 void canonicalizeEnhancedStereo(Mol &mol,
                                 const std::vector<unsigned int> &atomRanks) {
-  using A = MolAccessor<Mol>;
-  const unsigned int numGroups = A::numStereoGroups(mol);
-  auto newGroups = A::newStereoGroups(mol);
+  const MolHandle molecule(mol);
+  const unsigned int numGroups = molecule.numStereoGroups();
+  auto newGroups = molecule.newStereoGroups();
   size_t numNewGroups = 0;
   for (unsigned int groupIdx = 0; groupIdx < numGroups; ++groupIdx) {
-    const auto groupType = A::stereoGroupType(mol, groupIdx);
+    const auto groupType = molecule.stereoGroupType(groupIdx);
     if (groupType == StereoGroupType::STEREO_ABSOLUTE) {
-      A::copyStereoGroup(mol, groupIdx, newGroups);
+      molecule.copyStereoGroup(groupIdx, newGroups);
       ++numNewGroups;
       continue;
     }
 
-    const auto &groupAtoms = A::stereoGroupAtoms(mol, groupIdx);
+    const auto &groupAtoms = molecule.stereoGroupAtoms(groupIdx);
     std::vector<AtomDescriptor<Mol>> sgAtoms(groupAtoms.begin(),
                                              groupAtoms.end());
     std::sort(sgAtoms.begin(), sgAtoms.end(),
@@ -1798,7 +1799,7 @@ void canonicalizeEnhancedStereo(Mol &mol,
               });
 
     // a bond sorts by its higher-ranked atom, then by its lower-ranked one
-    const auto &groupBonds = A::stereoGroupBonds(mol, groupIdx);
+    const auto &groupBonds = molecule.stereoGroupBonds(groupIdx);
     std::vector<BondDescriptor<Mol>> sgBonds(groupBonds.begin(),
                                              groupBonds.end());
     std::sort(
@@ -1852,11 +1853,11 @@ void canonicalizeEnhancedStereo(Mol &mol,
       AtomHandle<Mol>(mol, sgAtoms.front())
           .setProp("_stereoGroup", numNewGroups, true);
     }
-    A::addStereoGroup(newGroups, groupType, std::move(sgAtoms),
-                      std::move(sgBonds));
+    MolHandle<Mol>::addStereoGroup(newGroups, groupType, std::move(sgAtoms),
+                                   std::move(sgBonds));
     ++numNewGroups;
   }
-  A::setStereoGroups(mol, std::move(newGroups));
+  molecule.setStereoGroups(std::move(newGroups));
 }
 }  // namespace
 }  // namespace RDKit::Shared::CanonTraversal

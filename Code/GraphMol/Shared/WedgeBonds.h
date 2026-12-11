@@ -12,9 +12,9 @@
 //! The bodies of Chirality::pickBondsToWedge, the atropisomer wedging it
 //! runs, Chirality::reapplyMolBlockWedging, and the helpers they call, as
 //! templates over the molecule type. WedgeBonds.cpp, Atropisomers.cpp, and
-//! Chirality.cpp build them for v1's molecules; each includes its MolAccessor
-//! specialization first. A conformer is a ConfRef the accessor reads, which
-//! may name none.
+//! Chirality.cpp build them for v1's molecules; each includes its handle
+//! specializations first. A conformer is a ConfRef the molecule handle reads,
+//! which may name none.
 //!
 //! pickBondsToWedge and the atropisomer wedging set bond directions, swap the
 //! atoms of the bonds they wedge, and find rings, so they take a molecule
@@ -31,7 +31,6 @@
 #include <GraphMol/Rings.h>
 #include <GraphMol/Shared/Atropisomers.h>
 #include <GraphMol/Shared/FindStereo.h>
-#include <GraphMol/Shared/MolAccessor.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
@@ -88,7 +87,8 @@ bool isWigglyBond(const Mol &mol, BondRef bondRef, unsigned int atomIdx) {
 //! The body of MolOps::clearDirFlags.
 template <class Mol>
 void clearDirFlags(Mol &mol, bool onlyWedgeTypeBondDirs) {
-  for (auto bond : bondsOf(mol)) {
+  const MolHandle molecule(mol);
+  for (auto bond : molecule.bonds()) {
     const auto dir = bond.bondDir();
     if (dir == BondDir::UNKNOWN || dir == BondDir::EITHERDOUBLE) {
       bond.setProp(common_properties::_UnknownStereo, 1, false);
@@ -134,16 +134,16 @@ template <class Mol>
 bool ringsSharePathWithInteriorAtom(const Mol &mol,
                                     std::span<const int> firstRing,
                                     std::span<const int> secondRing) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   // Count only bonds that belong to both rings. Two such bonds incident on the
   // same atom are consecutive and make that atom interior to the shared path.
-  std::vector<unsigned int> numIncidentSharedBonds(A::numAtoms(mol));
+  std::vector<unsigned int> numIncidentSharedBonds(molecule.numAtoms());
   for (const auto bondIdx : firstRing) {
     if (std::find(secondRing.begin(), secondRing.end(), bondIdx) ==
         secondRing.end()) {
       continue;
     }
-    const auto bond = bondAt(mol, bondIdx);
+    const auto bond = molecule.bond(bondIdx);
     if (++numIncidentSharedBonds[bond.beginAtomIndex()] > 1 ||
         ++numIncidentSharedBonds[bond.endAtomIndex()] > 1) {
       return true;
@@ -194,9 +194,9 @@ template <class Mol, class ConfRef>
 RDGeom::Point3D getRingSystemCenter(
     const Mol &mol, const RingInfo &ringInfo,
     const std::vector<unsigned int> &ringIndices, ConfRef conf) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   // An atom shared by multiple rings contributes only once to the center.
-  boost::dynamic_bitset<> ringAtoms(A::numAtoms(mol));
+  boost::dynamic_bitset<> ringAtoms(molecule.numAtoms());
   const auto atomRings = ringInfo.atomRings();
   for (const auto ringIdx : ringIndices) {
     for (const auto atomIdx : atomRings[ringIdx]) {
@@ -209,7 +209,7 @@ RDGeom::Point3D getRingSystemCenter(
   for (auto atomIdx = ringAtoms.find_first();
        atomIdx != boost::dynamic_bitset<>::npos;
        atomIdx = ringAtoms.find_next(atomIdx)) {
-    auto pos = A::conformerAtomPos(mol, conf, atomIdx);
+    auto pos = molecule.conformerAtomPos(conf, atomIdx);
     pos.z = 0.0;
     center += pos;
   }
@@ -220,10 +220,10 @@ RDGeom::Point3D getRingSystemCenter(
 // in the connected ring system containing bondIdx.
 template <class Mol, class ConfRef>
 RingSystemInfo getRingSystemInfo(Mol &mol, unsigned int bondIdx, ConfRef conf) {
-  using A = MolAccessor<Mol>;
-  PRECONDITION(A::hasConformer(mol, conf) && !A::conformerIs3D(mol, conf),
+  const MolHandle molecule(mol);
+  PRECONDITION(molecule.hasConformer(conf) && !molecule.conformerIs3D(conf),
                "a 2D conformer is required");
-  auto ringInfo = A::ringInfo(mol);
+  auto ringInfo = molecule.ringInfo();
   PRECONDITION(ringInfo->numBondRings(bondIdx), "bond is not in a ring");
 
   auto ringIndices = getFusedRingSystem(*ringInfo, bondIdx);
@@ -240,10 +240,10 @@ RingSystemInfo getRingSystemInfo(Mol &mol, unsigned int bondIdx, ConfRef conf) {
 template <class Mol, class ConfRef>
 double bondMidpointDistanceToPoint(const Mol &mol, unsigned int bondIdx,
                                    ConfRef conf, const RDGeom::Point3D &point) {
-  using A = MolAccessor<Mol>;
-  const auto bond = bondAt(mol, bondIdx);
-  auto midpoint = (A::conformerAtomPos(mol, conf, bond.beginAtomIndex()) +
-                   A::conformerAtomPos(mol, conf, bond.endAtomIndex())) /
+  const MolHandle molecule(mol);
+  const auto bond = molecule.bond(bondIdx);
+  auto midpoint = (molecule.conformerAtomPos(conf, bond.beginAtomIndex()) +
+                   molecule.conformerAtomPos(conf, bond.endAtomIndex())) /
                   2.0;
   midpoint.z = 0.0;
   return (midpoint - point).lengthSq();
@@ -260,14 +260,14 @@ struct WedgeCandidate {
 //! The body of Chirality::detail::countChiralNbrs.
 template <class Mol>
 std::pair<bool, INT_VECT> countChiralNbrs(const Mol &mol, int noNbrs) {
-  using A = MolAccessor<Mol>;
-  INT_VECT nChiralNbrs(A::numAtoms(mol), noNbrs);
+  const MolHandle molecule(mol);
+  INT_VECT nChiralNbrs(molecule.numAtoms(), noNbrs);
 
   const auto isTetrahedral = [](Atom::ChiralType tag) {
     return tag == Atom::CHI_TETRAHEDRAL_CW || tag == Atom::CHI_TETRAHEDRAL_CCW;
   };
   // start by looking for bonds that are already wedged
-  for (const auto bond : bondsOf(mol)) {
+  for (const auto bond : molecule.bonds()) {
     const auto dir = bond.bondDir();
     if (dir == Bond::BEGINWEDGE || dir == Bond::BEGINDASH ||
         dir == Bond::UNKNOWN) {
@@ -285,7 +285,7 @@ std::pair<bool, INT_VECT> countChiralNbrs(const Mol &mol, int noNbrs) {
 
   // now rank atoms by the number of chiral neighbors or Hs they have:
   bool chiNbrs = false;
-  for (const auto at : atomsOf(mol)) {
+  for (const auto at : molecule.atoms()) {
     const auto atIdx = at.index();
     if (nChiralNbrs[atIdx] > noNbrs) {
       continue;
@@ -315,12 +315,12 @@ std::pair<bool, INT_VECT> countChiralNbrs(const Mol &mol, int noNbrs) {
 template <class Mol, class BondRef, class ConfRef>
 BondDir determineBondWedgeState(const Mol &mol, BondRef bondRef,
                                 unsigned int fromAtomIdx, ConfRef conf) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   const BondHandle<const Mol> bond(mol, bondRef);
   PRECONDITION(bond.bondType() == Bond::SINGLE, "bad bond order for wedging");
 
   auto res = bond.bondDir();
-  if (!A::hasConformer(mol, conf)) {
+  if (!molecule.hasConformer(conf)) {
     return res;
   }
 
@@ -338,8 +338,8 @@ BondDir determineBondWedgeState(const Mol &mol, BondRef bondRef,
   // if we got this far, we really need to think about it:
   std::list<int> neighborBondIndices;
   std::list<double> neighborBondAngles;
-  auto centerLoc = A::conformerAtomPos(mol, conf, atomIdx);
-  auto tmpPt = A::conformerAtomPos(mol, conf, bondAtom.index());
+  auto centerLoc = molecule.conformerAtomPos(conf, atomIdx);
+  auto tmpPt = molecule.conformerAtomPos(conf, bondAtom.index());
   centerLoc.z = 0.0;
   tmpPt.z = 0.0;
 
@@ -356,7 +356,7 @@ BondDir determineBondWedgeState(const Mol &mol, BondRef bondRef,
   neighborBondAngles.push_back(0.0);
   for (const auto nbrBond : atom.bonds()) {
     if (nbrBond != bond) {
-      tmpPt = A::conformerAtomPos(mol, conf, nbrBond.otherAtomIndex(atomIdx));
+      tmpPt = molecule.conformerAtomPos(conf, nbrBond.otherAtomIndex(atomIdx));
       tmpPt.z = 0.0;
       RDGeom::Point3D tmpVect;
       try {
@@ -490,7 +490,6 @@ void getWedgeBondStereoInfo(const Mol &mol, BondRef bondRef,
 //! starting at it, or two single-bonded neighbors of equal rank.
 template <class Mol, class BondRef>
 bool canBeStereoBond(const Mol &mol, BondRef descriptor) {
-  using A = MolAccessor<Mol>;
   const BondHandle<const Mol> bond(mol, descriptor);
   const auto bondType = bond.bondType();
   if (bondType != Bond::BondType::DOUBLE &&
@@ -499,7 +498,7 @@ bool canBeStereoBond(const Mol &mol, BondRef descriptor) {
   }
   // v1's legacy stereo perception ranks atoms in _CIPRank
   bool useCIPRank = false;
-  if constexpr (A::hasLegacyModes) {
+  if constexpr (MolHandle<Mol>::hasLegacyModes) {
     useCIPRank = Chirality::getUseLegacyStereoPerception();
   }
   const auto &rankProp = useCIPRank ? common_properties::_CIPRank
@@ -646,7 +645,7 @@ inline int BondGetDirCode(const BondDir dir) {
 template <class Mol, class AtomRef, class ConfRef>
 int pickBondToWedge(Mol &mol, AtomRef atomRef, const INT_VECT &nChiralNbrs,
                     const WedgeInfoMap &wedgeBonds, int noNbrs, ConfRef conf) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   // here is what we are going to do
   // - at each chiral center look for a bond that is begins at the atom and
   //   is not yet picked to be wedged for a different chiral center, preferring
@@ -658,10 +657,10 @@ int pickBondToWedge(Mol &mol, AtomRef atomRef, const INT_VECT &nChiralNbrs,
 
   // we need ring information; make sure findSSSR has been called before
   // if not call now
-  if (!A::ringInfo(mol)->isSssrOrBetter()) {
-    A::findSSSR(mol);
+  if (!molecule.ringInfo()->isSssrOrBetter()) {
+    molecule.findSSSR();
   }
-  const auto ringInfo = A::ringInfo(mol);
+  const auto ringInfo = molecule.ringInfo();
   const AtomHandle<const Mol> atom(mol, atomRef);
   const auto atomIdx = atom.index();
 
@@ -676,7 +675,7 @@ int pickBondToWedge(Mol &mol, AtomRef atomRef, const INT_VECT &nChiralNbrs,
     if (wedgeBonds.find(bid) == wedgeBonds.end()) {
       // very strong preference for Hs:
       const int oIdx = bond.otherAtomIndex(atomIdx);
-      const auto oatom = atomAt(mol, oIdx);
+      const auto oatom = molecule.atom(oIdx);
       if (oatom.atomicNum() == 1) {
         // This score is lower than any value produced by the normal ranking.
         nbrScores.push_back({false, false, 0.0, -1000000, bid});
@@ -726,8 +725,8 @@ int pickBondToWedge(Mol &mol, AtomRef atomRef, const INT_VECT &nChiralNbrs,
   const auto allCandidatesAreRingBonds =
       std::all_of(nbrScores.begin(), nbrScores.end(),
                   [](const auto &score) { return score.isRingBond; });
-  if (allCandidatesAreRingBonds && A::hasConformer(mol, conf) &&
-      !A::conformerIs3D(mol, conf)) {
+  if (allCandidatesAreRingBonds && molecule.hasConformer(conf) &&
+      !molecule.conformerIs3D(conf)) {
     const auto ringSystem =
         getRingSystemInfo(mol, nbrScores.front().bondIdx, conf);
     const auto allCandidatesAreInRingSystem = std::all_of(
@@ -775,7 +774,7 @@ int pickBondToWedge(Mol &mol, AtomRef atomRef, const INT_VECT &nChiralNbrs,
 //! to wedge to what the wedge marks.
 template <class Mol, class ConfRef>
 WedgeInfoMap pickBondsToWedge(Mol &mol, ConfRef conf) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   WedgeInfoMap wedgeInfo;
 
   // Claim the wiggly bonds first. They are stereo annotations in their own
@@ -783,7 +782,7 @@ WedgeInfoMap pickBondsToWedge(Mol &mol, ConfRef conf) {
   // the mol file writers just like wedges and dashes are. Claiming them up
   // front also keeps pickBondToWedge() from handing one of them to a
   // neighboring chiral atom, which would silently discard the annotation.
-  for (const auto bond : bondsOf(mol)) {
+  for (const auto bond : molecule.bonds()) {
     const auto beginIdx = bond.beginAtomIndex();
     if (!isWigglyBond(mol, bond.descriptor(), beginIdx)) {
       continue;
@@ -792,7 +791,7 @@ WedgeInfoMap pickBondsToWedge(Mol &mol, ConfRef conf) {
         std::make_unique<Chirality::WedgeInfoWiggly>(beginIdx);
   }
 
-  std::vector<unsigned int> indices(A::numAtoms(mol));
+  std::vector<unsigned int> indices(molecule.numAtoms());
   std::iota(indices.begin(), indices.end(), 0);
   constexpr int noNbrs = 100;
   auto [chiNbrs, nChiralNbrs] = countChiralNbrs(mol, noNbrs);
@@ -806,7 +805,7 @@ WedgeInfoMap pickBondsToWedge(Mol &mol, ConfRef conf) {
     if (nChiralNbrs[idx] > noNbrs) {
       continue;  // already have a wedged bond here
     }
-    auto atom = atomAt(mol, idx);
+    auto atom = molecule.atom(idx);
     auto type = atom.chiralTag();
     // the indices are ordered such that all chiral atoms come first. If
     // this has no chiral flag, we can stop the whole loop:
@@ -819,7 +818,7 @@ WedgeInfoMap pickBondsToWedge(Mol &mol, ConfRef conf) {
       wedgeInfo[bnd1] = std::make_unique<Chirality::WedgeInfoChiral>(idx);
     }
   }
-  A::wedgeBondsFromAtropisomers(mol, conf, wedgeInfo);
+  molecule.wedgeBondsFromAtropisomers(conf, wedgeInfo);
 
   return wedgeInfo;
 }
@@ -852,8 +851,9 @@ bool wedgingHasChirality(const Mol &mol, BondRef b) {
 //! The body of Chirality::reapplyMolBlockWedging.
 template <class Mol>
 void reapplyMolBlockWedging(Mol &mol, bool allBondTypes, bool verify) {
+  const MolHandle molecule(mol);
   clearDirFlags(mol, true);
-  for (auto b : bondsOf(mol)) {
+  for (auto b : molecule.bonds()) {
     int explicit_unknown_stereo = -1;
     if (b.propIfPresent(common_properties::_UnknownStereo,
                         explicit_unknown_stereo) &&
@@ -998,10 +998,10 @@ inline BondDir getBondDirForAtropisomer2d(RDGeom::Point3D bondVecs[2],
 template <class Mol, class BondRef, class ConfRef>
 BondDir getBondDirForAtropisomer3d(const Mol &mol, BondRef whichBond,
                                    ConfRef conf) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   const BondHandle<const Mol> bond(mol, whichBond);
-  if ((A::conformerAtomPos(mol, conf, bond.endAtomIndex()).z -
-       A::conformerAtomPos(mol, conf, bond.beginAtomIndex()).z) >
+  if ((molecule.conformerAtomPos(conf, bond.endAtomIndex()).z -
+       molecule.conformerAtomPos(conf, bond.beginAtomIndex()).z) >
       AtropisomerDetection::REALLY_SMALL_BOND_LEN) {
     return Bond::BondDir::BEGINWEDGE;
   } else {
@@ -1058,7 +1058,7 @@ void logUnexpectedWedge(const Mol &mol, BondRef bondRef) {
 template <class Mol, class BondRef>
 bool wedgeBondFromAtropisomerOneBondNoConf(Mol &mol, BondRef bondRef,
                                            WedgeInfoMap &wedgeBonds) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   const BondHandle<Mol> bond(mol, bondRef);
   AtomAndBonds<Mol> atomAndBondVecs[2];
   if (!AtropisomerBonds::getAtropisomerAtomsAndBonds(mol, bond.descriptor(),
@@ -1111,7 +1111,7 @@ bool wedgeBondFromAtropisomerOneBondNoConf(Mol &mol, BondRef bondRef,
   // did not find a good bond dir - pick one to use
   // we would like to have one that is not in a ring, and will be a wedge
 
-  const RingInfo *ri = A::ringInfo(mol);
+  const RingInfo *ri = molecule.ringInfo();
 
   int bestBondEnd = -1, bestBondNumber = -1;
   bool bestBondIsSingle = false;
@@ -1204,7 +1204,7 @@ bool wedgeBondFromAtropisomerOneBondNoConf(Mol &mol, BondRef bondRef,
 template <class Mol, class BondRef, class ConfRef>
 bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bondRef, ConfRef conf,
                                        WedgeInfoMap &wedgeBonds) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   const BondHandle<Mol> bond(mol, bondRef);
   AtomAndBonds<Mol> atomAndBondVecs[2];
   if (!AtropisomerBonds::getAtropisomerAtomsAndBonds(mol, bond.descriptor(),
@@ -1301,7 +1301,7 @@ bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bondRef, ConfRef conf,
   // we'll end up accidentally creating new atropisomeric bonds. This was github
   // issue 7371
 
-  const RingInfo *ri = A::ringInfo(mol);
+  const RingInfo *ri = molecule.ringInfo();
 
   int bestBondEnd = -1, bestBondNumber = -1;
   bool bestBondIsSingle = false;
@@ -1412,7 +1412,7 @@ bool wedgeBondFromAtropisomerOneBond2d(Mol &mol, BondRef bondRef, ConfRef conf,
 template <class Mol, class BondRef, class ConfRef>
 bool wedgeBondFromAtropisomerOneBond3d(Mol &mol, BondRef bondRef, ConfRef conf,
                                        WedgeInfoMap &wedgeBonds) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   using BondT = std::remove_cvref_t<BondRef>;
   const BondHandle<Mol> bond(mol, bondRef);
   AtomAndBonds<Mol> atomAndBondVecs[2];
@@ -1463,7 +1463,7 @@ bool wedgeBondFromAtropisomerOneBond3d(Mol &mol, BondRef bondRef, ConfRef conf,
   // did not find a used bond dir - pick one to use
   // we would like to have one that is not in a ring, and will be a dash
 
-  const RingInfo *ri = A::ringInfo(mol);
+  const RingInfo *ri = molecule.ringInfo();
 
   BondT bestBond{};
   bool foundBestBond = false;
@@ -1575,13 +1575,13 @@ bool wedgeBondFromAtropisomerOneBond3d(Mol &mol, BondRef bondRef, ConfRef conf,
 template <class Mol, class ConfRef>
 void wedgeBondsFromAtropisomers(Mol &mol, ConfRef conf,
                                 WedgeInfoMap &wedgeBonds) {
-  using A = MolAccessor<Mol>;
+  const MolHandle molecule(mol);
   // WedgeBondFromAtropisomerOneBond 2d/3d requires ring bond counts
-  if (!A::ringInfo(mol)->isSssrOrBetter()) {
-    A::findSSSR(mol);
+  if (!molecule.ringInfo()->isSssrOrBetter()) {
+    molecule.findSSSR();
   }
 
-  for (auto bond : bondsOf(mol)) {
+  for (auto bond : molecule.bonds()) {
     auto bondStereo = bond.bondStereo();
 
     if (bond.bondType() != Bond::BondType::SINGLE ||
@@ -1594,8 +1594,8 @@ void wedgeBondsFromAtropisomers(Mol &mol, ConfRef conf,
       continue;
     }
 
-    if (A::hasConformer(mol, conf)) {
-      if (A::conformerIs3D(mol, conf)) {
+    if (molecule.hasConformer(conf)) {
+      if (molecule.conformerIs3D(conf)) {
         wedgeBondFromAtropisomerOneBond3d(mol, bond.descriptor(), conf,
                                           wedgeBonds);
       } else {
