@@ -126,7 +126,8 @@ TEST_CASE("Subgraphs and paths match v1 on an empty molecule") {
 }
 
 #ifdef RDK_BUILD_THREADSAFE_SSS
-TEST_CASE("Paths on one const RDMol can be found on several threads at once") {
+TEST_CASE("Paths on one const RDMol can be found on several threads at once",
+          "[threads]") {
   const auto source = parse("c1ccc2c(c1)ccc1ccccc12");
   REQUIRE(source);
   const RDMol mol = toRDMol(*source);
