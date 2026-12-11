@@ -58,11 +58,12 @@ template <class Mol, class BondRef, class AtomRef>
 bool bondAffectsAtomChirality(const Mol &mol, BondRef bondRef, AtomRef atom) {
   const BondHandle<const Mol> bond(mol, bondRef);
   // FIX consider how to handle organometallics
-  const auto bondType = bond.bondType();
-  return !(bondType == Bond::BondType::UNSPECIFIED ||
-           bondType == Bond::BondType::ZERO ||
-           (bondType == Bond::BondType::DATIVE &&
-            bond.beginAtomIndex() == AtomHandle<const Mol>(mol, atom).index()));
+  const auto bondType = bond.getBondType();
+  return !(
+      bondType == Bond::BondType::UNSPECIFIED ||
+      bondType == Bond::BondType::ZERO ||
+      (bondType == Bond::BondType::DATIVE &&
+       bond.getBeginAtomIdx() == AtomHandle<const Mol>(mol, atom).getIdx()));
 }
 
 //! The number of \c atom's bonds that count toward its chirality.
@@ -81,7 +82,7 @@ unsigned int getAtomNonzeroDegree(const Mol &mol, AtomRef atom) {
 template <class Mol, class AtomRef>
 bool hasProtiumNeighbor(const Mol &mol, AtomRef atom) {
   for (const auto nbr : AtomHandle<const Mol>(mol, atom).neighbors()) {
-    if (nbr.atomicNum() == 1 && nbr.isotope() == 0) {
+    if (nbr.getAtomicNum() == 1 && nbr.getIsotope() == 0) {
       return true;
     }
   }
@@ -92,12 +93,12 @@ template <class Mol, class AtomRef>
 bool isAtomPotentialNontetrahedralCenter(const Mol &mol, AtomRef atomRef) {
   const AtomHandle<const Mol> atom(mol, atomRef);
   const auto nzdegree = getAtomNonzeroDegree(mol, atomRef);
-  const auto tnzdegree = nzdegree + atom.totalNumHs();
-  const auto anum = atom.atomicNum();
+  const auto tnzdegree = nzdegree + atom.getTotalNumHs();
+  const auto anum = atom.getAtomicNum();
   if (tnzdegree > 6 || tnzdegree < 2 || (anum < 12 && anum != 4)) {
     return false;
   }
-  const auto chiralType = atom.chiralTag();
+  const auto chiralType = atom.getChiralTag();
   if (chiralType >= Atom::ChiralType::CHI_SQUAREPLANAR &&
       chiralType <= Atom::ChiralType::CHI_OCTAHEDRAL) {
     return true;
@@ -112,8 +113,8 @@ bool isAtomPotentialTetrahedralCenter(const Mol &mol, const RingInfo &rings,
                                       AtomRef atomRef) {
   const AtomHandle<const Mol> atom(mol, atomRef);
   const auto nzDegree = getAtomNonzeroDegree(mol, atomRef);
-  const auto numHs = atom.totalNumHs();
-  const auto atomicNum = atom.atomicNum();
+  const auto numHs = atom.getTotalNumHs();
+  const auto atomicNum = atom.getAtomicNum();
   if (nzDegree + numHs > 4) {
     return false;
   } else if (nzDegree == 4) {
@@ -143,8 +144,8 @@ bool isAtomPotentialTetrahedralCenter(const Mol &mol, const RingInfo &rings,
   // otherwise only a few special cases are legal centers.
   // sulfur or selenium with either a positive charge or a double bond:
   if (atomicNum == 16 || atomicNum == 34) {
-    const auto valence = atom.explicitValence();
-    return valence == 4 || (valence == 3 && atom.formalCharge() == 1);
+    const auto valence = atom.getValence(Atom::ValenceType::EXPLICIT);
+    return valence == 4 || (valence == 3 && atom.getFormalCharge() == 1);
   }
   if (atomicNum == 7) {
     // three-coordinate N additional requirements:
@@ -153,10 +154,10 @@ bool isAtomPotentialTetrahedralCenter(const Mol &mol, const RingInfo &rings,
     //   is a bridgehead atom (RDKit extension)
     // Also: cannot be SP2 hybridized or have a conjugated bond
     //   (this was Github #7434)
-    return atom.hybridization() == Atom::HybridizationType::SP3 &&
+    return atom.getHybridization() == Atom::HybridizationType::SP3 &&
            !ConjugHybrid::atomHasConjugatedBond(mol, atomRef) &&
-           (rings.isAtomInRingOfSize(atom.index(), 3) ||
-            atom.isBridgehead(rings));
+           (rings.isAtomInRingOfSize(atom.getIdx(), 3) ||
+            atom.queryIsAtomBridgehead(rings));
   }
   return false;
 }
@@ -174,13 +175,13 @@ template <class Mol, class BondRef>
 StereoInfo getBondStereoInfo(const Mol &mol, BondRef bondRef) {
   StereoInfo sinfo{.type = StereoType::Unspecified, .controllingAtoms = {}};
   const BondHandle<const Mol> bond(mol, bondRef);
-  const auto bondIdx = bond.index();
-  const auto beginAtom = bond.beginAtom();
-  const auto endAtom = bond.endAtom();
-  const auto beginDegree = beginAtom.degree();
-  const auto endDegree = endAtom.degree();
-  const auto stereo = bond.bondStereo();
-  if (bond.bondType() == Bond::BondType::DOUBLE) {
+  const auto bondIdx = bond.getIdx();
+  const auto beginAtom = bond.getBeginAtom();
+  const auto endAtom = bond.getEndAtom();
+  const auto beginDegree = beginAtom.getDegree();
+  const auto endDegree = endAtom.getDegree();
+  const auto stereo = bond.getStereo();
+  if (bond.getBondType() == Bond::BondType::DOUBLE) {
     if (beginDegree < 1 || endDegree < 1 || beginDegree > 3 || endDegree > 3) {
       throw ValueErrorException("invalid atom degree in getStereoInfo(bond)");
     }
@@ -191,22 +192,22 @@ StereoInfo getBondStereoInfo(const Mol &mol, BondRef bondRef) {
     auto explore_bond_end = [&mol, bondIdx, &sinfo,
                              &seenSquiggleBond](auto atomRef) {
       const AtomHandle<const Mol> atom(mol, atomRef);
-      const auto atomIdx = atom.index();
+      const auto atomIdx = atom.getIdx();
       bool otherDoubleBond = false;
       for (const auto nbr : atom.bonds()) {
-        if (nbr.index() == bondIdx) {
+        if (nbr.getIdx() == bondIdx) {
           continue;
         }
-        if (nbr.bondType() == Bond::BondType::DOUBLE) {
+        if (nbr.getBondType() == Bond::BondType::DOUBLE) {
           otherDoubleBond = true;
         }
-        if (nbr.bondDir() == Bond::BondDir::UNKNOWN) {
+        if (nbr.getBondDir() == Bond::BondDir::UNKNOWN) {
           seenSquiggleBond = true;
         }
-        sinfo.controllingAtoms.push_back(nbr.otherAtomIndex(atomIdx));
+        sinfo.controllingAtoms.push_back(nbr.getOtherAtomIdx(atomIdx));
       }
-      const auto degree = atom.degree();
-      if (otherDoubleBond && degree == 2 && atom.totalValence() == 4) {
+      const auto degree = atom.getDegree();
+      if (otherDoubleBond && degree == 2 && atom.getTotalValence() == 4) {
         // This doesn't look like a stereo double bond
         return false;
       }
@@ -233,18 +234,18 @@ StereoInfo getBondStereoInfo(const Mol &mol, BondRef bondRef) {
       // check to see if either the begin or end atoms has the _UnknownStereo
       // property set. This happens if there was a squiggle bond to an H
       int explicitUnknownStereo = 0;
-      if ((beginAtom.propIfPresent(common_properties::_UnknownStereo,
-                                   explicitUnknownStereo) &&
+      if ((beginAtom.getPropIfPresent(common_properties::_UnknownStereo,
+                                      explicitUnknownStereo) &&
            explicitUnknownStereo) ||
-          (endAtom.propIfPresent(common_properties::_UnknownStereo,
-                                 explicitUnknownStereo) &&
+          (endAtom.getPropIfPresent(common_properties::_UnknownStereo,
+                                    explicitUnknownStereo) &&
            explicitUnknownStereo)) {
         seenSquiggleBond = true;
       }
     }
 
     if (stereo == Bond::BondStereo::STEREOANY ||
-        bond.bondDir() == Bond::BondDir::EITHERDOUBLE || seenSquiggleBond) {
+        bond.getBondDir() == Bond::BondDir::EITHERDOUBLE || seenSquiggleBond) {
       sinfo.specified = StereoSpecified::Unknown;
     } else if (stereo != Bond::BondStereo::STEREONONE) {
       auto cisTrans = stereo;
@@ -253,7 +254,7 @@ StereoInfo getBondStereoInfo(const Mol &mol, BondRef bondRef) {
         cisTrans = Chirality::translateEZLabelToCisTrans(cisTrans);
       }
       sinfo.specified = StereoSpecified::Specified;
-      const auto &satoms = bond.stereoAtoms();
+      const auto &satoms = bond.getStereoAtoms();
       if (satoms.size() != 2) {
         throw ValueErrorException("only can support 2 stereo neighbors");
       }
@@ -291,7 +292,7 @@ StereoInfo getBondStereoInfo(const Mol &mol, BondRef bondRef) {
     } else {
       sinfo.specified = StereoSpecified::Unspecified;
     }
-  } else if (bond.bondType() == Bond::BondType::SINGLE &&
+  } else if (bond.getBondType() == Bond::BondType::SINGLE &&
              (stereo == Bond::BondStereo::STEREOATROPCCW ||
               stereo == Bond::BondStereo::STEREOATROPCW)) {
     if (beginDegree < 2 || endDegree < 2 || beginDegree > 3 || endDegree > 3) {
@@ -303,13 +304,13 @@ StereoInfo getBondStereoInfo(const Mol &mol, BondRef bondRef) {
     sinfo.controllingAtoms.reserve(4);
 
     for (const auto end : {beginAtom, endAtom}) {
-      const auto endIdx = end.index();
+      const auto endIdx = end.getIdx();
       for (const auto nbr : end.bonds()) {
-        if (nbr.index() != bondIdx) {
-          sinfo.controllingAtoms.push_back(nbr.otherAtomIndex(endIdx));
+        if (nbr.getIdx() != bondIdx) {
+          sinfo.controllingAtoms.push_back(nbr.getOtherAtomIdx(endIdx));
         }
       }
-      if (end.degree() == 2) {
+      if (end.getDegree() == 2) {
         sinfo.controllingAtoms.push_back(Atom::NOATOM);
       }
     }
@@ -336,23 +337,23 @@ StereoInfo getAtomStereoInfo(const Mol &mol, AtomRef atomRef) {
   StereoInfo sinfo;
   const AtomHandle<const Mol> atom(mol, atomRef);
 
-  const auto atomIdx = atom.index();
+  const auto atomIdx = atom.getIdx();
   sinfo.type = StereoType::Atom_Tetrahedral;
   sinfo.centeredOn = atomIdx;
-  sinfo.controllingAtoms.reserve(atom.degree());
+  sinfo.controllingAtoms.reserve(atom.getDegree());
 
   int explicitUnknownStereo = 0;
   for (const auto bnd : atom.bonds()) {
     // a wiggly bond only marks the atom at its narrow (begin) end as unknown
-    if (bnd.beginAtomIndex() == atomIdx) {
-      if (bnd.bondDir() == Bond::BondDir::UNKNOWN) {
+    if (bnd.getBeginAtomIdx() == atomIdx) {
+      if (bnd.getBondDir() == Bond::BondDir::UNKNOWN) {
         explicitUnknownStereo = 1;
       } else if (!explicitUnknownStereo) {
-        bnd.propIfPresent(common_properties::_UnknownStereo,
-                          explicitUnknownStereo);
+        bnd.getPropIfPresent(common_properties::_UnknownStereo,
+                             explicitUnknownStereo);
       }
     }
-    sinfo.controllingAtoms.push_back(bnd.otherAtomIndex(atomIdx));
+    sinfo.controllingAtoms.push_back(bnd.getOtherAtomIdx(atomIdx));
   }
   std::vector<unsigned> origNbrOrder = sinfo.controllingAtoms;
   std::sort(sinfo.controllingAtoms.begin(), sinfo.controllingAtoms.end());
@@ -361,7 +362,7 @@ StereoInfo getAtomStereoInfo(const Mol &mol, AtomRef atomRef) {
     sinfo.specified = StereoSpecified::Unknown;
     return sinfo;
   }
-  auto stereo = atom.chiralTag();
+  auto stereo = atom.getChiralTag();
   if (stereo == Atom::ChiralType::CHI_TETRAHEDRAL_CCW ||
       stereo == Atom::ChiralType::CHI_TETRAHEDRAL_CW) {
     sinfo.specified = StereoSpecified::Specified;
@@ -385,7 +386,7 @@ StereoInfo getAtomStereoInfo(const Mol &mol, AtomRef atomRef) {
   } else if (Chirality::getAllowNontetrahedralChirality() &&
              isAtomPotentialNontetrahedralCenter(mol, atomRef)) {
     if (stereo == Atom::ChiralType::CHI_UNSPECIFIED) {
-      switch (atom.totalDegree()) {
+      switch (atom.getTotalDegree()) {
         case 4:
           // don't assume non-tetrahedral chirality
           stereo = Atom::ChiralType::CHI_TETRAHEDRAL;
@@ -418,8 +419,8 @@ StereoInfo getAtomStereoInfo(const Mol &mol, AtomRef atomRef) {
         break;
     }
     unsigned int permutation;
-    if (atom.propIfPresent(common_properties::_chiralPermutation,
-                           permutation)) {
+    if (atom.getPropIfPresent(common_properties::_chiralPermutation,
+                              permutation)) {
       sinfo.permutation = permutation;
       // a permutation of zero is an explicit statement that the chirality is
       // unknown
@@ -434,7 +435,7 @@ template <class Mol, class BondRef>
 bool isBondPotentialStereoBond(const Mol &mol, const RingInfo &rings,
                                BondRef bondRef) {
   const BondHandle<const Mol> bond(mol, bondRef);
-  if (bond.bondType() != Bond::BondType::DOUBLE) {
+  if (bond.getBondType() != Bond::BondType::DOUBLE) {
     return false;
   }
 
@@ -444,16 +445,15 @@ bool isBondPotentialStereoBond(const Mol &mol, const RingInfo &rings,
   // if it's a ring bond, the smallest ring it's in must have at least 8
   // members
   //  (this is common with InChI)
-  const auto beginAtom = bond.beginAtom();
-  const auto begDegree = beginAtom.totalDegree();
-  const auto endAtom = bond.endAtom();
-  const auto endDegree = endAtom.totalDegree();
+  const auto beginAtom = bond.getBeginAtom();
+  const auto begDegree = beginAtom.getTotalDegree();
+  const auto endAtom = bond.getEndAtom();
+  const auto endDegree = endAtom.getTotalDegree();
   if (begDegree <= 1 || begDegree >= 4 || endDegree <= 1 || endDegree >= 4 ||
-      beginAtom.totalNumHsWithNeighbors() >= 2 ||
-      endAtom.totalNumHsWithNeighbors() >= 2) {
+      beginAtom.getTotalNumHs(true) >= 2 || endAtom.getTotalNumHs(true) >= 2) {
     return false;
   }
-  const auto bondIdx = static_cast<int>(bond.index());
+  const auto bondIdx = static_cast<int>(bond.getIdx());
   for (const auto &bring : rings.bondRings()) {
     if (bring.size() < Chirality::minRingSizeForDoubleBondStereo &&
         std::find(bring.begin(), bring.end(), bondIdx) != bring.end()) {
@@ -466,10 +466,10 @@ bool isBondPotentialStereoBond(const Mol &mol, const RingInfo &rings,
 template <class Mol>
 std::string getBondSymbol(BondHandle<Mol> bond) {
   // FIX: this is not complete
-  if (bond.isAromatic()) {
+  if (bond.getIsAromatic()) {
     return ":";
   }
-  switch (bond.bondType()) {
+  switch (bond.getBondType()) {
     case Bond::BondType::SINGLE:
       return "-";
     case Bond::BondType::DOUBLE:
@@ -495,11 +495,11 @@ enum class AtomCompareState : std::uint32_t {
 template <class Mol>
 Canon::AtomCompareCode makeAtomCompareCode(AtomHandle<Mol> atom,
                                            std::uint32_t symbolRank) {
-  const int atomMapNumber = atom.atomicNum() == 0 ? atom.mapNum() : 0;
+  const int atomMapNumber = atom.getAtomicNum() == 0 ? atom.getAtomMapNum() : 0;
   // Pack isotope, symbol rank, and biased formal charge in comparison order.
-  const auto charge = static_cast<std::uint8_t>(atom.formalCharge() + 128);
-  return {atomMapNumber, atom.degree(),
-          (std::uint64_t{atom.isotope()} << 40) |
+  const auto charge = static_cast<std::uint8_t>(atom.getFormalCharge() + 128);
+  return {atomMapNumber, atom.getDegree(),
+          (std::uint64_t{atom.getIsotope()} << 40) |
               (std::uint64_t{symbolRank} << 8) | charge,
           0};
 }
@@ -556,7 +556,7 @@ bool areStereobondControllingAtomsDupes(
       continue;
     }
 
-    for (auto bondEnd : {bond.beginAtomIndex(), bond.endAtomIndex()}) {
+    for (auto bondEnd : {bond.getBeginAtomIdx(), bond.getEndAtomIdx()}) {
       auto bondEndPosItr = std::find(ring.begin(), ring.end(), bondEnd);
       if (bondEndPosItr == ring.end()) {
         continue;
@@ -571,14 +571,14 @@ bool areStereobondControllingAtomsDupes(
 
       // atropisomer test: find the bond from the opposite atom that in not in
       // the ring (if there are three bonds total)
-      const auto oppositeAtom = molecule.atom(oppositeIdx);
-      if (oppositeAtom.degree() != 3) {
+      const auto oppositeAtom = molecule.getAtomWithIdx(oppositeIdx);
+      if (oppositeAtom.getDegree() != 3) {
         continue;
       }
       for (const auto nbr : oppositeAtom.bonds()) {
-        const int outOtherAtom = nbr.otherAtomIndex(oppositeIdx);
+        const int outOtherAtom = nbr.getOtherAtomIdx(oppositeIdx);
         if (std::find(ring.begin(), ring.end(), outOtherAtom) == ring.end()) {
-          const auto nbrIdx = nbr.index();
+          const auto nbrIdx = nbr.getIdx();
           if (possibleBonds[nbrIdx] || knownBonds[nbrIdx]) {
             return false;
           }
@@ -596,16 +596,16 @@ void initAtomInfo(Mol &mol, const RingInfo &rings, bool flagPossible,
                   boost::dynamic_bitset<> &possibleAtoms) {
   const MolHandle molecule(mol);
   std::vector<std::string> uniqueSymbols;
-  std::vector<std::uint32_t> symbolIds(molecule.numAtoms());
+  std::vector<std::uint32_t> symbolIds(molecule.getNumAtoms());
   for (const auto atom : molecule.atoms()) {
-    auto symbol = atom.symbol();
+    auto symbol = atom.getSymbol();
     auto iter = std::ranges::find(uniqueSymbols, symbol);
     if (iter == uniqueSymbols.end()) {
-      symbolIds[atom.index()] =
+      symbolIds[atom.getIdx()] =
           static_cast<std::uint32_t>(uniqueSymbols.size());
       uniqueSymbols.push_back(std::move(symbol));
     } else {
-      symbolIds[atom.index()] =
+      symbolIds[atom.getIdx()] =
           static_cast<std::uint32_t>(iter - uniqueSymbols.begin());
     }
   }
@@ -623,7 +623,7 @@ void initAtomInfo(Mol &mol, const RingInfo &rings, bool flagPossible,
   const bool allowNontetrahedralStereo =
       Chirality::getAllowNontetrahedralChirality();
   for (const auto atom : molecule.atoms()) {
-    const auto aidx = atom.index();
+    const auto aidx = atom.getIdx();
     atomCompareCodes[aidx] =
         makeAtomCompareCode(atom, symbolRanks[symbolIds[aidx]]);
     if (isAtomPotentialStereoAtom(mol, rings, atom.descriptor(),
@@ -673,7 +673,7 @@ void initBondInfo(Mol &mol, const RingInfo &rings, bool flagPossible,
                   boost::dynamic_bitset<> &possibleBonds) {
   const MolHandle molecule(mol);
   for (const auto bond : molecule.bonds()) {
-    const auto bidx = bond.index();
+    const auto bidx = bond.getIdx();
     bondSymbols[bidx] = getBondSymbol(bond);
     if (isBondPotentialStereoBond(mol, rings, bond.descriptor())) {
       const auto sinfo = getBondStereoInfo(mol, bond.descriptor());
@@ -705,7 +705,7 @@ void initBondInfo(Mol &mol, const RingInfo &rings, bool flagPossible,
       }
       continue;
     }
-    const auto currentStereo = bond.bondStereo();
+    const auto currentStereo = bond.getStereo();
     if (currentStereo == Bond::BondStereo::STEREOATROPCW) {
       knownBonds.set(bidx);
       bondSymbols[bidx] += "_atropcw";
@@ -714,7 +714,7 @@ void initBondInfo(Mol &mol, const RingInfo &rings, bool flagPossible,
       bondSymbols[bidx] += "_atropccw";
     } else if (cleanIt) {
       if constexpr (!std::is_const_v<Mol>) {
-        bond.setBondStereo(Bond::BondStereo::STEREONONE);
+        bond.setStereo(Bond::BondStereo::STEREONONE);
       }
     }
   }
@@ -735,7 +735,7 @@ void flagRingStereo(Mol &mol, const RingInfo &rings,
   //    2) atoms sharing a bond which fuses two or more rings, like the
   //       central bond in C1CCC2CCCCC2C1
 
-  boost::dynamic_bitset<> possibleAtomsInRing(molecule.numAtoms());
+  boost::dynamic_bitset<> possibleAtomsInRing(molecule.getNumAtoms());
   for (unsigned int ridx = 0; ridx < rings.atomRings().size(); ++ridx) {
     const auto aring = rings.atomRings()[ridx];
     const auto bring = rings.bondRings()[ridx];
@@ -763,8 +763,8 @@ void flagRingStereo(Mol &mol, const RingInfo &rings,
           for (unsigned int indexIncrement = incrementSize; indexIncrement < sz;
                indexIncrement += incrementSize) {
             auto otherIdx = aring[(ai + indexIncrement) % sz];
-            for (const auto bond : molecule.atom(otherIdx).bonds()) {
-              const auto bidx = bond.index();
+            for (const auto bond : molecule.getAtomWithIdx(otherIdx).bonds()) {
+              const auto bidx = bond.getIdx();
               if ((knownBonds[bidx] ||
                    (possibleBonds && possibleBonds->test(bidx))) &&
                   std::find(bring.begin(), bring.end(), bidx) == bring.end()) {
@@ -789,7 +789,7 @@ void flagRingStereo(Mol &mol, const RingInfo &rings,
             }
             if constexpr (!std::is_const_v<Mol>) {
               if (ringDivisor == 2) {
-                molecule.atom(aidx).setProp(
+                molecule.getAtomWithIdx(aidx).setProp(
                     common_properties::_ringStereoOtherAtom,
                     aring[(ai + incrementSize) % sz], false);
               }
@@ -806,8 +806,9 @@ void flagRingStereo(Mol &mol, const RingInfo &rings,
         auto previousOtherIdx = aidx;
         for (size_t step = 1; step <= halfSize; ++step) {
           auto otherIdx = aring[(ai + step) % sz];
-          const auto bnd = molecule.bondBetween(previousOtherIdx, otherIdx);
-          if (rings.numBondRings(bnd.index()) < 2) {
+          const auto bnd =
+              molecule.getBondBetweenAtoms(previousOtherIdx, otherIdx);
+          if (rings.numBondRings(bnd.getIdx()) < 2) {
             // We reached the end of the common edge.
             break;
           }
@@ -819,9 +820,9 @@ void flagRingStereo(Mol &mol, const RingInfo &rings,
             possibleAtomsInRing.set(aidx);
             possibleAtomsInRing.set(otherIdx);
             if constexpr (!std::is_const_v<Mol>) {
-              molecule.atom(aidx).setProp(
+              molecule.getAtomWithIdx(aidx).setProp(
                   common_properties::_ringStereoOtherAtom, otherIdx, false);
-              molecule.atom(otherIdx).setProp(
+              molecule.getAtomWithIdx(otherIdx).setProp(
                   common_properties::_ringStereoOtherAtom, aidx, false);
             }
             break;
@@ -858,7 +859,7 @@ bool updateAtoms(Mol &mol, const RingInfo &rings,
   const MolHandle molecule(mol);
   bool needAnotherRound = false;
   for (const auto atom : molecule.atoms()) {
-    const auto aidx = atom.index();
+    const auto aidx = atom.getIdx();
     if (!knownAtoms[aidx] && !possibleAtoms[aidx]) {
       continue;
     }
@@ -878,8 +879,8 @@ bool updateAtoms(Mol &mol, const RingInfo &rings,
           // concerned about is a candidate for ring stereo and the bond
           // to the atom with the duplicate rank is a ring bond
           if (possibleRingStereoAtoms[aidx]) {
-            const auto bnd = molecule.bondBetween(aidx, nbrIdx);
-            if (!bnd || !possibleRingStereoBonds[bnd.index()]) {
+            const auto bnd = molecule.getBondBetweenAtoms(aidx, nbrIdx);
+            if (!bnd || !possibleRingStereoBonds[bnd.getIdx()]) {
               haveADupe = true;
               break;
             }
@@ -983,7 +984,7 @@ bool updateBonds(Mol &mol, const RingInfo &rings,
   bool needAnotherRound = false;
   for (const auto bond : MolHandle(mol).bonds()) {
     const auto bondRef = bond.descriptor();
-    const auto bidx = bond.index();
+    const auto bidx = bond.getIdx();
     if (!knownBonds[bidx] && !possibleBonds[bidx]) {
       continue;
     }
@@ -1075,16 +1076,16 @@ void cleanMolStereo(Mol &mol, const boost::dynamic_bitset<> &fixedAtoms,
                     const boost::dynamic_bitset<> &knownBonds) {
   const MolHandle molecule(mol);
   for (const auto atom : molecule.atoms()) {
-    const auto i = atom.index();
+    const auto i = atom.getIdx();
     if (fixedAtoms[i] || !knownAtoms[i]) {
       continue;
     }
-    switch (atom.chiralTag()) {
+    switch (atom.getChiralTag()) {
       case Atom::ChiralType::CHI_TETRAHEDRAL_CCW:
       case Atom::ChiralType::CHI_TETRAHEDRAL_CW:
         atom.setChiralTag(Atom::ChiralType::CHI_UNSPECIFIED);
         for (const auto nbrBond : atom.bonds()) {
-          const auto bondDir = nbrBond.bondDir();
+          const auto bondDir = nbrBond.getBondDir();
           if (bondDir == Bond::BondDir::BEGINDASH ||
               bondDir == Bond::BondDir::BEGINWEDGE) {
             nbrBond.setBondDir(Bond::BondDir::NONE);
@@ -1104,9 +1105,9 @@ void cleanMolStereo(Mol &mol, const boost::dynamic_bitset<> &fixedAtoms,
 
   bool removedStereo = false;
   for (const auto bond : molecule.bonds()) {
-    const auto i = bond.index();
+    const auto i = bond.getIdx();
     if (!fixedBonds[i] && knownBonds[i]) {
-      bond.setBondStereo(Bond::BondStereo::STEREONONE);
+      bond.setStereo(Bond::BondStereo::STEREONONE);
       bond.setBondDir(Bond::BondDir::NONE);
       bond.clearStereoAtoms();
       removedStereo = true;
@@ -1118,16 +1119,16 @@ void cleanMolStereo(Mol &mol, const boost::dynamic_bitset<> &fixedAtoms,
 
   // remove any slash bond dirs that do not have a stereo neighbor
   for (const auto bond : molecule.bonds()) {
-    const auto bondDir = bond.bondDir();
+    const auto bondDir = bond.getBondDir();
     if (bondDir != Bond::BondDir::ENDDOWNRIGHT &&
         bondDir != Bond::BondDir::ENDUPRIGHT) {
       continue;
     }
     bool dirOk = false;
-    for (const auto bondEnd : {bond.beginAtom(), bond.endAtom()}) {
+    for (const auto bondEnd : {bond.getBeginAtom(), bond.getEndAtom()}) {
       for (const auto nbrBond : bondEnd.bonds()) {
         if (nbrBond != bond &&
-            nbrBond.bondStereo() != Bond::BondStereo::STEREONONE) {
+            nbrBond.getStereo() != Bond::BondStereo::STEREONONE) {
           dirOk = true;
           break;
         }
@@ -1155,25 +1156,26 @@ bool atomIsCandidateForRingStereochem(
     const std::vector<unsigned int> &atomRanks) {
   const AtomHandle<Mol> atom(mol, atomRef);
   bool res = false;
-  if (atom.propIfPresent(common_properties::_ringStereochemCand, res)) {
+  if (atom.getPropIfPresent(common_properties::_ringStereochemCand, res)) {
     return res;
   }
-  const auto atomIdx = atom.index();
+  const auto atomIdx = atom.getIdx();
   if (rings.isInitialized() && rings.numAtomRings(atomIdx)) {
     // three-coordinate N additional requirements:
     //   in a ring of size 3  (from InChI)
     // OR
     //   a bridgehead (RDKit extension)
-    if (atom.atomicNum() == 7 && atom.totalDegree() == 3 &&
-        !rings.isAtomInRingOfSize(atomIdx, 3) && !atom.isBridgehead(rings)) {
+    if (atom.getAtomicNum() == 7 && atom.getTotalDegree() == 3 &&
+        !rings.isAtomInRingOfSize(atomIdx, 3) &&
+        !atom.queryIsAtomBridgehead(rings)) {
       return false;
     }
     std::vector<unsigned int> nonRingNbrs;
     unsigned int numRingNbrs = 0;
     std::set<unsigned int> ringNbrRanks;
     for (const auto bond : atom.bonds()) {
-      const auto nbrIdx = bond.otherAtomIndex(atomIdx);
-      if (!rings.numBondRings(bond.index())) {
+      const auto nbrIdx = bond.getOtherAtomIdx(atomIdx);
+      if (!rings.numBondRings(bond.getIdx())) {
         nonRingNbrs.push_back(nbrIdx);
       } else {
         ++numRingNbrs;
@@ -1211,12 +1213,12 @@ void findChiralAtomSpecialCases(Mol &mol, const RingInfo &rings,
                                 const std::vector<unsigned int> &atomRanks,
                                 bool allowPartialGroups) {
   const MolHandle molecule(mol);
-  PRECONDITION(possibleSpecialCases.size() >= molecule.numAtoms(),
+  PRECONDITION(possibleSpecialCases.size() >= molecule.getNumAtoms(),
                "bit vector too small");
   possibleSpecialCases.reset();
-  boost::dynamic_bitset<> atomsSeen(molecule.numAtoms());
-  boost::dynamic_bitset<> atomsUsed(molecule.numAtoms());
-  boost::dynamic_bitset<> bondsSeen(molecule.numBonds());
+  boost::dynamic_bitset<> atomsSeen(molecule.getNumAtoms());
+  boost::dynamic_bitset<> atomsUsed(molecule.getNumAtoms());
+  boost::dynamic_bitset<> bondsSeen(molecule.getNumBonds());
   const auto signedIndex = [](int sign, unsigned int idx) {
     return sign * static_cast<int>(idx + 1);
   };
@@ -1225,11 +1227,11 @@ void findChiralAtomSpecialCases(Mol &mol, const RingInfo &rings,
   };
 
   for (const auto atom : molecule.atoms()) {
-    const auto atomIdx = atom.index();
+    const auto atomIdx = atom.getIdx();
     if (atomsSeen[atomIdx]) {
       continue;
     }
-    const auto chiralTag = atom.chiralTag();
+    const auto chiralTag = atom.getChiralTag();
     if (chiralTag == Atom::CHI_UNSPECIFIED ||
         atom.hasProp(common_properties::_CIPCode) ||
         !rings.numAtomRings(atomIdx) ||
@@ -1242,11 +1244,11 @@ void findChiralAtomSpecialCases(Mol &mol, const RingInfo &rings,
     std::list<unsigned int> nextAtoms;
     // start with finding viable neighbors
     for (const auto bond : atom.bonds()) {
-      const auto bidx = bond.index();
+      const auto bidx = bond.getIdx();
       if (!bondsSeen[bidx]) {
         bondsSeen.set(bidx);
         if (rings.numBondRings(bidx)) {
-          const auto oatomIdx = bond.otherAtomIndex(atomIdx);
+          const auto oatomIdx = bond.getOtherAtomIdx(atomIdx);
           if (!atomsSeen[oatomIdx]) {
             nextAtoms.push_back(oatomIdx);
             atomsUsed.set(oatomIdx);
@@ -1258,15 +1260,16 @@ void findChiralAtomSpecialCases(Mol &mol, const RingInfo &rings,
     std::vector<unsigned int> taggedAtoms{atomIdx};
     bool completeGroup = true;
     if (!nextAtoms.empty()) {
-      atom.propIfPresent(common_properties::_ringStereoAtoms, ringStereoAtoms);
+      atom.getPropIfPresent(common_properties::_ringStereoAtoms,
+                            ringStereoAtoms);
     }
 
     while (!nextAtoms.empty()) {
       const auto ratomIdx = nextAtoms.front();
       nextAtoms.pop_front();
-      const auto ratom = molecule.atom(ratomIdx);
+      const auto ratom = molecule.getAtomWithIdx(ratomIdx);
       atomsSeen.set(ratomIdx);
-      const auto ratomTag = ratom.chiralTag();
+      const auto ratomTag = ratom.getChiralTag();
       if (ratomTag != Atom::CHI_UNSPECIFIED) {
         taggedAtoms.push_back(ratomIdx);
       }
@@ -1277,7 +1280,7 @@ void findChiralAtomSpecialCases(Mol &mol, const RingInfo &rings,
         const int same = (ratomTag == chiralTag) ? 1 : -1;
         ringStereoAtoms.push_back(signedIndex(same, ratomIdx));
         INT_VECT oringatoms(0);
-        ratom.propIfPresent(common_properties::_ringStereoAtoms, oringatoms);
+        ratom.getPropIfPresent(common_properties::_ringStereoAtoms, oringatoms);
         oringatoms.push_back(signedIndex(same, atomIdx));
         ratom.setProp(common_properties::_ringStereoAtoms, oringatoms, true);
         possibleSpecialCases.set(ratomIdx);
@@ -1287,11 +1290,11 @@ void findChiralAtomSpecialCases(Mol &mol, const RingInfo &rings,
       }
       // now push this atom's neighbors
       for (const auto bond : ratom.bonds()) {
-        const auto bidx = bond.index();
+        const auto bidx = bond.getIdx();
         if (!bondsSeen[bidx]) {
           bondsSeen.set(bidx);
           if (rings.numBondRings(bidx)) {
-            const auto oatomIdx = bond.otherAtomIndex(ratomIdx);
+            const auto oatomIdx = bond.getOtherAtomIdx(ratomIdx);
             if (!atomsSeen[oatomIdx] && !atomsUsed[oatomIdx]) {
               nextAtoms.push_back(oatomIdx);
               atomsUsed.set(oatomIdx);
@@ -1305,7 +1308,8 @@ void findChiralAtomSpecialCases(Mol &mol, const RingInfo &rings,
       // stereoisomer. Discard provisional partner lists as well as any
       // previously cached lists.
       for (const auto taggedIdx : taggedAtoms) {
-        molecule.atom(taggedIdx).clearProp(common_properties::_ringStereoAtoms);
+        molecule.getAtomWithIdx(taggedIdx).clearProp(
+            common_properties::_ringStereoAtoms);
         possibleSpecialCases.reset(taggedIdx);
       }
     } else if (!ringStereoAtoms.empty()) {
@@ -1320,20 +1324,21 @@ void findChiralAtomSpecialCases(Mol &mol, const RingInfo &rings,
            ++rae) {
         const int ringAtomEntry = *rae;
         const int ringAtomIdx = unsignedIndex(ringAtomEntry);
-        const auto ringAtom = molecule.atom(ringAtomIdx);
+        const auto ringAtom = molecule.getAtomWithIdx(ringAtomIdx);
         INT_VECT lringatoms(0);
-        ringAtom.propIfPresent(common_properties::_ringStereoAtoms, lringatoms);
+        ringAtom.getPropIfPresent(common_properties::_ringStereoAtoms,
+                                  lringatoms);
         CHECK_INVARIANT(lringatoms.size() > 0, "no other ring atoms found.");
         for (auto orae = rae + 1; orae != ringStereoAtoms.end(); ++orae) {
           const int oringAtomEntry = *orae;
           const int oringAtomIdx = unsignedIndex(oringAtomEntry);
-          const auto oringAtom = molecule.atom(oringAtomIdx);
+          const auto oringAtom = molecule.getAtomWithIdx(oringAtomIdx);
           const int theseDifferent = (ringAtomEntry < 0) ^ (oringAtomEntry < 0);
           lringatoms.push_back(theseDifferent ? -(oringAtomIdx + 1)
                                               : (oringAtomIdx + 1));
           INT_VECT olringatoms(0);
-          oringAtom.propIfPresent(common_properties::_ringStereoAtoms,
-                                  olringatoms);
+          oringAtom.getPropIfPresent(common_properties::_ringStereoAtoms,
+                                     olringatoms);
           CHECK_INVARIANT(olringatoms.size() > 0, "no other ring atoms found.");
           olringatoms.push_back(theseDifferent ? -(ringAtomIdx + 1)
                                                : (ringAtomIdx + 1));
@@ -1367,8 +1372,8 @@ std::vector<StereoInfo> findPotentialStereo(Mol &mol, const RingInfo &rings,
   //   - if flagPossible is true we do a pass where each unspecified
   //   possible stereocenter is treated as if it were different from all
   //   others. This allows us to identify every possible stereo atom/bond
-  const auto numAtoms = molecule.numAtoms();
-  const auto numBonds = molecule.numBonds();
+  const auto numAtoms = molecule.getNumAtoms();
+  const auto numBonds = molecule.getNumBonds();
 
   boost::dynamic_bitset<> knownAtoms(numAtoms);
   std::vector<Canon::AtomCompareCode> atomCompareCodes(numAtoms);
@@ -1505,7 +1510,7 @@ std::vector<StereoInfo> findPotentialStereo(Mol &mol, const RingInfo &rings,
                                false /* allowPartialGroups */);
 
     for (const auto atom : molecule.atoms()) {
-      atom.setProp(common_properties::_ChiralAtomRank, aranks[atom.index()],
+      atom.setProp(common_properties::_ChiralAtomRank, aranks[atom.getIdx()],
                    true);
     }
   }

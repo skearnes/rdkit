@@ -54,16 +54,17 @@ std::map<unsigned int, std::vector<unsigned int>> getIsoMap(Mol &mol) {
   std::map<unsigned int, std::vector<unsigned int>> isoMap;
   molecule.clearIsotopicHs();
   for (const auto bond : molecule.bonds()) {
-    const auto ba = molecule.atom(bond.beginAtomIndex());
-    const auto ea = molecule.atom(bond.endAtomIndex());
+    const auto ba = molecule.getAtomWithIdx(bond.getBeginAtomIdx());
+    const auto ea = molecule.getAtomWithIdx(bond.getEndAtomIdx());
     int ha = -1;
     unsigned int iso = 0;
-    if (ba.atomicNum() == 1 && ba.isotope() && ea.atomicNum() != 1) {
-      ha = ea.index();
-      iso = ba.isotope();
-    } else if (ea.atomicNum() == 1 && ea.isotope() && ba.atomicNum() != 1) {
-      ha = ba.index();
-      iso = ea.isotope();
+    if (ba.getAtomicNum() == 1 && ba.getIsotope() && ea.getAtomicNum() != 1) {
+      ha = ea.getIdx();
+      iso = ba.getIsotope();
+    } else if (ea.getAtomicNum() == 1 && ea.getIsotope() &&
+               ba.getAtomicNum() != 1) {
+      ha = ba.getIdx();
+      iso = ea.getIsotope();
     }
     if (ha == -1) {
       continue;
@@ -81,9 +82,9 @@ bool may_need_extra_H(const Mol &mol, AtomRef descriptor,
   unsigned single_bonds = 0;
   unsigned aromatic_bonds = 0;
   for (const auto bond : atom.bonds()) {
-    if (bond.bondType() == BondType::SINGLE) {
+    if (bond.getBondType() == BondType::SINGLE) {
       ++single_bonds;
-    } else if (bond.bondType() == BondType::AROMATIC) {
+    } else if (bond.getBondType() == BondType::AROMATIC) {
       ++aromatic_bonds;
     } else {
       return false;
@@ -102,36 +103,36 @@ bool adjustStereoAtomsIfRequired(Mol &mol, AtomRef atomDescriptor,
   const AtomHandle<Mol> heavyAtom(mol, heavyAtomDescriptor);
   // nothing we can do if the degree is only 2 (and we should have covered
   // that earlier anyway)
-  if (heavyAtom.degree() == 2) {
+  if (heavyAtom.getDegree() == 2) {
     return false;
   }
-  const unsigned int atomIdx = atom.index();
-  const unsigned int heavyAtomIdx = heavyAtom.index();
-  if (!molecule.bondBetween(atomIdx, heavyAtomIdx)) {
+  const unsigned int atomIdx = atom.getIdx();
+  const unsigned int heavyAtomIdx = heavyAtom.getIdx();
+  if (!molecule.getBondBetweenAtoms(atomIdx, heavyAtomIdx)) {
     return false;
   }
   for (const auto bnd : heavyAtom.bonds()) {
-    if (bnd.bondType() == BondType::DOUBLE &&
-        bnd.bondStereo() > BondStereo::STEREOANY) {
+    if (bnd.getBondType() == BondType::DOUBLE &&
+        bnd.getStereo() > BondStereo::STEREOANY) {
       const int slot = bnd.stereoAtomSlot(atomIdx);
       if (slot >= 0) {
         // slot is the position of this atom's index among the stereo atoms.
         // find the index of another atom attached to the heavy atom and
         // put it in that slot
-        unsigned int dblNbrIdx = bnd.otherAtomIndex(heavyAtomIdx);
+        unsigned int dblNbrIdx = bnd.getOtherAtomIdx(heavyAtomIdx);
         for (const auto nbr : heavyAtom.neighbors()) {
-          const unsigned int nbrIdx = nbr.index();
+          const unsigned int nbrIdx = nbr.getIdx();
           if (nbrIdx == dblNbrIdx || nbrIdx == atomIdx) {
             continue;
           }
           bnd.setStereoAtom(slot, nbrIdx);
           bool madeAdjustment = true;
-          switch (bnd.bondStereo()) {
+          switch (bnd.getStereo()) {
             case BondStereo::STEREOCIS:
-              bnd.setBondStereo(BondStereo::STEREOTRANS);
+              bnd.setStereo(BondStereo::STEREOTRANS);
               break;
             case BondStereo::STEREOTRANS:
-              bnd.setBondStereo(BondStereo::STEREOCIS);
+              bnd.setStereo(BondStereo::STEREOCIS);
               break;
             default:
               // I think we shouldn't need to do anything with E and Z...
@@ -150,12 +151,12 @@ template <class Mol>
 void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
                 HydrogenCounts<Mol> &counts) {
   const MolHandle molecule(mol);
-  const auto atom = molecule.atom(idx);
-  PRECONDITION(atom.atomicNum() == 1, "idx corresponds to a non-Hydrogen");
+  const auto atom = molecule.getAtomWithIdx(idx);
+  PRECONDITION(atom.getAtomicNum() == 1, "idx corresponds to a non-Hydrogen");
   for (const auto bond : atom.bonds()) {
-    const auto heavyAtom = bond.otherAtom(atom);
-    const unsigned int heavyAtomIdx = heavyAtom.index();
-    int heavyAtomNum = heavyAtom.atomicNum();
+    const auto heavyAtom = bond.getOtherAtom(atom);
+    const unsigned int heavyAtomIdx = heavyAtom.getIdx();
+    int heavyAtomNum = heavyAtom.getAtomicNum();
 
     // we'll update the neighbor's explicit H count if we were told to
     // *or* if the neighbor is chiral, in which case the H is needed
@@ -163,7 +164,7 @@ void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
     // *or* if the neighbor has the noImplicit flag set:
     if (updateExplicitCount ||
         counts.fixedBefore(mol, heavyAtom.descriptor()) ||
-        heavyAtom.chiralTag() != ChiralType::CHI_UNSPECIFIED) {
+        heavyAtom.getChiralTag() != ChiralType::CHI_UNSPECIFIED) {
       counts.keepHydrogen(mol, heavyAtom.descriptor());
     } else {
       // this is a special case related to Issue 228 and the
@@ -189,16 +190,16 @@ void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
     // that we may change the ordering of the bonds about a
     // chiral center.  This may change the chiral label at that
     // atom.  We deal with that by explicitly checking here:
-    if (heavyAtom.chiralTag() != ChiralType::CHI_UNSPECIFIED) {
+    if (heavyAtom.getChiralTag() != ChiralType::CHI_UNSPECIFIED) {
       INT_LIST neighborIndices;
       for (const auto nbnd : heavyAtom.bonds()) {
-        if (nbnd.index() != bond.index()) {
-          neighborIndices.push_back(nbnd.index());
+        if (nbnd.getIdx() != bond.getIdx()) {
+          neighborIndices.push_back(nbnd.getIdx());
         }
       }
-      neighborIndices.push_back(bond.index());
+      neighborIndices.push_back(bond.getIdx());
 
-      int nSwaps = heavyAtom.perturbationOrder(neighborIndices);
+      int nSwaps = heavyAtom.getPerturbationOrder(neighborIndices);
       if (nSwaps % 2) {
         heavyAtom.invertChirality();
       }
@@ -206,11 +207,11 @@ void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
 
     // If we are removing a H atom that defines bond stereo (e.g. imines),
     // Then also remove the bond stereo information, as it is no longer valid.
-    if (heavyAtom.degree() == 2) {
+    if (heavyAtom.getDegree() == 2) {
       for (const auto nbnd : heavyAtom.bonds()) {
         if (nbnd.descriptor() != bond.descriptor()) {
-          if (nbnd.bondStereo() > BondStereo::STEREOANY) {
-            nbnd.setBondStereo(BondStereo::STEREONONE);
+          if (nbnd.getStereo() > BondStereo::STEREOANY) {
+            nbnd.setStereo(BondStereo::STEREONONE);
             nbnd.clearStereoAtoms();
           }
           break;
@@ -222,8 +223,8 @@ void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
     // mark the beginning atom with the _UnknownStereo tag.
     // so that we know later that something was affecting its
     // stereochem
-    const auto dir = bond.bondDir();
-    if (dir == BondDir::UNKNOWN && bond.beginAtomIndex() == heavyAtomIdx) {
+    const auto dir = bond.getBondDir();
+    if (dir == BondDir::UNKNOWN && bond.getBeginAtomIdx() == heavyAtomIdx) {
       heavyAtom.setUnknownStereo();
     } else if (dir == BondDir::ENDDOWNRIGHT || dir == BondDir::ENDUPRIGHT) {
       // if the direction is set on this bond and the atom it's connected to
@@ -234,9 +235,9 @@ void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
       bool foundOBond = false;
       auto oBond = bond;
       for (const auto nbnd : heavyAtom.bonds()) {
-        if (nbnd.index() != bond.index() &&
-            nbnd.bondType() == BondType::SINGLE) {
-          if (nbnd.bondDir() == BondDir::NONE) {
+        if (nbnd.getIdx() != bond.getIdx() &&
+            nbnd.getBondType() == BondType::SINGLE) {
+          if (nbnd.getBondDir() == BondDir::NONE) {
             oBond = nbnd;
             foundOBond = true;
           } else {
@@ -245,8 +246,8 @@ void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
         }
       }
       if (!foundADir && foundOBond) {
-        bool flipIt = (oBond.beginAtomIndex() == heavyAtomIdx) &&
-                      (bond.beginAtomIndex() == heavyAtomIdx);
+        bool flipIt = (oBond.getBeginAtomIdx() == heavyAtomIdx) &&
+                      (bond.getBeginAtomIdx() == heavyAtomIdx);
         if (flipIt) {
           oBond.setBondDir(dir == BondDir::ENDDOWNRIGHT
                                ? BondDir::ENDUPRIGHT
@@ -269,15 +270,15 @@ void molRemoveH(Mol &mol, unsigned int idx, bool updateExplicitCount,
     }
 
     // remove the bond from any SGroups that might include it.
-    for (auto &sg : molecule.substanceGroups()) {
-      sg.removeBondWithIdx(bond.index());
+    for (auto &sg : molecule.getSubstanceGroups()) {
+      sg.removeBondWithIdx(bond.getIdx());
     }
   }
 
   // Finally, remove the atom from any SGroups that might include it, so that
   // the SGroups don't get removed in removeAtom(). Since we allow removing
   // SGroup SAP lvidx H atoms, we need to check for those and update them.
-  for (auto &sg : molecule.substanceGroups()) {
+  for (auto &sg : molecule.getSubstanceGroups()) {
     sg.removeAtomWithIdx(idx);
     sg.removeParentAtomWithIdx(idx);
 
@@ -297,14 +298,14 @@ bool shouldRemoveH(const Mol &mol, AtomRef descriptor,
                    const RemoveHsParameters &ps) {
   const MolHandle molecule(mol);
   const AtomHandle<const Mol> atom(mol, descriptor);
-  if (atom.atomicNum() != 1) {
+  if (atom.getAtomicNum() != 1) {
     return false;
   }
   if (!ps.removeWithQuery && atom.hasQuery()) {
     return false;
   }
-  const unsigned int atomIdx = atom.index();
-  if (!ps.removeDegreeZero && !atom.degree()) {
+  const unsigned int atomIdx = atom.getIdx();
+  if (!ps.removeDegreeZero && !atom.getDegree()) {
     if (ps.showWarnings) {
       BOOST_LOG(rdWarningLog)
           << "WARNING: not removing hydrogen atom without neighbors"
@@ -312,31 +313,31 @@ bool shouldRemoveH(const Mol &mol, AtomRef descriptor,
     }
     return false;
   }
-  if (!ps.removeHigherDegrees && atom.degree() > 1) {
+  if (!ps.removeHigherDegrees && atom.getDegree() > 1) {
     return false;
   }
-  if (!ps.removeIsotopes && !ps.removeAndTrackIsotopes && atom.isotope()) {
+  if (!ps.removeIsotopes && !ps.removeAndTrackIsotopes && atom.getIsotope()) {
     return false;
   }
   if (!ps.removeNonimplicit && !atom.isImplicitHydrogen()) {
     return false;
   }
-  if (!ps.removeMapped && atom.mapNum()) {
+  if (!ps.removeMapped && atom.getAtomMapNum()) {
     return false;
   }
 
   if (ps.removeInSGroups) {
     // If removing H in SGroups, do not remove H atoms in special
     // roles in the SGroup
-    for (const auto &sg : molecule.substanceGroups()) {
+    for (const auto &sg : molecule.getSubstanceGroups()) {
       using SubstanceGroupType = std::remove_cvref_t<decltype(sg)>;
       // The H atom is one of the "caps" of the SGroup. Technically,
       // it's not part of the group, but it defines its boundaries.
       for (const auto &bond_idx : sg.getBonds()) {
         if (sg.getBondType(bond_idx) == SubstanceGroupType::BondType::XBOND) {
-          auto bond = molecule.bond(bond_idx);
-          if (bond.beginAtomIndex() == atomIdx ||
-              bond.endAtomIndex() == atomIdx) {
+          auto bond = molecule.getBondWithIdx(bond_idx);
+          if (bond.getBeginAtomIdx() == atomIdx ||
+              bond.getEndAtomIdx() == atomIdx) {
             return false;
           }
         }
@@ -352,32 +353,32 @@ bool shouldRemoveH(const Mol &mol, AtomRef descriptor,
 
       for (const auto &cs : sg.getCStates()) {
         // The bond to the H atom defines a CState
-        auto bond = molecule.bond(cs.bondIdx);
-        if (bond.beginAtomIndex() == atomIdx ||
-            bond.endAtomIndex() == atomIdx) {
+        auto bond = molecule.getBondWithIdx(cs.bondIdx);
+        if (bond.getBeginAtomIdx() == atomIdx ||
+            bond.getEndAtomIdx() == atomIdx) {
           return false;
         }
       }
     }
   } else {
-    for (const auto &sg : molecule.substanceGroups()) {
+    for (const auto &sg : molecule.getSubstanceGroups()) {
       if (sg.includesAtom(atomIdx)) {
         return false;
       }
     }
   }
-  if (!ps.removeHydrides && atom.formalCharge() == -1) {
+  if (!ps.removeHydrides && atom.getFormalCharge() == -1) {
     return false;
   }
   bool removeIt = true;
-  if (atom.degree() &&
+  if (atom.getDegree() &&
       (!ps.removeDummyNeighbors || !ps.removeDefiningBondStereo ||
        !ps.removeOnlyHNeighbors || !ps.removeNontetrahedralNeighbors ||
        !ps.removeWithWedgedBond)) {
     bool onlyHNeighbors = true;
     for (const auto nbr : atom.neighbors()) {
       // is it a dummy?
-      if (!ps.removeDummyNeighbors && nbr.atomicNum() < 1) {
+      if (!ps.removeDummyNeighbors && nbr.getAtomicNum() < 1) {
         if (ps.showWarnings) {
           BOOST_LOG(rdWarningLog) << "WARNING: not removing hydrogen atom "
                                      "with dummy atom neighbors"
@@ -395,14 +396,14 @@ bool shouldRemoveH(const Mol &mol, AtomRef descriptor,
         }
         return false;
       }
-      if (!ps.removeOnlyHNeighbors && nbr.atomicNum() != 1) {
+      if (!ps.removeOnlyHNeighbors && nbr.getAtomicNum() != 1) {
         onlyHNeighbors = false;
       }
-      const unsigned int nbrIdx = nbr.index();
+      const unsigned int nbrIdx = nbr.getIdx();
       if (!ps.removeWithWedgedBond) {
-        const auto bnd = molecule.bondBetween(atomIdx, nbrIdx);
-        if (bnd.bondDir() == BondDir::BEGINDASH ||
-            bnd.bondDir() == BondDir::BEGINWEDGE) {
+        const auto bnd = molecule.getBondBetweenAtoms(atomIdx, nbrIdx);
+        if (bnd.getBondDir() == BondDir::BEGINDASH ||
+            bnd.getBondDir() == BondDir::BEGINWEDGE) {
           if (ps.showWarnings) {
             BOOST_LOG(rdWarningLog) << "WARNING: not removing hydrogen atom "
                                        "with wedged bond"
@@ -413,11 +414,11 @@ bool shouldRemoveH(const Mol &mol, AtomRef descriptor,
       }
       // Check to see if the neighbor has a double bond and we're the only
       // neighbor at this end.  This was part of github #1810
-      if (!ps.removeDefiningBondStereo && nbr.degree() == 2) {
+      if (!ps.removeDefiningBondStereo && nbr.getDegree() == 2) {
         for (const auto bnd : nbr.bonds()) {
-          if (bnd.bondType() == BondType::DOUBLE &&
-              (bnd.bondStereo() > BondStereo::STEREOANY ||
-               molecule.bondBetween(atomIdx, nbrIdx).bondDir() >
+          if (bnd.getBondType() == BondType::DOUBLE &&
+              (bnd.getStereo() > BondStereo::STEREOANY ||
+               molecule.getBondBetweenAtoms(atomIdx, nbrIdx).getBondDir() >
                    BondDir::NONE)) {
             return false;
           }
@@ -436,7 +437,7 @@ template <class Mol>
 void filter_sgroup_emptying_hydrogens(const Mol &mol,
                                       boost::dynamic_bitset<> &atomsToRemove) {
   const MolHandle molecule(mol);
-  for (const auto &sg : molecule.substanceGroups()) {
+  for (const auto &sg : molecule.getSubstanceGroups()) {
     const auto &atoms = sg.getAtoms();
     const auto &patoms = sg.getParentAtoms();
 
@@ -495,7 +496,7 @@ void removeHydrogens(Mol &mol, const RemoveHsParameters &ps, bool sanitize,
     // to make sure chirality is preserved
     bool needRemoveHs = false;
     for (const auto atom : molecule.atoms()) {
-      if (atom.atomicNum() == 1 && atom.isotope() == 0) {
+      if (atom.getAtomicNum() == 1 && atom.getIsotope() == 0) {
         needRemoveHs = true;
         break;
       }
@@ -516,11 +517,11 @@ void removeHydrogens(Mol &mol, const RemoveHsParameters &ps, bool sanitize,
       molecule.setIsotopicHs(pair.first, pair.second);
     }
   }
-  boost::dynamic_bitset<> atomsToRemove{molecule.numAtoms(), 0};
+  boost::dynamic_bitset<> atomsToRemove{molecule.getNumAtoms(), 0};
 
   for (const auto atom : molecule.atoms()) {
     if (shouldRemoveH(mol, atom.descriptor(), ps)) {
-      atomsToRemove.set(atom.index());
+      atomsToRemove.set(atom.getIdx());
     }
   }  // end of the loop over atoms
 
@@ -533,7 +534,7 @@ void removeHydrogens(Mol &mol, const RemoveHsParameters &ps, bool sanitize,
   // now that we know which atoms need to be removed, go ahead and remove them
   // NOTE: there's too much complexity around stereochemistry here
   // to be able to safely use batch editing.
-  for (int idx = molecule.numAtoms() - 1; idx >= 0; --idx) {
+  for (int idx = molecule.getNumAtoms() - 1; idx >= 0; --idx) {
     if (atomsToRemove[idx]) {
       molRemoveH(mol, idx, ps.updateExplicitCount, counts);
     }

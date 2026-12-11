@@ -62,7 +62,7 @@ auto atomOf([[maybe_unused]] const Mol &mol, const canon_atom &atom,
   if constexpr (hasAtomPointers<Mol>) {
     return atom.atom;
   } else {
-    return molecule.atom(idx).descriptor();
+    return molecule.getAtomWithIdx(idx).descriptor();
   }
 }
 
@@ -93,9 +93,9 @@ unsigned int getChiralRank(const Functor &ftor, unsigned int i) {
   const auto atom = AtomHandle<const Mol>(mol, atomOf(mol, dp_atoms[i], i));
   unsigned int res = 0;
   std::vector<unsigned int> perm;
-  perm.reserve(atom.degree());
+  perm.reserve(atom.getDegree());
   for (const auto nbr : atom.neighbors()) {
-    auto rnk = dp_atoms[nbr.index()].index;
+    auto rnk = dp_atoms[nbr.getIdx()].index;
     // make sure we don't have duplicate ranks
     if (std::find(perm.begin(), perm.end(), rnk) != perm.end()) {
       break;
@@ -103,8 +103,8 @@ unsigned int getChiralRank(const Functor &ftor, unsigned int i) {
       perm.push_back(rnk);
     }
   }
-  if (perm.size() == atom.degree()) {
-    auto ctag = atom.chiralTag();
+  if (perm.size() == atom.getDegree()) {
+    auto ctag = atom.getChiralTag();
     if (ctag == Atom::ChiralType::CHI_TETRAHEDRAL_CW ||
         ctag == Atom::ChiralType::CHI_TETRAHEDRAL_CCW) {
       auto sortedPerm = perm;
@@ -142,10 +142,10 @@ int compareAtomInvariants(const Functor &ftor, int i, int j) {
     // use the non-stereo ranks if they were assigned
     int rankingNumber_i = 0;
     int rankingNumber_j = 0;
-    atomi.propIfPresent(common_properties::_CanonicalRankingNumber,
-                        rankingNumber_i);
-    atomj.propIfPresent(common_properties::_CanonicalRankingNumber,
-                        rankingNumber_j);
+    atomi.getPropIfPresent(common_properties::_CanonicalRankingNumber,
+                           rankingNumber_i);
+    atomj.getPropIfPresent(common_properties::_CanonicalRankingNumber,
+                           rankingNumber_j);
     if (rankingNumber_i < rankingNumber_j) {
       return -1;
     } else if (rankingNumber_i > rankingNumber_j) {
@@ -158,12 +158,12 @@ int compareAtomInvariants(const Functor &ftor, int i, int j) {
     int molAtomMapNumber_i = 0;
     int molAtomMapNumber_j = 0;
     if (ftor.df_useAtomMaps ||
-        (ftor.df_useAtomMapsOnDummies && atomi.atomicNum() == 0)) {
-      molAtomMapNumber_i = atomi.mapNum();
+        (ftor.df_useAtomMapsOnDummies && atomi.getAtomicNum() == 0)) {
+      molAtomMapNumber_i = atomi.getAtomMapNum();
     }
     if (ftor.df_useAtomMaps ||
-        (ftor.df_useAtomMapsOnDummies && atomj.atomicNum() == 0)) {
-      molAtomMapNumber_j = atomj.mapNum();
+        (ftor.df_useAtomMapsOnDummies && atomj.getAtomicNum() == 0)) {
+      molAtomMapNumber_j = atomj.getAtomMapNum();
     }
     if (molAtomMapNumber_i < molAtomMapNumber_j) {
       return -1;
@@ -184,8 +184,8 @@ int compareAtomInvariants(const Functor &ftor, int i, int j) {
   }
 
   // move onto atomic number
-  ivi = atomi.atomicNum();
-  ivj = atomj.atomicNum();
+  ivi = atomi.getAtomicNum();
+  ivj = atomj.getAtomicNum();
   if (ivi < ivj) {
     return -1;
   } else if (ivi > ivj) {
@@ -193,8 +193,8 @@ int compareAtomInvariants(const Functor &ftor, int i, int j) {
   }
   // isotopes if we're using them
   if (ftor.df_useIsotopes) {
-    ivi = atomi.isotope();
-    ivj = atomj.isotope();
+    ivi = atomi.getIsotope();
+    ivj = atomj.getIsotope();
     if (ivi < ivj) {
       return -1;
     } else if (ivi > ivj) {
@@ -211,8 +211,8 @@ int compareAtomInvariants(const Functor &ftor, int i, int j) {
     return 1;
   }
   // charge
-  ivi = atomi.formalCharge();
-  ivj = atomj.formalCharge();
+  ivi = atomi.getFormalCharge();
+  ivj = atomj.getFormalCharge();
   if (ivi < ivj) {
     return -1;
   } else if (ivi > ivj) {
@@ -220,8 +220,8 @@ int compareAtomInvariants(const Functor &ftor, int i, int j) {
   }
   // presence of specified chirality if it's being used
   if (ftor.df_useChiralPresence) {
-    ivi = atomi.chiralTag() != Atom::ChiralType::CHI_UNSPECIFIED;
-    ivj = atomj.chiralTag() != Atom::ChiralType::CHI_UNSPECIFIED;
+    ivi = atomi.getChiralTag() != Atom::ChiralType::CHI_UNSPECIFIED;
+    ivj = atomj.getChiralTag() != Atom::ChiralType::CHI_UNSPECIFIED;
     if (ivi < ivj) {
       return -1;
     } else if (ivi > ivj) {
@@ -253,12 +253,12 @@ int compareAtomInvariants(const Functor &ftor, int i, int j) {
           std::set<unsigned int> sgi;
           for (const auto sgat : molecule.stereoGroupAtoms(ivi - 1)) {
             sgi.insert(
-                dp_atoms[AtomHandle<const Mol>(mol, sgat).index()].index);
+                dp_atoms[AtomHandle<const Mol>(mol, sgat).getIdx()].index);
           }
           std::set<unsigned int> sgj;
           for (const auto sgat : molecule.stereoGroupAtoms(ivj - 1)) {
             sgj.insert(
-                dp_atoms[AtomHandle<const Mol>(mol, sgat).index()].index);
+                dp_atoms[AtomHandle<const Mol>(mol, sgat).getIdx()].index);
           }
           if (sgi < sgj) {
             return -1;
@@ -283,8 +283,8 @@ int compareAtomInvariants(const Functor &ftor, int i, int j) {
       ivi = 0;
       ivj = 0;
       // can't actually use values here, because they are arbitrary
-      ivi = atomi.chiralTag() != 0;
-      ivj = atomj.chiralTag() != 0;
+      ivi = atomi.getChiralTag() != 0;
+      ivj = atomj.getChiralTag() != 0;
       if (ivi < ivj) {
         return -1;
       } else if (ivi > ivj) {
@@ -395,7 +395,7 @@ void updateAtomNeighborNumSwaps(
 
     std::list<unsigned int> neighborsSeen;
     bool tooManySimilarNbrs = false;
-    if (isRingAtom && nbrAtom.chiralTag() != 0) {
+    if (isRingAtom && nbrAtom.getChiralTag() != 0) {
       std::vector<int> ref, probe;
       for (unsigned i = 0; i < atoms[nbrIdx].degree; ++i) {
         auto nbrNbrId =
@@ -431,13 +431,13 @@ void updateAtomNeighborNumSwaps(
         result.emplace_back(nbr.nbrSymClass, 0);
       } else {
         int nSwaps = static_cast<int>(countSwapsToInterconvert(ref, probe));
-        if (nbrAtom.chiralTag() == Atom::CHI_TETRAHEDRAL_CW) {
+        if (nbrAtom.getChiralTag() == Atom::CHI_TETRAHEDRAL_CW) {
           if (nSwaps % 2) {
             result.emplace_back(nbr.nbrSymClass, 2);
           } else {
             result.emplace_back(nbr.nbrSymClass, 1);
           }
-        } else if (nbrAtom.chiralTag() == Atom::CHI_TETRAHEDRAL_CCW) {
+        } else if (nbrAtom.getChiralTag() == Atom::CHI_TETRAHEDRAL_CCW) {
           if (nSwaps % 2) {
             result.emplace_back(nbr.nbrSymClass, 1);
           } else {
@@ -759,7 +759,7 @@ void rankWithFunctor(Functor &ftor, const RingInfo &rings, bool breakTies,
   PRECONDITION(!order.empty(), "order should not be empty");
   const Mol &mol = *ftor.dp_mol;
   canon_atom *atoms = ftor.dp_atoms;
-  const unsigned int nAts = MolHandle(mol).numAtoms();
+  const unsigned int nAts = MolHandle(mol).getNumAtoms();
 
   std::vector<int> count(nAts);
   std::vector<int> next(nAts);
@@ -870,8 +870,8 @@ void rankWithFunctor(Functor &ftor, const RingInfo &rings, bool breakTies,
 template <class Mol>
 bool hasRingNbr(AtomHandle<Mol> at) {
   for (const auto nbr : at.neighbors()) {
-    if ((nbr.chiralTag() == Atom::CHI_TETRAHEDRAL_CW ||
-         nbr.chiralTag() == Atom::CHI_TETRAHEDRAL_CCW) &&
+    if ((nbr.getChiralTag() == Atom::CHI_TETRAHEDRAL_CW ||
+         nbr.getChiralTag() == Atom::CHI_TETRAHEDRAL_CCW) &&
         nbr.hasProp(common_properties::_ringStereoAtoms)) {
       return true;
     }
@@ -881,10 +881,11 @@ bool hasRingNbr(AtomHandle<Mol> at) {
 
 template <class Mol>
 void getNbrs(AtomHandle<Mol> at, const std::span<int> ids) {
-  PRECONDITION(ids.size() >= at.degree(), "neighbor ID storage is too small");
+  PRECONDITION(ids.size() >= at.getDegree(),
+               "neighbor ID storage is too small");
   unsigned int idx = 0;
   for (const auto nbr : at.neighbors()) {
-    ids[idx++] = static_cast<int>(nbr.index());
+    ids[idx++] = static_cast<int>(nbr.getIdx());
   }
 }
 
@@ -898,36 +899,37 @@ bondholder makeBondHolder(
   const BondHandle<const Mol> bond(mol, bondDescriptor);
   Bond::BondStereo stereo = Bond::STEREONONE;
   if (includeChirality) {
-    stereo = bond.bondStereo();
+    stereo = bond.getStereo();
   }
-  Bond::BondType bt = bond.isAromatic() ? Bond::AROMATIC : bond.bondType();
-  bondholder res(bt, stereo, otherIdx, 0, bond.index());
+  Bond::BondType bt =
+      bond.getIsAromatic() ? Bond::AROMATIC : bond.getBondType();
+  bondholder res(bt, stereo, otherIdx, 0, bond.getIdx());
   if (includeChirality) {
-    res.stype = bond.bondStereo();
+    res.stype = bond.getStereo();
     if (res.stype == Bond::BondStereo::STEREOCIS ||
         res.stype == Bond::BondStereo::STEREOTRANS) {
-      const auto &stereoAtoms = bond.stereoAtoms();
-      const auto beginIdx = bond.beginAtomIndex();
-      const auto endIdx = bond.endAtomIndex();
-      const auto beginAtom = molecule.atom(beginIdx);
-      const auto endAtom = molecule.atom(endIdx);
+      const auto &stereoAtoms = bond.getStereoAtoms();
+      const auto beginIdx = bond.getBeginAtomIdx();
+      const auto endIdx = bond.getEndAtomIdx();
+      const auto beginAtom = molecule.getAtomWithIdx(beginIdx);
+      const auto endAtom = molecule.getAtomWithIdx(endIdx);
       // Use the same value for cis and trans so neither sorts first here.
       // Either value works: both are above STEREONONE.
       res.bondStereo = Bond::STEREOCIS;
       res.controllingAtoms[0] = &atoms[stereoAtoms[0]];
       res.controllingAtoms[2] = &atoms[stereoAtoms[1]];
-      if (beginAtom.degree() > 2) {
+      if (beginAtom.getDegree() > 2) {
         for (const auto nbr : beginAtom.neighbors()) {
-          const auto nbrIdx = nbr.index();
+          const auto nbrIdx = nbr.getIdx();
           if (nbrIdx != endIdx &&
               nbrIdx != static_cast<unsigned int>(stereoAtoms[0])) {
             res.controllingAtoms[1] = &atoms[nbrIdx];
           }
         }
       }
-      if (endAtom.degree() > 2) {
+      if (endAtom.getDegree() > 2) {
         for (const auto nbr : endAtom.neighbors()) {
-          const auto nbrIdx = nbr.index();
+          const auto nbrIdx = nbr.getIdx();
           if (nbrIdx != beginIdx &&
               nbrIdx != static_cast<unsigned int>(stereoAtoms[1])) {
             res.controllingAtoms[3] = &atoms[nbrIdx];
@@ -940,10 +942,11 @@ bondholder makeBondHolder(
           for (auto &ref : std::span(res.controllingAtoms).subspan(i, 2)) {
             if (ref) {
               const auto refIdx = static_cast<unsigned int>(ref - atoms.data());
-              const auto refBond = molecule.bondBetween(bondEndIdx, refIdx);
+              const auto refBond =
+                  molecule.getBondBetweenAtoms(bondEndIdx, refIdx);
               if (!(*atomsInPlay)[refIdx] ||
                   refBond.descriptor() == molecule.noBond() ||
-                  !(*bondsInPlay)[refBond.index()]) {
+                  !(*bondsInPlay)[refBond.getIdx()]) {
                 ref = nullptr;
               }
             }
@@ -973,7 +976,7 @@ bondholder makeBondHolder(
       const auto controllingIdx = [&](unsigned int end, unsigned int which) {
         const auto &[endAtom, endBonds] = atropAtomAndBondVecs[end];
         return BondHandle<const Mol>(mol, endBonds[which])
-            .otherAtomIndex(AtomHandle<const Mol>(mol, endAtom).index());
+            .getOtherAtomIdx(AtomHandle<const Mol>(mol, endAtom).getIdx());
       };
       res.controllingAtoms[0] = &atoms[controllingIdx(0, 0)];
       res.controllingAtoms[2] = &atoms[controllingIdx(1, 0)];
@@ -991,10 +994,10 @@ bondholder makeBondHolder(
 template <class Mol>
 void getBonds(AtomHandle<Mol> at, BondholderVector &nbrs, bool includeChirality,
               const std::vector<canon_atom> &atoms) {
-  const auto atomIndex = at.index();
+  const auto atomIndex = at.getIdx();
   for (const auto bond : at.bonds()) {
     nbrs.push_back(makeBondHolder(at.mol(), bond.descriptor(),
-                                  bond.otherAtomIndex(atomIndex),
+                                  bond.getOtherAtomIdx(atomIndex),
                                   includeChirality, atoms));
   }
   std::sort(nbrs.begin(), nbrs.end(), bondholder::greater);
@@ -1004,13 +1007,13 @@ template <class Mol>
 void basicInitCanonAtom(const Mol &mol, canon_atom &atom, const int &idx,
                         const std::span<int> neighborIds) {
   const MolHandle molecule(mol);
-  const auto at = molecule.atom(idx);
+  const auto at = molecule.getAtomWithIdx(idx);
   if constexpr (hasAtomPointers<Mol>) {
     atom.atom = at.descriptor();
   }
   atom.index = idx;
   atom.p_symbol = nullptr;
-  atom.degree = at.degree();
+  atom.degree = at.getDegree();
   TEST_ASSERT(neighborIds.size() >= atom.degree);
   atom.nbrIds = neighborIds.first(atom.degree);
   getNbrs(at, atom.nbrIds);
@@ -1019,9 +1022,9 @@ void basicInitCanonAtom(const Mol &mol, canon_atom &atom, const int &idx,
 template <class Mol>
 void advancedInitCanonAtom(const Mol &mol, canon_atom &atom, const int &idx) {
   const auto at = AtomHandle<const Mol>(mol, atomOf(mol, atom, idx));
-  atom.totalNumHs = at.totalNumHs();
-  atom.isRingStereoAtom = (at.chiralTag() == Atom::CHI_TETRAHEDRAL_CW ||
-                           at.chiralTag() == Atom::CHI_TETRAHEDRAL_CCW) &&
+  atom.totalNumHs = at.getTotalNumHs();
+  atom.isRingStereoAtom = (at.getChiralTag() == Atom::CHI_TETRAHEDRAL_CW ||
+                           at.getChiralTag() == Atom::CHI_TETRAHEDRAL_CCW) &&
                           at.hasProp(common_properties::_ringStereoAtoms);
   atom.hasRingNbr = hasRingNbr(at);
 }
@@ -1032,9 +1035,9 @@ void initCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
                     std::span<int> neighborIds, bool includeChirality,
                     bool includeStereoGroups) {
   const MolHandle molecule(mol);
-  PRECONDITION(neighborIds.size() >= 2 * molecule.numBonds(),
+  PRECONDITION(neighborIds.size() >= 2 * molecule.getNumBonds(),
                "neighbor ID storage is too small");
-  for (unsigned int i = 0; i < molecule.numAtoms(); ++i) {
+  for (unsigned int i = 0; i < molecule.getNumAtoms(); ++i) {
     basicInitCanonAtom(mol, atoms[i], i, neighborIds);
     neighborIds = neighborIds.subspan(atoms[i].degree);
     advancedInitCanonAtom(mol, atoms[i], i);
@@ -1047,7 +1050,7 @@ void initCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
          ++groupIdx) {
       const auto groupType = molecule.stereoGroupType(groupIdx);
       for (const auto atom : molecule.stereoGroupAtoms(groupIdx)) {
-        auto &canonAtom = atoms[AtomHandle<const Mol>(mol, atom).index()];
+        auto &canonAtom = atoms[AtomHandle<const Mol>(mol, atom).getIdx()];
         canonAtom.whichStereoGroup = groupIdx + 1;
         canonAtom.typeOfStereoGroup = groupType;
       }
@@ -1066,15 +1069,15 @@ void initFragmentCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
                             std::span<int> neighborIds, bool needsInit) {
   const MolHandle molecule(mol);
   needsInit = true;
-  PRECONDITION(!atomSymbols || atomSymbols->size() == molecule.numAtoms(),
+  PRECONDITION(!atomSymbols || atomSymbols->size() == molecule.getNumAtoms(),
                "bad atom symbols");
-  PRECONDITION(!bondSymbols || bondSymbols->size() == molecule.numBonds(),
+  PRECONDITION(!bondSymbols || bondSymbols->size() == molecule.getNumBonds(),
                "bad bond symbols");
-  PRECONDITION(neighborIds.size() >= 2 * molecule.numBonds(),
+  PRECONDITION(neighborIds.size() >= 2 * molecule.getNumBonds(),
                "neighbor ID storage is too small");
   // start by initializing the atoms
   for (const auto atom : molecule.atoms()) {
-    auto i = atom.index();
+    auto i = atom.getIdx();
     auto &atomsi = atoms[i];
     if constexpr (hasAtomPointers<Mol>) {
       atomsi.atom = atom.descriptor();
@@ -1090,8 +1093,8 @@ void initFragmentCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
         atomsi.p_symbol = nullptr;
       }
       if (needsInit) {
-        atomsi.nbrIds = neighborIds.first(atom.degree());
-        neighborIds = neighborIds.subspan(atom.degree());
+        atomsi.nbrIds = neighborIds.first(atom.getDegree());
+        neighborIds = neighborIds.subspan(atom.getDegree());
         advancedInitCanonAtom(mol, atomsi, i);
         atomsi.bonds.reserve(4);
       }
@@ -1102,9 +1105,9 @@ void initFragmentCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
   // these set the atomic degrees and update the neighbor lists
   if (needsInit) {
     for (const auto bond : molecule.bonds()) {
-      const auto beginIdx = bond.beginAtomIndex();
-      const auto endIdx = bond.endAtomIndex();
-      if (!bondsInPlay[bond.index()] || !atomsInPlay[beginIdx] ||
+      const auto beginIdx = bond.getBeginAtomIdx();
+      const auto endIdx = bond.getEndAtomIdx();
+      if (!bondsInPlay[bond.getIdx()] || !atomsInPlay[beginIdx] ||
           !atomsInPlay[endIdx]) {
         continue;
       }
@@ -1119,8 +1122,8 @@ void initFragmentCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
                                            includeChirality, atoms,
                                            &atomsInPlay, &bondsInPlay));
       if (bondSymbols) {
-        begAt.bonds.back().p_symbol = &(*bondSymbols)[bond.index()];
-        endAt.bonds.back().p_symbol = &(*bondSymbols)[bond.index()];
+        begAt.bonds.back().p_symbol = &(*bondSymbols)[bond.getIdx()];
+        endAt.bonds.back().p_symbol = &(*bondSymbols)[bond.getIdx()];
       }
     }
   } else {
@@ -1134,7 +1137,7 @@ void initFragmentCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
   }
 
   // and now we can do the last bit for each atom
-  for (size_t i = 0; i < molecule.numAtoms(); ++i) {
+  for (size_t i = 0; i < molecule.getNumAtoms(); ++i) {
     if (!atomsInPlay[i]) {
       continue;
     }
@@ -1142,7 +1145,8 @@ void initFragmentCanonAtoms(const Mol &mol, std::vector<canon_atom> &atoms,
     if (needsInit) {
       // this is the fix for github #1567: we let the atom's degree
       // in the original molecule influence its degree in the fragment
-      atomsi.totalNumHs += (molecule.atom(i).degree() - atomsi.degree);
+      atomsi.totalNumHs +=
+          (molecule.getAtomWithIdx(i).getDegree() - atomsi.degree);
     }
 
     // and sort our list of neighboring bonds
@@ -1160,11 +1164,11 @@ void rankMolAtoms(const Mol &mol, const RingInfo &rings,
                   bool includeStereoGroups, bool useNonStereoRanks,
                   bool includeRingStereo) {
   const MolHandle molecule(mol);
-  const auto nAtoms = molecule.numAtoms();
+  const auto nAtoms = molecule.getNumAtoms();
   res.resize(nAtoms);
 
   std::vector<canon_atom> atoms(nAtoms);
-  std::vector<int> neighborIds(2 * molecule.numBonds());
+  std::vector<int> neighborIds(2 * molecule.getNumBonds());
   initCanonAtoms(mol, atoms, neighborIds, includeChirality,
                  includeStereoGroups);
   AtomCompareFunctor<Mol> ftor(&atoms.front(), mol);
@@ -1192,13 +1196,13 @@ void checkFragmentArguments(const Mol &mol,
                             const std::vector<std::string> *atomSymbols,
                             const std::vector<std::string> *bondSymbols) {
   const MolHandle molecule(mol);
-  PRECONDITION(atomsInPlay.size() == molecule.numAtoms(),
+  PRECONDITION(atomsInPlay.size() == molecule.getNumAtoms(),
                "bad atomsInPlay size");
-  PRECONDITION(bondsInPlay.size() == molecule.numBonds(),
+  PRECONDITION(bondsInPlay.size() == molecule.getNumBonds(),
                "bad bondsInPlay size");
-  PRECONDITION(!atomSymbols || atomSymbols->size() == molecule.numAtoms(),
+  PRECONDITION(!atomSymbols || atomSymbols->size() == molecule.getNumAtoms(),
                "bad atomSymbols size");
-  PRECONDITION(!bondSymbols || bondSymbols->size() == molecule.numBonds(),
+  PRECONDITION(!bondSymbols || bondSymbols->size() == molecule.getNumBonds(),
                "bad bondSymbols size");
 }
 
@@ -1215,11 +1219,11 @@ void rankFragmentAtoms(const Mol &mol, const RingInfo &rings,
                        bool includeIsotopes, bool includeAtomMaps,
                        bool includeChiralPresence, bool includeRingStereo) {
   const MolHandle molecule(mol);
-  const auto nAtoms = molecule.numAtoms();
+  const auto nAtoms = molecule.getNumAtoms();
   res.resize(nAtoms);
 
   std::vector<canon_atom> atoms(nAtoms);
-  std::vector<int> neighborIds(2 * molecule.numBonds());
+  std::vector<int> neighborIds(2 * molecule.getNumBonds());
   initFragmentCanonAtoms(mol, atoms, includeChirality, atomSymbols, bondSymbols,
                          atomsInPlay, bondsInPlay, neighborIds, true);
 

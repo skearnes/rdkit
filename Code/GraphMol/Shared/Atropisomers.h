@@ -58,8 +58,8 @@ void cleanupAtropisomerStereoGroups(Mol &mol) {
     for (const auto atom : molecule.stereoGroupAtoms(groupIdx)) {
       bool foundAtrop = false;
       for (const auto bond : AtomHandle<Mol>(mol, atom).bonds()) {
-        if (bond.bondStereo() == BondStereo::STEREOATROPCCW ||
-            bond.bondStereo() == BondStereo::STEREOATROPCW) {
+        if (bond.getStereo() == BondStereo::STEREOATROPCCW ||
+            bond.getStereo() == BondStereo::STEREOATROPCW) {
           foundAtrop = true;
           if (std::find(okbonds.begin(), okbonds.end(), bond.descriptor()) ==
               okbonds.end()) {
@@ -113,10 +113,10 @@ bool getAtropisomerAtomsAndBonds(const Mol &mol, BondRef bond,
     }
 
     // make sure the bond with the lowest atom is first
-    const auto atomIdx = AtomHandle<const Mol>(mol, atom).index();
+    const auto atomIdx = AtomHandle<const Mol>(mol, atom).getIdx();
     if (bonds.size() == 2 &&
-        BondHandle<const Mol>(mol, bonds[1]).otherAtomIndex(atomIdx) <
-            BondHandle<const Mol>(mol, bonds[0]).otherAtomIndex(atomIdx)) {
+        BondHandle<const Mol>(mol, bonds[1]).getOtherAtomIdx(atomIdx) <
+            BondHandle<const Mol>(mol, bonds[0]).getOtherAtomIdx(atomIdx)) {
       std::swap(bonds[0], bonds[1]);
     }
   }
@@ -147,8 +147,8 @@ bool getBondFrameOfReference(const Mol &mol, BondRef bondRef, ConfRef conf,
                              RDGeom::Point3D &zAxis) {
   const MolHandle molecule(mol);
   const BondHandle<const Mol> bond(mol, bondRef);
-  xAxis = molecule.conformerAtomPos(conf, bond.endAtomIndex()) -
-          molecule.conformerAtomPos(conf, bond.beginAtomIndex());
+  xAxis = molecule.conformerAtomPos(conf, bond.getEndAtomIdx()) -
+          molecule.conformerAtomPos(conf, bond.getBeginAtomIdx());
   if (xAxis.length() < REALLY_SMALL_BOND_LEN) {
     return false;  // bond len is xero
   }
@@ -195,12 +195,13 @@ bool getAtropIsomerEndVect(const Mol &mol, const AtomAndBonds &atomAndBondVec,
   PRECONDITION(
       atomAndBondVec.second.size() > 0 && atomAndBondVec.second.size() < 3,
       "bad bond size");
-  const auto atomIdx = AtomHandle<const Mol>(mol, atomAndBondVec.first).index();
+  const auto atomIdx =
+      AtomHandle<const Mol>(mol, atomAndBondVec.first).getIdx();
   const auto &atomPos = molecule.conformerAtomPos(conf, atomIdx);
 
   bondVec = molecule.conformerAtomPos(
                 conf, BondHandle<const Mol>(mol, atomAndBondVec.second[0])
-                          .otherAtomIndex(atomIdx)) -
+                          .getOtherAtomIdx(atomIdx)) -
             atomPos;  // in old frame of reference
 
   bondVec = RDGeom::Point3D(0.0, bondVec.dotProduct(yAxis),
@@ -212,7 +213,7 @@ bool getAtropIsomerEndVect(const Mol &mol, const AtomAndBonds &atomAndBondVec,
     RDGeom::Point3D otherVec =
         molecule.conformerAtomPos(
             conf, BondHandle<const Mol>(mol, atomAndBondVec.second[1])
-                      .otherAtomIndex(atomIdx)) -
+                      .getOtherAtomIdx(atomIdx)) -
         atomPos;  // in old frame of reference
     otherVec = RDGeom::Point3D(0.0, otherVec.dotProduct(yAxis),
                                otherVec.dotProduct(zAxis));  // in new frame
@@ -250,13 +251,13 @@ std::pair<bool, BondDir> getBondDir(const Mol &mol, BondRef bondRef,
                                     const AtomAndBonds &atomAndBondVec) {
   const BondHandle<const Mol> bond(mol, bondRef);
   auto bond1Dir =
-      BondHandle<const Mol>(mol, atomAndBondVec.second[0]).bondDir();
+      BondHandle<const Mol>(mol, atomAndBondVec.second[0]).getBondDir();
   if (bond1Dir != Bond::BEGINWEDGE && bond1Dir != Bond::BEGINDASH) {
     bond1Dir = Bond::NONE;  //  we dont care if it any thing else
   }
   auto bond2Dir =
       atomAndBondVec.second.size() == 2
-          ? BondHandle<const Mol>(mol, atomAndBondVec.second[1]).bondDir()
+          ? BondHandle<const Mol>(mol, atomAndBondVec.second[1]).getBondDir()
           : Bond::NONE;
   if (bond2Dir != Bond::BEGINWEDGE && bond2Dir != Bond::BEGINDASH) {
     bond2Dir = Bond::NONE;
@@ -270,7 +271,7 @@ std::pair<bool, BondDir> getBondDir(const Mol &mol, BondRef bondRef,
     BOOST_LOG(rdWarningLog)
         << "The bonds on one end of an atropisomer are both UP or both DOWN - "
            "atoms are: "
-        << bond.beginAtomIndex() << " " << bond.endAtomIndex() << std::endl;
+        << bond.getBeginAtomIdx() << " " << bond.getEndAtomIdx() << std::endl;
     return {false, BondDir::NONE};
   }
 
@@ -318,7 +319,7 @@ void detectAtropisomerChiralityOneBond(Mol &mol, BondRef bondRef,
 
   for (const auto &atomAndBondVec : atomAndBondVecs) {
     for (const auto endBond : atomAndBondVec.second) {
-      if (BondHandle<Mol>(mol, endBond).bondDir() == Bond::UNKNOWN) {
+      if (BondHandle<Mol>(mol, endBond).getBondDir() == Bond::UNKNOWN) {
         return;  // not an atropisomer
       }
     }
@@ -355,16 +356,16 @@ void detectAtropisomerChiralityOneBond(Mol &mol, BondRef bondRef,
     if (bond1DirResult.second == bond2DirResult.second) {
       BOOST_LOG(rdWarningLog)
           << "inconsistent bond wedging for an atropisomer.  Atoms are: "
-          << bond.beginAtomIndex() << " " << bond.endAtomIndex() << std::endl;
+          << bond.getBeginAtomIdx() << " " << bond.getEndAtomIdx() << std::endl;
       return;
     }
 
     if (bond1DirResult.second == Bond::BEGINWEDGE ||
         bond2DirResult.second == Bond::BEGINDASH) {
-      bond.setBondStereo(BondStereo::STEREOATROPCCW);
+      bond.setStereo(BondStereo::STEREOATROPCCW);
     } else if (bond1DirResult.second == Bond::BEGINDASH ||
                bond2DirResult.second == Bond::BEGINWEDGE) {
-      bond.setBondStereo(BondStereo::STEREOATROPCW);
+      bond.setStereo(BondStereo::STEREOATROPCW);
     }
 
     return;
@@ -379,7 +380,7 @@ void detectAtropisomerChiralityOneBond(Mol &mol, BondRef bondRef,
     BOOST_LOG(rdWarningLog)
         << "Failed to get a frame of reference along an atropisomer bond - "
            "atoms are: "
-        << bond.beginAtomIndex() << " " << bond.endAtomIndex() << std::endl;
+        << bond.getBeginAtomIdx() << " " << bond.getEndAtomIdx() << std::endl;
     return;
   }
   RDGeom::Point3D bondVecs[2];  // one bond vector from each end of the
@@ -415,12 +416,12 @@ void detectAtropisomerChiralityOneBond(Mol &mol, BondRef bondRef,
     } else {  // the conf is 3D
       // find the projection of the bond(s) on this end in the frame of
       // reference's  x=0  plane
-      const auto endAtomIdx = AtomHandle<Mol>(mol, endAtom).index();
+      const auto endAtomIdx = AtomHandle<Mol>(mol, endAtom).getIdx();
       const auto &endAtomPos = molecule.conformerAtomPos(conf, endAtomIdx);
       RDGeom::Point3D tempBondVec =
           molecule.conformerAtomPos(
               conf,
-              BondHandle<Mol>(mol, endBonds[0]).otherAtomIndex(endAtomIdx)) -
+              BondHandle<Mol>(mol, endBonds[0]).getOtherAtomIdx(endAtomIdx)) -
           endAtomPos;
       bondVec = RDGeom::Point3D(0.0, tempBondVec.dotProduct(yAxis),
                                 tempBondVec.dotProduct(zAxis));
@@ -429,7 +430,7 @@ void detectAtropisomerChiralityOneBond(Mol &mol, BondRef bondRef,
         tempBondVec =
             molecule.conformerAtomPos(
                 conf,
-                BondHandle<Mol>(mol, endBonds[1]).otherAtomIndex(endAtomIdx)) -
+                BondHandle<Mol>(mol, endBonds[1]).getOtherAtomIdx(endAtomIdx)) -
             endAtomPos;
 
         // get the projection of the 2nd bond on the x=0 plane
@@ -447,7 +448,7 @@ void detectAtropisomerChiralityOneBond(Mol &mol, BondRef bondRef,
           BOOST_LOG(rdWarningLog)
               << "Both bonds on one end of an atropisomer are on the same "
                  "side - atoms are: "
-              << bond.beginAtomIndex() << " " << bond.endAtomIndex()
+              << bond.getBeginAtomIdx() << " " << bond.getEndAtomIdx()
               << std::endl;
           return;
         }
@@ -457,7 +458,8 @@ void detectAtropisomerChiralityOneBond(Mol &mol, BondRef bondRef,
         BOOST_LOG(rdWarningLog)
             << "Failed to find a bond on one end of an atropisomer that is NOT "
                "co-linear - atoms are: "
-            << bond.beginAtomIndex() << " " << bond.endAtomIndex() << std::endl;
+            << bond.getBeginAtomIdx() << " " << bond.getEndAtomIdx()
+            << std::endl;
         return;
       }
     }
@@ -466,13 +468,13 @@ void detectAtropisomerChiralityOneBond(Mol &mol, BondRef bondRef,
   auto crossProduct = bondVecs[1].crossProduct(bondVecs[0]);
 
   if (crossProduct.x > REALLY_SMALL_BOND_LEN) {
-    bond.setBondStereo(BondStereo::STEREOATROPCCW);
+    bond.setStereo(BondStereo::STEREOATROPCCW);
   } else if (crossProduct.x < -REALLY_SMALL_BOND_LEN) {
-    bond.setBondStereo(BondStereo::STEREOATROPCW);
+    bond.setStereo(BondStereo::STEREOATROPCW);
   } else {
     BOOST_LOG(rdWarningLog)
         << "The 2 defining bonds for an atropisomer are co-planar - atoms are: "
-        << bond.beginAtomIndex() << " " << bond.endAtomIndex() << std::endl;
+        << bond.getBeginAtomIdx() << " " << bond.getEndAtomIdx() << std::endl;
     return;
   }
 }
@@ -490,22 +492,22 @@ void detectAtropisomerChirality(Mol &mol, ConfRef conf,
   if (replaceExistingTags && molecule.hasConformer(conf) &&
       molecule.conformerIs3D(conf)) {
     for (const auto bond : molecule.bonds()) {
-      if (isAtropisomerStereo(bond.bondStereo())) {
+      if (isAtropisomerStereo(bond.getStereo())) {
         bondsToTry.insert(bond.descriptor());
       }
     }
   }
 
   for (const auto bond : molecule.bonds()) {
-    const auto bondType = bond.bondType();
-    const auto bondDir = bond.bondDir();
+    const auto bondType = bond.getBondType();
+    const auto bondDir = bond.getBondDir();
     if ((bondType == Bond::SINGLE || bondType == Bond::AROMATIC) &&
         (bondDir == BondDir::BEGINDASH || bondDir == BondDir::BEGINWEDGE)) {
-      for (const auto nbrBond : bond.beginAtom().bonds()) {
+      for (const auto nbrBond : bond.getBeginAtom().bonds()) {
         if (nbrBond == bond) {
           continue;  // a bond is NOT its own neighbor
         }
-        if (!replaceExistingTags && isAtropisomerStereo(nbrBond.bondStereo())) {
+        if (!replaceExistingTags && isAtropisomerStereo(nbrBond.getStereo())) {
           continue;
         }
         bondsToTry.insert(nbrBond.descriptor());
@@ -516,8 +518,8 @@ void detectAtropisomerChirality(Mol &mol, ConfRef conf,
   if (replaceExistingTags) {
     for (const auto bondRef : bondsToTry) {
       const BondHandle<Mol> bond(mol, bondRef);
-      if (isAtropisomerStereo(bond.bondStereo())) {
-        bond.setBondStereo(BondStereo::STEREONONE);
+      if (isAtropisomerStereo(bond.getStereo())) {
+        bond.setStereo(BondStereo::STEREONONE);
       }
     }
   }
@@ -531,8 +533,8 @@ void detectAtropisomerChirality(Mol &mol, ConfRef conf,
   bool anyBondPassesDegreeCheck = false;
   for (const auto bondRef : bondsToTry) {
     const BondHandle<Mol> bondToTry(mol, bondRef);
-    const auto beginAtom = bondToTry.beginAtom();
-    const auto endAtom = bondToTry.endAtom();
+    const auto beginAtom = bondToTry.getBeginAtom();
+    const auto endAtom = bondToTry.getEndAtom();
     if (beginAtom.needsUpdatePropertyCache()) {
       beginAtom.updatePropertyCache();
     }
@@ -540,10 +542,10 @@ void detectAtropisomerChirality(Mol &mol, ConfRef conf,
       endAtom.updatePropertyCache();
     }
 
-    if (bondToTry.bondType() == Bond::SINGLE &&
-        bondToTry.bondStereo() != BondStereo::STEREOANY &&
-        beginAtom.totalDegree() >= 2 && beginAtom.totalDegree() <= 3 &&
-        endAtom.totalDegree() >= 2 && endAtom.totalDegree() <= 3) {
+    if (bondToTry.getBondType() == Bond::SINGLE &&
+        bondToTry.getStereo() != BondStereo::STEREOANY &&
+        beginAtom.getTotalDegree() >= 2 && beginAtom.getTotalDegree() <= 3 &&
+        endAtom.getTotalDegree() >= 2 && endAtom.getTotalDegree() <= 3) {
       anyBondPassesDegreeCheck = true;
       break;
     }
@@ -556,34 +558,34 @@ void detectAtropisomerChirality(Mol &mol, ConfRef conf,
   // defer cache update on the whole mol unless we actually have bonds to try
   // we need to do an update on the whole mol and not just incident atoms
   // because we need to calculate hybridization, which is non-local
-  bool needsUpdate = molecule.needsUpdatePropertyCaches();
+  bool needsUpdate = molecule.needsUpdatePropertyCache();
   if (!needsUpdate) {
     for (const auto atom : molecule.atoms()) {
-      if (atom.atomicNum() != 0 &&
-          atom.hybridization() == Atom::HybridizationType::UNSPECIFIED) {
+      if (atom.getAtomicNum() != 0 &&
+          atom.getHybridization() == Atom::HybridizationType::UNSPECIFIED) {
         needsUpdate = true;
         break;
       }
     }
   }
   if (needsUpdate) {
-    molecule.updatePropertyCaches(false);
+    molecule.updatePropertyCache(false);
     molecule.setConjugation();
     molecule.setHybridization();
   }
 
   for (const auto bondRef : bondsToTry) {
     const BondHandle<Mol> bondToTry(mol, bondRef);
-    if (bondToTry.bondType() != Bond::SINGLE ||
-        bondToTry.bondStereo() == BondStereo::STEREOANY ||
+    if (bondToTry.getBondType() != Bond::SINGLE ||
+        bondToTry.getStereo() == BondStereo::STEREOANY ||
         // before, we checked only on totalDegree = 2 or 3,
         // but this causes false positives for something like a chiral sulfoxide
         // since the S is tetrahedral (sp3) but has only 3 substituents.
         // the hybridization code relies on totalDegree,
         // but modified to include and making sure to include conjugation
         // so while this is more expensive per molecule, it is closer to intent
-        bondToTry.beginAtom().hybridization() != Atom::SP2 ||
-        bondToTry.endAtom().hybridization() != Atom::SP2) {
+        bondToTry.getBeginAtom().getHybridization() != Atom::SP2 ||
+        bondToTry.getEndAtom().getHybridization() != Atom::SP2) {
       continue;
     }
 

@@ -11,8 +11,8 @@
 //! MolHandle<Mol>, AtomHandle<Mol>, and BondHandle<Mol>: how an algorithm body
 //! in Shared/ reads and edits a molecule of type Mol, so one body builds for
 //! v1's and v2's molecules. A body makes a handle of its molecule,
-//! `const MolHandle molecule(mol);`, and calls molecule.numAtoms(),
-//! molecule.atom(i).atomicNum(), and bond.setBondType(type).
+//! `const MolHandle molecule(mol);`, and calls molecule.getNumAtoms(),
+//! molecule.getAtomWithIdx(i).getAtomicNum(), and bond.setBondType(type).
 //!
 //! GraphMol/MolAccess.h specializes the handles for ROMol and RWMol, and
 //! GraphMol/V2/MolAccess.h for v2's molecule, each for the const type too. A
@@ -102,67 +102,65 @@ class HandleBase {
 };
 }  // namespace detail
 
-//! The members of every atom handle. \c propIfPresent and \c setProp are
+//! The members of every atom handle. \c getPropIfPresent and \c setProp are
 //! templates over the value type, checked here for int.
 template <class H>
-concept AtomHandleApi =
-    requires(const H atom, const INT_LIST &probe, int &value,
-             std::string_view key, const std::string &name,
-             const RingInfo &rings) {
-      { atom.descriptor() };
-      { atom.index() } -> std::same_as<unsigned int>;
-      // Element, charge, and mass.
-      { atom.atomicNum() } -> std::same_as<int>;
-      { atom.symbol() } -> std::same_as<std::string>;
-      { atom.isotope() } -> std::same_as<unsigned int>;
-      { atom.mass() } -> std::same_as<double>;
-      { atom.formalCharge() } -> std::same_as<int>;
-      { atom.numRadicalElectrons() } -> std::same_as<unsigned int>;
-      { atom.countAtomElec() } -> std::same_as<int>;
-      { atom.isMetal() } -> std::same_as<bool>;
-      { atom.isDummy() } -> std::same_as<bool>;
-      { atom.mapNum() } -> std::same_as<int>;
-      // Degree, valence, and hydrogens.
-      { atom.degree() } -> std::same_as<unsigned int>;
-      { atom.totalDegree() } -> std::same_as<unsigned int>;
-      { atom.totalNumHs() } -> std::same_as<unsigned int>;
-      { atom.totalNumHsWithNeighbors() } -> std::same_as<unsigned int>;
-      { atom.numExplicitHs() } -> std::same_as<unsigned int>;
-      { atom.hydrogenCountFixed() } -> std::same_as<bool>;
-      { atom.isImplicitHydrogen() } -> std::same_as<bool>;
-      { atom.totalValence() } -> std::same_as<unsigned int>;
-      { atom.explicitValence() } -> std::same_as<unsigned int>;
-      { atom.implicitValence() } -> std::same_as<unsigned int>;
-      { atom.needsUpdatePropertyCache() } -> std::same_as<bool>;
-      // Aromaticity and hybridization.
-      { atom.isAromatic() } -> std::same_as<bool>;
-      { atom.isAromaticAtom() } -> std::same_as<bool>;
-      { atom.hybridization() } -> std::same_as<Atom::HybridizationType>;
-      // Rings.
-      { atom.isBridgehead(rings) } -> std::same_as<bool>;
-      // Stereo.
-      { atom.chiralTag() } -> std::same_as<Atom::ChiralType>;
-      { atom.hasNonTetrahedralStereo() } -> std::same_as<bool>;
-      { atom.chiralPermutation() } -> std::same_as<unsigned int>;
-      { atom.signedChiralPermutationIfPresent(value) } -> std::same_as<bool>;
-      { atom.chiralPermutationForOrder(probe) } -> std::same_as<unsigned int>;
-      { atom.perturbationOrder(probe) } -> std::same_as<int>;
-      // Queries.
-      { atom.hasQuery() } -> std::same_as<bool>;
-      { atom.hasSingleHQuery() } -> std::same_as<bool>;
-      { atom.isComplexQuery() } -> std::same_as<bool>;
-      // Properties.
-      { atom.hasProp(key) } -> std::same_as<bool>;
-      { atom.propIfPresent(key, value) } -> std::same_as<bool>;
-      { atom.propString(name) } -> std::same_as<std::string>;
-      { atom.propNames() } -> std::same_as<STR_VECT>;
-      // The graph, as handles.
-      { atom.bonds() } -> std::ranges::input_range;
-      { atom.neighbors() } -> std::ranges::input_range;
-      // The graph, as descriptors.
-      { atom.bondDescriptors() } -> std::ranges::input_range;
-      { atom.neighborDescriptors() } -> std::ranges::input_range;
-    };
+concept AtomHandleApi = requires(
+    const H atom, const INT_LIST &probe, int &value, std::string_view key,
+    const std::string &name, const RingInfo &rings, Atom::ValenceType which) {
+  { atom.descriptor() };
+  { atom.getIdx() } -> std::same_as<unsigned int>;
+  // Element, charge, and mass.
+  { atom.getAtomicNum() } -> std::same_as<int>;
+  { atom.getSymbol() } -> std::same_as<std::string>;
+  { atom.getIsotope() } -> std::same_as<unsigned int>;
+  { atom.getMass() } -> std::same_as<double>;
+  { atom.getFormalCharge() } -> std::same_as<int>;
+  { atom.getNumRadicalElectrons() } -> std::same_as<unsigned int>;
+  { atom.countAtomElec() } -> std::same_as<int>;
+  { atom.isMetal() } -> std::same_as<bool>;
+  { atom.isAtomDummy() } -> std::same_as<bool>;
+  { atom.getAtomMapNum() } -> std::same_as<int>;
+  // Degree, valence, and hydrogens.
+  { atom.getDegree() } -> std::same_as<unsigned int>;
+  { atom.getTotalDegree() } -> std::same_as<unsigned int>;
+  { atom.getTotalNumHs() } -> std::same_as<unsigned int>;
+  { atom.getTotalNumHs(true) } -> std::same_as<unsigned int>;
+  { atom.getNumExplicitHs() } -> std::same_as<unsigned int>;
+  { atom.getNoImplicit() } -> std::same_as<bool>;
+  { atom.isImplicitHydrogen() } -> std::same_as<bool>;
+  { atom.getTotalValence() } -> std::same_as<unsigned int>;
+  { atom.getValence(which) } -> std::same_as<unsigned int>;
+  { atom.needsUpdatePropertyCache() } -> std::same_as<bool>;
+  // Aromaticity and hybridization.
+  { atom.getIsAromatic() } -> std::same_as<bool>;
+  { atom.isAromaticAtom() } -> std::same_as<bool>;
+  { atom.getHybridization() } -> std::same_as<Atom::HybridizationType>;
+  // Rings.
+  { atom.queryIsAtomBridgehead(rings) } -> std::same_as<bool>;
+  // Stereo.
+  { atom.getChiralTag() } -> std::same_as<Atom::ChiralType>;
+  { atom.hasNonTetrahedralStereo() } -> std::same_as<bool>;
+  { atom.chiralPermutation() } -> std::same_as<unsigned int>;
+  { atom.signedChiralPermutationIfPresent(value) } -> std::same_as<bool>;
+  { atom.getChiralPermutation(probe) } -> std::same_as<unsigned int>;
+  { atom.getPerturbationOrder(probe) } -> std::same_as<int>;
+  // Queries.
+  { atom.hasQuery() } -> std::same_as<bool>;
+  { atom.hasSingleHQuery() } -> std::same_as<bool>;
+  { atom.isComplexQuery() } -> std::same_as<bool>;
+  // Properties.
+  { atom.hasProp(key) } -> std::same_as<bool>;
+  { atom.getPropIfPresent(key, value) } -> std::same_as<bool>;
+  { atom.propString(name) } -> std::same_as<std::string>;
+  { atom.getPropList(false, false) } -> std::same_as<STR_VECT>;
+  // The graph, as handles.
+  { atom.bonds() } -> std::ranges::input_range;
+  { atom.neighbors() } -> std::ranges::input_range;
+  // The graph, as descriptors.
+  { atom.bondDescriptors() } -> std::ranges::input_range;
+  { atom.neighborDescriptors() } -> std::ranges::input_range;
+};
 
 //! The mutators of an atom handle of a molecule that is not const.
 template <class H>
@@ -174,7 +172,7 @@ concept WritableAtomHandleApi =
       { atom.setHybridization(hybridization) } -> std::same_as<void>;
       { atom.setFormalCharge(0) } -> std::same_as<void>;
       { atom.setNumRadicalElectrons(0u) } -> std::same_as<void>;
-      { atom.setMapNum(0) } -> std::same_as<void>;
+      { atom.setAtomMapNum(0) } -> std::same_as<void>;
       { atom.setChiralTag(tag) } -> std::same_as<void>;
       { atom.invertChirality() } -> std::same_as<void>;
       { atom.setChiralPermutation(0u) } -> std::same_as<void>;
@@ -187,33 +185,33 @@ concept WritableAtomHandleApi =
       { atom.updatePropertyCache() } -> std::same_as<void>;
     };
 
-//! The members of every bond handle. It tests false when bondBetween found
-//! no bond.
+//! The members of every bond handle. It tests false when getBondBetweenAtoms
+//! found no bond.
 template <class H, class Atom>
 concept BondHandleApi =
     requires(const H bond, const Atom atom, int &value, std::string_view key) {
       { bond.descriptor() };
       { static_cast<bool>(bond) };
-      { bond.index() } -> std::same_as<unsigned int>;
+      { bond.getIdx() } -> std::same_as<unsigned int>;
       // Atoms.
-      { bond.beginAtom() } -> std::same_as<Atom>;
-      { bond.endAtom() } -> std::same_as<Atom>;
-      { bond.otherAtom(atom) } -> std::same_as<Atom>;
-      { bond.beginAtomIndex() } -> std::same_as<unsigned int>;
-      { bond.endAtomIndex() } -> std::same_as<unsigned int>;
-      { bond.otherAtomIndex(0u) } -> std::same_as<unsigned int>;
+      { bond.getBeginAtom() } -> std::same_as<Atom>;
+      { bond.getEndAtom() } -> std::same_as<Atom>;
+      { bond.getOtherAtom(atom) } -> std::same_as<Atom>;
+      { bond.getBeginAtomIdx() } -> std::same_as<unsigned int>;
+      { bond.getEndAtomIdx() } -> std::same_as<unsigned int>;
+      { bond.getOtherAtomIdx(0u) } -> std::same_as<unsigned int>;
       { bond.beginAtomDescriptor() };
       { bond.endAtomDescriptor() };
       // Type, direction, aromaticity, and conjugation.
-      { bond.bondType() } -> std::same_as<Bond::BondType>;
-      { bond.bondTypeAsDouble() } -> std::same_as<double>;
-      { bond.valenceContrib(atom) } -> std::same_as<double>;
-      { bond.bondDir() } -> std::same_as<Bond::BondDir>;
-      { bond.isAromatic() } -> std::same_as<bool>;
-      { bond.isConjugated() } -> std::same_as<bool>;
+      { bond.getBondType() } -> std::same_as<Bond::BondType>;
+      { bond.getBondTypeAsDouble() } -> std::same_as<double>;
+      { bond.getValenceContrib(atom) } -> std::same_as<double>;
+      { bond.getBondDir() } -> std::same_as<Bond::BondDir>;
+      { bond.getIsAromatic() } -> std::same_as<bool>;
+      { bond.getIsConjugated() } -> std::same_as<bool>;
       // Stereo.
-      { bond.bondStereo() } -> std::same_as<Bond::BondStereo>;
-      { bond.stereoAtoms() } -> std::convertible_to<INT_VECT>;
+      { bond.getStereo() } -> std::same_as<Bond::BondStereo>;
+      { bond.getStereoAtoms() } -> std::convertible_to<INT_VECT>;
       { bond.stereoAtomSlot(0u) } -> std::same_as<int>;
       // Queries.
       { bond.hasBondTypeQuery() } -> std::same_as<bool>;
@@ -221,7 +219,7 @@ concept BondHandleApi =
       { bond.isComplexQuery() } -> std::same_as<bool>;
       // Properties.
       { bond.hasProp(key) } -> std::same_as<bool>;
-      { bond.propIfPresent(key, value) } -> std::same_as<bool>;
+      { bond.getPropIfPresent(key, value) } -> std::same_as<bool>;
     };
 
 //! The mutators of a bond handle of a molecule that is not const.
@@ -234,7 +232,7 @@ concept WritableBondHandleApi =
       { bond.setBondDir(dir) } -> std::same_as<void>;
       { bond.setIsAromatic(true) } -> std::same_as<void>;
       { bond.setIsConjugated(true) } -> std::same_as<void>;
-      { bond.setBondStereo(stereo) } -> std::same_as<void>;
+      { bond.setStereo(stereo) } -> std::same_as<void>;
       { bond.setStereoAtom(0, 0u) } -> std::same_as<void>;
       { bond.setStereoAtoms(0u, 0u) } -> std::same_as<void>;
       { bond.clearStereoAtoms() } -> std::same_as<void>;
@@ -245,10 +243,11 @@ concept WritableBondHandleApi =
     };
 
 //! The members of every molecule handle, for a \c Mol that may be const.
-//! atoms, bonds, atom, bond, and bondBetween make atom and bond handles;
-//! noAtom, noBond, and the members for stereo groups and conformers deal in
-//! descriptors and indices. \c propIfPresent is a template over the value
-//! type, checked here for int.
+//! atoms, bonds, getAtomWithIdx, getBondWithIdx, and getBondBetweenAtoms
+//! make atom and bond handles; noAtom, noBond, and the members for stereo
+//! groups and conformers deal in descriptors and indices.
+//! \c getPropIfPresent is a template over the value type, checked here for
+//! int.
 template <class Mol>
 concept MolHandleApi = requires(
     const MolHandle<Mol> molecule, typename MolHandle<Mol>::AtomDescriptor atom,
@@ -264,13 +263,13 @@ concept MolHandleApi = requires(
   typename MolHandle<Mol>::MolStack;
   { molecule.mol() } -> std::same_as<Mol &>;
   // Atoms and bonds, as handles.
-  { molecule.numAtoms() } -> std::same_as<unsigned int>;
-  { molecule.numBonds() } -> std::same_as<unsigned int>;
+  { molecule.getNumAtoms() } -> std::same_as<unsigned int>;
+  { molecule.getNumBonds() } -> std::same_as<unsigned int>;
   { molecule.atoms() } -> std::ranges::input_range;
   { molecule.bonds() } -> std::ranges::input_range;
-  { molecule.atom(0u) } -> std::same_as<AtomHandle<Mol>>;
-  { molecule.bond(0u) } -> std::same_as<BondHandle<Mol>>;
-  { molecule.bondBetween(0u, 0u) } -> std::same_as<BondHandle<Mol>>;
+  { molecule.getAtomWithIdx(0u) } -> std::same_as<AtomHandle<Mol>>;
+  { molecule.getBondWithIdx(0u) } -> std::same_as<BondHandle<Mol>>;
+  { molecule.getBondBetweenAtoms(0u, 0u) } -> std::same_as<BondHandle<Mol>>;
   // Descriptors.
   {
     molecule.noAtom()
@@ -282,7 +281,7 @@ concept MolHandleApi = requires(
   { molecule.atomHasOwningMol(atom) } -> std::same_as<bool>;
   { molecule.bondHasOwningMol(bond) } -> std::same_as<bool>;
   // Rings.
-  { molecule.ringInfo() } -> std::convertible_to<const RingInfo *>;
+  { molecule.getRingInfo() } -> std::convertible_to<const RingInfo *>;
   { molecule.convertToBonds(atomRings, bondRings) } -> std::same_as<void>;
   { molecule.collectJRConstraints() };
   // Stereo groups, by index.
@@ -299,9 +298,9 @@ concept MolHandleApi = requires(
   { molecule.copyStereoGroup(0u, groups) } -> std::same_as<void>;
   { molecule.isStereochemDone() } -> std::same_as<bool>;
   // Conformers.
-  { molecule.numConformers() } -> std::same_as<unsigned int>;
+  { molecule.getNumConformers() } -> std::same_as<unsigned int>;
   {
-    molecule.conformer(0)
+    molecule.getConformer(0)
   } -> std::same_as<typename MolHandle<Mol>::ConformerRef>;
   { molecule.hasConformer(conf) } -> std::same_as<bool>;
   { molecule.conformerIs3D(conf) } -> std::same_as<bool>;
@@ -309,10 +308,10 @@ concept MolHandleApi = requires(
     molecule.conformerAtomPos(conf, 0u)
   } -> std::convertible_to<RDGeom::Point3D>;
   // Properties and caches.
-  { molecule.substanceGroups() };
+  { molecule.getSubstanceGroups() };
   { molecule.hasProp(key) } -> std::same_as<bool>;
-  { molecule.propIfPresent(key, value) } -> std::same_as<bool>;
-  { molecule.needsUpdatePropertyCaches() } -> std::same_as<bool>;
+  { molecule.getPropIfPresent(key, value) } -> std::same_as<bool>;
+  { molecule.needsUpdatePropertyCache() } -> std::same_as<bool>;
   // Copies and fragments.
   { molecule.editableCopy() };
   { molecule.quickCopy() };
@@ -370,7 +369,7 @@ concept WritableMolHandleApi =
       { molecule.clearComputedProps(true) } -> std::same_as<void>;
       { molecule.setProp(key, 0, true) } -> std::same_as<void>;
       { molecule.clearProp(key) } -> std::same_as<void>;
-      { molecule.updatePropertyCaches(true) } -> std::same_as<void>;
+      { molecule.updatePropertyCache(true) } -> std::same_as<void>;
       // Entry points.
       { molecule.kekulizeForWriting() } -> std::same_as<void>;
       { molecule.kekulizeFragmentForWriting(bits, bits) } -> std::same_as<void>;

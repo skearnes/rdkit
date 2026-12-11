@@ -38,7 +38,7 @@ template <class Mol>
 void getNbrsList(const Mol &mol, bool useHs, INT_INT_VECT_MAP &nbrs) {
   const MolHandle molecule(mol);
   nbrs.clear();
-  int nAtoms = molecule.numAtoms();
+  int nAtoms = molecule.getNumAtoms();
 
   // create a list of neighbors for each bond
   // The python version (subgraph.py) did not take care of atoms being
@@ -48,24 +48,24 @@ void getNbrsList(const Mol &mol, bool useHs, INT_INT_VECT_MAP &nbrs) {
   // so using an associative container.
 
   for (int i = 0; i < nAtoms; i++) {
-    const auto atom = molecule.atom(i);
+    const auto atom = molecule.getAtomWithIdx(i);
     // if are at a hydrogen and we are not interested in bonds connecting to
     // them
     // move on
-    if (useHs || atom.atomicNum() != 1) {
+    if (useHs || atom.getAtomicNum() != 1) {
       for (const auto bond1 : atom.bonds()) {
         // if this bond connect to a hydrogen and we are not interested
         // in it ignore
-        if (useHs || bond1.otherAtom(atom).atomicNum() != 1) {
-          int bid1 = bond1.index();
+        if (useHs || bond1.getOtherAtom(atom).getAtomicNum() != 1) {
+          int bid1 = bond1.getIdx();
           if (nbrs.find(bid1) == nbrs.end()) {
             INT_VECT nlst;
             nbrs[bid1] = nlst;
           }
           for (const auto bond2 : atom.bonds()) {
-            int bid2 = bond2.index();
+            int bid2 = bond2.getIdx();
             if (bid1 != bid2 &&
-                (useHs || bond2.otherAtom(atom).atomicNum() != 1)) {
+                (useHs || bond2.getOtherAtom(atom).getAtomicNum() != 1)) {
               nbrs[bid1].push_back(bid2);  // FIX: pathListType should probably
                                            // be container of pointers ??
             }
@@ -309,15 +309,15 @@ PATH_LIST findAllSubgraphsOfLengthN(
     it return a "list of paths" instead of a "list of list of paths" (see
     "GetPathsUpTolength" in "molgraphs.cpp")
   ****************************************************************************/
-  PRECONDITION(!ignoreAtoms || ignoreAtoms->size() == molecule.numAtoms(),
+  PRECONDITION(!ignoreAtoms || ignoreAtoms->size() == molecule.getNumAtoms(),
                "bad ignoreAtoms size");
-  boost::dynamic_bitset<> forbidden(molecule.numBonds());
+  boost::dynamic_bitset<> forbidden(molecule.getNumBonds());
   // if there are any ignore atoms, mark any bonds involving them as forbidden
   if (ignoreAtoms) {
     for (const auto bond : molecule.bonds()) {
-      if (ignoreAtoms->test(bond.beginAtomIndex()) ||
-          ignoreAtoms->test(bond.endAtomIndex())) {
-        forbidden[bond.index()] = 1;
+      if (ignoreAtoms->test(bond.getBeginAtomIdx()) ||
+          ignoreAtoms->test(bond.getEndAtomIdx())) {
+        forbidden[bond.getIdx()] = 1;
       }
     }
   }
@@ -335,13 +335,13 @@ PATH_LIST findAllSubgraphsOfLengthN(
     if (forbidden[i]) {
       continue;
     }
-    const auto bi = molecule.bond(i);
+    const auto bi = molecule.getBondWithIdx(i);
 
     // if we're only returning paths rooted at a particular atom, check now
     // that this bond involves that atom:
     if (rootedAtAtom >= 0 &&
-        bi.beginAtomIndex() != static_cast<unsigned int>(rootedAtAtom) &&
-        bi.endAtomIndex() != static_cast<unsigned int>(rootedAtAtom)) {
+        bi.getBeginAtomIdx() != static_cast<unsigned int>(rootedAtAtom) &&
+        bi.getEndAtomIdx() != static_cast<unsigned int>(rootedAtAtom)) {
       continue;
     }
 
@@ -372,15 +372,15 @@ INT_PATH_LIST_MAP findAllSubgraphsOfLengthsMtoN(
     int rootedAtAtom, const boost::dynamic_bitset<> *ignoreAtoms) {
   const MolHandle molecule(mol);
   PRECONDITION(lowerLen <= upperLen, "");
-  PRECONDITION(!ignoreAtoms || ignoreAtoms->size() == molecule.numAtoms(),
+  PRECONDITION(!ignoreAtoms || ignoreAtoms->size() == molecule.getNumAtoms(),
                "bad ignoreAtoms size");
-  boost::dynamic_bitset<> forbidden(molecule.numBonds());
+  boost::dynamic_bitset<> forbidden(molecule.getNumBonds());
   // if there are any ignore atoms, mark any bonds involving them as forbidden
   if (ignoreAtoms) {
     for (const auto bond : molecule.bonds()) {
-      if (ignoreAtoms->test(bond.beginAtomIndex()) ||
-          ignoreAtoms->test(bond.endAtomIndex())) {
-        forbidden[bond.index()] = 1;
+      if (ignoreAtoms->test(bond.getBeginAtomIdx()) ||
+          ignoreAtoms->test(bond.getEndAtomIdx())) {
+        forbidden[bond.getIdx()] = 1;
       }
     }
   }
@@ -405,9 +405,9 @@ INT_PATH_LIST_MAP findAllSubgraphsOfLengthsMtoN(
     // if we're only returning paths rooted at a particular atom, check now
     // that this bond involves that atom:
     if (rootedAtAtom >= 0 &&
-        molecule.bond(i).beginAtomIndex() !=
+        molecule.getBondWithIdx(i).getBeginAtomIdx() !=
             static_cast<unsigned int>(rootedAtAtom) &&
-        molecule.bond(i).endAtomIndex() !=
+        molecule.getBondWithIdx(i).getEndAtomIdx() !=
             static_cast<unsigned int>(rootedAtAtom)) {
       continue;
     }
@@ -484,18 +484,18 @@ INT_PATH_LIST_MAP findAllPathsOfLengthsMtoN(
   PRECONDITION(lowerLen <= upperLen, "");
 
   int *adjMat, dim;
-  dim = molecule.numAtoms();
+  dim = molecule.getNumAtoms();
   adjMat = new int[dim * dim];
   memset((void *)adjMat, 0, dim * dim * sizeof(int));
 
   if (!distMat) {
     // generate the adjacency matrix by hand by looping over the bonds
     for (const auto bond : molecule.bonds()) {
-      const unsigned int beg = bond.beginAtomIndex();
-      const unsigned int end = bond.endAtomIndex();
+      const unsigned int beg = bond.getBeginAtomIdx();
+      const unsigned int end = bond.getEndAtomIdx();
       // check for H, which we might be skipping
-      if (useHs || (molecule.atom(beg).atomicNum() != 1 &&
-                    molecule.atom(end).atomicNum() != 1)) {
+      if (useHs || (molecule.getAtomWithIdx(beg).getAtomicNum() != 1 &&
+                    molecule.getAtomWithIdx(end).getAtomicNum() != 1)) {
         adjMat[beg * dim + end] = 1;
         adjMat[end * dim + beg] = 1;
       }
@@ -552,14 +552,14 @@ INT_PATH_LIST_MAP findAllPathsOfLengthsMtoN(
 
       for (PATH_LIST::const_iterator vivI = atomPaths[i].begin();
            vivI != atomPaths[i].end(); ++vivI) {
-        boost::dynamic_bitset<> invar(molecule.numBonds());
+        boost::dynamic_bitset<> invar(molecule.getNumBonds());
         const PATH_TYPE &resi = *vivI;
         PATH_TYPE locV;
         locV.reserve(i);
         for (unsigned int j = 0; j < i - 1; j++) {
-          const auto bond = molecule.bondBetween(resi[j], resi[j + 1]);
-          locV.push_back(bond.index());
-          invar.set(bond.index());
+          const auto bond = molecule.getBondBetweenAtoms(resi[j], resi[j + 1]);
+          locV.push_back(bond.getIdx());
+          invar.set(bond.getIdx());
         }
         if (std::find(invars.begin(), invars.end(), invar) == invars.end()) {
           invars.push_back(invar);

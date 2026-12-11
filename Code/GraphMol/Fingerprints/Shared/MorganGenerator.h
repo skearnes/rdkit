@@ -65,7 +65,7 @@ bool useCIPLabeler() {
 //! or STEREOE or STEREOZ for a bond with that label from CIPLabeler.
 template <class Mol>
 int32_t doubleBondStereo(BondHandle<const Mol> bond) {
-  auto bondStereo = static_cast<int32_t>(bond.bondStereo());
+  auto bondStereo = static_cast<int32_t>(bond.getStereo());
   if (useCIPLabeler<Mol>()) {
     MorganChirality<Mol>::ensureLabels(bond.mol());
     // for backwards compatibility, if we are E or Z, set those,
@@ -87,23 +87,24 @@ template <class Mol>
 void getBondInvariants(const Mol &mol, std::vector<std::uint32_t> &result,
                        bool useBondTypes, bool useChirality) {
   const MolHandle molecule(mol);
-  for (unsigned int i = 0; i < molecule.numBonds(); ++i) {
-    const auto bond = molecule.bond(i);
+  for (unsigned int i = 0; i < molecule.getNumBonds(); ++i) {
+    const auto bond = molecule.getBondWithIdx(i);
     int32_t bondInvariant = 1;
     if (useBondTypes) {
-      if (!useChirality || bond.bondType() != Bond::DOUBLE ||
-          bond.bondStereo() == Bond::STEREONONE) {
-        bondInvariant = static_cast<int32_t>(bond.bondType());
+      if (!useChirality || bond.getBondType() != Bond::DOUBLE ||
+          bond.getStereo() == Bond::STEREONONE) {
+        bondInvariant = static_cast<int32_t>(bond.getBondType());
       } else {
         const int32_t bondStereo = doubleBondStereo(bond);
         const int32_t stereoOffset = 100;
         const int32_t bondTypeOffset = 10;
-        bondInvariant = stereoOffset +
-                        bondTypeOffset * static_cast<int32_t>(bond.bondType()) +
-                        bondStereo;
+        bondInvariant =
+            stereoOffset +
+            bondTypeOffset * static_cast<int32_t>(bond.getBondType()) +
+            bondStereo;
       }
     }
-    result[bond.index()] = static_cast<int32_t>(bondInvariant);
+    result[bond.getIdx()] = static_cast<int32_t>(bondInvariant);
   }
 }
 
@@ -156,15 +157,15 @@ std::vector<Environment> getEnvironments(
   using MorganFingerprint::MorganArguments;
   using MorganFingerprints::AccumTuple;
   PRECONDITION(
-      atomInvariants && (atomInvariants->size() >= molecule.numAtoms()),
+      atomInvariants && (atomInvariants->size() >= molecule.getNumAtoms()),
       "bad atom invariants size");
   PRECONDITION(
-      bondInvariants && (bondInvariants->size() >= molecule.numBonds()),
+      bondInvariants && (bondInvariants->size() >= molecule.getNumBonds()),
       "bad bond invariants size");
   auto *morganArguments = dynamic_cast<MorganArguments *>(arguments);
   PRECONDITION(morganArguments, "bad arguments type");
 
-  unsigned int nAtoms = molecule.numAtoms();
+  unsigned int nAtoms = molecule.getNumAtoms();
   const unsigned int maxNumResults = (morganArguments->d_radius + 1) * nAtoms;
 
   std::vector<Environment> result = std::vector<Environment>();
@@ -206,7 +207,7 @@ std::vector<Environment> getEnvironments(
   neighborhoods.reserve(maxNumResults);
   // these are the environments around each atom:
   std::vector<boost::dynamic_bitset<>> atomNeighborhoods(
-      nAtoms, boost::dynamic_bitset<>(molecule.numBonds()));
+      nAtoms, boost::dynamic_bitset<>(molecule.getNumBonds()));
   // holds atoms in the environment (neighborhood) for the current layer for
   // each atom, starts with the immediate neighbors of atoms and expands
   // with every iteration
@@ -253,8 +254,8 @@ std::vector<Environment> getEnvironments(
       // skip atoms which will not generate unique environments
       // (neighborhoods) anymore
       if (!deadAtoms[atomIdx]) {
-        const auto tAtom = molecule.atom(atomIdx);
-        if (!tAtom.degree()) {
+        const auto tAtom = molecule.getAtomWithIdx(atomIdx);
+        if (!tAtom.getDegree()) {
           deadAtoms.set(atomIdx, 1);
           continue;
         }
@@ -265,10 +266,10 @@ std::vector<Environment> getEnvironments(
         neighborhoodInvariants.clear();
 
         for (const auto bond : tAtom.bonds()) {
-          const unsigned int bondIdx = bond.index();
+          const unsigned int bondIdx = bond.getIdx();
           roundAtomNeighborhoods[atomIdx][bondIdx] = 1;
 
-          unsigned int oIdx = bond.otherAtomIndex(atomIdx);
+          unsigned int oIdx = bond.getOtherAtomIdx(atomIdx);
           roundAtomNeighborhoods[atomIdx] |= atomNeighborhoods[oIdx];
 
           auto bt = static_cast<int32_t>((*bondInvariants)[bondIdx]);
@@ -282,7 +283,7 @@ std::vector<Environment> getEnvironments(
         // "chiral"
         std::uint32_t invar = layer;
         gboost::hash_combine(invar, currentInvariants[atomIdx]);
-        bool looksChiral = (tAtom.chiralTag() != Atom::CHI_UNSPECIFIED);
+        bool looksChiral = (tAtom.getChiralTag() != Atom::CHI_UNSPECIFIED);
         for (std::vector<std::pair<int32_t, uint32_t>>::const_iterator it =
                  neighborhoodInvariants.begin();
              it != neighborhoodInvariants.end(); ++it) {

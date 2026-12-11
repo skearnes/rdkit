@@ -82,7 +82,7 @@ constexpr double MIN_V2000_COORD = -10000.;
 template <class Mol, class AtomRef>
 bool isAtomRGroup(const Mol &mol, AtomRef atomDescriptor) {
   const AtomHandle<const Mol> atom(mol, atomDescriptor);
-  return atom.atomicNum() == 0 &&
+  return atom.getAtomicNum() == 0 &&
          atom.hasProp(common_properties::_MolFileRLabel);
 }
 
@@ -91,11 +91,11 @@ bool isAtomRGroup(const Mol &mol, AtomRef atomDescriptor) {
 template <class Mol>
 auto conformerToWrite(const Mol &mol, int confId) {
   const MolHandle molecule(mol);
-  using ConfRef = decltype(molecule.conformer(confId));
-  if (confId < 0 && molecule.numConformers() == 0) {
+  using ConfRef = decltype(molecule.getConformer(confId));
+  if (confId < 0 && molecule.getNumConformers() == 0) {
     return ConfRef{};
   }
-  return molecule.conformer(confId);
+  return molecule.getConformer(confId);
 }
 
 template <class Mol>
@@ -109,8 +109,8 @@ std::string GetMolFileChargeInfo(const Mol &mol) {
   unsigned int nRads = 0;
   unsigned int nMassDiffs = 0;
   for (const auto atom : molecule.atoms()) {
-    const auto atomIdx = atom.index();
-    const int formalCharge = atom.formalCharge();
+    const auto atomIdx = atom.getIdx();
+    const int formalCharge = atom.getFormalCharge();
     if (formalCharge != 0) {
       ++nChgs;
       chgss << boost::format(" %3d %3d") % (atomIdx + 1) % formalCharge;
@@ -120,8 +120,8 @@ std::string GetMolFileChargeInfo(const Mol &mol) {
         nChgs = 0;
       }
     }
-    unsigned int nRadEs = atom.numRadicalElectrons();
-    if (nRadEs != 0 && atom.totalDegree() != 0) {
+    unsigned int nRadEs = atom.getNumRadicalElectrons();
+    if (nRadEs != 0 && atom.getTotalDegree() != 0) {
       ++nRads;
       if (nRadEs % 2) {
         nRadEs = 2;
@@ -136,7 +136,7 @@ std::string GetMolFileChargeInfo(const Mol &mol) {
       }
     }
     if (!isAtomRGroup(mol, atom.descriptor())) {
-      int isotope = atom.isotope();
+      int isotope = atom.getIsotope();
       if (isotope != 0) {
         ++nMassDiffs;
         massdiffss << boost::format(" %3d %3d") % (atomIdx + 1) % isotope;
@@ -166,15 +166,15 @@ std::string GetMolFileQueryInfo(const Mol &mol,
                                 const boost::dynamic_bitset<> &queryListAtoms) {
   const MolHandle molecule(mol);
   std::stringstream ss;
-  boost::dynamic_bitset<> listQs(molecule.numAtoms());
+  boost::dynamic_bitset<> listQs(molecule.getNumAtoms());
   for (const auto atom : molecule.atoms()) {
-    const auto atomIdx = atom.index();
+    const auto atomIdx = atom.getIdx();
     if (Queries::isAtomListQuery(atom) && !queryListAtoms[atomIdx]) {
       listQs.set(atomIdx);
     }
   }
   for (const auto atom : molecule.atoms()) {
-    const auto atomIdx = atom.index();
+    const auto atomIdx = atom.getIdx();
     bool wrote_query = false;
     if (!listQs[atomIdx] && !queryListAtoms[atomIdx] &&
         Queries::hasComplexQuery(atom)) {
@@ -184,12 +184,12 @@ std::string GetMolFileQueryInfo(const Mol &mol,
     }
     std::string molFileValue;
     if (!wrote_query &&
-        atom.propIfPresent(common_properties::molFileValue, molFileValue)) {
+        atom.getPropIfPresent(common_properties::molFileValue, molFileValue)) {
       ss << "V  " << std::setw(3) << atomIdx + 1 << " " << molFileValue << "\n";
     }
   }
   for (const auto atom : molecule.atoms()) {
-    const auto atomIdx = atom.index();
+    const auto atomIdx = atom.getIdx();
     if (listQs[atomIdx]) {
       const INT_VECT vals = Queries::atomListValues(atom);
       ss << "M  ALS " << std::setw(3) << atomIdx + 1 << " ";
@@ -216,8 +216,8 @@ std::string GetMolFileRGroupInfo(const Mol &mol) {
   unsigned int nEntries = 0;
   for (const auto atom : molecule.atoms()) {
     unsigned int lbl;
-    if (atom.propIfPresent(common_properties::_MolFileRLabel, lbl)) {
-      ss << " " << std::setw(3) << atom.index() + 1 << " " << std::setw(3)
+    if (atom.getPropIfPresent(common_properties::_MolFileRLabel, lbl)) {
+      ss << " " << std::setw(3) << atom.getIdx() + 1 << " " << std::setw(3)
          << lbl;
       ++nEntries;
     }
@@ -235,9 +235,9 @@ std::string GetMolFileAliasInfo(const Mol &mol) {
   std::stringstream ss;
   for (const auto atom : molecule.atoms()) {
     std::string lbl;
-    if (atom.propIfPresent(common_properties::molFileAlias, lbl)) {
+    if (atom.getPropIfPresent(common_properties::molFileAlias, lbl)) {
       if (!lbl.empty()) {
-        ss << "A  " << std::setw(3) << atom.index() + 1 << "\n" << lbl << "\n";
+        ss << "A  " << std::setw(3) << atom.getIdx() + 1 << "\n" << lbl << "\n";
       }
     }
   }
@@ -250,8 +250,8 @@ std::string GetMolFilePXAInfo(const Mol &mol) {
   std::string res;
   for (const auto atom : molecule.atoms()) {
     std::string pxa;
-    if (atom.propIfPresent("_MolFile_PXA", pxa)) {
-      res += boost::str(boost::format("M  PXA % 3d%s\n") % (atom.index() + 1) %
+    if (atom.getPropIfPresent("_MolFile_PXA", pxa)) {
+      res += boost::str(boost::format("M  PXA % 3d%s\n") % (atom.getIdx() + 1) %
                         pxa);
     }
   }
@@ -264,18 +264,19 @@ std::string GetMolFileZBOInfo(const Mol &mol) {
   std::stringstream res;
   std::stringstream ss;
   unsigned int nEntries = 0;
-  boost::dynamic_bitset<> atomsAffected(molecule.numAtoms(), 0);
+  boost::dynamic_bitset<> atomsAffected(molecule.getNumAtoms(), 0);
   for (const auto bond : molecule.bonds()) {
-    if (bond.bondType() == Bond::ZERO) {
+    if (bond.getBondType() == Bond::ZERO) {
       ++nEntries;
-      ss << " " << std::setw(3) << bond.index() + 1 << " " << std::setw(3) << 0;
+      ss << " " << std::setw(3) << bond.getIdx() + 1 << " " << std::setw(3)
+         << 0;
       if (nEntries == 8) {
         res << "M  ZBO" << std::setw(3) << nEntries << ss.str() << "\n";
         nEntries = 0;
         ss.str("");
       }
-      atomsAffected[bond.beginAtomIndex()] = 1;
-      atomsAffected[bond.endAtomIndex()] = 1;
+      atomsAffected[bond.getBeginAtomIdx()] = 1;
+      atomsAffected[bond.getEndAtomIdx()] = 1;
     }
   }
   if (nEntries) {
@@ -286,19 +287,19 @@ std::string GetMolFileZBOInfo(const Mol &mol) {
     unsigned int nhyd = 0;
     std::stringstream zchss;
     unsigned int nzch = 0;
-    for (unsigned int i = 0; i < molecule.numAtoms(); ++i) {
+    for (unsigned int i = 0; i < molecule.getNumAtoms(); ++i) {
       if (!atomsAffected[i]) {
         continue;
       }
-      const auto atom = molecule.atom(i);
+      const auto atom = molecule.getAtomWithIdx(i);
       nhyd++;
-      hydss << boost::format(" %3d %3d") % (i + 1) % atom.totalNumHs();
+      hydss << boost::format(" %3d %3d") % (i + 1) % atom.getTotalNumHs();
       if (nhyd == 8) {
         res << boost::format("M  HYD%3d") % nhyd << hydss.str() << "\n";
         hydss.str("");
         nhyd = 0;
       }
-      if (const int formalCharge = atom.formalCharge()) {
+      if (const int formalCharge = atom.getFormalCharge()) {
         nzch++;
         zchss << boost::format(" %3d %3d") % (i + 1) % formalCharge;
         if (nzch == 8) {
@@ -327,7 +328,7 @@ std::string AtomGetMolFileSymbol(const Mol &mol, AtomRef atomDescriptor,
                                  boost::dynamic_bitset<> &queryListAtoms) {
   const AtomHandle<const Mol> atom(mol, atomDescriptor);
   std::string res;
-  const int atomicNum = atom.atomicNum();
+  const int atomicNum = atom.getAtomicNum();
   if (atom.hasProp(common_properties::_MolFileRLabel)) {
     res = "R#";
   } else if (atomicNum) {
@@ -336,7 +337,7 @@ std::string AtomGetMolFileSymbol(const Mol &mol, AtomRef atomDescriptor,
     if (!atom.hasProp(common_properties::dummyLabel)) {
       res = Queries::genericSymbol(atom);
       if (!res.empty()) {
-        queryListAtoms.set(atom.index());
+        queryListAtoms.set(atom.getIdx());
       } else if (Queries::hasComplexQuery(atom)) {
         if (Queries::isAtomListQuery(atom)) {
           res = "L";
@@ -348,7 +349,7 @@ std::string AtomGetMolFileSymbol(const Mol &mol, AtomRef atomDescriptor,
       }
     } else {
       std::string symb;
-      atom.propIfPresent(common_properties::dummyLabel, symb);
+      atom.getPropIfPresent(common_properties::dummyLabel, symb);
       if (symb == "*") {
         res = "R";
       } else if (symb == "X") {
@@ -391,18 +392,18 @@ unsigned int getAtomParityFlag(const Mol &mol, AtomRef atomDescriptor,
   const MolHandle molecule(mol);
   const AtomHandle<const Mol> atom(mol, atomDescriptor);
   if (!molecule.conformerIs3D(conf) ||
-      !(atom.degree() >= 3 && atom.totalDegree() == 4)) {
+      !(atom.getDegree() >= 3 && atom.getTotalDegree() == 4)) {
     return 0;
   }
 
-  const unsigned int numAtoms = molecule.numAtoms();
-  const RDGeom::Point3D pos = molecule.conformerAtomPos(conf, atom.index());
+  const unsigned int numAtoms = molecule.getNumAtoms();
+  const RDGeom::Point3D pos = molecule.conformerAtomPos(conf, atom.getIdx());
   std::vector<std::pair<unsigned int, RDGeom::Point3D>> vs;
   for (const auto at : atom.neighbors()) {
-    unsigned int idx = at.index();
+    unsigned int idx = at.getIdx();
     RDGeom::Point3D v = molecule.conformerAtomPos(conf, idx);
     v -= pos;
-    if (at.atomicNum() == 1) {
+    if (at.getAtomicNum() == 1) {
       idx += numAtoms;
     }
     vs.emplace_back(idx, v);
@@ -425,7 +426,7 @@ unsigned int getAtomParityFlag(const Mol &mol, AtomRef atomDescriptor,
 template <class Mol, class AtomRef>
 bool hasNonDefaultValence(const Mol &mol, AtomRef atomDescriptor) {
   const AtomHandle<const Mol> atom(mol, atomDescriptor);
-  if (atom.numRadicalElectrons() != 0) {
+  if (atom.getNumRadicalElectrons() != 0) {
     return true;
   }
   // for queries and atoms which don't have computed properties, the answer is
@@ -434,13 +435,13 @@ bool hasNonDefaultValence(const Mol &mol, AtomRef atomDescriptor) {
     return false;
   }
 
-  const int atomicNum = atom.atomicNum();
+  const int atomicNum = atom.getAtomicNum();
   if (atomicNum == 1 || SmilesWrite::inOrganicSubset(atomicNum)) {
     // for the ones we "know", we may have to specify the valence if it's
     // not the default value
-    auto effAtomicNum = atomicNum - atom.formalCharge();
-    return atom.hydrogenCountFixed() &&
-           (static_cast<int>(atom.explicitValence()) !=
+    auto effAtomicNum = atomicNum - atom.getFormalCharge();
+    return atom.getNoImplicit() &&
+           (static_cast<int>(atom.getValence(Atom::ValenceType::EXPLICIT)) !=
             PeriodicTable::getTable()->getDefaultValence(effAtomicNum));
   }
   return true;
@@ -458,7 +459,8 @@ void GetMolFileAtomProperties(const Mol &mol, AtomRef atomDescriptor,
   parityFlag = 0;
   x = y = z = 0.0;
 
-  if (!atom.propIfPresent(common_properties::molAtomMapNumber, atomMapNumber)) {
+  if (!atom.getPropIfPresent(common_properties::molAtomMapNumber,
+                             atomMapNumber)) {
     // XXX FIX ME->should we fail here? previously we would not assign
     // the atomMapNumber if it didn't exist which could result in garbage
     //  values.
@@ -466,26 +468,26 @@ void GetMolFileAtomProperties(const Mol &mol, AtomRef atomDescriptor,
   }
 
   if (molecule.hasConformer(conf)) {
-    const RDGeom::Point3D pos = molecule.conformerAtomPos(conf, atom.index());
+    const RDGeom::Point3D pos = molecule.conformerAtomPos(conf, atom.getIdx());
     x = pos.x;
     y = pos.y;
     z = pos.z;
-    const auto chiralTag = atom.chiralTag();
+    const auto chiralTag = atom.getChiralTag();
     if (molecule.conformerIs3D(conf) && chiralTag != Atom::CHI_UNSPECIFIED &&
-        chiralTag != Atom::CHI_OTHER && atom.degree() >= 3 &&
-        atom.totalDegree() == 4) {
+        chiralTag != Atom::CHI_OTHER && atom.getDegree() >= 3 &&
+        atom.getTotalDegree() == 4) {
       parityFlag = getAtomParityFlag(mol, atom.descriptor(), conf);
     }
   }
 
   if (hasNonDefaultValence(mol, atom.descriptor())) {
-    if (atom.totalDegree() == 0) {
+    if (atom.getTotalDegree() == 0) {
       // Specify zero valence for elements/metals without neighbors
       // or hydrogens (degree 0) instead of writing them as radicals.
       totValence = 15;
     } else {
       // write the total valence for other atoms
-      totValence = atom.totalValence() % 15;
+      totValence = atom.getTotalValence() % 15;
     }
   }
 }
@@ -520,8 +522,8 @@ std::string GetMolFileAtomLine(const Mol &mol, AtomRef atomDescriptor,
   inversionFlag = 0;
   exactChangeFlag = 0;
 
-  atom.propIfPresent(common_properties::molRxnRole, rxnComponentType);
-  atom.propIfPresent(common_properties::molRxnComponent, rxnComponentNumber);
+  atom.getPropIfPresent(common_properties::molRxnRole, rxnComponentType);
+  atom.getPropIfPresent(common_properties::molRxnComponent, rxnComponentNumber);
 
   std::string symbol = AtomGetMolFileSymbol<Queries>(mol, atom.descriptor(),
                                                      true, queryListAtoms);
@@ -557,16 +559,16 @@ int BondGetMolFileSymbol(const Mol &mol, BondRef bondDescriptor) {
   // FIX: should eventually recognize queries
   int res = Queries::bondSymbol(bond);
   if (!res) {
-    switch (bond.bondType()) {
+    switch (bond.getBondType()) {
       case Bond::SINGLE:
-        if (bond.isAromatic()) {
+        if (bond.getIsAromatic()) {
           res = 4;
         } else {
           res = 1;
         }
         break;
       case Bond::DOUBLE:
-        if (bond.isAromatic()) {
+        if (bond.getIsAromatic()) {
           res = 4;
         } else {
           res = 2;
@@ -611,11 +613,11 @@ std::string GetMolFileBondLine(const Mol &mol, const RingInfo &rings,
   std::stringstream ss;
   if (reverse) {
     // switch the begin and end atoms on the bond line
-    ss << std::setw(3) << bond.endAtomIndex() + 1;
-    ss << std::setw(3) << bond.beginAtomIndex() + 1;
+    ss << std::setw(3) << bond.getEndAtomIdx() + 1;
+    ss << std::setw(3) << bond.getBeginAtomIdx() + 1;
   } else {
-    ss << std::setw(3) << bond.beginAtomIndex() + 1;
-    ss << std::setw(3) << bond.endAtomIndex() + 1;
+    ss << std::setw(3) << bond.getBeginAtomIdx() + 1;
+    ss << std::setw(3) << bond.getEndAtomIdx() + 1;
   }
   ss << std::setw(3) << symbol;
   ss << " " << std::setw(2) << dirCode;
@@ -639,7 +641,7 @@ std::string GetV3000MolFileAtomLine(const Mol &mol, AtomRef atomDescriptor,
   GetMolFileAtomProperties(mol, atom.descriptor(), conf, totValence,
                            atomMapNumber, parityFlag, x, y, z);
 
-  const auto atomIdx = atom.index();
+  const auto atomIdx = atom.getIdx();
   std::stringstream ss;
   ss << "M  V30 " << atomIdx + 1;
 
@@ -676,8 +678,8 @@ std::string GetV3000MolFileAtomLine(const Mol &mol, AtomRef atomDescriptor,
   ss << " " << atomMapNumber;
 
   // Extra atom properties.
-  int chg = atom.formalCharge();
-  int isotope = atom.isotope();
+  int chg = atom.getFormalCharge();
+  int isotope = atom.getIsotope();
   if (parityFlag != 0) {
     ss << " CFG=" << parityFlag;
   }
@@ -690,7 +692,7 @@ std::string GetV3000MolFileAtomLine(const Mol &mol, AtomRef atomDescriptor,
     // Online examples seem to have integer (isotope) values and Marvin won't
     // even read something that has a float.
     // We'll go with the int.
-    int mass = static_cast<int>(std::round(atom.mass()));
+    int mass = static_cast<int>(std::round(atom.getMass()));
     // dummies may have an isotope set but they always have a mass of zero:
     if (!mass) {
       mass = isotope;
@@ -698,8 +700,8 @@ std::string GetV3000MolFileAtomLine(const Mol &mol, AtomRef atomDescriptor,
     ss << " MASS=" << mass;
   }
 
-  unsigned int nRadEs = atom.numRadicalElectrons();
-  if (nRadEs != 0 && atom.totalDegree() != 0) {
+  unsigned int nRadEs = atom.getNumRadicalElectrons();
+  if (nRadEs != 0 && atom.getTotalDegree() != 0) {
     if (nRadEs % 2) {
       nRadEs = 2;
     } else {
@@ -717,51 +719,56 @@ std::string GetV3000MolFileAtomLine(const Mol &mol, AtomRef atomDescriptor,
   }
   if (symbol == "R#") {
     unsigned int rLabel = 1;
-    atom.propIfPresent(common_properties::_MolFileRLabel, rLabel);
+    atom.getPropIfPresent(common_properties::_MolFileRLabel, rLabel);
     ss << " RGROUPS=(1 " << rLabel << ")";
   }
 
   {
     int iprop;
-    if (atom.propIfPresent(common_properties::molAttachOrder, iprop) && iprop) {
+    if (atom.getPropIfPresent(common_properties::molAttachOrder, iprop) &&
+        iprop) {
       ss << " ATTCHORD=" << iprop;
     }
-    if (atom.propIfPresent(common_properties::molAttachPoint, iprop) && iprop) {
+    if (atom.getPropIfPresent(common_properties::molAttachPoint, iprop) &&
+        iprop) {
       ss << " ATTCHPT=" << iprop;
     }
-    if (atom.propIfPresent(common_properties::molAtomSeqId, iprop) && iprop) {
+    if (atom.getPropIfPresent(common_properties::molAtomSeqId, iprop) &&
+        iprop) {
       ss << " SEQID=" << iprop;
     }
     {
       std::string sprop;
-      if (atom.propIfPresent(common_properties::molAtomSeqName, sprop)) {
+      if (atom.getPropIfPresent(common_properties::molAtomSeqName, sprop)) {
         ss << " SEQNAME=" << sprop;
       }
     }
-    if (atom.propIfPresent(common_properties::molRxnExactChange, iprop) &&
+    if (atom.getPropIfPresent(common_properties::molRxnExactChange, iprop) &&
         iprop) {
       ss << " EXACHG=" << iprop;
     }
-    if (atom.propIfPresent(common_properties::molInversionFlag, iprop) &&
+    if (atom.getPropIfPresent(common_properties::molInversionFlag, iprop) &&
         iprop) {
       if (iprop == 1 || iprop == 2) {
         ss << " INVRET=" << iprop;
       }
     }
-    if (atom.propIfPresent(common_properties::molStereoCare, iprop) && iprop) {
+    if (atom.getPropIfPresent(common_properties::molStereoCare, iprop) &&
+        iprop) {
       ss << " STBOX=" << iprop;
     }
-    if (atom.propIfPresent(common_properties::molSubstCount, iprop) && iprop) {
+    if (atom.getPropIfPresent(common_properties::molSubstCount, iprop) &&
+        iprop) {
       ss << " SUBST=" << iprop;
     }
-    if (atom.propIfPresent(common_properties::molRingBondCount, iprop) &&
+    if (atom.getPropIfPresent(common_properties::molRingBondCount, iprop) &&
         iprop) {
       ss << " RBCNT=" << iprop;
     }
   }
   {
     std::string sprop;
-    if (atom.propIfPresent(common_properties::molAtomClass, sprop)) {
+    if (atom.getPropIfPresent(common_properties::molAtomClass, sprop)) {
       ss << " CLASS=" << sprop;
     }
   }
@@ -778,16 +785,16 @@ int GetV3000BondCode(const Mol &mol, BondRef bondDescriptor) {
   // FIX: should eventually recognize queries
   int res = Queries::bondSymbol(bond);
   if (!res) {
-    switch (bond.bondType()) {
+    switch (bond.getBondType()) {
       case Bond::SINGLE:
-        if (bond.isAromatic()) {
+        if (bond.getIsAromatic()) {
           res = 4;
         } else {
           res = 1;
         }
         break;
       case Bond::DOUBLE:
-        if (bond.isAromatic()) {
+        if (bond.getIsAromatic()) {
           res = 4;
         } else {
           res = 2;
@@ -841,12 +848,12 @@ void createZBOSubstanceGroups(Mol &mol) {
   const MolHandle molecule(mol);
   auto bsg = molecule.newSubstanceGroup("DAT");
   bsg.setProp("FIELDNAME", "ZBO");
-  boost::dynamic_bitset<> atomsAffected(molecule.numAtoms(), 0);
+  boost::dynamic_bitset<> atomsAffected(molecule.getNumAtoms(), 0);
   for (const auto bond : molecule.bonds()) {
-    if (bond.bondType() == Bond::ZERO) {
-      bsg.addBondWithIdx(bond.index());
-      atomsAffected[bond.beginAtomIndex()] = 1;
-      atomsAffected[bond.endAtomIndex()] = 1;
+    if (bond.getBondType() == Bond::ZERO) {
+      bsg.addBondWithIdx(bond.getIdx());
+      atomsAffected[bond.getBeginAtomIdx()] = 1;
+      atomsAffected[bond.getEndAtomIdx()] = 1;
     }
   }
   if (atomsAffected.any()) {
@@ -863,17 +870,17 @@ void createZBOSubstanceGroups(Mol &mol) {
     std::string zsgText;
     for (auto i = 0u; i < atomsAffected.size(); ++i) {
       if (atomsAffected[i]) {
-        const auto atom = molecule.atom(i);
+        const auto atom = molecule.getAtomWithIdx(i);
         asg.addAtomWithIdx(i);
         if (!asgText.empty()) {
           asgText += ";";
         }
-        asgText += std::to_string(atom.totalNumHs());
+        asgText += std::to_string(atom.getTotalNumHs());
         zsg.addAtomWithIdx(i);
         if (!zsgText.empty()) {
           zsgText += ";";
         }
-        zsgText += std::to_string(atom.formalCharge());
+        zsgText += std::to_string(atom.getFormalCharge());
       }
     }
     molecule.addSubstanceGroup(std::move(bsg));
@@ -912,15 +919,15 @@ std::string GetV3000MolFileBondLine(const Mol &mol, const RingInfo &rings,
   }
 
   std::stringstream ss;
-  ss << "M  V30 " << bond.index() + 1;
+  ss << "M  V30 " << bond.getIdx() + 1;
   ss << " " << GetV3000BondCode<Queries>(mol, bond.descriptor());
   if (reverse) {
     // switch the begin and end atoms on the bond line
-    ss << " " << bond.endAtomIndex() + 1;
-    ss << " " << bond.beginAtomIndex() + 1;
+    ss << " " << bond.getEndAtomIdx() + 1;
+    ss << " " << bond.getBeginAtomIdx() + 1;
   } else {
-    ss << " " << bond.beginAtomIndex() + 1;
-    ss << " " << bond.endAtomIndex() + 1;
+    ss << " " << bond.getBeginAtomIdx() + 1;
+    ss << " " << bond.getEndAtomIdx() + 1;
   }
   if (dirCode != 0) {
     ss << " CFG=" << BondStereoCodeV2000ToV3000(dirCode);
@@ -931,22 +938,23 @@ std::string GetV3000MolFileBondLine(const Mol &mol, const RingInfo &rings,
 
   {
     int iprop;
-    if (bond.propIfPresent(common_properties::molReactStatus, iprop) && iprop) {
+    if (bond.getPropIfPresent(common_properties::molReactStatus, iprop) &&
+        iprop) {
       ss << " RXCTR=" << iprop;
     }
   }
 
   {
     std::string sprop;
-    if (bond.propIfPresent(common_properties::molStereoCare, sprop) &&
+    if (bond.getPropIfPresent(common_properties::molStereoCare, sprop) &&
         sprop != "0") {
       ss << " STBOX=" << sprop;
     }
-    if (bond.propIfPresent(common_properties::_MolFileBondEndPts, sprop) &&
+    if (bond.getPropIfPresent(common_properties::_MolFileBondEndPts, sprop) &&
         sprop != "0") {
       ss << " ENDPTS=" << sprop;
     }
-    if (bond.propIfPresent(common_properties::_MolFileBondAttach, sprop) &&
+    if (bond.getPropIfPresent(common_properties::_MolFileBondAttach, sprop) &&
         sprop != "0") {
       ss << " ATTACH=" << sprop;
     }
@@ -1018,13 +1026,13 @@ template <class Queries, class Mol>
 std::string getV3000CTAB(Mol &mol, const boost::dynamic_bitset<> &wasAromatic,
                          int confId, unsigned int precision) {
   const MolHandle molecule(mol);
-  auto nAtoms = molecule.numAtoms();
-  auto nBonds = molecule.numBonds();
-  const auto &sgroups = molecule.substanceGroups();
+  auto nAtoms = molecule.getNumAtoms();
+  auto nBonds = molecule.getNumBonds();
+  const auto &sgroups = molecule.getSubstanceGroups();
   auto nSGroups = sgroups.size();
 
   unsigned chiralFlag = 0;
-  molecule.propIfPresent(common_properties::_MolFileChiralFlag, chiralFlag);
+  molecule.getPropIfPresent(common_properties::_MolFileChiralFlag, chiralFlag);
 
   const auto conf = conformerToWrite(mol, confId);
 
@@ -1047,13 +1055,13 @@ std::string getV3000CTAB(Mol &mol, const boost::dynamic_bitset<> &wasAromatic,
 
   auto wedgeBonds = molecule.pickBondsToWedge(conf);
   if (nBonds) {
-    const RingInfo &rings = *molecule.ringInfo();
+    const RingInfo &rings = *molecule.getRingInfo();
     res += "M  V30 BEGIN BOND\n";
 
     for (const auto bond : molecule.bonds()) {
       res += GetV3000MolFileBondLine<Queries>(mol, rings, bond.descriptor(),
                                               wedgeBonds, conf,
-                                              wasAromatic[bond.index()]);
+                                              wasAromatic[bond.getIdx()]);
       res += "\n";
     }
     res += "M  V30 END BOND\n";
@@ -1069,7 +1077,7 @@ std::string getV3000CTAB(Mol &mol, const boost::dynamic_bitset<> &wasAromatic,
   }
 
   std::string pval;
-  if (molecule.propIfPresent(common_properties::molFileLinkNodes, pval)) {
+  if (molecule.getPropIfPresent(common_properties::molFileLinkNodes, pval)) {
     std::vector<std::string> linknodes;
     boost::split(linknodes, pval, boost::is_any_of("|"));
     for (const auto &linknode : linknodes) {
@@ -1091,11 +1099,11 @@ std::string outputMolToMolBlock(Mol &mol, int confId, MolFileFormat whichFormat,
   std::string res;
   unsigned int nAtoms, nBonds, nLists, chiralFlag, nsText, nRxnComponents;
   unsigned int nReactants, nProducts, nIntermediates;
-  nAtoms = molecule.numAtoms();
-  nBonds = molecule.numBonds();
+  nAtoms = molecule.getNumAtoms();
+  nBonds = molecule.getNumBonds();
   nLists = 0;
 
-  unsigned int nSGroups = molecule.substanceGroups().size();
+  unsigned int nSGroups = molecule.getSubstanceGroups().size();
 
   if (whichFormat == MolFileFormat::V2000 &&
       (nAtoms > 999 || nBonds > 999 || nSGroups > 999)) {
@@ -1110,7 +1118,7 @@ std::string outputMolToMolBlock(Mol &mol, int confId, MolFileFormat whichFormat,
   nProducts = 0;
   nIntermediates = 0;
 
-  molecule.propIfPresent(common_properties::_MolFileChiralFlag, chiralFlag);
+  molecule.getPropIfPresent(common_properties::_MolFileChiralFlag, chiralFlag);
 
   const auto conf = conformerToWrite(mol, confId);
 
@@ -1134,13 +1142,13 @@ std::string outputMolToMolBlock(Mol &mol, int confId, MolFileFormat whichFormat,
   }
 
   std::string text;
-  if (molecule.propIfPresent(common_properties::_Name, text)) {
+  if (molecule.getPropIfPresent(common_properties::_Name, text)) {
     res += text;
   }
   res += "\n";
 
   // info
-  if (molecule.propIfPresent(common_properties::MolFileInfo, text)) {
+  if (molecule.getPropIfPresent(common_properties::MolFileInfo, text)) {
     res += text;
   } else {
     std::stringstream ss;
@@ -1157,14 +1165,14 @@ std::string outputMolToMolBlock(Mol &mol, int confId, MolFileFormat whichFormat,
   }
   res += "\n";
   // comments
-  if (molecule.propIfPresent(common_properties::MolFileComments, text)) {
+  if (molecule.getPropIfPresent(common_properties::MolFileComments, text)) {
     res += text;
   }
   res += "\n";
 
   bool hasDative = false;
   for (const auto bond : molecule.bonds()) {
-    if (bond.bondType() == Bond::DATIVE) {
+    if (bond.getBondType() == Bond::DATIVE) {
       hasDative = true;
       break;
     }
@@ -1220,11 +1228,11 @@ std::string outputMolToMolBlock(Mol &mol, int confId, MolFileFormat whichFormat,
 
     auto wedgeBonds = molecule.pickBondsToWedge(conf);
 
-    const RingInfo &rings = *molecule.ringInfo();
+    const RingInfo &rings = *molecule.getRingInfo();
     for (const auto bond : molecule.bonds()) {
       res +=
           GetMolFileBondLine<Queries>(mol, rings, bond.descriptor(), wedgeBonds,
-                                      conf, aromaticBonds[bond.index()]);
+                                      conf, aromaticBonds[bond.getIdx()]);
       res += "\n";
     }
 
@@ -1255,13 +1263,13 @@ void kekulizeForMolFile(Mol &mol, bool kekulize,
   const MolHandle molecule(mol);
   // NOTE: kekulize the molecule before writing it out
   // because of the way mol files handle aromaticity
-  if (molecule.needsUpdatePropertyCaches()) {
-    molecule.updatePropertyCaches(false);
+  if (molecule.needsUpdatePropertyCache()) {
+    molecule.updatePropertyCache(false);
   }
-  if (kekulize && molecule.numBonds()) {
+  if (kekulize && molecule.getNumBonds()) {
     for (const auto bond : molecule.bonds()) {
-      if (bond.isAromatic()) {
-        aromaticBonds.set(bond.index());
+      if (bond.getIsAromatic()) {
+        aromaticBonds.set(bond.getIdx());
       }
     }
     molecule.kekulizeForWriting();

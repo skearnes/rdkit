@@ -46,10 +46,10 @@ std::vector<JointRingConstraint> collectJRConstraints(const Mol &mol) {
   };
   for (const auto atom : molecule.atoms()) {
     JointRingIds jrIndices;
-    if (!atom.propIfPresent(common_properties::_CXJointRingIDs, jrIndices)) {
+    if (!atom.getPropIfPresent(common_properties::_CXJointRingIDs, jrIndices)) {
       continue;
     }
-    const unsigned int atomIdx = atom.index();
+    const unsigned int atomIdx = atom.getIdx();
     transfer(jrIndices.joint, atomIdx);
     transfer(jrIndices.excluded, atomIdx, true);
   }

@@ -104,7 +104,7 @@ std::vector<Environment> getEnvironments(
     const AdditionalOutput *additionalOutput, GetDistances getDistances,
     MakeEnvironment makeEnvironment) {
   const MolHandle molecule(mol);
-  const unsigned int atomCount = molecule.numAtoms();
+  const unsigned int atomCount = molecule.getNumAtoms();
   PRECONDITION(!additionalOutput || !additionalOutput->atomToBits ||
                    additionalOutput->atomToBits->size() == atomCount,
                "bad atomToBits size in AdditionalOutput");

@@ -67,7 +67,7 @@ std::vector<Environment> getEnvironments(
 
   std::vector<Environment> result;
 
-  const unsigned int atomCount = molecule.numAtoms();
+  const unsigned int atomCount = molecule.getNumAtoms();
   std::unique_ptr<boost::dynamic_bitset<>> fromAtomsBV;
   if (fromAtoms) {
     fromAtomsBV = std::make_unique<boost::dynamic_bitset<>>(atomCount);
