@@ -88,12 +88,12 @@ class CIPMol {
 
   auto getBonds(AtomRef<Mol> atom) const {
     PRECONDITION(atom != noAtom(), "bad atom")
-    return A::atomBonds(d_mol, atom);
+    return AtomHandle<Mol>(d_mol, atom).bondDescriptors();
   }
 
   auto getNeighbors(AtomRef<Mol> atom) const {
     PRECONDITION(atom != noAtom(), "bad atom")
-    return A::atomNeighbors(d_mol, atom);
+    return AtomHandle<Mol>(d_mol, atom).neighborDescriptors();
   }
 
   // Finds the rings first if the molecule has none.

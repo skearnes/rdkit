@@ -94,13 +94,15 @@ namespace {
 template <class Mol, class BondRef, class AtomAndBonds>
 bool getAtropisomerAtomsAndBonds(const Mol &mol, BondRef bond,
                                  AtomAndBonds atomsAndBondVects[2]) {
-  using A = MolAccessor<Mol>;
-  atomsAndBondVects[0].first = A::beginAtom(mol, bond);
-  atomsAndBondVects[1].first = A::endAtom(mol, bond);
+  atomsAndBondVects[0].first =
+      BondHandle<const Mol>(mol, bond).beginAtomDescriptor();
+  atomsAndBondVects[1].first =
+      BondHandle<const Mol>(mol, bond).endAtomDescriptor();
 
   for (int bondAtomIndex = 0; bondAtomIndex < 2; ++bondAtomIndex) {
     auto &[atom, bonds] = atomsAndBondVects[bondAtomIndex];
-    for (const auto nbrBond : A::atomBonds(mol, atom)) {
+    auto atomBonds = AtomHandle<const Mol>(mol, atom).bondDescriptors();
+    for (const auto nbrBond : atomBonds) {
       if (nbrBond == bond) {
         continue;  // a bond is NOT its own neighbor
       }

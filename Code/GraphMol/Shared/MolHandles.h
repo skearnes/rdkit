@@ -27,7 +27,7 @@
 //! atomsOf, bondsOf, atomAt, bondAt, and bondBetween make handles from a
 //! molecule. Members of the molecule as a whole, and the descriptor members
 //! that need no molecule (hasBond, noBond, noAtom, atomHasOwningMol,
-//! bondHasOwningMol), stay on MolAccessor, as does removeAtom, which
+//! bondHasOwningMol), belong to MolAccessor, as does removeAtom, which
 //! invalidates the atom's handles.
 #ifndef RD_SHARED_MOLHANDLES_H
 #define RD_SHARED_MOLHANDLES_H
@@ -137,6 +137,9 @@ concept AtomHandleApi =
       // The graph, as handles.
       { atom.bonds() } -> std::ranges::input_range;
       { atom.neighbors() } -> std::ranges::input_range;
+      // The graph, as descriptors.
+      { atom.bondDescriptors() } -> std::ranges::input_range;
+      { atom.neighborDescriptors() } -> std::ranges::input_range;
     };
 
 //! The mutators of an atom handle of a molecule that is not const.
@@ -177,6 +180,8 @@ concept BondHandleApi =
       { bond.beginAtomIndex() } -> std::same_as<unsigned int>;
       { bond.endAtomIndex() } -> std::same_as<unsigned int>;
       { bond.otherAtomIndex(0u) } -> std::same_as<unsigned int>;
+      { bond.beginAtomDescriptor() };
+      { bond.endAtomDescriptor() };
       // Type, direction, aromaticity, and conjugation.
       { bond.bondType() } -> std::same_as<Bond::BondType>;
       { bond.bondTypeAsDouble() } -> std::same_as<double>;
