@@ -33,6 +33,7 @@ Removed:
 - **One implicit-hydrogen count** (`4581313b6`). `AtomData` keeps `numImplicitHs` and `implicitHsFixed` in place of `numExplicitHs` and `noImplicit`; `getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take an `AtomEnums::NeighborType`. See README-v2.md's "Hydrogens".
 - **`const` is safe across threads** (`e58479f55`). `v2::SubstanceGroup` inherits `RDProps` privately and wraps its setters in non-`const` methods.
 - **Linear batch edit** ([#130](https://github.com/skearnes/rdkit/pull/130)). `commitBatchEdit` removes the marked bonds, then the marked atoms, in one pass each, rather than one call at a time; `v2::SubstanceGroup` gains v1's batch removal methods.
+- **Property storage owns its values** ([#139](https://github.com/skearnes/rdkit/pull/139)). `PropArray` keeps its values in a vector of their family's type, and a molecule value is an `OwnedRDValue`, so properties copy, move, and destroy through their default members. Names are `std::string_view`s, so lookups allocate nothing. Array access returns nullptr unless every element is set, and `addAtomProp` and `addBondProp` fill an existing property's unset elements. `copyProp`, `copySingleProp`, and `Property`'s unused type accessors are gone.
 
 ## Additions
 
@@ -52,3 +53,4 @@ Each has a test in `Code/GraphMol/V2/`.
 - Dative, other, and three-center bonds contribute to valence as v1's `getBondTypeAsDouble` says (`3132c1da6`).
 - The implicit valence of an atom without a valence cache uses the explicit valence it computes (`4581313b6`).
 - `getAtomMapNum` ignores a cleared map number; removing an element of a property array updates its count of set elements; setting an element twice counts it once ([#129](https://github.com/skearnes/rdkit/pull/129)).
+- Clearing a molecule property or computed properties releases their values; copy-assigning a property copies its values; an out-of-range atom or bond index throws `IndexErrorException` rather than reading or writing past the arrays ([#139](https://github.com/skearnes/rdkit/pull/139)).

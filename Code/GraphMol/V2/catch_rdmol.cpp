@@ -654,16 +654,13 @@ TEST_CASE("RDMol Atom/bond properties") {
   SECTION("Atom prop remove all atoms") {
     mol.setSingleAtomProp(signedIntToken, 1, 7);
     mol.setSingleAtomProp(signedIntToken, 2, 11);
-    int *prop = mol.getAtomPropArrayIfPresent<int>(signedIntToken);
-    REQUIRE(prop != nullptr);
-    CHECK(prop[1] == 7);
-    CHECK(prop[2] == 11);
+    CHECK(mol.getAtomProp<int>(signedIntToken, 1) == 7);
+    CHECK(mol.getAtomProp<int>(signedIntToken, 2) == 11);
 
     mol.clearSingleAtomProp(signedIntToken, 1);
     mol.clearSingleAtomProp(signedIntToken, 2);
 
-    prop = mol.getAtomPropArrayIfPresent<int>(signedIntToken);
-    CHECK(prop == nullptr);
+    CHECK(mol.getPropList(true, true, RDProperties::Scope::ATOM).empty());
   }
 
   SECTION("Bond properties access and override") {
@@ -714,16 +711,13 @@ TEST_CASE("RDMol Atom/bond properties") {
   SECTION("Bond prop remove all bonds") {
     mol.setSingleBondProp(signedIntToken, 1, 7);
     mol.setSingleBondProp(signedIntToken, 2, 11);
-    int *prop = mol.getBondPropArrayIfPresent<int>(signedIntToken);
-    REQUIRE(prop != nullptr);
-    CHECK(prop[1] == 7);
-    CHECK(prop[2] == 11);
+    CHECK(mol.getBondProp<int>(signedIntToken, 1) == 7);
+    CHECK(mol.getBondProp<int>(signedIntToken, 2) == 11);
 
     mol.clearSingleBondProp(signedIntToken, 1);
     mol.clearSingleBondProp(signedIntToken, 2);
 
-    prop = mol.getBondPropArrayIfPresent<int>(signedIntToken);
-    CHECK(prop == nullptr);
+    CHECK(mol.getPropList(true, true, RDProperties::Scope::BOND).empty());
   }
 
   SECTION("Get array prop of different type returns null") {
@@ -2251,7 +2245,7 @@ TEST_CASE("Atom and bond properties after clearing and removal") {
     for (uint32_t i = 0; i < 2; ++i) {
       mol.clearSingleAtomProp(signedIntToken, i);
     }
-    CHECK(mol.getAtomPropArrayIfPresent<int>(signedIntToken) == nullptr);
+    CHECK(mol.getPropList(true, true, RDProperties::Scope::ATOM).empty());
   }
 
   SECTION("Clearing what remains after a batch removal drops the property") {
@@ -2265,7 +2259,7 @@ TEST_CASE("Atom and bond properties after clearing and removal") {
     for (uint32_t i = 0; i < 2; ++i) {
       mol.clearSingleAtomProp(signedIntToken, i);
     }
-    CHECK(mol.getAtomPropArrayIfPresent<int>(signedIntToken) == nullptr);
+    CHECK(mol.getPropList(true, true, RDProperties::Scope::ATOM).empty());
   }
 
   SECTION("Clearing what remains after removing bonds drops the property") {
@@ -2275,18 +2269,190 @@ TEST_CASE("Atom and bond properties after clearing and removal") {
     mol.removeBond(2);
     mol.removeBond(1);
     mol.clearSingleBondProp(signedIntToken, 0);
-    CHECK(mol.getBondPropArrayIfPresent<int>(signedIntToken) == nullptr);
+    CHECK(mol.getPropList(true, true, RDProperties::Scope::BOND).empty());
   }
 
   SECTION("Clearing a property set twice drops it") {
     mol.setSingleAtomProp(signedIntToken, 0, 1);
     mol.setSingleAtomProp(signedIntToken, 0, 2);
     mol.clearSingleAtomProp(signedIntToken, 0);
-    CHECK(mol.getAtomPropArrayIfPresent<int>(signedIntToken) == nullptr);
+    CHECK(mol.getPropList(true, true, RDProperties::Scope::ATOM).empty());
 
     mol.setSingleBondProp(signedIntToken, 0, 1);
     mol.setSingleBondProp(signedIntToken, 0, 2);
     mol.clearSingleBondAllProps(0);
+    CHECK(mol.getPropList(true, true, RDProperties::Scope::BOND).empty());
+  }
+}
+
+namespace {
+// Counts its live copies, so a test can tell whether a value leaked.
+struct Counted {
+  static inline int live = 0;
+  Counted() { ++live; }
+  Counted(const Counted &) { ++live; }
+  ~Counted() { --live; }
+};
+}  // namespace
+
+TEST_CASE("Property storage") {
+  using RDProperties::Scope;
+  auto molPtr = butane();
+  RDMol &mol = *molPtr;
+
+  SECTION("Clearing computed properties releases their values") {
+    {
+      RDMol counted;
+      counted.addMolProp(PropToken("computed"), Counted(), true);
+      counted.addMolProp(PropToken("kept"), Counted());
+      counted.clearComputedProps();
+      CHECK(counted.hasProp(PropToken("kept")));
+      CHECK(Counted::live == 1);
+    }
+    CHECK(Counted::live == 0);
+  }
+
+  SECTION("Clearing a molecule property releases its value") {
+    {
+      RDMol counted;
+      counted.addMolProp("cleared", Counted());
+      counted.addMolProp("kept", Counted());
+      counted.clearMolPropIfPresent("cleared");
+      CHECK(Counted::live == 1);
+    }
+    CHECK(Counted::live == 0);
+  }
+
+  SECTION("Clearing one element's property releases its value") {
+    mol.setSingleAtomProp("counted", 0, Counted());
+    mol.setSingleAtomProp("counted", 1, Counted());
+    CHECK(Counted::live == 2);
+    mol.clearSingleAtomProp("counted", 0);
+    CHECK(Counted::live == 1);
+    mol.clearSingleAtomAllProps(1);
+    CHECK(Counted::live == 0);
+  }
+
+  SECTION("Copies of a molecule own their property values") {
+    {
+      RDMol original;
+      original.addAtom();
+      original.setSingleAtomProp("counted", 0, Counted());
+      original.addMolProp("counted", Counted());
+      RDMol copy(original);
+      CHECK(Counted::live == 4);
+      RDMol assigned;
+      assigned = copy;
+      CHECK(Counted::live == 6);
+      RDMol moved(std::move(assigned));
+      CHECK(Counted::live == 6);
+    }
+    CHECK(Counted::live == 0);
+  }
+
+  SECTION("A value of another type converts the values when allowed") {
+    auto family = [&mol]() {
+      return mol.beginProps(true, Scope::ATOM)->getRawType();
+    };
+    mol.setSingleAtomProp(signedIntToken, 0, 1);
+    CHECK_THROWS_AS(mol.setSingleAtomProp(signedIntToken, 1, 3u),
+                    ValueErrorException);
+    CHECK_THROWS_AS(mol.setSingleAtomProp(signedIntToken, 1, 2.5),
+                    ValueErrorException);
+    mol.setSingleAtomProp(signedIntToken, 1, 3u, false, true);
+    CHECK(family() == RDProperties::PropertyType::INT32);
+    mol.setSingleAtomProp(signedIntToken, 2, std::string("x"), false, true);
+    CHECK(family() == RDProperties::PropertyType::ANY);
+    CHECK(mol.getAtomProp<int>(signedIntToken, 0) == 1);
+    CHECK(mol.getAtomProp<unsigned int>(signedIntToken, 1) == 3u);
+    CHECK(mol.getAtomProp<std::string>(signedIntToken, 2) == "x");
+    CHECK(!mol.hasAtomProp(signedIntToken, 3));
+  }
+
+  SECTION("Lookups take names as strings") {
+    mol.setSingleAtomProp(signedIntToken, 1, 7);
+    mol.addMolProp("molecule", 2);
+    CHECK(mol.hasAtomProp("signed int", 1));
+    CHECK(mol.hasAtomProp(std::string("signed int"), 1));
+    CHECK(mol.getAtomProp<int>(std::string_view("signed int"), 1) == 7);
+    CHECK(mol.getMolProp<int>(PropToken("molecule")) == 2);
+    mol.clearSingleAtomProp(std::string("signed int"), 1);
+    CHECK(!mol.hasAtomProp(signedIntToken, 1));
+  }
+
+  SECTION("Copying a property onto another copies its values") {
+    mol.addAtomProp(signedIntToken, 3);
+    mol.addAtomProp(floatToken, 2.0f);
+    mol.setSingleAtomProp(floatToken, 1, 4.0f);
+    auto it = mol.beginProps(true, Scope::ATOM);
+    RDProperties::Property copy = *it;
+    ++it;
+    copy = *it;
+    CHECK(copy.name() == floatToken);
+    CHECK(rdvalue_cast<float>(copy.getValueAsRDValue(1).get()) == 4.0f);
+  }
+
+  SECTION("Element property calls reject out-of-range indices") {
+    mol.addAtomProp(signedIntToken, 3);
+    mol.addBondProp(signedIntToken, 3);
+    int value = 0;
+    CHECK_THROWS_AS(mol.setSingleAtomProp(signedIntToken, 4, 1),
+                    IndexErrorException);
+    CHECK_THROWS_AS(mol.setSingleAtomProp(unusedToken, 4, 1),
+                    IndexErrorException);
+    CHECK_THROWS_AS(mol.hasAtomProp(signedIntToken, 4), IndexErrorException);
+    CHECK_THROWS_AS(mol.hasAtomProp(unusedToken, 4), IndexErrorException);
+    CHECK_THROWS_AS(mol.getAtomProp<int>(signedIntToken, 4),
+                    IndexErrorException);
+    CHECK_THROWS_AS(mol.getAtomPropIfPresent(signedIntToken, 4, value),
+                    IndexErrorException);
+    CHECK_THROWS_AS(mol.getAtomPropIfPresent(unusedToken, 4, value),
+                    IndexErrorException);
+    CHECK_THROWS_AS(mol.clearSingleAtomProp(signedIntToken, 4),
+                    IndexErrorException);
+    CHECK_THROWS_AS(mol.clearSingleAtomAllProps(4), IndexErrorException);
+    CHECK_THROWS_AS(mol.getPropList(true, true, Scope::ATOM, 4),
+                    IndexErrorException);
+    CHECK_THROWS_AS(mol.beginProps(true, Scope::ATOM, 4), IndexErrorException);
+
+    CHECK_THROWS_AS(mol.setSingleBondProp(signedIntToken, 3, 1),
+                    IndexErrorException);
+    CHECK_THROWS_AS(mol.hasBondProp(signedIntToken, 3), IndexErrorException);
+    CHECK_THROWS_AS(mol.getBondProp<int>(signedIntToken, 3),
+                    IndexErrorException);
+    CHECK_THROWS_AS(mol.getBondPropIfPresent(signedIntToken, 3, value),
+                    IndexErrorException);
+    CHECK_THROWS_AS(mol.clearSingleBondProp(signedIntToken, 3),
+                    IndexErrorException);
+    CHECK_THROWS_AS(mol.clearSingleBondAllProps(3), IndexErrorException);
+    CHECK_THROWS_AS(mol.getPropList(true, true, Scope::BOND, 3),
+                    IndexErrorException);
+    CHECK_THROWS_AS(mol.beginProps(true, Scope::BOND, 3), IndexErrorException);
+
+    CHECK(mol.getAtomProp<int>(signedIntToken, 3) == 3);
+    CHECK(mol.getBondProp<int>(signedIntToken, 2) == 3);
+  }
+
+  SECTION("Whole-array access needs every element set") {
+    mol.setSingleAtomProp(signedIntToken, 1, 7);
+    CHECK(mol.getAtomPropArrayIfPresent<int>(signedIntToken) == nullptr);
+    int *atomValues = mol.addAtomProp(signedIntToken, 5);
+    REQUIRE(atomValues != nullptr);
+    CHECK(atomValues[0] == 5);
+    CHECK(atomValues[1] == 7);
+    CHECK(mol.getAtomProp<int>(signedIntToken, 0) == 5);
+    CHECK(mol.getAtomPropArrayIfPresent<int>(signedIntToken) == atomValues);
+
+    mol.setSingleBondProp(signedIntToken, 1, 7);
+    CHECK(mol.getBondPropArrayIfPresent<int>(signedIntToken) == nullptr);
+    int *bondValues = mol.addBondProp(signedIntToken, 5);
+    REQUIRE(bondValues != nullptr);
+    CHECK(bondValues[1] == 7);
+    CHECK(mol.getBondProp<int>(signedIntToken, 2) == 5);
+
+    mol.addAtom();
+    mol.addBond(3, 4, BondType::SINGLE);
+    CHECK(mol.getAtomPropArrayIfPresent<int>(signedIntToken) == nullptr);
     CHECK(mol.getBondPropArrayIfPresent<int>(signedIntToken) == nullptr);
   }
 }

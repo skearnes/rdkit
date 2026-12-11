@@ -18,6 +18,7 @@
 #include <RDGeneral/export.h>
 #include <RDGeneral/types.h>
 #include <GraphMol/V2/PropToken.h>
+#include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
 #include <GraphMol/Conformer.h>  // ConformerException
 #include <GraphMol/MonomerInfo.h>
@@ -25,14 +26,19 @@
 #include <GraphMol/StereoGroup.h>  // StereoGroupType
 #include <Query/Query.h>
 
+#include <boost/container/vector.hpp>
 #include <boost/dynamic_bitset.hpp>
 
+#include <any>
 #include <cstdint>
 #include <exception>
 #include <limits>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <unordered_map>
+#include <variant>
 #include <vector>
 
 namespace RDKit::v2 {
@@ -485,164 +491,203 @@ inline PropertyType RDValueTagToPropertyType(
   }
 }
 
-//! Variant for holding scalar array properties
-struct RDKIT_GRAPHMOLV2_EXPORT PropArray {
-  //! Number of elements
-  uint32_t size = 0;
-  //! Scalar family
-  PropertyType family;
-  //! Data pointer
-  void *data = nullptr;
-  //! Mask for set values (bool);
-  std::unique_ptr<bool[]> isSetMask = nullptr;
-  uint32_t numSet = 0;
+//! Builds an RDValue holding \c value, which the caller then owns. An RDValue
+//! is copied deeply, and a C string is stored as a std::string.
+template <typename T>
+RDValue makeRDValue(const T &value) {
+  if constexpr (std::is_same_v<T, RDValue>) {
+    RDValue result;
+    copy_rdvalue(result, value);
+    return result;
+  } else if constexpr (std::is_convertible_v<const T &, const char *>) {
+    const char *text = value;
+    return RDValue(std::string(text == nullptr ? "" : text));
+  } else {
+    return RDValue(value);
+  }
+}
 
-  PropArray();
-  PropArray(uint32_t size, PropertyType family, bool isSet);
-  PropArray(const PropArray &other);
-  PropArray &operator=(const PropArray &other);
-  PropArray(PropArray &&other);
-  PropArray &operator=(PropArray &&other);
-  ~PropArray() noexcept;
+//! Converts \c value to T as from_rdvalue does, except that a PropToken reads
+//! as its string.
+template <typename T>
+T fromRDValue(const RDValue &value) {
+  if constexpr (std::is_same_v<std::remove_cv_t<std::remove_reference_t<T>>,
+                               std::string>) {
+    if (value.getTag() == RDTypeTag::AnyTag) {
+      const auto &any = rdvalue_cast<const std::any &>(value);
+      if (const auto *token = std::any_cast<PropToken>(&any)) {
+        return token->getString();
+      }
+    }
+    std::string result;
+    rdvalue_tostring(value, result);
+    return result;
+  } else {
+    return from_rdvalue<T>(value);
+  }
+}
 
-  //! Set up array data.
-  void construct(bool isSet);
+//! Owns an RDValue: copies are deep, and destruction releases its data.
+class OwnedRDValue {
+  RDValue d_value;
 
-  //! Tear down array data
-  void destroy();
+ public:
+  OwnedRDValue() = default;
+  //! Holds \c value, as makeRDValue builds it.
+  template <typename T,
+            typename = std::enable_if_t<!std::is_same_v<T, OwnedRDValue>>>
+  explicit OwnedRDValue(const T &value) : d_value(makeRDValue(value)) {}
+  OwnedRDValue(const OwnedRDValue &other)
+      : d_value(makeRDValue(other.d_value)) {}
+  OwnedRDValue(OwnedRDValue &&other) noexcept : d_value(other.release()) {}
+  OwnedRDValue &operator=(const OwnedRDValue &other) {
+    if (this != &other) {
+      OwnedRDValue copy(other);
+      *this = std::move(copy);
+    }
+    return *this;
+  }
+  OwnedRDValue &operator=(OwnedRDValue &&other) noexcept {
+    if (this != &other) {
+      RDValue::cleanup_rdvalue(d_value);
+      d_value = other.release();
+    }
+    return *this;
+  }
+  ~OwnedRDValue() { RDValue::cleanup_rdvalue(d_value); }
 
-  //! Cast an array data point to an RDValue containing that data point.
-  RDValue toRDValue(uint32_t idx) const;
+  const RDValue &get() const { return d_value; }
 
+  //! Returns the value, which the caller then owns, and leaves this empty.
+  RDValue release() {
+    const RDValue result = d_value;
+    d_value = RDValue();
+    return result;
+  }
+};
+
+//! The vector a PropArray keeps values of type T in. Its vector of bool holds
+//! real bools, so the array can hand out a pointer to them.
+template <typename T>
+using PropVector =
+    std::conditional_t<std::is_same_v<T, bool>, boost::container::vector<bool>,
+                       std::vector<T>>;
+
+//! Whether \c a and \c b are both the 32-bit or both the 64-bit integers, of
+//! either signedness.
+constexpr bool sameSizeIntegerFamilies(PropertyType a, PropertyType b) {
+  const auto is32 = [](PropertyType family) {
+    return family == PropertyType::INT32 || family == PropertyType::UINT32;
+  };
+  const auto is64 = [](PropertyType family) {
+    return family == PropertyType::INT64 || family == PropertyType::UINT64;
+  };
+  return (is32(a) && is32(b)) || (is64(a) && is64(b));
+}
+
+//! One property's values for every atom or every bond, and which are set
+class RDKIT_GRAPHMOLV2_EXPORT PropArray {
+ public:
+  //! The values, in a vector of their family's type. The alternatives follow
+  //! the order of PropertyType.
+  using Storage =
+      std::variant<PropVector<char>, PropVector<bool>, PropVector<int32_t>,
+                   PropVector<uint32_t>, PropVector<int64_t>,
+                   PropVector<uint64_t>, PropVector<float>, PropVector<double>,
+                   PropVector<OwnedRDValue>>;
+
+  PropArray() = default;
+  //! Makes \c size unset elements of \c family's type.
+  PropArray(uint32_t size, PropertyType family);
+
+  uint32_t size() const { return static_cast<uint32_t>(d_isSet.size()); }
+  PropertyType family() const {
+    return static_cast<PropertyType>(d_values.index());
+  }
+  bool isSet(uint32_t index) const { return d_isSet[index]; }
+  uint32_t numSet() const { return d_numSet; }
+
+  //! Returns the values if they have type T, else nullptr.
+  template <typename T>
+  PropVector<T> *valuesIf() {
+    return std::get_if<PropVector<T>>(&d_values);
+  }
+  //! \overload
+  template <typename T>
+  const PropVector<T> *valuesIf() const {
+    return std::get_if<PropVector<T>>(&d_values);
+  }
+
+  //! Sets element \c index to \c value. Unless the values are RDValues, which
+  //! take any type, \c value must have their type, or that of the same size
+  //! and the other signedness.
+  template <typename T>
+  void setValue(uint32_t index, const T &value) {
+    std::visit(
+        [index, &value](auto &values) {
+          using Stored = typename std::decay_t<decltype(values)>::value_type;
+          if constexpr (std::is_same_v<Stored, OwnedRDValue>) {
+            values[index] = OwnedRDValue(value);
+          } else if constexpr (std::is_same_v<Stored, T> ||
+                               sameSizeIntegerFamilies(
+                                   TypeToPropertyType<Stored>::family,
+                                   TypeToPropertyType<T>::family)) {
+            values[index] = static_cast<Stored>(value);
+          } else {
+            throw ValueErrorException("Property type mismatch");
+          }
+        },
+        d_values);
+    if (!d_isSet[index]) {
+      d_isSet[index] = true;
+      ++d_numSet;
+    }
+  }
+
+  //! Marks element \c index unset and releases an RDValue's data.
+  void unset(uint32_t index);
+
+  //! Returns a copy of element \c index as an RDValue.
+  OwnedRDValue toRDValue(uint32_t index) const;
+
+  //! Returns element \c index converted to T, as fromRDValue converts.
   template <typename T>
   T getValueAs(uint32_t index) const {
     using RawType = std::remove_cv_t<std::remove_reference_t<T>>;
-    // There are 4 combinations of scalar/RDvalue request/content we need to
-    // account for.
-    // Note that any invalid conversions, such as int to vector of int, will be
-    // caught via RDValue cast.
-    if constexpr (TypeToPropertyType<RawType>::family == PropertyType::ANY) {
-      // Case where we need an RDValue and have one already.
-      if (family == PropertyType::ANY) {
-        const RDValue &caster = static_cast<const RDValue *>(data)[index];
-        if constexpr (std::is_same_v<RawType, std::string>) {
-          std::string res;
-          // Check if the RDValue contains a PropToken and handle it specially
-          if (caster.getTag() == RDTypeTag::AnyTag) {
-            try {
-              const auto &anyVal = rdvalue_cast<const std::any &>(caster);
-              if (anyVal.type() == typeid(PropToken)) {
-                return std::any_cast<PropToken>(anyVal).getString();
-              }
-            } catch (...) {
-              // Fall through to rdvalue_tostring
-            }
-          }
-          rdvalue_tostring(caster, res);
-          return res;
-        } else {
-          return from_rdvalue<T>(caster);
-        }
-      }
-      // Case where we need an RDValue but have a scalar.
-      else {
-        RDValue caster = toRDValue(index);
-        if constexpr (std::is_same_v<RawType, std::string>) {
-          std::string res;
-          try {
-            rdvalue_tostring(caster, res);
-            RDValue::cleanup_rdvalue(caster);
-            return res;
-          } catch (...) {
-            RDValue::cleanup_rdvalue(caster);
-            throw;
-          }
-        } else {
-          try {
-            T res = rdvalue_cast<T>(caster);
-            RDValue::cleanup_rdvalue(caster);
-            return res;
-          } catch (...) {
-            RDValue::cleanup_rdvalue(caster);
-            throw;
-          }
-        }
-      }
-    } else {
-      // Case where we need a scalar but have an RDValue.
-      if (family == PropertyType::ANY) {
-        const RDValue &caster = static_cast<const RDValue *>(data)[index];
-        return from_rdvalue<T>(caster);
-      }
-      // Case where we have a scalar and need a scalar.
-      else {
-        if (family == TypeToPropertyType<RawType>::family) {
-          return static_cast<T *>(data)[index];
-        }
-        RDValue tempVal = toRDValue(index);
-        try {
-          T res = rdvalue_cast<T>(tempVal);
-          RDValue::cleanup_rdvalue(tempVal);
-          return res;
-        } catch (...) {
-          RDValue::cleanup_rdvalue(tempVal);
-          throw;
-        };
+    if (const auto *values = valuesIf<OwnedRDValue>()) {
+      return fromRDValue<T>((*values)[index].get());
+    }
+    if constexpr (TypeToPropertyType<RawType>::family != PropertyType::ANY) {
+      if (const auto *values = valuesIf<RawType>()) {
+        return (*values)[index];
       }
     }
+    return fromRDValue<T>(toRDValue(index).get());
   }
 
-  PropertyType getType(uint32_t index) const {
-    if (family != PropertyType::ANY) {
-      return family;
-    }
-    return RDValueTagToPropertyType(
-        static_cast<RDValue *>(data)[index].getTag());
-  }
-
-  // For code requesting values as if from an RDValue to know
-  // what type to request.
-  decltype(std::declval<RDValue>().getTag()) getRDValueTag(
-      uint32_t index) const {
-    switch (family) {
-      case PropertyType::CHAR:
-        // TODO: Should char be treated as an integer or a string?
-        // String would require changes in PropArray::toRDValue,
-        // for getValueAs to work correctly.
-        return RDTypeTag::AnyTag;
-      case PropertyType::BOOL:
-        return RDTypeTag::BoolTag;
-      case PropertyType::INT32:
-        return RDTypeTag::IntTag;
-      case PropertyType::UINT32:
-        return RDTypeTag::UnsignedIntTag;
-      case PropertyType::INT64:
-        // Be cautious of possible integer overflow
-        return RDTypeTag::IntTag;
-      case PropertyType::UINT64:
-        // Be cautious of possible integer overflow
-        return RDTypeTag::UnsignedIntTag;
-      case PropertyType::FLOAT:
-        return RDTypeTag::FloatTag;
-      case PropertyType::DOUBLE:
-        return RDTypeTag::DoubleTag;
-      case PropertyType::ANY:
-        return static_cast<RDValue *>(data)[index].getTag();
-    }
-    return RDTypeTag::EmptyTag;
-  }
-
-  //! Adds a single new property to the end of the array.
+  //! Adds an unset element at the end.
   void appendElement();
-  //! Removes an element from the array.
+  //! Removes element \c index.
   void removeElement(uint32_t index);
   //! Removes the elements set in \c removed, which has one bit per element.
   void removeElements(const boost::dynamic_bitset<> &removed);
 
-  //! Converts storage type to RDValue, family PropertyType::ANY,
-  //! or does nothing if already RDValue.
+  //! Stores the values as RDValues, if they are not already.
   void convertToRDValue();
+
+ private:
+  Storage d_values;
+  std::vector<bool> d_isSet;
+  uint32_t d_numSet = 0;
 };
+
+static_assert(
+    std::is_same_v<std::variant_alternative_t<size_t(PropertyType::DOUBLE),
+                                              PropArray::Storage>,
+                   PropVector<double>>);
+static_assert(std::is_same_v<std::variant_alternative_t<
+                                 size_t(PropertyType::ANY), PropArray::Storage>,
+                             PropVector<OwnedRDValue>>);
 
 class RDKIT_GRAPHMOLV2_EXPORT PropIterator;
 
@@ -652,131 +697,40 @@ enum class Scope : uint8_t {
   BOND   // 1 value per bond
 };
 
+//! A named property of a molecule, or of every atom or every bond
 class RDKIT_GRAPHMOLV2_EXPORT Property {
   PropToken d_name;
-  Scope d_scope;
-  bool d_isComputed;
-  RDValue d_inPlaceData;
+  Scope d_scope = Scope::MOL;
+  bool d_isComputed = false;
+  //! The value of a molecule property
+  OwnedRDValue d_inPlaceData;
+  //! The values of an atom or bond property
   PropArray d_arrayData;
 
   friend class PropIterator;
   friend class RDKit::v2::RDMol;
 
-  // Don't access the constructors or assignment operators outside of RDMol.
-  // They're public so that the standard library functions and classes have
-  // access, for example std::vector and its use of std::move.
  public:
-  // Default initialization just needs to indicate a type with no allocation.
-  Property() : d_name(), d_scope(Scope::MOL), d_isComputed(false) {}
-  Property(Property &&other) noexcept
-      : d_name(std::move(other.d_name)),
-        d_scope(other.d_scope),
-        d_isComputed(other.d_isComputed),
-        d_inPlaceData(std::move(other.d_inPlaceData)),
-        d_arrayData(std::move(other.d_arrayData)) {
-    // If a move constructor is ever added to RDValue, setting the type here
-    // may not be required and may be invalid, but the static_assert will
-    // force someone to check what the correct behaviour should be.
-    static_assert(std::is_trivially_move_constructible_v<RDValue>);
-    if (std::is_trivially_move_constructible_v<RDValue>) {
-      other.d_inPlaceData.type = RDTypeTag::EmptyTag;
-    }
-  }
-  ~Property() { RDValue::cleanup_rdvalue(d_inPlaceData); }
-  Property &operator=(Property &&other) noexcept {
-    if (this == &other) {
-      return *this;
-    }
-    d_name = std::move(other.d_name);
-    d_scope = other.d_scope;
-    d_isComputed = other.d_isComputed;
-    d_inPlaceData = std::move(other.d_inPlaceData);
-    // If a move constructor is ever added to RDValue, setting the type here
-    // may not be required and may be invalid, but the static_assert will
-    // force someone to check what the correct behaviour should be.
-    static_assert(std::is_trivially_move_constructible_v<RDValue>);
-    if (std::is_trivially_move_constructible_v<RDValue>) {
-      other.d_inPlaceData.type = RDTypeTag::EmptyTag;
-    }
-    d_arrayData = std::move(other.d_arrayData);
-    return *this;
-  }
-  Property(const Property &other)
-      : d_name(other.d_name),
-        d_scope(other.d_scope),
-        d_isComputed(other.d_isComputed),
-        d_arrayData(other.d_arrayData) {
-    copy_rdvalue(d_inPlaceData, other.d_inPlaceData);
-  }
-  Property &operator=(const Property &other) {
-    if (this == &other) {
-      return *this;
-    }
-    d_name = other.d_name;
-    d_scope = other.d_scope;
-    d_isComputed = other.d_isComputed;
-    copy_rdvalue(d_inPlaceData, other.d_inPlaceData);
-    d_arrayData = other.d_arrayData;
-    return *this;
-  }
-
   const PropToken &name() const { return d_name; }
   Scope scope() const { return d_scope; }
   bool isComputed() const { return d_isComputed; }
 
-  template <typename T>
-  void setVal(const T &val) {
-    PRECONDITION(d_scope == Scope::MOL, "In-place data only for MOL scope");
-    RDValue::cleanup_rdvalue(d_inPlaceData);
-    d_inPlaceData = val;
-  }
-  void setVal(const RDValue &val) {
-    PRECONDITION(d_scope == Scope::MOL, "In-place data only for MOL scope");
-    copy_rdvalue(d_inPlaceData, val);
-  }
-  void setVal(const char *val) {
-    std::string s(val);
-    setVal(s);
-  }
-
-  template <typename T>
-  T getVal() {
-    PRECONDITION(d_scope == Scope::MOL, "In-place data only for MOL scope");
-    return rdvalue_cast<T>(d_inPlaceData);
-  }
-
+  //! Returns the family of an atom or bond property's values. A molecule
+  //! property's is PropertyType::ANY.
   PropertyType getRawType() const {
     if (d_scope == Scope::MOL) {
       return PropertyType::ANY;
     }
-    return d_arrayData.family;
+    return d_arrayData.family();
   }
 
-  PropertyType getType() const {
-    PRECONDITION(d_scope == Scope::MOL, "In-place data only for MOL scope");
-    return RDValueTagToPropertyType(d_inPlaceData.getTag());
-  }
-  PropertyType getType(uint32_t index) const {
-    PRECONDITION(d_scope != Scope::MOL, "Array data only for non-MOL scope");
-    return d_arrayData.getType(index);
-  }
-
-  auto getRDValueTag() const {
-    PRECONDITION(d_scope == Scope::MOL, "In-place data only for MOL scope");
-    return d_inPlaceData.getTag();
-  }
-  auto getRDValueTag(uint32_t index) const {
-    PRECONDITION(d_scope != Scope::MOL, "Array data only for non-MOL scope");
-    return d_arrayData.getRDValueTag(index);
-  }
-
-  // Get property value as RDValue for pickling
-  RDValue getValueAsRDValue(uint32_t index = 0) const {
+  //! Returns a copy of the value: that of element \c index, for an atom or
+  //! bond property.
+  OwnedRDValue getValueAsRDValue(uint32_t index = 0) const {
     if (d_scope == Scope::MOL) {
       return d_inPlaceData;
-    } else {
-      return d_arrayData.toRDValue(index);
     }
+    return d_arrayData.toRDValue(index);
   }
 };
 
@@ -795,7 +749,7 @@ class RDKIT_GRAPHMOLV2_EXPORT PropIterator {
       return false;
     }
     if (d_scope != Scope::MOL && d_index != anyIndexMarker &&
-        !d_current->d_arrayData.isSetMask[d_index]) {
+        !d_current->d_arrayData.isSet(d_index)) {
       return false;
     }
     return true;
@@ -837,8 +791,8 @@ class RDKIT_GRAPHMOLV2_EXPORT PropIterator {
     PRECONDITION(d_includeComputed || !d_current->isComputed(),
                  "PropIterator::operator* isComputed");
     PRECONDITION(d_scope == Scope::MOL || d_index == anyIndexMarker ||
-                     (d_index < d_current->d_arrayData.size &&
-                      d_current->d_arrayData.isSetMask[d_index]),
+                     (d_index < d_current->d_arrayData.size() &&
+                      d_current->d_arrayData.isSet(d_index)),
                  "PropIterator::operator* index")
     return *d_current;
   }
@@ -847,7 +801,7 @@ class RDKIT_GRAPHMOLV2_EXPORT PropIterator {
   PropIterator &operator++() {
     PRECONDITION(d_current != d_end, "PropIterator::operator++ end");
     PRECONDITION(d_scope == Scope::MOL || d_index == anyIndexMarker ||
-                     d_index < d_current->d_arrayData.size,
+                     d_index < d_current->d_arrayData.size(),
                  "PropIterator::operator++ index");
     while (true) {
       ++d_current;
@@ -1242,9 +1196,13 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
     return bondDataIndices;
   }
 
-  bool hasProp(const PropToken &name) const;
-  bool hasAtomProp(const PropToken &name, uint32_t index) const;
-  bool hasBondProp(const PropToken &name, uint32_t index) const;
+  // Property names are views: a PropToken, a std::string, or a string
+  // literal. Calls that take an atom or bond index throw IndexErrorException
+  // when it is out of range.
+
+  bool hasProp(std::string_view name) const;
+  bool hasAtomProp(std::string_view name, uint32_t index) const;
+  bool hasBondProp(std::string_view name, uint32_t index) const;
 
   std::vector<std::string> getPropList(
       bool includePrivate = true, bool includeComputed = true,
@@ -1255,6 +1213,10 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
       bool includeComputed = true,
       RDProperties::Scope scope = RDProperties::Scope::MOL,
       uint32_t index = RDProperties::PropIterator::anyIndexMarker) const {
+    if (scope != RDProperties::Scope::MOL &&
+        index != RDProperties::PropIterator::anyIndexMarker) {
+      checkElementIndex(scope, index);
+    }
     return RDProperties::PropIterator(properties.cbegin(), properties.cend(),
                                       includeComputed, scope, index);
   }
@@ -1264,344 +1226,183 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
         RDProperties::PropIterator::anyIndexMarker);
   }
 
+  //! Returns molecule property \c name, or throws KeyErrorException.
   template <typename T>
-  T getMolProp(const PropToken &name) const {
+  T getMolProp(std::string_view name) const {
     const RDProperties::Property *prop =
         findProp(name, RDProperties::Scope::MOL);
     if (prop == nullptr) {
-      throw KeyErrorException(name.getString());
+      throw KeyErrorException(std::string(name));
     }
-    return from_rdvalue<T>(prop->d_inPlaceData);
+    return RDProperties::fromRDValue<T>(prop->d_inPlaceData.get());
   }
 
+  //! Returns atom \c index's property \c name, or throws KeyErrorException.
   template <typename T>
-  T getAtomProp(const PropToken &name, uint32_t index) const {
-    const RDProperties::Property *prop =
-        findProp(name, RDProperties::Scope::ATOM);
-    if (prop == nullptr || !prop->d_arrayData.isSetMask[index]) {
-      throw KeyErrorException(name.getString());
-    }
-    return prop->d_arrayData.getValueAs<T>(index);
+  T getAtomProp(std::string_view name, uint32_t index) const {
+    return getElementProp<T>(name, RDProperties::Scope::ATOM, index);
   }
 
+  //! Returns bond \c index's property \c name, or throws KeyErrorException.
   template <typename T>
-  T getBondProp(const PropToken &name, uint32_t index) const {
-    const RDProperties::Property *prop =
-        findProp(name, RDProperties::Scope::BOND);
-    if (prop == nullptr || !prop->d_arrayData.isSetMask[index]) {
-      throw KeyErrorException(name.getString());
-    }
-    return prop->d_arrayData.getValueAs<T>(index);
+  T getBondProp(std::string_view name, uint32_t index) const {
+    return getElementProp<T>(name, RDProperties::Scope::BOND, index);
   }
 
-  //! Populates res with the property with token name, if present. Returns
-  //! whether token was found.
+  //! Sets \c res to molecule property \c name and returns true, or returns
+  //! false if there is none.
   template <typename T>
-  bool getMolPropIfPresent(const PropToken &name, T &res) const {
+  bool getMolPropIfPresent(std::string_view name, T &res) const {
     const RDProperties::Property *prop =
         findProp(name, RDProperties::Scope::MOL);
     if (prop == nullptr) {
       return false;
     }
-    if constexpr (std::is_same_v<T, std::string>) {
-      rdvalue_tostring(prop->d_inPlaceData, res);
-    } else {
-      res = from_rdvalue<T>(prop->d_inPlaceData);
-    }
+    res = RDProperties::fromRDValue<T>(prop->d_inPlaceData.get());
     return true;
   }
 
-  //! Populates res with the property with token name, if present. Returns
-  //! whether token was found.
+  //! Sets \c res to atom \c index's property \c name and returns true, or
+  //! returns false if it has none.
   template <typename T>
-  bool getAtomPropIfPresent(const PropToken &name, uint32_t index,
+  bool getAtomPropIfPresent(std::string_view name, uint32_t index,
                             T &res) const {
-    return getArrayPropIfPresent<T>(name, RDProperties::Scope::ATOM, index,
-                                    res);
+    return getElementPropIfPresent<T>(name, RDProperties::Scope::ATOM, index,
+                                      res);
   }
 
-  //! Populates res with the property with token name, if present. Returns
-  //! whether token was found.
+  //! Sets \c res to bond \c index's property \c name and returns true, or
+  //! returns false if it has none.
   template <typename T>
-  bool getBondPropIfPresent(const PropToken &name, uint32_t index,
+  bool getBondPropIfPresent(std::string_view name, uint32_t index,
                             T &res) const {
-    return getArrayPropIfPresent<T>(name, RDProperties::Scope::BOND, index,
-                                    res);
+    return getElementPropIfPresent<T>(name, RDProperties::Scope::BOND, index,
+                                      res);
   }
 
-  //! Returns pointer to array of atom properties with token name, or nullptr if
-  //! not present. Returns nullptr if the property is not a basic scalar type
-  //! (use getAtomPropIfPresent).
+  //! Returns the values of atom property \c name, one per atom, or nullptr
+  //! unless every atom has one and they are a scalar type T. Use
+  //! getAtomPropIfPresent for other types.
   template <typename T>
-  T *getAtomPropArrayIfPresent(const PropToken &name) {
-    if constexpr (RDProperties::TypeToPropertyType<T>::family ==
-                  RDProperties::PropertyType::ANY) {
-      return nullptr;
-    }
-    const RDProperties::Property *prop =
-        findProp(name, RDProperties::Scope::ATOM);
-    if (prop == nullptr) {
-      return nullptr;
-    }
-    if (prop->d_arrayData.family !=
-        RDProperties::TypeToPropertyType<T>::family) {
-      return nullptr;
-    }
-    return static_cast<T *>(prop->d_arrayData.data);
+  T *getAtomPropArrayIfPresent(std::string_view name) {
+    return propArrayIfPresent<T>(*this, name, RDProperties::Scope::ATOM);
   }
-
   //! \overload
   template <typename T>
-  const T *getAtomPropArrayIfPresent(const PropToken &name) const {
-    if constexpr (RDProperties::TypeToPropertyType<T>::family ==
-                  RDProperties::PropertyType::ANY) {
-      return nullptr;
-    }
-    const RDProperties::Property *prop =
-        findProp(name, RDProperties::Scope::ATOM);
-    if (prop == nullptr) {
-      return nullptr;
-    }
-    if (prop->d_arrayData.family !=
-        RDProperties::TypeToPropertyType<T>::family) {
-      return nullptr;
-    }
-    return static_cast<T *>(prop->d_arrayData.data);
+  const T *getAtomPropArrayIfPresent(std::string_view name) const {
+    return propArrayIfPresent<T>(*this, name, RDProperties::Scope::ATOM);
   }
 
-  //! Returns pointer to array of bond properties with token name, or nullptr if
-  //! not present. Returns nullptr if the property is not a basic scalar type
-  //! (use getBondPropIfPresent).
+  //! Returns the values of bond property \c name, one per bond, or nullptr
+  //! unless every bond has one and they are a scalar type T. Use
+  //! getBondPropIfPresent for other types.
   template <typename T>
-  T *getBondPropArrayIfPresent(const PropToken &name) {
-    if constexpr (RDProperties::TypeToPropertyType<T>::family ==
-                  RDProperties::PropertyType::ANY) {
-      return nullptr;
-    }
-    const RDProperties::Property *prop =
-        findProp(name, RDProperties::Scope::BOND);
-    if (prop == nullptr) {
-      return nullptr;
-    }
-    if (prop->d_arrayData.family !=
-        RDProperties::TypeToPropertyType<T>::family) {
-      return nullptr;
-    }
-    return static_cast<T *>(prop->d_arrayData.data);
+  T *getBondPropArrayIfPresent(std::string_view name) {
+    return propArrayIfPresent<T>(*this, name, RDProperties::Scope::BOND);
   }
-
   //! \overload
   template <typename T>
-  const T *getBondPropArrayIfPresent(const PropToken &name) const {
-    if constexpr (RDProperties::TypeToPropertyType<T>::family ==
-                  RDProperties::PropertyType::ANY) {
-      return nullptr;
-    }
-    const RDProperties::Property *prop =
-        findProp(name, RDProperties::Scope::BOND);
-    if (prop == nullptr) {
-      return nullptr;
-    }
-    if (prop->d_arrayData.family !=
-        RDProperties::TypeToPropertyType<T>::family) {
-      return nullptr;
-    }
-    return static_cast<T *>(prop->d_arrayData.data);
+  const T *getBondPropArrayIfPresent(std::string_view name) const {
+    return propArrayIfPresent<T>(*this, name, RDProperties::Scope::BOND);
   }
 
-  //! Adds a property with token name and value to the molecule. If the property
-  //! already exists, it is overwritten.
+  //! Sets molecule property \c name to \c value, replacing any it had.
   template <typename T>
-  void addMolProp(const PropToken &name, const T &value,
+  void addMolProp(std::string_view name, const T &value,
                   bool computed = false) {
-    if (RDProperties::Property *prop = findProp(name, RDProperties::Scope::MOL);
-        prop != nullptr) {
-      prop->setVal(value);
-      prop->d_isComputed = computed;
-      return;
+    RDProperties::Property *prop = findProp(name, RDProperties::Scope::MOL);
+    if (prop == nullptr) {
+      prop = &addEmptyProp(name, RDProperties::Scope::MOL,
+                           RDProperties::PropertyType::ANY);
     }
-    RDProperties::Property &newProp = properties.emplace_back();
-    newProp.d_name = std::move(name);
-    newProp.d_scope = RDProperties::Scope::MOL;
-    newProp.d_isComputed = computed;
-    newProp.setVal(value);
+    prop->d_inPlaceData = RDProperties::OwnedRDValue(value);
+    prop->d_isComputed = computed;
   }
 
   //! Alias of addMolProp
   template <typename T>
-  void setMolProp(const PropToken &name, const T &value,
+  void setMolProp(std::string_view name, const T &value,
                   bool computed = false) {
     addMolProp(name, value, computed);
   }
 
-  //! Adds a property array with token name and value for all atoms
-  //! Returns a pointer to the array if a scalar type, or nullptr if not.
+  //! Gives every atom property \c name: atoms that have it keep their values
+  //! and the rest get \c defaultValue. A property of another type than T is
+  //! replaced. Returns the values if T is a scalar type, else nullptr.
   template <typename T>
-  T *addAtomProp(const PropToken &name, T defaultValue, bool computed = false) {
-    RDProperties::Property *newProp = addPerElementProp<T>(
-        name, RDProperties::Scope::ATOM, defaultValue, computed);
-    if constexpr (RDProperties::TypeToPropertyType<T>::family ==
-                  RDProperties::PropertyType::ANY) {
-      return nullptr;
-    }
-    return static_cast<T *>(newProp->d_arrayData.data);
+  T *addAtomProp(std::string_view name, T defaultValue, bool computed = false) {
+    addPerElementProp(name, RDProperties::Scope::ATOM, defaultValue, computed);
+    return getAtomPropArrayIfPresent<T>(name);
   }
 
-  //! Adds a property array with token name and value for all bonds
-  //! Returns a pointer to the array if a scalar type, or nullptr if not.
+  //! Gives every bond property \c name: bonds that have it keep their values
+  //! and the rest get \c defaultValue. A property of another type than T is
+  //! replaced. Returns the values if T is a scalar type, else nullptr.
   template <typename T>
-  T *addBondProp(const PropToken &name, T defaultValue, bool computed = false) {
-    RDProperties::Property *newProp = addPerElementProp<T>(
-        name, RDProperties::Scope::BOND, defaultValue, computed);
-    if constexpr (RDProperties::TypeToPropertyType<T>::family ==
-                  RDProperties::PropertyType::ANY) {
-      return nullptr;
-    }
-    return static_cast<T *>(newProp->d_arrayData.data);
+  T *addBondProp(std::string_view name, T defaultValue, bool computed = false) {
+    addPerElementProp(name, RDProperties::Scope::BOND, defaultValue, computed);
+    return getBondPropArrayIfPresent<T>(name);
   }
 
-  //! Sets an atom property at the given index
+  //! Sets atom \c index's property \c name. A value of another type than the
+  //! property's throws ValueErrorException unless \c supportTypeMismatch is
+  //! true, which stores the property's values as RDValues as needed.
   template <typename T>
-  void setSingleAtomProp(const PropToken &name, const std::uint32_t index,
+  void setSingleAtomProp(std::string_view name, const std::uint32_t index,
                          const T &value, bool computed = false,
                          bool supportTypeMismatch = false) {
-    setSingleProp<T>(name, RDProperties::Scope::ATOM, index, value, computed,
-                     supportTypeMismatch);
+    setSingleProp(name, RDProperties::Scope::ATOM, index, value, computed,
+                  supportTypeMismatch);
   }
 
-  //! Sets a bond property at the given index
+  //! Sets bond \c index's property \c name, as setSingleAtomProp does.
   template <typename T>
-  void setSingleBondProp(const PropToken &name, const std::uint32_t index,
+  void setSingleBondProp(std::string_view name, const std::uint32_t index,
                          const T &value, bool computed = false,
                          bool supportTypeMismatch = false) {
-    setSingleProp<T>(name, RDProperties::Scope::BOND, index, value, computed,
-                     supportTypeMismatch);
+    setSingleProp(name, RDProperties::Scope::BOND, index, value, computed,
+                  supportTypeMismatch);
   }
 
-  //! Clears a molecule property if present
-  void clearMolPropIfPresent(const PropToken &name) {
-    for (auto it = properties.begin(), end = properties.end(); it != end;
-         ++it) {
-      if (it->name() == name && it->scope() == RDProperties::Scope::MOL) {
-        properties.erase(it);
-        return;
-      }
-    }
+  //! Clears molecule property \c name if present
+  void clearMolPropIfPresent(std::string_view name) {
+    clearPropIfPresent(name, RDProperties::Scope::MOL);
+  }
+  //! Clears atom property \c name from every atom, if present
+  void clearAtomPropIfPresent(std::string_view name) {
+    clearPropIfPresent(name, RDProperties::Scope::ATOM);
+  }
+  //! Clears bond property \c name from every bond, if present
+  void clearBondPropIfPresent(std::string_view name) {
+    clearPropIfPresent(name, RDProperties::Scope::BOND);
   }
 
-  //! Clears all atom props with the given name
-  void clearAtomPropIfPresent(const PropToken &name) {
-    for (auto it = properties.begin(), end = properties.end(); it != end;
-         ++it) {
-      if (it->name() == name && it->scope() == RDProperties::Scope::ATOM) {
-        properties.erase(it);
-        return;
-      }
-    }
-  }
-
-  //! Clears all bond props with the given name
-  void clearBondPropIfPresent(const PropToken &name) {
-    for (auto it = properties.begin(), end = properties.end(); it != end;
-         ++it) {
-      if (it->name() == name && it->scope() == RDProperties::Scope::BOND) {
-        properties.erase(it);
-        return;
-      }
-    }
-  }
-
-  //! Clears a single atom prop at the given index
-  void clearSingleAtomProp(const PropToken &name,
+  //! Clears atom \c atomIndex's property \c name, if present
+  void clearSingleAtomProp(std::string_view name,
                            const std::uint32_t atomIndex) {
-    for (auto it = properties.begin(), end = properties.end(); it != end;
-         ++it) {
-      if (it->name() == name && it->scope() == RDProperties::Scope::ATOM &&
-          it->d_arrayData.isSetMask[atomIndex]) {
-        --it->d_arrayData.numSet;
-        if (it->d_arrayData.numSet == 0) {
-          properties.erase(it);
-          return;
-        }
-        it->d_arrayData.isSetMask[atomIndex] = false;
-        return;
-      }
-    }
+    clearSingleProp(name, RDProperties::Scope::ATOM, atomIndex);
   }
-
-  //! Clears a single bond prop at the given index
-  void clearSingleBondProp(const PropToken &name,
+  //! Clears bond \c bondIndex's property \c name, if present
+  void clearSingleBondProp(std::string_view name,
                            const std::uint32_t bondIndex) {
-    for (auto it = properties.begin(), end = properties.end(); it != end;
-         ++it) {
-      if (it->name() == name && it->scope() == RDProperties::Scope::BOND &&
-          it->d_arrayData.isSetMask[bondIndex]) {
-        --it->d_arrayData.numSet;
-        if (it->d_arrayData.numSet == 0) {
-          properties.erase(it);
-          return;
-        }
-        it->d_arrayData.isSetMask[bondIndex] = false;
-        return;
-      }
-    }
+    clearSingleProp(name, RDProperties::Scope::BOND, bondIndex);
   }
 
-  //! Clears all props for a given atom
+  //! Clears atom \c atomIndex's properties, or only its computed ones
   void clearSingleAtomAllProps(const std::uint32_t atomIndex,
                                const bool onlyComputed = false) {
-    for (auto it = properties.begin(), end = properties.end(); it != end;) {
-      bool erased = false;
-      if (it->scope() == RDProperties::Scope::ATOM &&
-          (!onlyComputed || it->isComputed()) &&
-          it->d_arrayData.isSetMask[atomIndex]) {
-        --it->d_arrayData.numSet;
-        if (it->d_arrayData.numSet == 0) {
-          it = properties.erase(it);
-          end = properties.end();
-          erased = true;
-        } else {
-          it->d_arrayData.isSetMask[atomIndex] = false;
-        }
-      }
-      if (!erased) {
-        ++it;
-      }
-    }
+    clearSingleElementAllProps(RDProperties::Scope::ATOM, atomIndex,
+                               onlyComputed);
   }
-
-  //! Clears all props for a given bond
+  //! Clears bond \c bondIndex's properties, or only its computed ones
   void clearSingleBondAllProps(const std::uint32_t bondIndex,
                                const bool onlyComputed = false) {
-    for (auto it = properties.begin(), end = properties.end(); it != end;) {
-      bool erased = false;
-      if (it->scope() == RDProperties::Scope::BOND &&
-          (!onlyComputed || it->isComputed()) &&
-          it->d_arrayData.isSetMask[bondIndex]) {
-        --it->d_arrayData.numSet;
-        if (it->d_arrayData.numSet == 0) {
-          it = properties.erase(it);
-          end = properties.end();
-          erased = true;
-        } else {
-          it->d_arrayData.isSetMask[bondIndex] = false;
-        }
-      }
-      if (!erased) {
-        ++it;
-      }
-    }
+    clearSingleElementAllProps(RDProperties::Scope::BOND, bondIndex,
+                               onlyComputed);
   }
+
   //! Clear all mol, atom, and bond properties.
   void clearProps();
-
-  void copyProp(const PropToken &destinationName, const RDMol &sourceMol,
-                const PropToken &sourceName,
-                RDProperties::Scope scope = RDProperties::Scope::MOL);
-  void copySingleProp(const PropToken &destinationName,
-                      uint32_t destinationIndex, const RDMol &sourceMol,
-                      const PropToken &sourceName, uint32_t sourceIndex,
-                      RDProperties::Scope scope);
 
   //! Associates an atom index with a bookmark
   void setAtomBookmark(int atomIdx, int mark);
@@ -1828,221 +1629,140 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   //! does for each in decreasing order.
   void batchRemoveAtoms(const boost::dynamic_bitset<> &removed);
 
-  //! Returns handle to property if found, else nullptr
-  const RDProperties::Property *findProp(const PropToken &name,
+  //! Returns the number of atoms or of bonds, for \c scope.
+  uint32_t numElements(RDProperties::Scope scope) const {
+    return scope == RDProperties::Scope::ATOM ? getNumAtoms() : getNumBonds();
+  }
+
+  //! Throws IndexErrorException unless \c index is that of an atom or a bond,
+  //! for \c scope.
+  void checkElementIndex(RDProperties::Scope scope, uint32_t index) const;
+
+  //! Returns property \c name of \c scope, or nullptr; \c MolType is RDMol
+  //! or const RDMol.
+  template <typename MolType>
+  static auto *findPropIn(MolType &mol, std::string_view name,
+                          RDProperties::Scope scope) {
+    for (auto &property : mol.properties) {
+      if (property.d_scope == scope && property.d_name.getString() == name) {
+        return &property;
+      }
+    }
+    return static_cast<decltype(&mol.properties.front())>(nullptr);
+  }
+
+  const RDProperties::Property *findProp(std::string_view name,
                                          RDProperties::Scope scope) const {
-    for (const auto &property : properties) {
-      if (property.name() == name && property.scope() == scope) {
-        return &property;
-      }
-    }
-    return nullptr;
+    return findPropIn(*this, name, scope);
   }
-
-  //! Non-const overload
-  RDProperties::Property *findProp(const PropToken &name,
+  RDProperties::Property *findProp(std::string_view name,
                                    RDProperties::Scope scope) {
-    for (auto &property : properties) {
-      if (property.name() == name && property.scope() == scope) {
-        return &property;
-      }
-    }
-    return nullptr;
+    return findPropIn(*this, name, scope);
   }
 
-  //! Adds a new array property for bonds or atoms.
-  template <typename T>
-  RDProperties::Property *addPerElementProp(const PropToken &name,
-                                            RDProperties::Scope scope,
-                                            const T &defaultValue,
-                                            bool computed = false,
-                                            bool setAll = true) {
-    // Throw if not atom or bond scope
-    if (scope != RDProperties::Scope::ATOM &&
-        scope != RDProperties::Scope::BOND) {
-      throw ValueErrorException(
-          "Per-element properties must be atom or bond scope");
-    }
-    RDProperties::Property *existing = findProp(name, scope);
-    if (existing != nullptr) {
-      if (existing->d_arrayData.family ==
-          RDProperties::TypeToPropertyType<T>::family) {
-        existing->d_isComputed = computed;
-        return existing;
-      }
-      // If we have an existing prop with the wrong type, clear it.
-      if (scope == RDProperties::Scope::ATOM) {
-        clearAtomPropIfPresent(name);
-      } else {
-        clearBondPropIfPresent(name);
-      }
-    }
+  //! Appends property \c name of \c scope, with no value set.
+  RDProperties::Property &addEmptyProp(std::string_view name,
+                                       RDProperties::Scope scope,
+                                       RDProperties::PropertyType family);
 
-    const uint32_t numElements =
-        scope == RDProperties::Scope::ATOM ? getNumAtoms() : getNumBonds();
-    RDProperties::Property &newProperty = properties.emplace_back();
-    newProperty.d_name = name;
-    newProperty.d_scope = scope;
-    newProperty.d_isComputed = computed;
-    newProperty.d_arrayData.size = numElements;
-    newProperty.d_arrayData.family =
-        RDProperties::TypeToPropertyType<T>::family;
-    newProperty.d_arrayData.construct(setAll);
-
+  //! Returns the values of atom or bond property \c name, or nullptr unless
+  //! every element has one and they have type T; \c MolType is RDMol or
+  //! const RDMol.
+  template <typename T, typename MolType>
+  static auto *propArrayIfPresent(MolType &mol, std::string_view name,
+                                  RDProperties::Scope scope) {
+    using Result = std::conditional_t<std::is_const_v<MolType>, const T, T>;
     if constexpr (RDProperties::TypeToPropertyType<T>::family ==
                   RDProperties::PropertyType::ANY) {
-      auto *data = static_cast<RDValue *>(newProperty.d_arrayData.data);
-      for (uint32_t i = 0; i < numElements; ++i) {
-        if constexpr (std::is_same_v<T, RDValue>) {
-          copy_rdvalue(data[i], defaultValue);
-        } else if constexpr (std::is_same_v<T, const char *>) {
-          data[i] = std::string(defaultValue);
-        } else {
-          data[i] = defaultValue;
-        }
-      }
+      return static_cast<Result *>(nullptr);
     } else {
-      auto *data = static_cast<T *>(newProperty.d_arrayData.data);
-      for (uint32_t i = 0; i < numElements; ++i) {
-        data[i] = defaultValue;
+      auto *prop = mol.findProp(name, scope);
+      if (prop == nullptr ||
+          prop->d_arrayData.numSet() != prop->d_arrayData.size()) {
+        return static_cast<Result *>(nullptr);
       }
+      auto *values = prop->d_arrayData.template valuesIf<T>();
+      return values == nullptr ? static_cast<Result *>(nullptr)
+                               : values->data();
     }
-    return &newProperty;
-  }
-
-  // Overload to treat const char* as a string
-  RDProperties::Property *addPerElementProp(const PropToken &name,
-                                            RDProperties::Scope scope,
-                                            const char *defaultValue,
-                                            bool computed = false,
-                                            bool setAll = true) {
-    std::string s = defaultValue == nullptr ? "" : defaultValue;
-    return addPerElementProp(name, scope, s, computed, setAll);
   }
 
   template <typename T>
-  void setSingleProp(const PropToken &name, const RDProperties::Scope scope,
-                     const std::uint32_t index, const T &value,
-                     bool computed = false, bool supportTypeMismatch = false) {
-    RDProperties::Property *existing = findProp(name, scope);
-    if (existing == nullptr) {
-      if constexpr (std::is_default_constructible_v<T>) {
-        existing = addPerElementProp(name, scope, T(), computed, false);
-      } else {
-        existing = addPerElementProp(name, scope, value, computed, false);
+  T getElementProp(std::string_view name, RDProperties::Scope scope,
+                   uint32_t index) const {
+    checkElementIndex(scope, index);
+    const RDProperties::Property *prop = findProp(name, scope);
+    if (prop == nullptr || !prop->d_arrayData.isSet(index)) {
+      throw KeyErrorException(std::string(name));
+    }
+    return prop->d_arrayData.getValueAs<T>(index);
+  }
+
+  template <typename T>
+  bool getElementPropIfPresent(std::string_view name, RDProperties::Scope scope,
+                               uint32_t index, T &res) const {
+    checkElementIndex(scope, index);
+    const RDProperties::Property *prop = findProp(name, scope);
+    if (prop == nullptr || !prop->d_arrayData.isSet(index)) {
+      return false;
+    }
+    res = prop->d_arrayData.getValueAs<T>(index);
+    return true;
+  }
+
+  //! Gives every atom or bond property \c name, as addAtomProp does.
+  template <typename T>
+  void addPerElementProp(std::string_view name, RDProperties::Scope scope,
+                         const T &defaultValue, bool computed) {
+    constexpr auto family = RDProperties::TypeToPropertyType<T>::family;
+    RDProperties::Property *prop = findProp(name, scope);
+    if (prop != nullptr && prop->d_arrayData.family() != family) {
+      clearPropIfPresent(name, scope);
+      prop = nullptr;
+    }
+    if (prop == nullptr) {
+      prop = &addEmptyProp(name, scope, family);
+    }
+    prop->d_isComputed = computed;
+    RDProperties::PropArray &values = prop->d_arrayData;
+    for (uint32_t i = 0; i < values.size(); ++i) {
+      if (!values.isSet(i)) {
+        values.setValue(i, defaultValue);
       }
     }
-    existing->d_isComputed = computed;
-    auto existingFamily = existing->d_arrayData.family;
-    auto newFamily = RDProperties::TypeToPropertyType<T>::family;
+  }
 
-    if (existingFamily != newFamily &&
-        existingFamily != RDProperties::PropertyType::ANY) {
+  template <typename T>
+  void setSingleProp(std::string_view name, RDProperties::Scope scope,
+                     std::uint32_t index, const T &value, bool computed,
+                     bool supportTypeMismatch) {
+    checkElementIndex(scope, index);
+    constexpr auto family = RDProperties::TypeToPropertyType<T>::family;
+    RDProperties::Property *prop = findProp(name, scope);
+    if (prop == nullptr) {
+      prop = &addEmptyProp(name, scope, family);
+    }
+    prop->d_isComputed = computed;
+    RDProperties::PropArray &values = prop->d_arrayData;
+    if (values.family() != family &&
+        values.family() != RDProperties::PropertyType::ANY) {
       if (!supportTypeMismatch) {
         throw ValueErrorException("Property type mismatch");
       }
-
-      // Check if types are compatible signed/unsigned integer pairs
-      bool integerCompatible =
-          (existingFamily == RDProperties::PropertyType::INT32 &&
-           newFamily == RDProperties::PropertyType::UINT32) ||
-          (existingFamily == RDProperties::PropertyType::UINT32 &&
-           newFamily == RDProperties::PropertyType::INT32) ||
-          (existingFamily == RDProperties::PropertyType::INT64 &&
-           newFamily == RDProperties::PropertyType::UINT64) ||
-          (existingFamily == RDProperties::PropertyType::UINT64 &&
-           newFamily == RDProperties::PropertyType::INT64);
-
-      if (!integerCompatible) {
-        // Convert to RDValue for non-compatible type mismatches
-        existing->d_arrayData.convertToRDValue();
-        PRECONDITION(
-            existing->d_arrayData.family == RDProperties::PropertyType::ANY,
-            "convertToRDValue should make family ANY");
-        existingFamily = RDProperties::PropertyType::ANY;
+      if (!RDProperties::sameSizeIntegerFamilies(values.family(), family)) {
+        values.convertToRDValue();
       }
-      // If integer-compatible, keep existing type and fall through
     }
-
-    auto &arr = existing->d_arrayData;
-    if (newFamily == RDProperties::PropertyType::ANY ||
-        existingFamily == RDProperties::PropertyType::ANY) {
-      // Store as RDValue
-      auto *data = static_cast<RDValue *>(arr.data);
-      RDValue::cleanup_rdvalue(data[index]);
-      if constexpr (std::is_same_v<T, RDValue>) {
-        copy_rdvalue(data[index], value);
-      } else if constexpr (std::is_same_v<T, const char *>) {
-        data[index] = std::string(value);
-      } else {
-        data[index] = value;
-      }
-    } else if ((existingFamily == RDProperties::PropertyType::INT32 ||
-                existingFamily == RDProperties::PropertyType::UINT32) &&
-               (newFamily == RDProperties::PropertyType::INT32 ||
-                newFamily == RDProperties::PropertyType::UINT32)) {
-      // Store 32-bit int/uint using existing family's storage
-      auto *data = static_cast<int32_t *>(arr.data);
-      if constexpr (std::is_same_v<T, int> || std::is_same_v<T, unsigned int>) {
-        data[index] = *reinterpret_cast<const int32_t *>(&value);
-      } else {
-        throw ValueErrorException(
-            "Type mismatch in setSingleProp for 32-bit integer");
-      }
-    } else if ((existingFamily == RDProperties::PropertyType::INT64 ||
-                existingFamily == RDProperties::PropertyType::UINT64) &&
-               (newFamily == RDProperties::PropertyType::INT64 ||
-                newFamily == RDProperties::PropertyType::UINT64)) {
-      // Store 64-bit int/uint using existing family's storage
-      auto *data = static_cast<int64_t *>(arr.data);
-      if constexpr (std::is_same_v<T, int64_t> || std::is_same_v<T, uint64_t>) {
-        data[index] = *reinterpret_cast<const int64_t *>(&value);
-      } else {
-        throw ValueErrorException(
-            "Type mismatch in setSingleProp for 64-bit integer");
-      }
-    } else {
-      // Exact type match
-      auto *data = static_cast<T *>(arr.data);
-      data[index] = value;
-    }
-    if (!arr.isSetMask[index]) {
-      arr.isSetMask[index] = true;
-      ++arr.numSet;
-    }
+    values.setValue(index, value);
   }
 
-  // Overload to treat const char* as a string
-  void setSingleProp(const PropToken &name, const RDProperties::Scope scope,
-                     const std::uint32_t index, const char *value,
-                     bool computed = false, bool supportTypeMismatch = false) {
-    std::string s(value);
-    setSingleProp(name, scope, index, s, computed, supportTypeMismatch);
-  }
-
-  template <typename T>
-  bool getArrayPropIfPresent(const PropToken &name, RDProperties::Scope scope,
-                             std::uint32_t index, T &res) const {
-    const RDProperties::Property *prop = findProp(name, scope);
-    if (prop == nullptr) {
-      return false;
-    }
-
-    if (scope == RDProperties::Scope::ATOM && index >= getNumAtoms()) {
-      throw ValueErrorException("Atom index out of bounds");
-    }
-
-    if (scope == RDProperties::Scope::BOND && index >= getNumBonds()) {
-      throw ValueErrorException("Bond index out of bounds");
-    }
-
-    const RDProperties::PropArray &arr = prop->d_arrayData;
-    if (arr.isSetMask[index]) {
-      res = arr.getValueAs<T>(index);
-      return true;
-    }
-    return false;
-  }
+  bool hasElementProp(std::string_view name, RDProperties::Scope scope,
+                      uint32_t index) const;
+  void clearPropIfPresent(std::string_view name, RDProperties::Scope scope);
+  void clearSingleProp(std::string_view name, RDProperties::Scope scope,
+                       uint32_t index);
+  void clearSingleElementAllProps(RDProperties::Scope scope, uint32_t index,
+                                  bool onlyComputed);
 
   //! Gets the index of a conformer based on its ID, or throws
   //! ConformerException if not found. Negative id returns index 0.

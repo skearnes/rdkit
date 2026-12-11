@@ -82,14 +82,8 @@ PropMap propsOf(const RDMol &mol, v2::RDProperties::Scope scope,
   PropMap result;
   for (auto it = mol.beginProps(true, scope, index); it != mol.endProps();
        ++it) {
-    if (scope == v2::RDProperties::Scope::MOL) {
-      result[it->name().getString()] =
-          describe(it->getValueAsRDValue(), it->isComputed());
-    } else {
-      RDValue value = it->getValueAsRDValue(index);
-      result[it->name().getString()] = describe(value, it->isComputed());
-      RDValue::cleanup_rdvalue(value);
-    }
+    result[it->name().getString()] =
+        describe(it->getValueAsRDValue(index).get(), it->isComputed());
   }
   return result;
 }
@@ -499,18 +493,21 @@ TEST_CASE("Properties keep their types and computed flags") {
   CHECK(converted.getAtomMapNum(0) == 5);
   CHECK(converted.getAtomMapNum(1) == 0);
   CHECK(converted.getAtomMapNum(2) == 6);
-  CHECK(converted.getAtomPropArrayIfPresent<double>(
-            PropToken("partly")) != nullptr);
-  auto propertyComputed = [&converted](const char *name) {
+  auto atomProperty = [&converted](const char *name) {
     for (auto it = converted.beginProps(true, v2::RDProperties::Scope::ATOM);
          it != converted.endProps(); ++it) {
       if (it->name() == PropToken(name)) {
-        return it->isComputed();
+        return *it;
       }
     }
     FAIL("no atom property " << name);
-    return false;
+    return v2::RDProperties::Property();
   };
+  auto propertyComputed = [&atomProperty](const char *name) {
+    return atomProperty(name).isComputed();
+  };
+  CHECK(atomProperty("partly").getRawType() ==
+        v2::RDProperties::PropertyType::DOUBLE);
   CHECK(propertyComputed("rank"));
   // RDMol has one computed flag per atom property, so a property computed on
   // only some atoms is not computed on any.
