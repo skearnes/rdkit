@@ -12,8 +12,7 @@
 //! sanitizeMol, cleanupAtropisomers, and Hybridizations' constructor, as
 //! templates over the molecule type. MolOps.cpp builds them for RWMol and
 //! V2/MolOps.cpp for v2's molecule; each includes its MolAccessor
-//! specialization first and specializes LostHydrogens. The bodies read atoms
-//! and bonds through the handles in MolHandles.h.
+//! specialization first and specializes LostHydrogens.
 #ifndef RD_SHARED_SANITIZE_H
 #define RD_SHARED_SANITIZE_H
 

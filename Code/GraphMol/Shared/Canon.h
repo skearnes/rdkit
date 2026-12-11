@@ -20,8 +20,7 @@
 //! MolStackOps: Canon::MolStackElem for v1's molecules. It writes bond
 //! directions, bond stereo, chiral tags, and the properties
 //! _TraversalStartPoint, _TraversalRingClosureBond, _brokenChirality, and
-//! _chiralPermutation to the molecule it traverses. The bodies read atoms and
-//! bonds through the handles in MolHandles.h.
+//! _chiralPermutation to the molecule it traverses.
 #ifndef RD_SHARED_CANON_H
 #define RD_SHARED_CANON_H
 

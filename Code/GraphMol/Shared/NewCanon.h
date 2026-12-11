@@ -14,8 +14,7 @@
 //! the bodies of rankMolAtoms and rankFragmentAtoms. new_canon.cpp builds them
 //! for v1's molecules; it includes its MolAccessor specialization first. The
 //! parts that read no molecule, such as partition refinement, are in
-//! new_canon.h and new_canon.cpp. The bodies read atoms and bonds through the
-//! handles in MolHandles.h.
+//! new_canon.h and new_canon.cpp.
 //!
 //! canon_atom::atom holds the atom of a molecule type whose atom descriptors
 //! are pointers. For a type whose descriptors are indices it stays null, and

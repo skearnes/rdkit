@@ -15,9 +15,10 @@
 //! GraphMol/MolAccess.h specializes both for ROMol and RWMol, and
 //! GraphMol/V2/MolAccess.h for v2's molecule, each for the const type too.
 //! AtomHandleApi and BondHandleApi below list the members every
-//! specialization has, with their types, and each MolAccess.h checks its
-//! specializations against them. The specializations document what a member
-//! means for their molecule type where the name leaves it open.
+//! specialization has, with every type but the descriptors', and each
+//! MolAccess.h checks its specializations against them. The specializations
+//! document what a member means for their molecule type where the name leaves
+//! it open.
 //!
 //! A handle holds a pointer to the molecule and the descriptor. A container
 //! that outlives a loop holds descriptors, from descriptor(), or indices.

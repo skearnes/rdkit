@@ -11,8 +11,7 @@
 //! The bodies of setConjugation, setHybridization, and atomHasConjugatedBond,
 //! templates over the molecule type. ConjugHybrid.cpp builds them for ROMol
 //! and V2/ConjugHybrid.cpp for v2's molecule, each after including its
-//! MolAccessor specialization. The bodies read atoms and bonds through the
-//! handles in MolHandles.h.
+//! MolAccessor specialization.
 #ifndef RD_SHARED_CONJUGHYBRID_H
 #define RD_SHARED_CONJUGHYBRID_H
 

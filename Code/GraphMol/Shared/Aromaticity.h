@@ -12,8 +12,7 @@
 //! behind countAtomElec, as templates over the molecule type. Aromaticity.cpp
 //! builds them for RWMol and V2/Aromaticity.cpp for v2's molecule; each
 //! includes its MolAccessor specialization first and specializes
-//! AromaticHydrogens. The bodies read atoms and bonds through the handles in
-//! MolHandles.h.
+//! AromaticHydrogens.
 #ifndef RD_SHARED_AROMATICITY_H
 #define RD_SHARED_AROMATICITY_H
 

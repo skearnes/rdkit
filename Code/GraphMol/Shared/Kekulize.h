@@ -11,8 +11,7 @@
 //! The bodies of Kekulize, KekulizeIfPossible, and KekulizeFragment, as
 //! templates over the molecule type. Kekulize.cpp builds them for RWMol and
 //! V2/Kekulize.cpp for v2's molecule; each includes its MolAccessor
-//! specialization first and specializes KekuleHydrogens. The bodies read
-//! atoms and bonds through the handles in MolHandles.h.
+//! specialization first and specializes KekuleHydrogens.
 #ifndef RD_SHARED_KEKULIZE_H
 #define RD_SHARED_KEKULIZE_H
 

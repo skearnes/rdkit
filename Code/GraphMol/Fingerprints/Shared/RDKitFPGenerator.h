@@ -104,9 +104,9 @@ void enumerateAllPaths(const Mol &mol, INT_PATH_LIST_MAP &allPaths,
 }
 
 //! The body of RDKitFPUtils::identifyQueryBonds. Fills \c bondCache with
-//! the accessor's descriptor for each bond, by index, and sets bits of
-//! \c isQueryBond for each bond with a complex query (1) or a complex query
-//! on its begin (2) or end (4) atom. \c isQueryBond holds an entry per bond.
+//! each bond's descriptor, by index, and sets bits of \c isQueryBond for
+//! each bond with a complex query (1) or a complex query on its begin (2) or
+//! end (4) atom. \c isQueryBond holds an entry per bond.
 template <class Mol, class BondCache>
 void identifyQueryBonds(const Mol &mol, BondCache &bondCache,
                         std::vector<short> &isQueryBond) {
@@ -128,9 +128,9 @@ void identifyQueryBonds(const Mol &mol, BondCache &bondCache,
   }
 }
 
-//! The body of RDKitFPUtils::generateBondHashes. \c bondCache holds the
-//! accessor's descriptor for each bond, by index, and \c isQueryBond is
-//! nonzero for each bond whose paths are skipped.
+//! The body of RDKitFPUtils::generateBondHashes. \c bondCache holds each
+//! bond's descriptor, by index, and \c isQueryBond is nonzero for each bond
+//! whose paths are skipped.
 template <class Mol, class BondCache>
 std::vector<unsigned int> generateBondHashes(
     const Mol &mol, boost::dynamic_bitset<> &atomsInPath,
