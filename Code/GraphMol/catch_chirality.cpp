@@ -7372,3 +7372,18 @@ TEST_CASE("wedge helpers read a bond without an owning molecule") {
   CHECK(Chirality::detail::determineBondWedgeState(
             &bond, wedgeBonds, nullptr) == Bond::BondDir::UNKNOWN);
 }
+
+TEST_CASE("crossed bonds read a bond without an owning molecule") {
+  Bond bond(Bond::DOUBLE);
+  bond.setStereo(Bond::BondStereo::STEREOE);
+  REQUIRE(!bond.hasOwningMol());
+  CHECK(!Chirality::shouldBeACrossedBond(&bond));
+
+  const std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> wedgeBonds;
+  int dirCode = -1;
+  bool reverse = true;
+  Chirality::GetMolFileBondStereoInfo(&bond, wedgeBonds, nullptr, dirCode,
+                                      reverse);
+  CHECK(dirCode == 0);
+  CHECK(!reverse);
+}
