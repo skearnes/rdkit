@@ -395,7 +395,7 @@ TEST_CASE("Mol block atom, bond, and substance group properties") {
   for (const unsigned int atomIdx : {1u, 2u}) {
     sru.addAtomWithIdx(atomIdx);
   }
-  for (const auto [begin, end] : {std::pair{0u, 1u}, std::pair{2u, 4u}}) {
+  for (const auto &[begin, end] : {std::pair{0u, 1u}, std::pair{2u, 4u}}) {
     sru.addBondWithIdx(mol->getBondBetweenAtoms(begin, end)->getIdx());
   }
   sru.setProp("CONNECT", std::string("HT"));
