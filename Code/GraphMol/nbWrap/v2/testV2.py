@@ -797,7 +797,7 @@ def write_params(**kwargs):
 
 
 def written_with_params(write, mol, **kwargs):
-  """Returns written() for a v2 writer, passing v1's non-fragment keywords as a SmilesWriteParams."""
+  """Returns written() for a v2 writer, with v1's non-fragment keywords as a SmilesWriteParams."""
   fragment = {key: value for key, value in kwargs.items() if key in FRAGMENT_ARGUMENTS}
   params = write_params(
     **{key: value
