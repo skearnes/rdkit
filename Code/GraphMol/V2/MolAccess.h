@@ -429,7 +429,6 @@ class MolHandle<Mol> {
         }
       }
       frag.commitBatchEdit();
-      frag.setIsStereochemDone(false);
     }
     return res;
   }
