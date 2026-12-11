@@ -29,6 +29,7 @@
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/Canon.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/SmilesParse/SmilesParseOps.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <RDGeneral/Exceptions.h>
@@ -52,10 +53,10 @@ namespace RDKit::Shared::SmilesWriting {
 // header, lets the compiler inline each body into its caller.
 namespace {
 template <class Mol, class AtomRef>
-std::string getAtomChiralityInfo(const Mol &mol, AtomRef atom) {
-  using A = MolAccessor<Mol>;
+std::string getAtomChiralityInfo(const Mol &mol, AtomRef atomDescriptor) {
+  const AtomHandle<const Mol> atom(mol, atomDescriptor);
   auto allowNontet = Chirality::getAllowNontetrahedralChirality();
-  const auto chiralTag = A::chiralTag(mol, atom);
+  const auto chiralTag = atom.chiralTag();
   std::string atString;
   switch (chiralTag) {
     case Atom::CHI_TETRAHEDRAL_CW:
@@ -86,7 +87,7 @@ std::string getAtomChiralityInfo(const Mol &mol, AtomRef atom) {
       // we need to also add permutation info
       int permutation = 0;
       if (chiralTag > Atom::ChiralType::CHI_OTHER &&
-          A::signedChiralPermutationIfPresent(mol, atom, permutation) &&
+          atom.signedChiralPermutationIfPresent(permutation) &&
           !SmilesParseOps::checkChiralPermutation(chiralTag, permutation)) {
         throw ValueErrorException("bad chirality spec");
       } else if (permutation) {
@@ -108,46 +109,47 @@ std::string getAtomChiralityInfo(const Mol &mol, AtomRef atom) {
 //   - the atom has a nonstandard valence
 //   - bonded to a metal
 template <class Mol, class AtomRef>
-bool atomNeedsBracket(const Mol &mol, AtomRef atom, const std::string &atString,
+bool atomNeedsBracket(const Mol &mol, AtomRef atomDescriptor,
+                      const std::string &atString,
                       const SmilesWriteParams &params) {
   using A = MolAccessor<Mol>;
-  auto num = A::atomicNum(mol, atom);
+  const AtomHandle<const Mol> atom(mol, atomDescriptor);
+  auto num = atom.atomicNum();
   if (!SmilesWrite::inOrganicSubset(num)) {
     return true;
   }
 
-  if (A::formalCharge(mol, atom)) {
+  if (atom.formalCharge()) {
     return true;
   }
-  if (params.doIsomericSmiles && (A::isotope(mol, atom) || !atString.empty())) {
+  if (params.doIsomericSmiles && (atom.isotope() || !atString.empty())) {
     return true;
   }
-  if (A::hasAtomProp(mol, atom, common_properties::molAtomMapNumber)) {
+  if (atom.hasProp(common_properties::molAtomMapNumber)) {
     return true;
   }
 
   const INT_VECT &defaultVs = PeriodicTable::getTable()->getValenceList(num);
-  int totalValence = A::totalValence(mol, atom);
+  int totalValence = atom.totalValence();
   bool nonStandard = false;
-  if (A::numRadicalElectrons(mol, atom)) {
+  if (atom.numRadicalElectrons()) {
     nonStandard = true;
-  } else if ((num == 7 || num == 15) && A::atomIsAromatic(mol, atom) &&
-             A::numExplicitHs(mol, atom)) {
+  } else if ((num == 7 || num == 15) && atom.isAromatic() &&
+             atom.numExplicitHs()) {
     // another type of "nonstandard" valence is an aromatic N or P with
     // explicit Hs indicated:
     nonStandard = true;
   } else {
-    nonStandard =
-        (totalValence != defaultVs.front() && A::totalNumHs(mol, atom));
+    nonStandard = (totalValence != defaultVs.front() && atom.totalNumHs());
   }
   if (nonStandard) {
     return true;
   }
 
   // check for bonds to a metal
-  if (A::atomHasOwningMol(mol, atom)) {
-    for (const auto bond : A::atomBonds(mol, atom)) {
-      if (A::isMetal(mol, A::otherAtom(mol, bond, atom))) {
+  if (A::atomHasOwningMol(mol, atom.descriptor())) {
+    for (const auto bond : atom.bonds()) {
+      if (bond.otherAtom(atom).isMetal()) {
         return true;
       }
     }
@@ -159,17 +161,17 @@ bool atomNeedsBracket(const Mol &mol, AtomRef atom, const std::string &atString,
 //! The body of SmilesWrite::GetAtomSmiles. For v1, \c mol is the atom's
 //! owning molecule, or any molecule for an atom without one.
 template <class Mol, class AtomRef>
-std::string getAtomSmiles(const Mol &mol, AtomRef atom,
+std::string getAtomSmiles(const Mol &mol, AtomRef atomDescriptor,
                           const SmilesWriteParams &params) {
-  using A = MolAccessor<Mol>;
+  const AtomHandle<const Mol> atom(mol, atomDescriptor);
   std::string res;
-  int fc = A::formalCharge(mol, atom);
-  int num = A::atomicNum(mol, atom);
-  int isotope = A::isotope(mol, atom);
+  int fc = atom.formalCharge();
+  int num = atom.atomicNum();
+  int isotope = atom.isotope();
 
   std::string symb;
   bool hasCustomSymbol =
-      A::atomPropIfPresent(mol, atom, common_properties::smilesSymbol, symb);
+      atom.propIfPresent(common_properties::smilesSymbol, symb);
   if (!hasCustomSymbol) {
     symb = PeriodicTable::getTable()->getElementSymbol(num);
   }
@@ -177,14 +179,14 @@ std::string getAtomSmiles(const Mol &mol, AtomRef atom,
   // check for atomic stereochemistry
   std::string atString;
   if (params.doIsomericSmiles) {
-    if (A::chiralTag(mol, atom) != Atom::CHI_UNSPECIFIED &&
-        !A::hasAtomProp(mol, atom, common_properties::_brokenChirality)) {
-      atString = getAtomChiralityInfo(mol, atom);
+    if (atom.chiralTag() != Atom::CHI_UNSPECIFIED &&
+        !atom.hasProp(common_properties::_brokenChirality)) {
+      atString = getAtomChiralityInfo(mol, atomDescriptor);
     }
   }
   bool needsBracket = true;
   if (!hasCustomSymbol && !params.allHsExplicit) {
-    needsBracket = atomNeedsBracket(mol, atom, atString, params);
+    needsBracket = atomNeedsBracket(mol, atomDescriptor, atString, params);
   }
   if (needsBracket) {
     res += "[";
@@ -197,7 +199,7 @@ std::string getAtomSmiles(const Mol &mol, AtomRef atom,
   // applying it to other atom-types is a fix for Issue 3152751:
   // Only accept for atom->getAtomicNum() in [5, 6, 7, 8, 14, 15, 16, 33, 34,
   // 52]
-  if (!params.doKekule && A::atomIsAromatic(mol, atom) && symb[0] >= 'A' &&
+  if (!params.doKekule && atom.isAromatic() && symb[0] >= 'A' &&
       symb[0] <= 'Z') {
     switch (num) {
       case 5:
@@ -218,7 +220,7 @@ std::string getAtomSmiles(const Mol &mol, AtomRef atom,
   res += atString;
 
   if (needsBracket) {
-    unsigned int totNumHs = A::totalNumHs(mol, atom);
+    unsigned int totNumHs = atom.totalNumHs();
     if (totNumHs > 0) {
       res += "H";
       if (totNumHs > 1) {
@@ -239,8 +241,7 @@ std::string getAtomSmiles(const Mol &mol, AtomRef atom,
     }
 
     int mapNum;
-    if (A::atomPropIfPresent(mol, atom, common_properties::molAtomMapNumber,
-                             mapNum)) {
+    if (atom.propIfPresent(common_properties::molAtomMapNumber, mapNum)) {
       res += ":";
       res += std::to_string(mapNum);
     }
@@ -250,8 +251,7 @@ std::string getAtomSmiles(const Mol &mol, AtomRef atom,
   // If the atom has this property, the contained string will
   // be inserted directly in the SMILES:
   std::string label;
-  if (A::atomPropIfPresent(
-          mol, atom, common_properties::_supplementalSmilesLabel, label)) {
+  if (atom.propIfPresent(common_properties::_supplementalSmilesLabel, label)) {
     res += label;
   }
 
@@ -263,25 +263,25 @@ std::string getAtomSmiles(const Mol &mol, AtomRef atom,
 //! \c mol is the bond's owning molecule, or any molecule for a bond without
 //! one.
 template <class Mol, class BondRef>
-std::string getBondSmiles(const Mol &mol, BondRef bond,
+std::string getBondSmiles(const Mol &mol, BondRef bondDescriptor,
                           const SmilesWriteParams &params, int atomToLeftIdx) {
   using A = MolAccessor<Mol>;
+  const BondHandle<const Mol> bond(mol, bondDescriptor);
   if (atomToLeftIdx < 0) {
-    atomToLeftIdx = A::beginAtomIndex(mol, bond);
+    atomToLeftIdx = bond.beginAtomIndex();
   }
-  const auto bondType = A::bondType(mol, bond);
+  const auto bondType = bond.bondType();
 
   std::string res = "";
   bool aromatic = false;
   if (!params.doKekule &&
       (bondType == Bond::SINGLE || bondType == Bond::DOUBLE ||
        bondType == Bond::AROMATIC)) {
-    if (A::bondHasOwningMol(mol, bond)) {
-      auto a1 = A::atomWithIndex(mol, atomToLeftIdx);
-      auto a2 =
-          A::atomWithIndex(mol, A::otherAtomIndex(mol, bond, atomToLeftIdx));
-      if ((A::atomIsAromatic(mol, a1) && A::atomIsAromatic(mol, a2)) &&
-          (A::atomicNum(mol, a1) || A::atomicNum(mol, a2))) {
+    if (A::bondHasOwningMol(mol, bond.descriptor())) {
+      auto a1 = atomAt(mol, atomToLeftIdx);
+      auto a2 = atomAt(mol, bond.otherAtomIndex(atomToLeftIdx));
+      if ((a1.isAromatic() && a2.isAromatic()) &&
+          (a1.atomicNum() || a2.atomicNum())) {
         aromatic = true;
       }
     } else {
@@ -289,7 +289,7 @@ std::string getBondSmiles(const Mol &mol, BondRef bond,
     }
   }
 
-  Bond::BondDir dir = A::bondDir(mol, bond);
+  Bond::BondDir dir = bond.bondDir();
 
   switch (bondType) {
     case Bond::SINGLE:
@@ -320,15 +320,14 @@ std::string getBondSmiles(const Mol &mol, BondRef bond,
         //   isAromatic flags, but there should maybe be another way
         if (params.allBondsExplicit) {
           res = "-";
-        } else if (aromatic && !A::bondIsAromatic(mol, bond)) {
+        } else if (aromatic && !bond.isAromatic()) {
           res = "-";
         }
       }
       break;
     case Bond::DOUBLE:
       // see note above
-      if (!aromatic || !A::bondIsAromatic(mol, bond) ||
-          params.allBondsExplicit) {
+      if (!aromatic || !bond.isAromatic() || params.allBondsExplicit) {
         res = "=";
       }
       break;
@@ -362,8 +361,8 @@ std::string getBondSmiles(const Mol &mol, BondRef bond,
       }
       break;
     case Bond::DATIVE:
-      if (atomToLeftIdx >= 0 && A::beginAtomIndex(mol, bond) ==
-                                    static_cast<unsigned int>(atomToLeftIdx)) {
+      if (atomToLeftIdx >= 0 &&
+          bond.beginAtomIndex() == static_cast<unsigned int>(atomToLeftIdx)) {
         res = "->";
       } else {
         res = "<-";
@@ -429,10 +428,10 @@ std::string fragmentSmilesConstruct(
           ringClosureMap.erase(rclosure);
         }
         ringClosuresToErase.clear();
-        const auto atom = Ops::atomOf(mSE);
-        const auto stackAtomIdx = A::atomIndex(mol, atom);
+        const AtomHandle<Mol> atom(mol, Ops::atomOf(mSE));
+        const auto stackAtomIdx = atom.index();
         if (!atomSymbols) {
-          res += getAtomSmiles(mol, atom, params);
+          res += getAtomSmiles(mol, atom.descriptor(), params);
         } else {
           res += (*atomSymbols)[stackAtomIdx];
         }
@@ -440,12 +439,11 @@ std::string fragmentSmilesConstruct(
         break;
       }
       case Canon::MOL_STACK_BOND: {
-        const auto bond = Ops::bondOf(mSE);
-        const auto bondIdx = A::bondIndex(mol, bond);
+        const BondHandle<Mol> bond(mol, Ops::bondOf(mSE));
+        const auto bondIdx = bond.index();
         if (!bondSymbols) {
-          A::clearBondProp(mol, bond,
-                           common_properties::_TraversalRingClosureBond);
-          res += getBondSmiles(mol, bond, params, mSE.number);
+          bond.clearProp(common_properties::_TraversalRingClosureBond);
+          res += getBondSmiles(mol, bond.descriptor(), params, mSE.number);
         } else {
           res += (*bondSymbols)[bondIdx];
         }
@@ -545,10 +543,9 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
     }
     fragsRootedAtAtom.push_back(rootedAtAtom);
 
-    for (const auto bnd : A::bonds(mol)) {
-      if (atsPresent[A::beginAtomIndex(mol, bnd)] &&
-          atsPresent[A::endAtomIndex(mol, bnd)]) {
-        bondsInFrag.push_back(A::bondIndex(mol, bnd));
+    for (const auto bnd : bondsOf(mol)) {
+      if (atsPresent[bnd.beginAtomIndex()] && atsPresent[bnd.endAtomIndex()]) {
+        bondsInFrag.push_back(bnd.index());
       }
     }
     fragsMolBondMapping.push_back(bondsInFrag);
@@ -563,12 +560,12 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
 
     // update property cache
     std::vector<int> atomMapNums(A::numAtoms(tmol), 0);
-    for (auto atom : A::atoms(tmol)) {
+    for (auto atom : atomsOf(tmol)) {
       if (params.canonical && params.ignoreAtomMapNumbers) {
-        atomMapNums[A::atomIndex(tmol, atom)] = A::atomMapNum(tmol, atom);
-        A::setAtomMapNum(tmol, atom, 0);
+        atomMapNums[atom.index()] = atom.mapNum();
+        atom.setMapNum(0);
       }
-      A::updatePropertyCache(tmol, atom);
+      atom.updatePropertyCache();
     }
 
     // clean up the chirality on any atom that is marked as chiral,
@@ -588,13 +585,13 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
     if (!doingCXSmiles) {
       // remove any wiggle bonds, unspecified double bond stereochemistry, or
       // dative bonds (if we aren't doing dative bonds in the standard SMILES)
-      for (auto bond : A::bonds(tmol)) {
-        if (A::bondDir(tmol, bond) == Bond::BondDir::UNKNOWN ||
-            A::bondDir(tmol, bond) == Bond::BondDir::EITHERDOUBLE) {
-          A::setBondDir(tmol, bond, Bond::BondDir::NONE);
+      for (auto bond : bondsOf(tmol)) {
+        if (bond.bondDir() == Bond::BondDir::UNKNOWN ||
+            bond.bondDir() == Bond::BondDir::EITHERDOUBLE) {
+          bond.setBondDir(Bond::BondDir::NONE);
         }
-        if (A::bondStereo(tmol, bond) == Bond::BondStereo::STEREOANY) {
-          A::setBondStereo(tmol, bond, Bond::BondStereo::STEREONONE);
+        if (bond.bondStereo() == Bond::BondStereo::STEREOANY) {
+          bond.setBondStereo(Bond::BondStereo::STEREONONE);
         }
       }
       // if other CXSMILES features are added to the canonicalization code
@@ -604,17 +601,17 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
     if (doingCXSmiles || !params.includeDativeBonds) {
       // do not output dative bonds in the SMILES if we are doing CXSmiles (we
       // output coordinate bonds there) or if the flag is set to ignore them
-      for (auto bond : A::bonds(tmol)) {
-        if (A::bondType(tmol, bond) == Bond::DATIVE) {
+      for (auto bond : bondsOf(tmol)) {
+        if (bond.bondType() == Bond::DATIVE) {
           // we are intentionally only handling DATIVE here. The other weird
           // RDKit dative alternatives really shouldn't ever show up.
-          A::setBondType(tmol, bond, Bond::SINGLE);
+          bond.setBondType(Bond::SINGLE);
           // update the explicit valence of the begin atom since the implicit
           // valence will no longer be properly perceived
           // TODO(skearnes/rdkit#91): with doKekule, each fragment's copy is
           // kekulized after this, and the donor loses hydrogens or fails to
           // kekulize.
-          A::calcExplicitValence(tmol, A::beginAtom(tmol, bond));
+          bond.beginAtom().calcExplicitValence();
         }
       }
     }
@@ -624,9 +621,9 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
     // extensions
 
     if (doingCXSmiles) {
-      for (auto bond : A::bonds(tmol)) {
-        if (A::bondType(tmol, bond) == Bond::HYDROGEN) {
-          A::setBondType(tmol, bond, Bond::SINGLE);
+      for (auto bond : bondsOf(tmol)) {
+        if (bond.bondType() == Bond::HYDROGEN) {
+          bond.setBondType(Bond::SINGLE);
         }
       }
     }
@@ -657,8 +654,8 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
                       includeAtomMaps, includeChiralPresence,
                       includeStereoGroups, useNonStereoRanks);
       if (params.canonical && params.ignoreAtomMapNumbers) {
-        for (auto atom : A::atoms(tmol)) {
-          A::setAtomMapNum(tmol, atom, atomMapNums[A::atomIndex(tmol, atom)]);
+        for (auto atom : atomsOf(tmol)) {
+          atom.setMapNum(atomMapNums[atom.index()]);
         }
       }
     } else {
@@ -808,9 +805,9 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
         "fragment");
 
     for (auto aidx : atomsToUse) {
-      for (const auto bond : A::atomBonds(mol, A::atomWithIndex(mol, aidx))) {
-        if (atomsInPlay[A::otherAtomIndex(mol, bond, aidx)]) {
-          bondsInPlay.set(A::bondIndex(mol, bond));
+      for (const auto bond : atomAt(mol, aidx).bonds()) {
+        if (atomsInPlay[bond.otherAtomIndex(aidx)]) {
+          bondsInPlay.set(bond.index());
         }
       }
     }
@@ -849,8 +846,8 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
     tmolRings->addRings(*rings, retainedRings);
   }
   if (A::needsUpdatePropertyCaches(tmol)) {
-    for (auto atom : A::atoms(tmol)) {
-      A::updatePropertyCache(tmol, atom);
+    for (auto atom : atomsOf(tmol)) {
+      atom.updatePropertyCache();
     }
   }
 
@@ -865,19 +862,18 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
       // we need the CIP codes:
       for (auto aidx : atomsToUse) {
         std::string cipCode;
-        if (A::atomPropIfPresent(mol, A::atomWithIndex(mol, aidx),
-                                 common_properties::_CIPCode, cipCode)) {
-          A::setAtomProp(tmol, A::atomWithIndex(tmol, aidx),
-                         common_properties::_CIPCode, cipCode, false);
+        if (atomAt(mol, aidx).propIfPresent(common_properties::_CIPCode,
+                                            cipCode)) {
+          atomAt(tmol, aidx)
+              .setProp(common_properties::_CIPCode, cipCode, false);
         }
       }
     }
     // check for double bonds where the atoms defining stereo are not included
-    for (auto bnd : A::bonds(tmol)) {
-      if (bondsInPlay[A::bondIndex(tmol, bnd)] &&
-          A::bondType(tmol, bnd) == Bond::DOUBLE &&
-          A::bondStereo(tmol, bnd) != Bond::BondStereo::STEREONONE) {
-        const auto &stereoAtoms = A::stereoAtoms(tmol, bnd);
+    for (auto bnd : bondsOf(tmol)) {
+      if (bondsInPlay[bnd.index()] && bnd.bondType() == Bond::DOUBLE &&
+          bnd.bondStereo() != Bond::BondStereo::STEREONONE) {
+        const auto &stereoAtoms = bnd.stereoAtoms();
         if (stereoAtoms.size() != 2) {
           continue;
         }
@@ -886,46 +882,45 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
         // then keep the stereochemistry and swap the stereo atoms. If not,
         // remove the stereochemistry.
         const int stereoAtomsAndBondAtoms[2][2] = {
-            {stereoAtoms[0], static_cast<int>(A::beginAtomIndex(tmol, bnd))},
-            {stereoAtoms[1], static_cast<int>(A::endAtomIndex(tmol, bnd))}};
+            {stereoAtoms[0], static_cast<int>(bnd.beginAtomIndex())},
+            {stereoAtoms[1], static_cast<int>(bnd.endAtomIndex())}};
         for (const auto &[stereoAtomIdx, bondAtomIdx] :
              stereoAtomsAndBondAtoms) {
           if (!atomsInPlay[stereoAtomIdx]) {
-            const auto bondAtom = A::atomWithIndex(tmol, bondAtomIdx);
-            if (A::degree(tmol, bondAtom) > 2) {
+            const auto bondAtom = atomAt(tmol, bondAtomIdx);
+            if (bondAtom.degree() > 2) {
               bool updated = false;
-              for (const auto nbrBond : A::atomBonds(tmol, bondAtom)) {
-                const auto nbrIdx =
-                    A::otherAtomIndex(tmol, nbrBond, bondAtomIdx);
+              for (const auto nbrBond : bondAtom.bonds()) {
+                const auto nbrIdx = nbrBond.otherAtomIndex(bondAtomIdx);
                 if (nbrIdx != static_cast<unsigned int>(stereoAtomIdx) &&
                     atomsInPlay[nbrIdx]) {
                   // TODO(skearnes/rdkit#96): nbrIdx can be the double bond's
                   // other atom. The stereo atoms are read again so that the
                   // second end sees what the first end set.
-                  const auto &current = A::stereoAtoms(tmol, bnd);
+                  const auto &current = bnd.stereoAtoms();
                   if (stereoAtomIdx == current[0]) {
-                    A::setStereoAtoms(tmol, bnd, nbrIdx, current[1]);
+                    bnd.setStereoAtoms(nbrIdx, current[1]);
                   } else {
-                    A::setStereoAtoms(tmol, bnd, current[0], nbrIdx);
+                    bnd.setStereoAtoms(current[0], nbrIdx);
                   }
                   updated = true;
-                  const auto stereo = A::bondStereo(tmol, bnd);
+                  const auto stereo = bnd.bondStereo();
                   if (stereo == Bond::BondStereo::STEREOZ ||
                       stereo == Bond::BondStereo::STEREOCIS) {
-                    A::setBondStereo(tmol, bnd, Bond::BondStereo::STEREOTRANS);
+                    bnd.setBondStereo(Bond::BondStereo::STEREOTRANS);
                   } else if (stereo == Bond::BondStereo::STEREOE ||
                              stereo == Bond::BondStereo::STEREOTRANS) {
-                    A::setBondStereo(tmol, bnd, Bond::BondStereo::STEREOCIS);
+                    bnd.setBondStereo(Bond::BondStereo::STEREOCIS);
                   }
                   break;
                 }
               }
               if (!updated) {
-                A::setBondStereo(tmol, bnd, Bond::BondStereo::STEREONONE);
+                bnd.setBondStereo(Bond::BondStereo::STEREONONE);
                 break;
               }
             } else {
-              A::setBondStereo(tmol, bnd, Bond::BondStereo::STEREONONE);
+              bnd.setBondStereo(Bond::BondStereo::STEREONONE);
               break;
             }
           }
