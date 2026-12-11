@@ -185,7 +185,7 @@ TEST_CASE("Ranking finds missing rings locally") {
   }
 }
 
-TEST_CASE("Ranking one const RDMol on several threads") {
+TEST_CASE("Ranking one const RDMol on several threads", "[threads]") {
   std::unique_ptr<RWMol> v1(SmilesToMol("C[C@H]1C[C@@H](C)C[C@H](C)C1"));
   REQUIRE(v1);
   auto ringless = v2::toRDMol(*v1);

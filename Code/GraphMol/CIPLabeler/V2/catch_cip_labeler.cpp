@@ -319,7 +319,8 @@ TEST_CASE("v2 raises past the iteration limit", "[accurateCIP][v2]") {
   CHECK(labels.atomCodes[1] == "R");
 }
 
-TEST_CASE("v2 labels molecules on several threads", "[accurateCIP][v2]") {
+TEST_CASE("v2 labels molecules on several threads",
+          "[accurateCIP][v2][threads]") {
   std::vector<RDMol> serial;
   for (const auto &mol : testMolecules()) {
     serial.push_back(toRDMol(*mol));

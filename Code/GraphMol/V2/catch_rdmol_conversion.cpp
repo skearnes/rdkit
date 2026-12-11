@@ -710,7 +710,8 @@ std::string describeConst(const RDMol &mol) {
 
 }  // namespace
 
-TEST_CASE("Const RDMol methods and functions can run on several threads") {
+TEST_CASE("Const RDMol methods and functions can run on several threads",
+          "[threads]") {
   std::vector<std::unique_ptr<RWMol>> sources;
   for (const auto &smiles : corpus()) {
     sources.emplace_back(SmilesToMol(smiles));

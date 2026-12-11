@@ -24,9 +24,7 @@
 
 using namespace RDKit;
 
-// Kept apart from catch_smiles_write.cpp so that ThreadSanitizer runs only
-// the test that starts threads.
-TEST_CASE("Writing one const RDMol on several threads") {
+TEST_CASE("Writing one const RDMol on several threads", "[threads]") {
   UseLegacyStereoPerceptionFixture stereo(false);
   std::unique_ptr<RWMol> input(SmilesToMol(
       "C[C@H](F)Cl.C[C@@H](F)Br.CC.O.[CH3:3]/C=C/F.c1ccccc1 |&1:1,o1:5|"));
@@ -57,7 +55,8 @@ TEST_CASE("Writing one const RDMol on several threads") {
   }
 }
 
-TEST_CASE("Writing CXSMILES of one const RDMol on several threads") {
+TEST_CASE("Writing CXSMILES of one const RDMol on several threads",
+          "[threads]") {
   UseLegacyStereoPerceptionFixture stereo(false);
   std::unique_ptr<RWMol> input(SmilesToMol(
       "C[C@H](F)Cl.C[C@@H](F)Br.CC.O.[CH3:3]/C=C/F.c1ccccc1 "

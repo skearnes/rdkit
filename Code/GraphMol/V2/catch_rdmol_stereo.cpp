@@ -499,7 +499,8 @@ TEST_CASE("findPotentialStereo on a const RDMol needs its property cache") {
           Catch::Matchers::ContainsSubstring("call updatePropertyCache")));
 }
 
-TEST_CASE("findPotentialStereo on one const RDMol on several threads") {
+TEST_CASE("findPotentialStereo on one const RDMol on several threads",
+          "[threads]") {
   for (const char *smiles :
        {"C[C@H]1CC2(CC[C@@H](C)CC2)C[C@@H]1F", "C[C@]12CC[C@H](C1)C2(C)C",
         "C[C@H]1C[C@@H](C)C[C@H](C)C1"}) {
