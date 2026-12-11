@@ -108,6 +108,20 @@ bool isAtomPotentialNontetrahedralCenter(const Mol &mol, AtomRef atomRef) {
   return chiralType == Atom::ChiralType::CHI_UNSPECIFIED && tnzdegree >= 4;
 }
 
+//! Whether \c atom is a sulfur or selenium with three neighbors and no
+//! hydrogens that can be a tetrahedral center: one with a double bond or a
+//! positive charge.
+template <class Mol, class AtomRef>
+bool isAtomPotentialTetrahedralChalcogenCenter(const Mol &mol,
+                                               AtomRef atomRef) {
+  const AtomHandle<const Mol> atom(mol, atomRef);
+  return (atom.getAtomicNum() == 16 || atom.getAtomicNum() == 34) &&
+         getAtomNonzeroDegree(mol, atomRef) == 3 && atom.getTotalNumHs() == 0 &&
+         (atom.getValence(Atom::ValenceType::EXPLICIT) == 4 ||
+          (atom.getValence(Atom::ValenceType::EXPLICIT) == 3 &&
+           atom.getFormalCharge() == 1));
+}
+
 template <class Mol, class AtomRef>
 bool isAtomPotentialTetrahedralCenter(const Mol &mol, const RingInfo &rings,
                                       AtomRef atomRef) {
@@ -143,9 +157,8 @@ bool isAtomPotentialTetrahedralCenter(const Mol &mol, const RingInfo &rings,
   }
   // otherwise only a few special cases are legal centers.
   // sulfur or selenium with either a positive charge or a double bond:
-  if (atomicNum == 16 || atomicNum == 34) {
-    const auto valence = atom.getValence(Atom::ValenceType::EXPLICIT);
-    return valence == 4 || (valence == 3 && atom.getFormalCharge() == 1);
+  if (isAtomPotentialTetrahedralChalcogenCenter(mol, atomRef)) {
+    return true;
   }
   if (atomicNum == 7) {
     // three-coordinate N additional requirements:

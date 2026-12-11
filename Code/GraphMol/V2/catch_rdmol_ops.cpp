@@ -2862,6 +2862,31 @@ const std::vector<std::pair<std::string, RWMol>> &removeHsMolecules() {
       conformerMol.addConformer(conf, true);
     }
     res.emplace_back("two conformers", conformerMol);
+
+    // Hydrogens among the heavy atoms, where addHs puts them at the end, so
+    // that removed hydrogens and kept atoms alternate.
+    const auto stereo = parse("C/C=C/[C@H](N)[C@@H](O)C(=O)N[C@@H](C)C(=O)O");
+    REQUIRE(stereo);
+    RDKit::MolOps::addHs(*stereo);
+    std::vector<unsigned int> heavyAtoms;
+    std::vector<unsigned int> hydrogens;
+    for (const auto atom : stereo->atoms()) {
+      (atom->getAtomicNum() == 1 ? hydrogens : heavyAtoms)
+          .push_back(atom->getIdx());
+    }
+    std::vector<unsigned int> order;
+    for (std::size_t i = 0; i < std::max(heavyAtoms.size(), hydrogens.size());
+         ++i) {
+      if (i < heavyAtoms.size()) {
+        order.push_back(heavyAtoms[i]);
+      }
+      if (i < hydrogens.size()) {
+        order.push_back(hydrogens[i]);
+      }
+    }
+    const std::unique_ptr<ROMol> interleaved(
+        RDKit::MolOps::renumberAtoms(*stereo, order));
+    res.emplace_back("hydrogens among the heavy atoms", RWMol(*interleaved));
     return res;
   }();
   return molecules;
@@ -2984,6 +3009,57 @@ TEST_CASE("removeHs treats a hydrogen query as v1 does") {
   rdmol.updatePropertyCache(false);
   CHECK(rdmol.getAtomNumHs(carbon, v2::AtomEnums::NeighborType::IMPLICIT) ==
         mol.getAtomWithIdx(carbon)->getTotalNumHs());
+}
+
+TEST_CASE("removeHs rejects a molecule with a batch edit in progress") {
+  const auto parsed = parseWithHs("[H]C([H])([H])O[H]");
+  REQUIRE(parsed);
+  RDMol rdmol = toRDMol(*parsed);
+  const unsigned int numAtoms = rdmol.getNumAtoms();
+  rdmol.beginBatchEdit();
+  REQUIRE(rdmol.isInBatchEdit());
+  const auto inBatchEdit = Catch::Matchers::Message(
+      "Hs can't be removed from a molecule with a batch edit in progress");
+  CHECK_THROWS_MATCHES(v2::MolOps::removeHs(rdmol), ValueErrorException,
+                       inBatchEdit);
+  CHECK_THROWS_MATCHES(v2::MolOps::removeAllHs(rdmol), ValueErrorException,
+                       inBatchEdit);
+  CHECK(rdmol.isInBatchEdit());
+  CHECK(rdmol.getNumAtoms() == numAtoms);
+
+  rdmol.commitBatchEdit();
+  CHECK_FALSE(rdmol.isInBatchEdit());
+  v2::MolOps::removeHs(rdmol);
+  CHECK(rdmol.getNumAtoms() == 2);
+}
+
+TEST_CASE("removeHs keeps a substance group without its hydrogens") {
+  // Atoms 0 C, 1 C, 2 H, 3 H, 4 O, 5 H. Each group keeps carbon 1 and loses
+  // the hydrogens, which renumbers the oxygen to 2.
+  RemoveHsParameters ps;
+  ps.removeInSGroups = true;
+  SECTION("atoms") {
+    RDMol rdmol = toRDMol(withSubstanceGroup(
+        "CC([H])([H])O[H]", {.type = "SRU", .atoms = {1, 2, 3, 4}}));
+    v2::MolOps::removeHs(rdmol, ps);
+    CHECK(rdmol.getNumAtoms() == 3);
+    REQUIRE(rdmol.getSubstanceGroups().size() == 1);
+    CHECK(rdmol.getSubstanceGroups()[0].getAtoms() ==
+          std::vector<unsigned int>{1, 2});
+  }
+  SECTION("leaving atom") {
+    RDMol rdmol = toRDMol(withSubstanceGroup(
+        "CC([H])([H])O[H]",
+        {.type = "SUP", .atoms = {0, 1, 4}, .attachPoints = {{1, 3}}}));
+    v2::MolOps::removeHs(rdmol, ps);
+    CHECK(rdmol.getNumAtoms() == 3);
+    REQUIRE(rdmol.getSubstanceGroups().size() == 1);
+    const auto &group = rdmol.getSubstanceGroups()[0];
+    CHECK(group.getAtoms() == std::vector<unsigned int>{0, 1, 2});
+    REQUIRE(group.getAttachPoints().size() == 1);
+    CHECK(group.getAttachPoints()[0].aIdx == 1);
+    CHECK(group.getAttachPoints()[0].lvIdx == -1);
+  }
 }
 
 namespace {

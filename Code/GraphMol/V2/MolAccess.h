@@ -504,6 +504,24 @@ class MolHandle<Mol> {
   }
 
   // Editing.
+  bool isInBatchEdit() const { return constMol().isInBatchEdit(); }
+  //! Starts a batch edit, in which removeAtom marks the atom for removal
+  //! by commitBatchEdit.
+  void beginBatchEdit() const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().beginBatchEdit();
+  }
+  void commitBatchEdit() const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().commitBatchEdit();
+  }
+  void rollbackBatchEdit() const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().rollbackBatchEdit();
+  }
   //! Removes the atom and its bonds, leaving computed properties for the
   //! caller to clear.
   void removeAtom(atomindex_t atomIdx) const

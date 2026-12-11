@@ -25,6 +25,12 @@ bool isAtomPotentialNontetrahedralCenter(const Atom *atom) {
       atom->getOwningMol(), atom);
 }
 
+bool isAtomPotentialTetrahedralChalcogenCenter(const Atom *atom) {
+  PRECONDITION(atom, "atom is null");
+  return Shared::FindStereo::isAtomPotentialTetrahedralChalcogenCenter(
+      atom->getOwningMol(), atom);
+}
+
 bool isAtomPotentialTetrahedralCenter(const Atom *atom) {
   PRECONDITION(atom, "atom is null");
   const auto &mol = atom->getOwningMol();

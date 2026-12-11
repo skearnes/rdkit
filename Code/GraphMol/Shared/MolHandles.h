@@ -312,6 +312,7 @@ concept MolHandleApi = requires(
   { molecule.hasProp(key) } -> std::same_as<bool>;
   { molecule.getPropIfPresent(key, value) } -> std::same_as<bool>;
   { molecule.needsUpdatePropertyCache() } -> std::same_as<bool>;
+  { molecule.isInBatchEdit() } -> std::same_as<bool>;
   // Copies and fragments.
   { molecule.editableCopy() };
   { molecule.quickCopy() };
@@ -390,6 +391,9 @@ concept EditableMolHandleApi =
     requires(const MolHandle<Mol> molecule,
              typename MolHandle<Mol>::AtomDescriptor atom,
              unsigned int &operationThatFailed) {
+      { molecule.beginBatchEdit() } -> std::same_as<void>;
+      { molecule.commitBatchEdit() } -> std::same_as<void>;
+      { molecule.rollbackBatchEdit() } -> std::same_as<void>;
       { molecule.removeAtom(atom) } -> std::same_as<void>;
       { molecule.sanitizeMol() } -> std::same_as<void>;
       { molecule.sanitizeMol(operationThatFailed, 0u) } -> std::same_as<void>;
