@@ -1,6 +1,13 @@
 # RDKit v2
 
-The `rdkit-v2` branch of [skearnes/rdkit](https://github.com/skearnes/rdkit) moves RDKit onto a new base molecule type, `RDMol`, from NVIDIA's RDMol work. The plan is skearnes/rdkit#3, and `CLAUDE.md` describes how the work proceeds. This file summarizes what v2 adds and what to keep in mind when the work goes upstream to rdkit/rdkit.
+The `rdkit-v2` branch of [skearnes/rdkit](https://github.com/skearnes/rdkit) moves RDKit onto a new base molecule type, `RDMol`, from NVIDIA's RDMol work. The plan is skearnes/rdkit#3, and `CLAUDE.md` describes how the work proceeds. This file summarizes what v2 adds and what to keep in mind when the work goes upstream to rdkit/rdkit. [README-rdmol.md](README-rdmol.md) lists what this branch changed in NVIDIA's code.
+
+> [!IMPORTANT]
+> **Open questions for upstream review**
+>
+> - **The `RDKit::v2` namespace is taken.** v1 already declares a newer parser API in it, `RDKit::v2::SmilesParse` and `RDKit::v2::FileParsers` (`SmilesParse.h`, `FileParsers.h`), whose functions return `RWMol`. This branch puts `RDMol` and its functions in the same namespace, which is why v2's SMILES parser is `RDMolFromSmiles`. Before going upstream, either this branch's namespace gets a new name or v1's `v2` parsers come to return `RDMol`.
+> - **Raw pointers.** skearnes/rdkit#2 says to "only return unique or shared pointers". Some `RDMol` getters return raw pointers that own nothing, such as `getStereoGroups`, `getAtomMonomerInfo`, `getAtomQuery`, and `getConformerPositions`. Does the rule cover access that owns nothing?
+> - **Legacy modes.** v2 has none (below). Upstream may want them.
 
 ## Overview
 
@@ -9,7 +16,7 @@ v1's molecule, `ROMol` (and `RWMol`), is a graph of `Atom` and `Bond` objects. v
 - **One body per algorithm.** v1 and v2 run the same code, a template over the molecule type in a `Shared/` header, and v1 names nothing from v2. [README-shared.md](README-shared.md) describes the design.
 - **v2 runs on the `RDMol` itself.** v2 code never converts an `RDMol` to run v1 code on it.
 - **v2 changes two rules.** Each atom holds one implicit-hydrogen count ([Hydrogens](#hydrogens)), and `const` methods are safe to call from several threads at once ([Threads](#threads)).
-- **v2 has no legacy modes.** Where v1 keeps a legacy code path behind a global switch, such as `Chirality::setUseLegacyStereoPerception` or `MolOps::setUseLegacyRingFinding`, v2 ports only the path that v1 runs with the switch off, and never reads the switch. Upstream review may revisit this.
+- **v2 has no legacy modes.** Where v1 keeps a legacy code path behind a global switch, such as `Chirality::setUseLegacyStereoPerception` or `MolOps::setUseLegacyRingFinding`, v2 ports only the path that v1 runs with the switch off, and never reads the switch.
 
 ## What v2 adds
 
@@ -81,6 +88,7 @@ Leave these out of pull requests to rdkit/rdkit:
 
 - `README-v2.md`
 - `README-shared.md`
+- `README-rdmol.md`
 - `CLAUDE.md`
 - `.github/workflows/rdkit-v2.yml`
 
@@ -93,13 +101,6 @@ Leave these out of pull requests to rdkit/rdkit:
 ## Temporary code
 
 Once v1's functions take `RDMol` and `ROMol` is retired, remove the conversions, the tests' comparisons with v1, v1's handle specializations (`Code/GraphMol/MolAccess.h`), and v2's copies of v1 declarations, such as `v2::SubstanceGroup`, the atom and bond enums, and the fingerprint generator classes. The templates in `Shared/` then need only `RDMol`.
-
-## Changes to NVIDIA's code
-
-- `RDMol` counts hydrogens as [Hydrogens](#hydrogens) describes.
-- `RDMol` holds v1's `RingInfo` (rdkit/rdkit#9477) in place of `RingInfoCache`, so both types share one ring type. NVIDIA's code that reads `RingInfoCache` goes through `RingInfo`'s API when it is ported.
-- `RDMol::getConformerId`, `getAtomBookmarks`, and `getBondBookmarks` are additions, for the conversions.
-- Each fix to NVIDIA's code has a test in `Code/GraphMol/V2/`.
 
 ## Merging
 

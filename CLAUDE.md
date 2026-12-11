@@ -40,7 +40,7 @@ Neither upstream pull request merged; the stale bot closed both.
 - `master` and `rdmol_upload` each flattened ring storage on their own (`master`'s `RingInfo` rewrite in rdkit/rdkit#9477, `RDMol`'s `RingInfoCache`). `RDMol` here holds `master`'s `RingInfo`, so NVIDIA's ring code goes through `RingInfo`'s API when it is ported; check where the two differ, such as the ring size they give an atom in no ring. `master` also moved SSSR to RingDecomposerLib (rdkit/rdkit#9105) while `RDMol` ported the older Figueras algorithm.
 - Review questions open on #9059 from Dave Cosgrove: benchmarks that justify the struct-of-arrays layout, whether the gains hold across platforms and reach Python callers, and whether properties, atoms, bonds, and stereo groups all need it.
 
-A shared body starts from v1's code, with NVIDIA's port as a guide to where `RDMol` differs. Code taken from NVIDIA's branch is copied verbatim, in a commit that names the source repository, commit, and paths, and changed in later commits.
+A shared body starts from v1's code, with NVIDIA's port as a guide to where `RDMol` differs. Code taken from NVIDIA's branch is copied verbatim, in a commit that names the source repository, commit, and paths, and changed in later commits. Each pull request that changes NVIDIA's code adds a one-line entry to `README-rdmol.md`, under its design changes, additions, or fixes, naming the pull request.
 
 ## Building and testing
 

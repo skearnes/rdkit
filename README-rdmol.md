@@ -1,0 +1,54 @@
+# Changes to NVIDIA's RDMol
+
+`RDMol` and its supporting files come from NVIDIA's RDMol work: [rietmann-nv/rdkit@536ad1a](https://github.com/rietmann-nv/rdkit/tree/536ad1acb9c2f374738c2144f149088e3e722299) (branch `rdmol_upload`), the branch behind rdkit/rdkit#9059. This file lists what the `rdkit-v2` branch has changed in that code, so a reviewer can tell NVIDIA's work from this branch's. [README-v2.md](README-v2.md) describes v2 as a whole.
+
+Each file was copied verbatim in a commit of its own, and every change came in a later commit. To see every change to a file, diff from its copy commit, naming both its old and new paths:
+
+```bash
+git diff -M deb31fc15 rdkit-v2 -- Code/GraphMol/RDMol.h Code/GraphMol/V2/RDMol.h
+```
+
+## Files
+
+| File on `rdkit-v2` | Copied from | Copy commit |
+|---|---|---|
+| `Code/GraphMol/V2/RDMol.h`, `RDMol.cpp` | `Code/GraphMol/RDMol.h`, `RDMol.cpp` | `deb31fc15` |
+| `Code/GraphMol/V2/catch_rdmol.cpp` | `Code/GraphMol/catch_rdmol.cpp` | `deb31fc15` |
+| `Code/GraphMol/V2/GraphMolEnums.h` | `Code/GraphMol/GraphMolEnums.h` | `deb31fc15` |
+| `Code/GraphMol/V2/vector_utils.h` | `Code/RDGeneral/vector_utils.h` | `deb31fc15` |
+| `Code/GraphMol/V2/PropToken.h`, `PropToken.cpp` | `PropToken` in `Code/RDGeneral/types.h` | `4eed53552` |
+| `Code/GraphMol/V2/SubstanceGroup.h`, `SubstanceGroup.cpp` | `Code/GraphMol/SubstanceGroup.h`, `SubstanceGroup.cpp`, the `RDMol`-owned version without its `ROMol` overloads | `d5ed26c49` |
+| `Code/Bench/data` | `Code/Bench/data` | `58ff37afc` |
+
+Removed:
+
+- `rdmol_throw.h` (`2892e07a5`), with the `ROMol` compatibility layer.
+- NVIDIA's ports of v1's algorithms: `RDMolKekulize.cpp`, `RDMolAromaticity.cpp`, `RDMolConjugHybrid.cpp`, `RDMolMolOps.cpp`, `RDMolChirality.cpp`, and `RDMolAddHs.cpp`. They were copied and adapted, then replaced by v1's code shared through templates ([README-shared.md](README-shared.md)), so v2 runs v1's version of each algorithm.
+
+## Design changes
+
+- **No `ROMol` compatibility layer** (`2892e07a5`). `RDMol` sits beside `ROMol` rather than beneath it: no `asROMol`/`asRWMol`, no `CompatibilityData`, and no `Atom`, `Bond`, `QueryAtom`, or `QueryBond`. `getAtomMonomerInfo` and `setAtomMonomerInfo` replace the monomer access that went through `Atom`.
+- **`RDKit::v2` namespace** (`537a7b6e1`). `RDMol` shares v1's `ConformerException`, `FIND_RING_TYPE`, and `StereoGroupType` rather than redefining them.
+- **v1's `RingInfo` in place of `RingInfoCache`** (`e451111b8`), so both molecule types share one ring type (rdkit/rdkit#9477).
+- **One implicit-hydrogen count** (`4581313b6`). `AtomData` keeps `numImplicitHs` and `implicitHsFixed` in place of `numExplicitHs` and `noImplicit`; `getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take an `AtomEnums::NeighborType`. See README-v2.md's "Hydrogens".
+- **`const` is safe across threads** (`e58479f55`). `v2::SubstanceGroup` inherits `RDProps` privately and wraps its setters in non-`const` methods.
+- **Linear batch edit** ([#130](https://github.com/skearnes/rdkit/pull/130)). `commitBatchEdit` removes the marked bonds, then the marked atoms, in one pass each, rather than one call at a time; `v2::SubstanceGroup` gains v1's batch removal methods.
+
+## Additions
+
+- `getConformerId`, `getAtomBookmarks`, and `getBondBookmarks`, for the conversions (`ca4e1efce`).
+- `getConformerAtomCapacity`, for the Python bindings' conformer views (`37ff1e85c`).
+- `v2::QueryOps::isMetal`, `hasComplexBondTypeQuery`, `hasBondTypeQuery`, and `isComplexQuery` for atom and bond queries (`87e582f40`, `057c89df6`, `a7b178274`).
+
+## Fixes
+
+Each has a test in `Code/GraphMol/V2/`.
+
+- Copy assignment copies queries and replaces the monomer information, and the move operations carry queries (`2892e07a5`).
+- `clear()` and the move operations leave `atomBondStarts` holding its leading entry, so adding an atom afterward stays in bounds (`2892e07a5`, `d229e5d00`).
+- Removing an atom or bond removes every instance of its index from a bookmark (`2892e07a5`).
+- Removing an atom without monomer information still renumbers the monomer information of the atoms after it (`2892e07a5`).
+- Copying one conformer by ID keeps its ID when the source has no explicit ID table (`d229e5d00`).
+- Dative, other, and three-center bonds contribute to valence as v1's `getBondTypeAsDouble` says (`3132c1da6`).
+- The implicit valence of an atom without a valence cache uses the explicit valence it computes (`4581313b6`).
+- `getAtomMapNum` ignores a cleared map number; removing an element of a property array updates its count of set elements; setting an element twice counts it once ([#129](https://github.com/skearnes/rdkit/pull/129)).
