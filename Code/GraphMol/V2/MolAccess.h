@@ -111,44 +111,6 @@ struct MolAccessor<v2::RDMol> {
     return mol.getNumBonds();
   }
 
-  static std::span<const std::uint32_t> atomBonds(const v2::RDMol &mol,
-                                                  atomindex_t atomIdx) {
-    auto [begin, end] = mol.getAtomBonds(atomIdx);
-    return {begin, end};
-  }
-
-  static unsigned int atomIndex(const v2::RDMol &, atomindex_t atomIdx) {
-    return atomIdx;
-  }
-
-  static unsigned int otherAtomIndex(const v2::RDMol &mol,
-                                     std::uint32_t bondIdx,
-                                     unsigned int atomIdx) {
-    return mol.getBond(bondIdx).getOtherAtomIdx(atomIdx);
-  }
-
-  static unsigned int endAtomIndex(const v2::RDMol &mol,
-                                   std::uint32_t bondIdx) {
-    return mol.getBond(bondIdx).getEndAtomIdx();
-  }
-
-  static unsigned int beginAtomIndex(const v2::RDMol &mol,
-                                     std::uint32_t bondIdx) {
-    return mol.getBond(bondIdx).getBeginAtomIdx();
-  }
-
-  //! The bond's begin and end atoms.
-  static atomindex_t beginAtom(const v2::RDMol &mol, std::uint32_t bondIdx) {
-    return mol.getBond(bondIdx).getBeginAtomIdx();
-  }
-  static atomindex_t endAtom(const v2::RDMol &mol, std::uint32_t bondIdx) {
-    return mol.getBond(bondIdx).getEndAtomIdx();
-  }
-
-  static unsigned int bondIndex(const v2::RDMol &, std::uint32_t bondIdx) {
-    return bondIdx;
-  }
-
   static atomindex_t atomWithIndex(const v2::RDMol &, unsigned int atomIdx) {
     return atomIdx;
   }
@@ -156,17 +118,6 @@ struct MolAccessor<v2::RDMol> {
   static std::uint32_t bondWithIndex(const v2::RDMol &,
                                      unsigned int bondIdx) {
     return bondIdx;
-  }
-
-  static std::span<const std::uint32_t> atomNeighbors(const v2::RDMol &mol,
-                                                      atomindex_t atomIdx) {
-    auto [begin, end] = mol.getAtomNeighbors(atomIdx);
-    return {begin, end};
-  }
-
-  static atomindex_t otherAtom(const v2::RDMol &mol, std::uint32_t bondIdx,
-                               atomindex_t atomIdx) {
-    return mol.getBond(bondIdx).getOtherAtomIdx(atomIdx);
   }
 
   //! The bond between two atoms, or a descriptor that hasBond rejects.
@@ -193,437 +144,11 @@ struct MolAccessor<v2::RDMol> {
     return &mol.getRingInfo();
   }
 
-  //! The number of bonds in the graph, without implicit hydrogens.
-  static unsigned int degree(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.getAtomDegree(atomIdx, v2::AtomEnums::NeighborType::EXPLICIT);
-  }
-
-  // Atom fields
-
-  static int atomicNum(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.getAtom(atomIdx).getAtomicNum();
-  }
-
-  //! The element symbol, or a dummy atom's label.
-  static std::string symbol(const v2::RDMol &mol, atomindex_t atomIdx) {
-    const int atomicNum = mol.getAtom(atomIdx).getAtomicNum();
-    std::string res;
-    if (atomicNum != 0 ||
-        !mol.getAtomPropIfPresent(v2::PropToken(common_properties::dummyLabel),
-                                  atomIdx, res)) {
-      res = PeriodicTable::getTable()->getElementSymbol(atomicNum);
-    }
-    return res;
-  }
-
-  static int formalCharge(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.getAtom(atomIdx).getFormalCharge();
-  }
-
-  static unsigned int numRadicalElectrons(const v2::RDMol &mol,
-                                          atomindex_t atomIdx) {
-    return mol.getAtom(atomIdx).getNumRadicalElectrons();
-  }
-
-  static Atom::ChiralType chiralTag(const v2::RDMol &mol,
-                                    atomindex_t atomIdx) {
-    return static_cast<Atom::ChiralType>(mol.getAtom(atomIdx).getChiralTag());
-  }
-
-  static void setChiralTag(v2::RDMol &mol, atomindex_t atomIdx,
-                           Atom::ChiralType tag) {
-    mol.getAtom(atomIdx).setChiralTag(
-        static_cast<v2::AtomEnums::ChiralType>(tag));
-  }
-
-  //! The atom's common_properties::_chiralPermutation, or 0 without one.
-  static unsigned int chiralPermutation(const v2::RDMol &mol,
-                                        atomindex_t atomIdx) {
-    unsigned int perm = 0;
-    mol.getAtomPropIfPresent(v2::common_properties::_chiralPermutationToken,
-                             atomIdx, perm);
-    return perm;
-  }
-
-  static void setChiralPermutation(v2::RDMol &mol, atomindex_t atomIdx,
-                                   unsigned int perm) {
-    mol.setSingleAtomProp(v2::common_properties::_chiralPermutationToken,
-                          atomIdx, perm);
-  }
-
-  //! Reads the atom's permutation as an int, if the atom has one. v2 stores
-  //! it unsigned.
-  static bool signedChiralPermutationIfPresent(const v2::RDMol &mol,
-                                               atomindex_t atomIdx, int &perm) {
-    unsigned int value = 0;
-    if (!mol.getAtomPropIfPresent(
-            v2::common_properties::_chiralPermutationToken, atomIdx, value)) {
-      return false;
-    }
-    perm = static_cast<int>(value);
-    return true;
-  }
-
-  //! Stores a permutation that is not negative.
-  static void setSignedChiralPermutation(v2::RDMol &mol, atomindex_t atomIdx,
-                                         int perm) {
-    PRECONDITION(perm >= 0, "negative chiral permutation");
-    setChiralPermutation(mol, atomIdx, static_cast<unsigned int>(perm));
-  }
-
-  //! The permutation of a non-tetrahedral center's bonds for writing them in
-  //! the order of \c probe, as v1's Chirality::getChiralPermutation.
-  static unsigned int chiralPermutationForOrder(const v2::RDMol &mol,
-                                                atomindex_t atomIdx,
-                                                const INT_LIST &probe) {
-    return Chirality::detail::chiralPermutationForOrder(
-        chiralTag(mol, atomIdx), chiralPermutation(mol, atomIdx),
-        atomBonds(mol, atomIdx), probe);
-  }
-
-  static Atom::HybridizationType hybridization(const v2::RDMol &mol,
-                                               atomindex_t atomIdx) {
-    return static_cast<Atom::HybridizationType>(
-        mol.getAtom(atomIdx).getHybridization());
-  }
-
-  static void setHybridization(v2::RDMol &mol, atomindex_t atomIdx,
-                               Atom::HybridizationType hybridization) {
-    mol.getAtom(atomIdx).setHybridization(
-        static_cast<v2::AtomEnums::HybridizationType>(hybridization));
-  }
-
-  //! The number of bonds, counting implicit hydrogens.
-  static unsigned int totalDegree(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.getAtomDegree(atomIdx);
-  }
-
-  static unsigned int totalValence(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.getAtomValence(atomIdx);
-  }
-
-  //! v1's explicit valence: the explicit valence plus numExplicitHs. Needs
-  //! the explicit valence computed.
-  static unsigned int explicitValence(const v2::RDMol &mol,
-                                      atomindex_t atomIdx) {
-    return v2::MolOps::details::explicitValenceWithFixedHs(mol, atomIdx);
-  }
-
-  //! Recomputes the explicit valence without checking it, and returns it as
-  //! explicitValence does.
-  static unsigned int calcExplicitValence(v2::RDMol &mol,
-                                          atomindex_t atomIdx) {
-    mol.calcAtomExplicitValence(atomIdx, false);
-    return v2::MolOps::details::explicitValenceWithFixedHs(mol, atomIdx);
-  }
-
-  //! Recomputes the implicit valence without checking it, and returns it.
-  static unsigned int calcImplicitValence(v2::RDMol &mol,
-                                          atomindex_t atomIdx) {
-    return mol.calcAtomImplicitValence(atomIdx, false);
-  }
-
-  //! v1's implicit valence: the computed hydrogen count, or 0 when the
-  //! count is fixed. Needs the cached valences.
-  static unsigned int implicitValence(const v2::RDMol &mol,
-                                      atomindex_t atomIdx) {
-    const auto &atom = mol.getAtom(atomIdx);
-    return atom.getImplicitHsFixed() ? 0 : atom.getNumImplicitHs();
-  }
-
-  //! v1's explicit-hydrogen count: the fixed hydrogen count, or 0 when the
-  //! count is computed.
-  static unsigned int numExplicitHs(const v2::RDMol &mol,
-                                    atomindex_t atomIdx) {
-    const auto &atom = mol.getAtom(atomIdx);
-    return atom.getImplicitHsFixed() ? atom.getNumImplicitHs() : 0;
-  }
-
-  //! Whether the hydrogen count is fixed rather than computed from the
-  //! valence model: v1's noImplicit.
-  static bool hydrogenCountFixed(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.getAtom(atomIdx).getImplicitHsFixed();
-  }
-
-  static void setFormalCharge(v2::RDMol &mol, atomindex_t atomIdx,
-                              int charge) {
-    mol.getAtom(atomIdx).setFormalCharge(charge);
-  }
-
-  static void setNumRadicalElectrons(v2::RDMol &mol, atomindex_t atomIdx,
-                                     unsigned int num) {
-    mol.getAtom(atomIdx).setNumRadicalElectrons(num);
-  }
-
-  static int countAtomElec(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return v2::MolOps::countAtomElec(mol, atomIdx);
-  }
-
-  static unsigned int isotope(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.getAtom(atomIdx).getIsotope();
-  }
-
-  static int atomMapNum(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.getAtomMapNum(atomIdx);
-  }
-
-  //! Sets the atom's map number, clearing it for 0.
-  static void setAtomMapNum(v2::RDMol &mol, atomindex_t atomIdx, int mapNum) {
-    if (mapNum) {
-      mol.setSingleAtomProp(v2::common_properties::molAtomMapNumberToken,
-                            atomIdx, mapNum);
-    } else {
-      mol.clearSingleAtomProp(v2::common_properties::molAtomMapNumberToken,
-                              atomIdx);
-    }
-  }
-
-  static bool hasQuery(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.hasAtomQuery(atomIdx);
-  }
-
-  //! Whether the atom's query requires exactly one hydrogen. v2's SMILES
-  //! writer, the caller, rejects query atoms, so this requires an atom
-  //! without a query.
-  static bool hasSingleHQuery(const v2::RDMol &mol, atomindex_t atomIdx) {
-    PRECONDITION(!mol.hasAtomQuery(atomIdx), "query atoms are not supported");
-    return false;
-  }
-
-  //! Whether the atom or one of its bonds is aromatic.
-  static bool isAromaticAtom(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.isAromaticAtom(atomIdx);
-  }
-
-  //! The atom's own aromatic flag, which isAromaticAtom widens to its bonds.
-  static bool atomIsAromatic(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.getAtom(atomIdx).getIsAromatic();
-  }
-
-  static void setAtomIsAromatic(v2::RDMol &mol, atomindex_t atomIdx,
-                                bool aromatic) {
-    mol.getAtom(atomIdx).setIsAromatic(aromatic);
-  }
-
-  //! Whether the atom is a metal, by the definition of v1's \c M query.
-  static bool isMetal(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return v2::QueryOps::isMetal(mol.getAtom(atomIdx));
-  }
-
   //! Whether the atom is a bridgehead, as queryIsAtomBridgehead decides, in
   //! \c rings, which must hold the symmetrized SSSR. Defined in
   //! V2/Chirality.cpp, which builds the shared bridgehead finder.
   static bool isAtomBridgehead(const v2::RDMol &mol, const RingInfo &rings,
                                atomindex_t atomIdx);
-
-  //! Whether the atom is a dummy: atomic number 0 without a query, or a query
-  //! that matches any atom.
-  static bool isAtomDummy(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return v2::QueryOps::isAtomDummy(mol, atomIdx);
-  }
-
-  //! Whether the atom has a complex query, as v2::QueryOps::isComplexQuery
-  //! defines it.
-  static bool isComplexAtomQuery(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return v2::QueryOps::isComplexQuery(mol.getAtomQuery(atomIdx));
-  }
-
-  //! The number of hydrogens on the atom that are not in the graph: its
-  //! implicit count.
-  static unsigned int totalNumHs(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.getAtomNumHs(atomIdx, v2::AtomEnums::NeighborType::IMPLICIT);
-  }
-
-  //! totalNumHs plus the hydrogen atoms bonded to the atom in the graph.
-  static unsigned int totalNumHsWithNeighbors(const v2::RDMol &mol,
-                                              atomindex_t atomIdx) {
-    return mol.getAtomNumHs(atomIdx, v2::AtomEnums::NeighborType::ALL);
-  }
-
-  //! The isotope's mass, or the element's atomic weight without an isotope.
-  static double mass(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.getAtom(atomIdx).getMass();
-  }
-
-  //! Whether the atom carries common_properties::isImplicit.
-  static bool isImplicitHydrogen(const v2::RDMol &mol, atomindex_t atomIdx) {
-    return mol.hasAtomProp(v2::PropToken(common_properties::isImplicit),
-                           atomIdx);
-  }
-
-  //! Whether the atom has square-planar, trigonal-bipyramidal, or octahedral
-  //! stereo.
-  static bool hasNonTetrahedralStereo(const v2::RDMol &mol,
-                                      atomindex_t atomIdx) {
-    using v2::AtomEnums::ChiralType;
-    const auto tag = mol.getAtom(atomIdx).getChiralTag();
-    return tag == ChiralType::CHI_SQUAREPLANAR ||
-           tag == ChiralType::CHI_TRIGONALBIPYRAMIDAL ||
-           tag == ChiralType::CHI_OCTAHEDRAL;
-  }
-
-  //! The number of swaps that turn \c probe into the order of the atom's
-  //! bonds.
-  static int perturbationOrder(const v2::RDMol &mol, atomindex_t atomIdx,
-                               const INT_LIST &probe) {
-    auto [begin, end] = mol.getAtomBonds(atomIdx);
-    const INT_LIST ref(begin, end);
-    return static_cast<int>(countSwapsToInterconvert(probe, ref));
-  }
-
-  static void invertChirality(v2::RDMol &mol, atomindex_t atomIdx) {
-    mol.invertAtomChirality(atomIdx);
-  }
-
-  //! Marks the atom with common_properties::_UnknownStereo.
-  static void setUnknownStereo(v2::RDMol &mol, atomindex_t atomIdx) {
-    mol.setSingleAtomProp(v2::PropToken(common_properties::_UnknownStereo),
-                          atomIdx, 1);
-  }
-
-  //! Updates the atom's cached valences without checking them.
-  static void updatePropertyCache(v2::RDMol &mol, atomindex_t atomIdx) {
-    mol.updateAtomPropertyCache(atomIdx, false);
-  }
-
-  //! Whether the atom's cached valences are missing or stale.
-  static bool atomNeedsUpdatePropertyCache(const v2::RDMol &mol,
-                                           atomindex_t atomIdx) {
-    return mol.getAtom(atomIdx).needsUpdatePropertyCache();
-  }
-
-  // Bond fields
-
-  static Bond::BondType bondType(const v2::RDMol &mol, std::uint32_t bondIdx) {
-    return static_cast<Bond::BondType>(mol.getBond(bondIdx).getBondType());
-  }
-
-  static double bondTypeAsDouble(const v2::RDMol &mol, std::uint32_t bondIdx) {
-    return 0.5 * v2::getTwiceBondType(mol.getBond(bondIdx).getBondType());
-  }
-
-  static void setBondType(v2::RDMol &mol, std::uint32_t bondIdx,
-                          Bond::BondType type) {
-    mol.getBond(bondIdx).setBondType(
-        static_cast<v2::BondEnums::BondType>(type));
-  }
-
-  static void setBeginAtom(v2::RDMol &mol, std::uint32_t bondIdx,
-                           atomindex_t atomIdx) {
-    mol.getBond(bondIdx).setBeginAtomIdx(atomIdx);
-  }
-
-  static void setEndAtom(v2::RDMol &mol, std::uint32_t bondIdx,
-                         atomindex_t atomIdx) {
-    mol.getBond(bondIdx).setEndAtomIdx(atomIdx);
-  }
-
-  static bool bondIsAromatic(const v2::RDMol &mol, std::uint32_t bondIdx) {
-    return mol.getBond(bondIdx).getIsAromatic();
-  }
-
-  static void setBondIsAromatic(v2::RDMol &mol, std::uint32_t bondIdx,
-                                bool aromatic) {
-    mol.getBond(bondIdx).setIsAromatic(aromatic);
-  }
-
-  //! Whether the bond has a query that matches on bond type.
-  static bool hasBondTypeQuery(const v2::RDMol &mol, std::uint32_t bondIdx) {
-    return v2::QueryOps::hasBondTypeQuery(mol.getBondQuery(bondIdx));
-  }
-
-  //! Whether the bond has a query that matches on bond order: a BondOrder
-  //! query or a complex bond type query.
-  static bool isBondOrderQuery(const v2::RDMol &mol, std::uint32_t bondIdx) {
-    const auto q = mol.getBondQuery(bondIdx);
-    return q && (q->getTypeLabel() == "BondOrder" ||
-                 v2::QueryOps::hasComplexBondTypeQuery(q));
-  }
-
-  //! Whether the bond has a complex query, as v2::QueryOps::isComplexQuery
-  //! defines it.
-  static bool isComplexBondQuery(const v2::RDMol &mol,
-                                 std::uint32_t bondIdx) {
-    return v2::QueryOps::isComplexQuery(mol.getBondQuery(bondIdx));
-  }
-
-  static bool bondIsConjugated(const v2::RDMol &mol, std::uint32_t bondIdx) {
-    return mol.getBond(bondIdx).getIsConjugated();
-  }
-
-  static void setBondIsConjugated(v2::RDMol &mol, std::uint32_t bondIdx,
-                                  bool conjugated) {
-    mol.getBond(bondIdx).setIsConjugated(conjugated);
-  }
-
-  //! The bond's contribution to the atom's valence.
-  static double valenceContrib(const v2::RDMol &mol, std::uint32_t bondIdx,
-                               atomindex_t atomIdx) {
-    return mol.getBond(bondIdx).getValenceContrib(atomIdx);
-  }
-
-  static Bond::BondDir bondDir(const v2::RDMol &mol, std::uint32_t bondIdx) {
-    return static_cast<Bond::BondDir>(mol.getBond(bondIdx).getBondDir());
-  }
-
-  static void setBondDir(v2::RDMol &mol, std::uint32_t bondIdx,
-                         Bond::BondDir dir) {
-    mol.getBond(bondIdx).setBondDir(static_cast<v2::BondEnums::BondDir>(dir));
-  }
-
-  static Bond::BondStereo bondStereo(const v2::RDMol &mol,
-                                     std::uint32_t bondIdx) {
-    return static_cast<Bond::BondStereo>(mol.getBond(bondIdx).getStereo());
-  }
-
-  static void setBondStereo(v2::RDMol &mol, std::uint32_t bondIdx,
-                            Bond::BondStereo stereo) {
-    mol.getBond(bondIdx).setStereo(
-        static_cast<v2::BondEnums::BondStereo>(stereo));
-  }
-
-  //! The slot, 0 or 1, of \c atomIdx among the bond's stereo atoms, or -1.
-  static int stereoAtomSlot(const v2::RDMol &mol, std::uint32_t bondIdx,
-                            unsigned int atomIdx) {
-    if (!mol.hasBondStereoAtoms(bondIdx)) {
-      return -1;
-    }
-    const atomindex_t *stereoAtoms = mol.getBondStereoAtoms(bondIdx);
-    for (int slot = 0; slot < 2; ++slot) {
-      if (stereoAtoms[slot] == atomIdx) {
-        return slot;
-      }
-    }
-    return -1;
-  }
-
-  static void setStereoAtom(v2::RDMol &mol, std::uint32_t bondIdx, int slot,
-                            unsigned int atomIdx) {
-    const atomindex_t *stereoAtoms = mol.getBondStereoAtoms(bondIdx);
-    atomindex_t updated[2] = {stereoAtoms[0], stereoAtoms[1]};
-    updated[slot] = atomIdx;
-    mol.setBondStereoAtoms(bondIdx, updated[0], updated[1]);
-  }
-
-  static void clearStereoAtoms(v2::RDMol &mol, std::uint32_t bondIdx) {
-    mol.clearBondStereoAtoms(bondIdx);
-  }
-
-  //! The indices of the bond's stereo atoms, or none.
-  static INT_VECT stereoAtoms(const v2::RDMol &mol, std::uint32_t bondIdx) {
-    if (!mol.hasBondStereoAtoms(bondIdx)) {
-      return {};
-    }
-    const atomindex_t *stereoAtoms = mol.getBondStereoAtoms(bondIdx);
-    return {static_cast<int>(stereoAtoms[0]),
-            static_cast<int>(stereoAtoms[1])};
-  }
-
-  static void setStereoAtoms(v2::RDMol &mol, std::uint32_t bondIdx,
-                             unsigned int beginAtomIdx,
-                             unsigned int endAtomIdx) {
-    mol.setBondStereoAtoms(bondIdx, beginAtomIdx, endAtomIdx);
-  }
 
   // Stereo groups, by index. The atoms and bonds of a group are descriptors.
 
@@ -757,70 +282,6 @@ struct MolAccessor<v2::RDMol> {
     mol.clearMolPropIfPresent(v2::PropToken(key));
   }
 
-  // Atom and bond properties
-
-  static bool hasAtomProp(const v2::RDMol &mol, atomindex_t atomIdx,
-                          std::string_view key) {
-    return mol.hasAtomProp(v2::PropToken(key), atomIdx);
-  }
-
-  static bool hasBondProp(const v2::RDMol &mol, std::uint32_t bondIdx,
-                          std::string_view key) {
-    return mol.hasBondProp(v2::PropToken(key), bondIdx);
-  }
-
-  //! Reads the atom's property into \c value, if the atom has it.
-  template <class T>
-  static bool atomPropIfPresent(const v2::RDMol &mol, atomindex_t atomIdx,
-                                std::string_view key, T &value) {
-    return mol.getAtomPropIfPresent(v2::PropToken(key), atomIdx, value);
-  }
-
-  //! The names of the atom's properties that are neither private nor
-  //! computed.
-  static STR_VECT atomPropNames(const v2::RDMol &mol, atomindex_t atomIdx) {
-    bool includePrivate = false, includeComputed = false;
-    return mol.getPropList(includePrivate, includeComputed,
-                           v2::RDProperties::Scope::ATOM, atomIdx);
-  }
-
-  //! The atom's property as a string, converting a value of another type.
-  static std::string atomPropString(const v2::RDMol &mol, atomindex_t atomIdx,
-                                    const std::string &key) {
-    return mol.getAtomProp<std::string>(v2::PropToken(key), atomIdx);
-  }
-
-  //! Reads the bond's property into \c value, if the bond has it.
-  template <class T>
-  static bool bondPropIfPresent(const v2::RDMol &mol, std::uint32_t bondIdx,
-                                std::string_view key, T &value) {
-    return mol.getBondPropIfPresent(v2::PropToken(key), bondIdx, value);
-  }
-
-  template <class T>
-  static void setAtomProp(v2::RDMol &mol, atomindex_t atomIdx,
-                          std::string_view key, const T &value,
-                          bool computed) {
-    mol.setSingleAtomProp(v2::PropToken(key), atomIdx, value, computed);
-  }
-
-  template <class T>
-  static void setBondProp(v2::RDMol &mol, std::uint32_t bondIdx,
-                          std::string_view key, const T &value,
-                          bool computed) {
-    mol.setSingleBondProp(v2::PropToken(key), bondIdx, value, computed);
-  }
-
-  static void clearAtomProp(v2::RDMol &mol, atomindex_t atomIdx,
-                            std::string_view key) {
-    mol.clearSingleAtomProp(v2::PropToken(key), atomIdx);
-  }
-
-  static void clearBondProp(v2::RDMol &mol, std::uint32_t bondIdx,
-                            std::string_view key) {
-    mol.clearSingleBondProp(v2::PropToken(key), bondIdx);
-  }
-
   //! Updates every atom's cached valences, checking them when \c strict.
   static void updatePropertyCaches(v2::RDMol &mol, bool strict) {
     mol.updatePropertyCache(strict);
@@ -902,8 +363,9 @@ struct MolAccessor<v2::RDMol> {
       while (!toVisit.empty()) {
         const atomindex_t atomIdx = toVisit.back();
         toVisit.pop_back();
-        for (const auto bondIdx : atomBonds(mol, atomIdx)) {
-          const auto nbrIdx = otherAtomIndex(mol, bondIdx, atomIdx);
+        auto [bondsBegin, bondsEnd] = mol.getAtomBonds(atomIdx);
+        for (const auto bondIdx : std::span(bondsBegin, bondsEnd)) {
+          const auto nbrIdx = mol.getBond(bondIdx).getOtherAtomIdx(atomIdx);
           if (fragmentOf[nbrIdx] < 0) {
             fragmentOf[nbrIdx] = numFragments;
             toVisit.push_back(nbrIdx);
@@ -1718,7 +1180,7 @@ class AtomHandle<Mol>
   //! the order of \c probe, as v1's Chirality::getChiralPermutation.
   unsigned int chiralPermutationForOrder(const INT_LIST &probe) const {
     return RDKit::Chirality::detail::chiralPermutationForOrder(
-        chiralTag(), chiralPermutation(), bondIndices(), probe);
+        chiralTag(), chiralPermutation(), bondDescriptors(), probe);
   }
   //! The number of swaps that turn \c probe into the order of the atom's
   //! bonds.
@@ -1871,17 +1333,26 @@ class AtomHandle<Mol>
   // The graph.
   //! The atom's bonds, as handles.
   auto bonds() const {
-    return bondIndices() |
+    return bondDescriptors() |
            std::views::transform([m = &mol()](std::uint32_t bond) {
              return BondHandle<Mol>(*m, bond);
            });
   }
   //! The atom's neighbors in the graph, as handles.
   auto neighbors() const {
-    auto [begin, end] = constMol().getAtomNeighbors(descriptor());
-    return std::span<const std::uint32_t>(begin, end) |
+    return neighborDescriptors() |
            std::views::transform(
                [m = &mol()](atomindex_t atom) { return AtomHandle(*m, atom); });
+  }
+  //! The indices of the atom's bonds.
+  std::span<const std::uint32_t> bondDescriptors() const {
+    auto [begin, end] = constMol().getAtomBonds(descriptor());
+    return {begin, end};
+  }
+  //! The indices of the atom's neighbors.
+  std::span<const std::uint32_t> neighborDescriptors() const {
+    auto [begin, end] = constMol().getAtomNeighbors(descriptor());
+    return {begin, end};
   }
 
  private:
@@ -1892,11 +1363,6 @@ class AtomHandle<Mol>
     return constMol().getAtom(descriptor());
   }
 
-  //! The indices of the atom's bonds.
-  std::span<const std::uint32_t> bondIndices() const {
-    auto [begin, end] = constMol().getAtomBonds(descriptor());
-    return {begin, end};
-  }
 };
 
 //! A bond of v2's molecule, const or not.
@@ -1933,6 +1399,10 @@ class BondHandle<Mol>
   unsigned int otherAtomIndex(unsigned int atomIdx) const {
     return bondData().getOtherAtomIdx(atomIdx);
   }
+  atomindex_t beginAtomDescriptor() const {
+    return bondData().getBeginAtomIdx();
+  }
+  atomindex_t endAtomDescriptor() const { return bondData().getEndAtomIdx(); }
 
   // Type, direction, aromaticity, and conjugation.
   Bond::BondType bondType() const {

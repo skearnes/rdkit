@@ -4,7 +4,7 @@ This document records how the `rdkit-v2` branch ports v1's algorithms to `RDMol`
 
 ## The decision
 
-Each algorithm that both molecule types run has **one body**: a function template over the molecule type, in a header under a `Shared/` directory. The template reads and edits the molecule only through `MolAccessor<Mol>`, a struct of static members that each molecule type specializes, either directly or through atom and bond handles (`Shared/MolHandles.h`) that forward to it. v1's source file builds the template for `ROMol` and keeps v1's entry point. A file under a `V2/` directory builds it for `RDMol` and defines v2's entry point.
+Each algorithm that both molecule types run has **one body**: a function template over the molecule type, in a header under a `Shared/` directory. The template reads and edits atoms and bonds through handles, `AtomHandle<Mol>` and `BondHandle<Mol>` (`Shared/MolHandles.h`), and the molecule as a whole through `MolAccessor<Mol>`, a struct of static members. Each molecule type specializes all three. v1's source file builds the template for `ROMol` and keeps v1's entry point. A file under a `V2/` directory builds it for `RDMol` and defines v2's entry point.
 
 ```mermaid
 flowchart LR
@@ -12,8 +12,8 @@ flowchart LR
   v2user["v2 caller<br/>v2::MolOps::f(RDMol)"] --> v2entry["v2 entry point<br/>Code/GraphMol/V2/F.cpp"]
   v1entry --> body["Shared::F::f, a template over Mol<br/>Code/GraphMol/Shared/F.h"]
   v2entry --> body
-  body -->|"Mol = ROMol"| v1acc["MolAccessor for ROMol<br/>MolAccess.h"]
-  body -->|"Mol = RDMol"| v2acc["MolAccessor for RDMol<br/>V2/MolAccess.h"]
+  body -->|"Mol = ROMol"| v1acc["MolAccessor and handles for ROMol<br/>MolAccess.h"]
+  body -->|"Mol = RDMol"| v2acc["MolAccessor and handles for RDMol<br/>V2/MolAccess.h"]
 ```
 
 Every algorithm ported so far uses it:
@@ -34,18 +34,18 @@ Every algorithm ported so far uses it:
 |---|---|---|
 | Body | `Code/GraphMol/Shared/F.h`, or a `Shared/` directory beside the v1 code (`Fingerprints/Shared/`, `Subgraphs/Shared/`) | `template <class Mol> ... f(Mol &mol, ...)` in `RDKit::Shared::F`, inside an unnamed namespace |
 | Accessor, primary template | `Code/GraphMol/Shared/MolAccessor.h` | `template <class Mol> struct MolAccessor;` and the conventions below |
-| Accessor for v1 | `Code/GraphMol/MolAccess.h` | `MolAccessor<ROMol>`, and `MolAccessor<RWMol>` deriving from it |
-| Accessor for v2 | `Code/GraphMol/V2/MolAccess.h` | `MolAccessor<v2::RDMol>` |
-| Handles | `Code/GraphMol/Shared/MolHandles.h` | `AtomHandle<Mol>` and `BondHandle<Mol>`, written once for both types, and `atomsOf`, `bondsOf`, `atomAt`, `bondAt`, and `bondBetween`, which make them |
+| Handles, primary templates | `Code/GraphMol/Shared/MolHandles.h` | `AtomHandle<Mol>` and `BondHandle<Mol>`, the concepts that list their members, and `atomsOf`, `bondsOf`, `atomAt`, `bondAt`, and `bondBetween`, which make them |
+| Accessor and handles for v1 | `Code/GraphMol/MolAccess.h` | `MolAccessor<ROMol>`, `MolAccessor<RWMol>` deriving from it, and the handles of an `ROMol` or `RWMol` |
+| Accessor and handles for v2 | `Code/GraphMol/V2/MolAccess.h` | `MolAccessor<v2::RDMol>` and the handles of an `RDMol` |
 | v1 entry point | v1's own file, such as `Code/GraphMol/FindRings.cpp` | v1's signature, calling `Shared::F::f(mol, ...)` |
 | v2 entry point | the file of the same name under `V2/`, declared in `V2/MolOps.h` or another `V2/` header | v2's signature, calling the same body |
 | Tests | `V2/catch_rdmol_ops.cpp`, `Fingerprints/V2/catch_fingerprints.cpp`, `Subgraphs/V2/catch_subgraphs.cpp`, `SmilesParse/V2/catch_smiles_write.cpp` | each function run on both types for the same molecules, with the results compared |
 
 Conventions the bodies rely on:
-- **Descriptors, not indices.** An atom is an `Atom*` for `ROMol` and an `atomindex_t` for `RDMol`; a bond is a `Bond*` or a `std::uint32_t`. `A::atomBonds(mol, atom)` and the other iterating members yield descriptors, and `A::atomIndex` and `A::bondIndex` turn one into an index. `ROMol` finds a bond by index in linear time, so a body walks descriptors.
+- **Descriptors, not indices.** An atom is an `Atom*` for `ROMol` and an `atomindex_t` for `RDMol`; a bond is a `Bond*` or a `std::uint32_t`. A handle holds the molecule and a descriptor, which `descriptor()` returns and `index()` turns into an index. `ROMol` finds a bond by index in linear time, so a body walks `atom.bonds()`, `atomsOf(mol)`, and `bondsOf(mol)` rather than indices.
 - **v1's enumerations.** `Atom::HybridizationType`, `Bond::BondType`, `Bond::BondStereo`, and the rest are v1's in both instantiations.
-- **Static members that take the molecule.** An `Atom*` already knows its molecule, so v1's members ignore the argument, and v2's need it to read an index. Overloads on `const Mol &` and `Mol &` keep a body that holds a `const` molecule from calling a mutator. A body passes the molecule on to other bodies and to entry-point members anyway, and inlined, a passed argument costs the same as a stored reference. A class-heavy port can bind the molecule once in its own wrapper, which then makes every accessor call, as CIPLabeler's `CIPMol<Mol>` does.
-- **Handles for atoms and bonds.** An `AtomHandle<Mol>` or `BondHandle<Mol>` holds the molecule and a descriptor, so a body calls `atom.atomicNum()` for `A::atomicNum(mol, atom)`. Each member forwards to the accessor member of the same meaning. A container that outlives a loop holds descriptors, from `descriptor()`, since a v2 handle is four times the size of its index. Members of the molecule as a whole, such as `A::numAtoms` and `A::ringInfo`, stay on the accessor. [Example 4](#example-4-handles) compares the two forms. `Shared/Kekulize.h` uses handles; the other bodies call the accessor directly.
+- **Handles for atoms and bonds.** A body calls `atom.atomicNum()` and `bond.setBondType(BondType::DOUBLE)`. Each molecule type defines its handles as partial specializations constrained on the type, whose members read its storage directly: v1's call `Atom` and `Bond` methods, and v2's read `RDMol`'s arrays. The concepts in `Shared/MolHandles.h` list the members once, and a `static_assert` beside each specialization checks it against them, so a member that one type lacks fails in that type's header rather than in a body. A mutator requires a molecule that is not `const`. A container that outlives a loop holds descriptors, since a v2 handle is four times the size of its index. [Example 4](#example-4-handles) compares handles with static accessor members.
+- **Static members for the molecule as a whole.** `MolAccessor<Mol>` holds what belongs to no single atom or bond, such as `A::numAtoms(mol)`, `A::ringInfo(mol)`, stereo groups, the molecule's properties, and the entry-point members below. Overloads on `const Mol &` and `Mol &` keep a body that holds a `const` molecule from calling a mutator.
 - **An unnamed namespace.** Internal linkage, as for a function local to the including file, lets the compiler inline the body into each entry point.
 - **v1 names nothing from v2.** v1's files include the bodies, so nothing under `Shared/` includes a `V2/` header or names `RDMol`, `AtomEnums`, `BondEnums`, `PropToken`, or `v2::detail`. The `rdmol` CI job checks every v1 file for these.
 
@@ -124,22 +124,22 @@ unsigned int numPiElectrons(const Atom &atom) {
 }
 ```
 
-After the port, the body in `Code/GraphMol/Shared/Atom.h` keeps v1's structure line for line, with a member call where v1 called a method:
+After the port, the body in `Code/GraphMol/Shared/Atom.h` keeps v1's structure line for line, with a handle's member where v1 called a method:
 
 ```cpp
 namespace RDKit::Shared::Atoms {
 namespace {
 template <class Mol, class AtomRef>
-unsigned int numPiElectrons(const Mol &mol, AtomRef atom) {
-  using A = MolAccessor<Mol>;
+unsigned int numPiElectrons(const Mol &mol, AtomRef descriptor) {
+  const AtomHandle<const Mol> atom(mol, descriptor);
   unsigned int res = 0;
-  if (A::atomIsAromatic(mol, atom)) {
+  if (atom.isAromatic()) {
     res = 1;
-  } else if (A::hybridization(mol, atom) != Atom::SP3) {
-    auto val = static_cast<unsigned int>(A::explicitValence(mol, atom));
-    unsigned int physical_bonds = A::numExplicitHs(mol, atom);
-    for (const auto bond : A::atomBonds(mol, atom)) {
-      if (A::valenceContrib(mol, bond, atom) != 0.0) {
+  } else if (atom.hybridization() != Atom::SP3) {
+    auto val = static_cast<unsigned int>(atom.explicitValence());
+    unsigned int physical_bonds = atom.numExplicitHs();
+    for (const auto bond : atom.bonds()) {
+      if (bond.valenceContrib(atom) != 0.0) {
         ++physical_bonds;
       }
     }
@@ -190,28 +190,24 @@ unsigned int numPiElectrons(const RDMol &mol, atomindex_t atomIndex) {
 }  // namespace RDKit::v2
 ```
 
-Each accessor maps the members onto its own storage:
+Each type's atom handle maps the members onto its own storage:
 
 ```cpp
-// Code/GraphMol/MolAccess.h
-static bool atomIsAromatic(const ROMol &, const Atom *atom) {
-  return atom->getIsAromatic();
-}
-static unsigned int explicitValence(const ROMol &, const Atom *atom) {
-  return atom->getValence(Atom::ValenceType::EXPLICIT);
+// Code/GraphMol/MolAccess.h, in AtomHandle for ROMol and RWMol
+bool isAromatic() const { return atom()->getIsAromatic(); }
+unsigned int explicitValence() const {
+  return atom()->getValence(Atom::ValenceType::EXPLICIT);
 }
 
-// Code/GraphMol/V2/MolAccess.h
-static bool atomIsAromatic(const v2::RDMol &mol, atomindex_t atomIdx) {
-  return mol.getAtom(atomIdx).getIsAromatic();
-}
-static unsigned int explicitValence(const v2::RDMol &mol,
-                                    atomindex_t atomIdx) {
-  return v2::MolOps::details::explicitValenceWithFixedHs(mol, atomIdx);
+// Code/GraphMol/V2/MolAccess.h, in AtomHandle for RDMol
+bool isAromatic() const { return atomData().getIsAromatic(); }
+unsigned int explicitValence() const {
+  return v2::MolOps::details::explicitValenceWithFixedHs(constMol(),
+                                                         descriptor());
 }
 ```
 
-`explicitValence` is where the two types differ. v1's explicit valence includes an atom's explicit-hydrogen count, which `RDMol` replaces with a fixed implicit count (README-v2.md's "Hydrogens"). v2's accessor adds that fixed count, so the body sees the valence v1 would, and stays the same for both types.
+`explicitValence` is where the two types differ. v1's explicit valence includes an atom's explicit-hydrogen count, which `RDMol` replaces with a fixed implicit count (README-v2.md's "Hydrogens"). v2's handle adds that fixed count, so the body sees the valence v1 would, and stays the same for both types.
 
 ## Example 2: legacy modes
 
@@ -352,7 +348,7 @@ class MorganChirality<v2::RDMol> {
 ```
 
 The ways a port handles a difference, from lightest to heaviest:
-1. **An accessor member** that each type implements its own way, such as `explicitValence`.
+1. **A handle or accessor member** that each type implements its own way, such as the atom handle's `explicitValence`.
 2. **A trait** tested with `if constexpr`, such as `hasLegacyModes`.
 3. **Work in the entry point** before or after the body, such as v1's `numPiElectrons` answer for an atom without an owner.
 4. **A per-type class template** that the body calls, such as `MorganChirality`, or `MolStackOps`, which builds and reads the canonical traversal's stack elements: v1's hold an `Atom *` or `Bond *`.
@@ -360,7 +356,7 @@ The ways a port handles a difference, from lightest to heaviest:
 
 ## Example 4: handles
 
-`Shared/Kekulize.h` reads atoms and bonds through handles. Each excerpt below shows v1's code before the port, then the same lines through the accessor and through handles.
+A body could read atoms and bonds through static accessor members that take the molecule and a descriptor, `A::atomicNum(mol, atom)`, rather than through handles. Each excerpt below, from `Shared/Kekulize.h`, shows v1's code before the port, then the same lines in each form.
 
 ### Counting an atom's bond orders (`markDbondCands`)
 
@@ -383,7 +379,7 @@ for (const auto bond : mol.atomBonds(at)) {
 ```
 
 <table>
-<tr><th>Through <code>MolAccessor</code></th><th>Through handles</th></tr>
+<tr><th>Accessor members</th><th>Handles</th></tr>
 <tr>
 <td>
 
@@ -450,7 +446,7 @@ dBndAdds[bnd->getIdx()] = 1;
 ```
 
 <table>
-<tr><th>Through <code>MolAccessor</code></th><th>Through handles</th></tr>
+<tr><th>Accessor members</th><th>Handles</th></tr>
 <tr>
 <td>
 
@@ -499,7 +495,7 @@ for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
 ```
 
 <table>
-<tr><th>Through <code>MolAccessor</code></th><th>Through handles</th></tr>
+<tr><th>Accessor members</th><th>Handles</th></tr>
 <tr>
 <td>
 
@@ -545,10 +541,11 @@ The loop bounds stay on the accessor, as members of the molecule as a whole.
 
 ### What the handles change
 
-- **Calls.** `Shared/Kekulize.h` makes 29 accessor calls, all for the molecule as a whole, against 129 in the accessor form (counted 2026-12-10).
+- **Calls.** Across the 50 headers under `Shared/` directories, the bodies made 1486 accessor calls for single atoms and bonds and 671 for the molecule as a whole. With handles they make none of the first and 412 of the second, in 26 headers, and `MolAccessor` keeps only the molecule's members. `Shared/Kekulize.h` makes 29 where it made 129 (counted 2026-12-10).
 - **Indices and missing bonds.** `bond.index()` replaces `A::bondIndex(mol, bond)`, and a `BondHandle` tests false where `A::hasBond` would.
 - **`const`.** A mutator called through a handle of a `const` molecule fails at the call, naming the member and its unmet constraint.
-- **Object code.** Built at `-O3` against the accessor version, 96 of v1's 98 functions in `Kekulize.cpp` compile to the same instructions. `kekulizeWorker` gains three unconditional branches from a different block order, and a `std::map` helper loses three alignment `nop`s. No single line of `kekulizeWorker` causes the change: putting its handle calls back on the accessor a few at a time leaves it, and putting the whole function back removes it. v2's `kekulizeWorker` gains the same three branches, `KekulizeFragment` keeps its instruction count with registers and scheduling moved, and `KekulizeIfPossible` drops one register move (measured 2026-12-10, conda-forge clang, arm64).
+- **v1's writable pointers.** v1's graph gives writable `Atom *` and `Bond *` even from a `const` molecule, and some v1 callers fill containers of them, such as the pairs `Atropisomers::getAtropisomerAtomsAndBonds` returns. `bondDescriptors()`, `neighborDescriptors()`, `beginAtomDescriptor()`, and `endAtomDescriptor()` return descriptors as each type's graph gives them, so those bodies need no `const_cast`.
+- **Object code.** Built at `-O3` and compared function by function with the accessor version, 4,316 of v1's 4,546 functions in the 25 files that build a body for v1 compile to the same instructions. 179 more differ only in block order or alignment, 15 are instantiations renamed for a `const` descriptor, a handle member, or `emplace_back`'s overload for a temporary, with the same bodies, and 2 are new `emplace_back` instantiations. 34 differ in their instructions, 14 of them only in branches, register moves, or stack slots. The largest are `canonicalizeFragment`, where two blocks behind handle reads are duplicated, and the atropisomer detection functions, which gain six instructions on their exception-cleanup paths from the lifetimes of local handles. v1's instruction count rises by 96 of 530,247, and v2's by 456 of 350,390, mostly where loops over `atomsOf` and `bondsOf` change counter arithmetic and register allocation (measured 2026-12-10, conda-forge clang, arm64).
 
 ## Rules, and what checks them
 
@@ -564,14 +561,14 @@ The loop bounds stay on the accessor, as members of the molecule as a whole.
 ## Costs
 
 - **Upstream merges conflict by design.** With v1's body moved into `Shared/`, an upstream fix to v1's file conflicts on the next `master` merge, and resolving it means applying the fix to the shared body. That is the intended trade for never missing a fix, but each merge costs review time.
-- **MolAccessor grows with each port.** Each specialization has over a hundred static members (counted 2026-12-09). A member added for one body must be added for both types, and a misused member shows up as a template error far from its cause. A member that handles expose is written a third time, as the handle's forwarder.
+- **The handles and MolAccessor grow with each port.** Each type's atom and bond handles have about 140 members between them, and its `MolAccessor` about 70 more for the molecule as a whole (counted 2026-12-10). A member added for one body must be added for each type. The concepts catch a handle member that one type lacks in that type's header; a missing `MolAccessor` member still shows up as a template error far from its cause.
 - **Each file that calls a body compiles its own copy.** Internal linkage trades code size for inlining.
-- **Templates are harder to read and debug** than plain functions. Errors from a body name `MolAccessor<Mol>` members, not `Atom` methods, and a debugger steps through each accessor's one-line forwarding function.
+- **Templates are harder to read and debug** than plain functions. Errors from a body name handle and `MolAccessor<Mol>` members, not `Atom` methods, and a debugger steps through each one-line member.
 - **A port keeps v1's structure** to keep v1's speed. While v1 shares a body, it can't be restructured around `RDMol`'s flat arrays.
 
 ## What would change the design
 
-- **Once v1's functions take `RDMol` and `ROMol` is retired**, the templates need only `RDMol`. `MolAccessor`'s v1 specializations, the conversions, and the v1 comparisons go, and the bodies can be rewritten for flat arrays (README-v2.md's "Temporary code").
+- **Once v1's functions take `RDMol` and `ROMol` is retired**, the templates need only `RDMol`. v1's specializations of `MolAccessor` and the handles, the conversions, and the v1 comparisons go, and the bodies can be rewritten for flat arrays (README-v2.md's "Temporary code").
 - **If upstream won't carry `Shared/` in v1's tree**, the fallback is a v2 copy of each body. Each upstream change to a v1 file with a v2 copy would then be ported by hand, with a CI check that flags such changes.
 - **If upstream wants legacy modes in v2**, `hasLegacyModes` becomes `true` for `RDMol`. The shared bodies keep v1's legacy branches, so they build for v2 as they are. v2-only code, such as the fingerprints' label checks, would need legacy paths of its own.
 - **If an algorithm's speed matters more for v2 than for v1**, it can move out of `Shared/` into a v2-only implementation, with the v1-versus-v2 comparisons kept as the guard.
@@ -579,6 +576,4 @@ The loop bounds stay on the accessor, as members of the molecule as a whole.
 Open questions for review:
 - Should `hasLegacyModes` stay one trait, or become one per switch if some legacy modes are worth keeping?
 - Should a body that differs between the types by more than a member or a trait be shared at all, or split into a v2 implementation?
-- Should every body move to handles ([Example 4](#example-4-handles))? A body moves on its own, and the v1 object-code comparison checks each one.
-- Should the per-atom and per-bond members move out of `MolAccessor` into handles that each molecule type defines, so each member is written twice rather than three times? A v1 handle would then hold only its `Atom*` or `Bond*`.
 - Is internal linkage worth the code size, or should a body that several files call get one explicit instantiation per type?

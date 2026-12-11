@@ -31,6 +31,7 @@
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/FindStereo.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
@@ -89,25 +90,25 @@ struct MolStackOps<Canon::MolStackElem> {
 // Internal linkage, as for a function local to the file that includes this
 // header, lets the compiler inline each body into its caller.
 namespace {
-template <class Mol, class BondRef>
-bool canSetDoubleBondStereo(const Mol &mol, BondRef bond) {
-  const auto bondType = MolAccessor<Mol>::bondType(mol, bond);
+template <class Mol>
+bool canSetDoubleBondStereo(BondHandle<Mol> bond) {
+  const auto bondType = bond.bondType();
   return bondType == Bond::SINGLE || bondType == Bond::AROMATIC ||
          isDative(bondType);
 }
 
-template <class Mol, class BondRef>
-bool canHaveDirection(const Mol &mol, BondRef bond) {
-  const auto bondType = MolAccessor<Mol>::bondType(mol, bond);
+template <class Mol>
+bool canHaveDirection(BondHandle<Mol> bond) {
+  const auto bondType = bond.bondType();
   return bondType == Bond::SINGLE || bondType == Bond::AROMATIC;
 }
 
 template <class Mol, class BondRef>
-bool isCanonicalizableStereoDoubleBond(const Mol &mol, BondRef bond) {
-  using A = MolAccessor<Mol>;
-  const auto stereo = A::bondStereo(mol, bond);
-  return A::bondType(mol, bond) == Bond::DOUBLE && stereo >= Bond::STEREOZ &&
-         stereo <= Bond::STEREOTRANS && A::stereoAtoms(mol, bond).size() == 2;
+bool isCanonicalizableStereoDoubleBond(const Mol &mol, BondRef bondDescriptor) {
+  const BondHandle<const Mol> bond(mol, bondDescriptor);
+  const auto stereo = bond.bondStereo();
+  return bond.bondType() == Bond::DOUBLE && stereo >= Bond::STEREOZ &&
+         stereo <= Bond::STEREOTRANS && bond.stereoAtoms().size() == 2;
 }
 
 constexpr Bond::BondDir flipStereoBondDir(Bond::BondDir bondDir) {
@@ -135,11 +136,10 @@ void checkDirCounts(const Mol &mol, const std::vector<int8_t> &bondDirCounts,
   }
 
   std::vector<int8_t> numDblBondsPerAtom(A::numAtoms(mol), 0);
-  for (const auto bond : A::bonds(mol)) {
-    if (A::bondType(mol, bond) == Bond::DOUBLE &&
-        A::bondStereo(mol, bond) > Bond::STEREOANY) {
-      for (auto atomIdx :
-           {A::beginAtomIndex(mol, bond), A::endAtomIndex(mol, bond)}) {
+  for (const auto bond : bondsOf(mol)) {
+    if (bond.bondType() == Bond::DOUBLE &&
+        bond.bondStereo() > Bond::STEREOANY) {
+      for (auto atomIdx : {bond.beginAtomIndex(), bond.endAtomIndex()}) {
         if (atomDirCounts[atomIdx]) {
           ++numDblBondsPerAtom[atomIdx];
         }
@@ -147,12 +147,12 @@ void checkDirCounts(const Mol &mol, const std::vector<int8_t> &bondDirCounts,
     }
   }
 
-  for (const auto bond : A::bonds(mol)) {
+  for (const auto bond : bondsOf(mol)) {
     // typical value is 2; can be higher in rare cases with directly
     // adjacent stereo bonds.
-    auto maxBondCount = numDblBondsPerAtom[A::beginAtomIndex(mol, bond)] +
-                        numDblBondsPerAtom[A::endAtomIndex(mol, bond)];
-    auto bondCount = bondDirCounts[A::bondIndex(mol, bond)];
+    auto maxBondCount = numDblBondsPerAtom[bond.beginAtomIndex()] +
+                        numDblBondsPerAtom[bond.endAtomIndex()];
+    auto bondCount = bondDirCounts[bond.index()];
     if (bondCount < 0 || bondCount > maxBondCount) {
       throw ValueErrorException(
           "inconsistent stereochemistry: bond with more than 2 direction bonds");
@@ -173,13 +173,12 @@ inline void logInconsistentBondDirsWarning(unsigned int idx) {
 #endif
 }
 
-template <class Mol, class BondRef>
-void setDirectionFromNeighboringBond(Mol &mol, BondRef sourceBond,
+template <class Mol>
+void setDirectionFromNeighboringBond(BondHandle<Mol> sourceBond,
                                      bool isSourceBondFlipped,
-                                     BondRef targetBond,
+                                     BondHandle<Mol> targetBond,
                                      bool isTargetBondFlipped) {
-  using A = MolAccessor<Mol>;
-  auto dir = A::bondDir(mol, sourceBond);
+  auto dir = sourceBond.bondDir();
 
   // By default, both bonds on the same side of the double bond
   // should have opposite directions, but this can change if
@@ -189,40 +188,42 @@ void setDirectionFromNeighboringBond(Mol &mol, BondRef sourceBond,
     dir = flipStereoBondDir(dir);
   }
 
-  A::setBondDir(mol, targetBond, dir);
+  targetBond.setBondDir(dir);
 }
 
 template <class Mol, class AtomRef, class BondRef>
-Bond::BondDir getReferenceDirection(const Mol &mol, BondRef dblBond,
-                                    AtomRef refAtom, AtomRef targetAtom,
-                                    BondRef refControllingBond,
-                                    bool refIsFlipped, BondRef targetBond,
-                                    bool targetIsFlipped) {
-  using A = MolAccessor<Mol>;
+Bond::BondDir getReferenceDirection(
+    const Mol &mol, BondRef dblBondDescriptor, AtomRef refAtomDescriptor,
+    AtomRef targetAtomDescriptor, BondRef refControllingBondDescriptor,
+    bool refIsFlipped, BondRef targetBondDescriptor, bool targetIsFlipped) {
+  const BondHandle<const Mol> dblBond(mol, dblBondDescriptor);
+  const AtomHandle<const Mol> refAtom(mol, refAtomDescriptor);
+  const AtomHandle<const Mol> targetAtom(mol, targetAtomDescriptor);
+  const BondHandle<const Mol> refControllingBond(mol,
+                                                 refControllingBondDescriptor);
+  const BondHandle<const Mol> targetBond(mol, targetBondDescriptor);
   Bond::BondDir dir = Bond::NONE;
-  const auto stereo = A::bondStereo(mol, dblBond);
+  const auto stereo = dblBond.bondStereo();
   if (stereo == Bond::STEREOE || stereo == Bond::STEREOTRANS) {
-    dir = A::bondDir(mol, refControllingBond);
+    dir = refControllingBond.bondDir();
   } else if (stereo == Bond::STEREOZ || stereo == Bond::STEREOCIS) {
-    dir = flipStereoBondDir(A::bondDir(mol, refControllingBond));
+    dir = flipStereoBondDir(refControllingBond.bondDir());
   }
   CHECK_INVARIANT(dir != Bond::NONE, "stereo not set");
 
   // If we're not looking at the bonds used to determine the
   // stereochemistry, we need to flip the setting on the other bond:
-  const INT_VECT &stereoAtoms = A::stereoAtoms(mol, dblBond);
+  const INT_VECT &stereoAtoms = dblBond.stereoAtoms();
 
-  if (A::degree(mol, refAtom) == 3 &&
-      std::ranges::find(stereoAtoms, static_cast<int>(A::otherAtomIndex(
-                                         mol, refControllingBond,
-                                         A::atomIndex(mol, refAtom)))) ==
-          stereoAtoms.end()) {
+  if (refAtom.degree() == 3 &&
+      std::ranges::find(stereoAtoms,
+                        static_cast<int>(refControllingBond.otherAtomIndex(
+                            refAtom.index()))) == stereoAtoms.end()) {
     dir = flipStereoBondDir(dir);
   }
-  if (A::degree(mol, targetAtom) == 3 &&
-      std::ranges::find(stereoAtoms,
-                        static_cast<int>(A::otherAtomIndex(
-                            mol, targetBond, A::atomIndex(mol, targetAtom)))) ==
+  if (targetAtom.degree() == 3 &&
+      std::ranges::find(stereoAtoms, static_cast<int>(targetBond.otherAtomIndex(
+                                         targetAtom.index()))) ==
           stereoAtoms.end()) {
     dir = flipStereoBondDir(dir);
   }
@@ -243,15 +244,15 @@ bool fixConflictAcrossDoubleBond(const Mol &mol, BondRef dblBond, AtomRef atom,
                                  bool refIsFlipped,
                                  std::vector<int8_t> &bondDirCounts,
                                  std::vector<int8_t> &atomDirCounts) {
-  using A = MolAccessor<Mol>;
   for (const auto &[bond, isFlipped] :
        {std::make_pair(firstBond, firstIsFlipped),
         std::make_pair(secondBond, secondIsFlipped)}) {
     // TODO(skearnes/rdkit#89): the direction dropped for either candidate
     // is firstBond's, which leaves firstBond without one when it is the
     // candidate that agrees with the reference.
-    const auto otherBond = firstBond;
-    auto otherIdx = A::otherAtomIndex(mol, otherBond, A::atomIndex(mol, atom));
+    const auto otherBond = BondHandle<const Mol>(mol, firstBond);
+    auto otherIdx =
+        otherBond.otherAtomIndex(AtomHandle<const Mol>(mol, atom).index());
     auto canOtherDirBeRemoved = atomDirCounts[otherIdx] == 2;
 
     if (!canOtherDirBeRemoved) {
@@ -260,9 +261,9 @@ bool fixConflictAcrossDoubleBond(const Mol &mol, BondRef dblBond, AtomRef atom,
 
     auto expectedAtom2Dir = getReferenceDirection(
         mol, dblBond, refAtom, atom, refBond, refIsFlipped, bond, isFlipped);
-    if (expectedAtom2Dir == A::bondDir(mol, bond)) {
-      bondDirCounts[A::bondIndex(mol, otherBond)] = 0;
-      --atomDirCounts[A::atomIndex(mol, atom)];
+    if (expectedAtom2Dir == BondHandle<const Mol>(mol, bond).bondDir()) {
+      bondDirCounts[otherBond.index()] = 0;
+      --atomDirCounts[AtomHandle<const Mol>(mol, atom).index()];
       --atomDirCounts[otherIdx];
       return true;
     }
@@ -293,7 +294,8 @@ bool handleDirConflictsAcrossDoubleBond(
     auto expectedFirstFromAtom2Dir = getReferenceDirection(
         mol, dblBond, atom1, atom2, firstFromAtom1, isFirstFromAtom1Flipped,
         firstFromAtom2, isFirstFromAtom2Flipped);
-    return expectedFirstFromAtom2Dir == A::bondDir(mol, firstFromAtom2);
+    return expectedFirstFromAtom2Dir ==
+           BondHandle<const Mol>(mol, firstFromAtom2).bondDir();
 
   } else if (!atom2DirsAreConsistent && atom1DirsAreConsistent) {
     // atom2 has conflicting directions, which means we must have a
@@ -332,24 +334,27 @@ bool handleDirConflictsAcrossDoubleBond(
         auto expectedAtom2Dir = getReferenceDirection(
             mol, dblBond, atom1, atom2, atom1Bond, atom1BondisFlipped,
             atom2Bond, atom2BondisFlipped);
-        if (expectedAtom2Dir == A::bondDir(mol, atom2Bond)) {
+        if (expectedAtom2Dir ==
+            BondHandle<const Mol>(mol, atom2Bond).bondDir()) {
           // We have found a combination of directions that are consistent with
           // the double bond's stereo label. Now we need to check if we can
           // remove the other two directions to fix the conflict.
 
-          auto atom1OtherBond =
-              (atom1Bond == firstFromAtom1 ? secondFromAtom1 : firstFromAtom1);
-          auto atom1OtherIdx =
-              A::otherAtomIndex(mol, atom1OtherBond, A::atomIndex(mol, atom1));
+          auto atom1OtherBond = BondHandle<const Mol>(
+              mol,
+              atom1Bond == firstFromAtom1 ? secondFromAtom1 : firstFromAtom1);
+          auto atom1OtherIdx = atom1OtherBond.otherAtomIndex(
+              AtomHandle<const Mol>(mol, atom1).index());
           auto canAtom1OtherDirBeRemoved = atomDirCounts[atom1OtherIdx] == 2;
           if (!canAtom1OtherDirBeRemoved) {
             continue;
           }
 
-          auto atom2OtherBond =
-              (atom2Bond == firstFromAtom2 ? secondFromAtom2 : firstFromAtom2);
-          auto atom2OtherIdx =
-              A::otherAtomIndex(mol, atom2OtherBond, A::atomIndex(mol, atom2));
+          auto atom2OtherBond = BondHandle<const Mol>(
+              mol,
+              atom2Bond == firstFromAtom2 ? secondFromAtom2 : firstFromAtom2);
+          auto atom2OtherIdx = atom2OtherBond.otherAtomIndex(
+              AtomHandle<const Mol>(mol, atom2).index());
           if (atom1OtherIdx == atom2OtherIdx) {
             // unlikely, but not impossible, so just in case...
             continue;
@@ -360,12 +365,12 @@ bool handleDirConflictsAcrossDoubleBond(
             continue;
           }
 
-          bondDirCounts[A::bondIndex(mol, atom1OtherBond)] = 0;
-          --atomDirCounts[A::atomIndex(mol, atom1)];
+          bondDirCounts[atom1OtherBond.index()] = 0;
+          --atomDirCounts[AtomHandle<const Mol>(mol, atom1).index()];
           --atomDirCounts[atom1OtherIdx];
 
-          bondDirCounts[A::bondIndex(mol, atom2OtherBond)] = 0;
-          --atomDirCounts[A::atomIndex(mol, atom2)];
+          bondDirCounts[atom2OtherBond.index()] = 0;
+          --atomDirCounts[AtomHandle<const Mol>(mol, atom2).index()];
           --atomDirCounts[atom2OtherIdx];
 
           return true;
@@ -377,24 +382,23 @@ bool handleDirConflictsAcrossDoubleBond(
   return false;
 }
 
-template <class Mol, class BondRef>
-bool sameSideDirsAreCompatible(const Mol &mol, BondRef firstBond,
-                               BondRef secondBond, bool isFirstBondFlipped,
+template <class Mol>
+bool sameSideDirsAreCompatible(BondHandle<Mol> firstBond,
+                               BondHandle<Mol> secondBond,
+                               bool isFirstBondFlipped,
                                bool isSecondBondFlipped) {
-  using A = MolAccessor<Mol>;
   auto dirsShouldMatch = isFirstBondFlipped != isSecondBondFlipped;
-  auto dirsMatch = A::bondDir(mol, firstBond) == A::bondDir(mol, secondBond);
+  auto dirsMatch = firstBond.bondDir() == secondBond.bondDir();
 
   return dirsMatch == dirsShouldMatch;
 }
 
 template <class Mol, class AtomRef>
 bool isUnsaturated(const Mol &mol, AtomRef atom) {
-  using A = MolAccessor<Mol>;
-  for (const auto bond : A::atomBonds(mol, atom)) {
+  for (const auto bond : AtomHandle<const Mol>(mol, atom).bonds()) {
     // can't just check for single bonds, because dative bonds also have an
     // order of 1
-    if (A::bondTypeAsDouble(mol, bond) > 1) {
+    if (bond.bondTypeAsDouble() > 1) {
       return true;
     }
   }
@@ -402,65 +406,62 @@ bool isUnsaturated(const Mol &mol, AtomRef atom) {
 }
 
 template <class Mol, class AtomRef>
-bool atomHasFourthValence(const Mol &mol, AtomRef atom) {
-  using A = MolAccessor<Mol>;
-  if (A::numExplicitHs(mol, atom) == 1 ||
-      (!A::atomNeedsUpdatePropertyCache(mol, atom) &&
-       A::implicitValence(mol, atom) == 1)) {
+bool atomHasFourthValence(const Mol &mol, AtomRef atomDescriptor) {
+  const AtomHandle<const Mol> atom(mol, atomDescriptor);
+  if (atom.numExplicitHs() == 1 ||
+      (!atom.needsUpdatePropertyCache() && atom.implicitValence() == 1)) {
     return true;
   }
   // the SMARTS [C@@H] produces an atom with a H query, but we also
   // need to treat this like an explicit H for chirality purposes
   // This was Github #1489
-  return A::hasSingleHQuery(mol, atom);
+  return atom.hasSingleHQuery();
 }
 
 //! The body of Canon::chiralAtomNeedsTagInversion.
 template <class Mol, class AtomRef>
 bool chiralAtomNeedsTagInversion(const Mol &mol, AtomRef atom, bool isAtomFirst,
                                  size_t numClosures) {
-  using A = MolAccessor<Mol>;
   bool hasFourthValence = atomHasFourthValence(mol, atom);
-  return A::degree(mol, atom) == 3 &&
+  return AtomHandle<const Mol>(mol, atom).degree() == 3 &&
          ((isAtomFirst && hasFourthValence) ||
           (!hasFourthValence && numClosures == 1 && !isUnsaturated(mol, atom)));
 }
 
-template <class Mol, class BondRef>
-void canonicalizeDoubleBond(Mol &mol, BondRef dblBond,
+template <class Mol>
+void canonicalizeDoubleBond(BondHandle<Mol> dblBond,
                             const UINT_VECT &bondVisitOrders,
                             const UINT_VECT &atomVisitOrders,
                             std::vector<int8_t> &bondDirCounts,
                             std::vector<int8_t> &atomDirCounts) {
   using A = MolAccessor<Mol>;
-  PRECONDITION(A::bondType(mol, dblBond) == Bond::DOUBLE, "bad bond order");
-  PRECONDITION(A::bondStereo(mol, dblBond) > Bond::STEREOANY,
-               "bad bond stereo");
-  PRECONDITION(A::stereoAtoms(mol, dblBond).size() >= 2,
-               "bad bond stereo atoms");
-  PRECONDITION(atomVisitOrders[A::beginAtomIndex(mol, dblBond)] > 0 ||
-                   atomVisitOrders[A::endAtomIndex(mol, dblBond)] > 0,
+  auto &mol = dblBond.mol();
+  PRECONDITION(dblBond.bondType() == Bond::DOUBLE, "bad bond order");
+  PRECONDITION(dblBond.bondStereo() > Bond::STEREOANY, "bad bond stereo");
+  PRECONDITION(dblBond.stereoAtoms().size() >= 2, "bad bond stereo atoms");
+  PRECONDITION(atomVisitOrders[dblBond.beginAtomIndex()] > 0 ||
+                   atomVisitOrders[dblBond.endAtomIndex()] > 0,
                "neither end atom traversed");
 
-  auto atom1 = A::beginAtom(mol, dblBond);
-  auto atom2 = A::endAtom(mol, dblBond);
+  auto atom1 = dblBond.beginAtom();
+  auto atom2 = dblBond.endAtom();
   // we only worry about double bonds that begin and end at atoms
   // of degree 2 or 3:
-  if ((A::degree(mol, atom1) != 2 && A::degree(mol, atom1) != 3) ||
-      (A::degree(mol, atom2) != 2 && A::degree(mol, atom2) != 3)) {
+  if ((atom1.degree() != 2 && atom1.degree() != 3) ||
+      (atom2.degree() != 2 && atom2.degree() != 3)) {
     return;
   }
   // ensure that atom1 is the lower numbered atom of the double bond (the one
   // traversed first)
-  if (atomVisitOrders[A::beginAtomIndex(mol, dblBond)] >=
-      atomVisitOrders[A::endAtomIndex(mol, dblBond)]) {
+  if (atomVisitOrders[dblBond.beginAtomIndex()] >=
+      atomVisitOrders[dblBond.endAtomIndex()]) {
     std::swap(atom1, atom2);
   }
 
-  auto firstFromAtom1 = A::noBond(mol);
-  auto secondFromAtom1 = A::noBond(mol);
-  auto firstFromAtom2 = A::noBond(mol);
-  auto secondFromAtom2 = A::noBond(mol);
+  auto firstFromAtom1Descriptor = A::noBond(mol);
+  auto secondFromAtom1Descriptor = A::noBond(mol);
+  auto firstFromAtom2Descriptor = A::noBond(mol);
+  auto secondFromAtom2Descriptor = A::noBond(mol);
 
   // -------------------------------------------------------
   // find the lowest visit order bonds from each end and determine
@@ -471,12 +472,13 @@ void canonicalizeDoubleBond(Mol &mol, BondRef dblBond,
                                auto atom, auto &firstNeighborBond,
                                auto &secondNeighborBond, auto &dirSet) {
     auto firstVisitOrder = A::numBonds(mol) + 1;
-    for (const auto bond : A::atomBonds(mol, atom)) {
-      if (bond == dblBond || !canSetDoubleBondStereo(mol, bond)) {
+    for (const auto bond : atom.bonds()) {
+      if (bond.descriptor() == dblBond.descriptor() ||
+          !canSetDoubleBondStereo(bond)) {
         continue;
       }
 
-      auto bondIdx = A::bondIndex(mol, bond);
+      auto bondIdx = bond.index();
       if (bondDirCounts[bondIdx] > 0) {
         dirSet = true;
       }
@@ -485,24 +487,31 @@ void canonicalizeDoubleBond(Mol &mol, BondRef dblBond,
         if (A::hasBond(firstNeighborBond)) {
           secondNeighborBond = firstNeighborBond;
         }
-        firstNeighborBond = bond;
+        firstNeighborBond = bond.descriptor();
         firstVisitOrder = bondVisitOrders[bondIdx];
       } else {
-        secondNeighborBond = bond;
+        secondNeighborBond = bond.descriptor();
       }
     }
   };
 
-  findNeighborBonds(atom1, firstFromAtom1, secondFromAtom1, dir1Set);
-  findNeighborBonds(atom2, firstFromAtom2, secondFromAtom2, dir2Set);
+  findNeighborBonds(atom1, firstFromAtom1Descriptor, secondFromAtom1Descriptor,
+                    dir1Set);
+  findNeighborBonds(atom2, firstFromAtom2Descriptor, secondFromAtom2Descriptor,
+                    dir2Set);
 
   // Make sure we found everything we need to find.
   //   This really shouldn't be a problem, but molecules can end up in odd
   //   states; for example, allenes can end up here. Instead of checking for
   //   them explicitly, exit early in any such possible state.
-  if (!A::hasBond(firstFromAtom1) || !A::hasBond(firstFromAtom2)) {
+  if (!A::hasBond(firstFromAtom1Descriptor) ||
+      !A::hasBond(firstFromAtom2Descriptor)) {
     return;
   }
+  const auto firstFromAtom1 = BondHandle<Mol>(mol, firstFromAtom1Descriptor);
+  const auto secondFromAtom1 = BondHandle<Mol>(mol, secondFromAtom1Descriptor);
+  const auto firstFromAtom2 = BondHandle<Mol>(mol, firstFromAtom2Descriptor);
+  const auto secondFromAtom2 = BondHandle<Mol>(mol, secondFromAtom2Descriptor);
 
   // We interpret double bonds like this (this is a TRANS bond,
   // a CIS one would be similar, but both anchors would be either
@@ -525,24 +534,23 @@ void canonicalizeDoubleBond(Mol &mol, BondRef dblBond,
   // in the SMILES C(\N)(/O)=C(/N)\O they are both flipped. Note
   // that, with this definition secondFromAtom1 is usually "flipped".
   //
-  const auto atom1Idx = A::atomIndex(mol, atom1);
-  const auto atom2Idx = A::atomIndex(mol, atom2);
-  auto isRingClosure = [&mol](auto bond) {
-    return A::hasBondProp(mol, bond,
-                          common_properties::_TraversalRingClosureBond);
+  const auto atom1Idx = atom1.index();
+  const auto atom2Idx = atom2.index();
+  auto isRingClosure = [](auto bond) {
+    return bond.hasProp(common_properties::_TraversalRingClosureBond);
   };
 
   bool isFirstFromAtom1Flipped = [&]() {
-    auto anchorIdx = A::otherAtomIndex(mol, firstFromAtom1, atom1Idx);
+    auto anchorIdx = firstFromAtom1.otherAtomIndex(atom1Idx);
     return (atomVisitOrders[atom1Idx] < atomVisitOrders[anchorIdx]) !=
            isRingClosure(firstFromAtom1);
   }();
 
   bool isSecondFromAtom1Flipped = [&]() {
-    if (!A::hasBond(secondFromAtom1)) {
+    if (!secondFromAtom1) {
       return false;
     }
-    auto anchorIdx = A::otherAtomIndex(mol, secondFromAtom1, atom1Idx);
+    auto anchorIdx = secondFromAtom1.otherAtomIndex(atom1Idx);
     return (atomVisitOrders[atom1Idx] < atomVisitOrders[anchorIdx]) !=
            isRingClosure(secondFromAtom1);
   }();
@@ -553,16 +561,16 @@ void canonicalizeDoubleBond(Mol &mol, BondRef dblBond,
   //  being flipped would be the C atom in "C\N=2" in C=c1s/c2n(c1=O)CCCCC\N=2
 
   bool isFirstFromAtom2Flipped = [&]() {
-    auto anchorIdx = A::otherAtomIndex(mol, firstFromAtom2, atom2Idx);
+    auto anchorIdx = firstFromAtom2.otherAtomIndex(atom2Idx);
     return (atomVisitOrders[anchorIdx] < atomVisitOrders[atom2Idx]) !=
            isRingClosure(firstFromAtom2);
   }();
 
   bool isSecondFromAtom2Flipped = [&]() {
-    if (!A::hasBond(secondFromAtom2)) {
+    if (!secondFromAtom2) {
       return false;
     }
-    auto anchorIdx = A::otherAtomIndex(mol, secondFromAtom2, atom2Idx);
+    auto anchorIdx = secondFromAtom2.otherAtomIndex(atom2Idx);
     return (atomVisitOrders[anchorIdx] < atomVisitOrders[atom2Idx]) !=
            isRingClosure(secondFromAtom2);
   }();
@@ -573,67 +581,69 @@ void canonicalizeDoubleBond(Mol &mol, BondRef dblBond,
   if (dir1Set && dir2Set) {
     // Check that directions on atom1 side are present and consistent
     auto atom1DirsAreConsistent = true;
-    if (A::hasBond(secondFromAtom1)) {
-      if (!bondDirCounts[A::bondIndex(mol, firstFromAtom1)]) {
+    if (secondFromAtom1) {
+      if (!bondDirCounts[firstFromAtom1.index()]) {
         setDirectionFromNeighboringBond(
-            mol, secondFromAtom1, isSecondFromAtom1Flipped, firstFromAtom1,
+            secondFromAtom1, isSecondFromAtom1Flipped, firstFromAtom1,
             isFirstFromAtom1Flipped);
-      } else if (!bondDirCounts[A::bondIndex(mol, secondFromAtom1)]) {
-        setDirectionFromNeighboringBond(
-            mol, firstFromAtom1, isFirstFromAtom1Flipped, secondFromAtom1,
-            isSecondFromAtom1Flipped);
+      } else if (!bondDirCounts[secondFromAtom1.index()]) {
+        setDirectionFromNeighboringBond(firstFromAtom1, isFirstFromAtom1Flipped,
+                                        secondFromAtom1,
+                                        isSecondFromAtom1Flipped);
       } else {
         atom1DirsAreConsistent = sameSideDirsAreCompatible(
-            mol, firstFromAtom1, secondFromAtom1, isFirstFromAtom1Flipped,
+            firstFromAtom1, secondFromAtom1, isFirstFromAtom1Flipped,
             isSecondFromAtom1Flipped);
       }
 
-      bondDirCounts[A::bondIndex(mol, secondFromAtom1)] += 1;
+      bondDirCounts[secondFromAtom1.index()] += 1;
       atomDirCounts[atom1Idx] += 1;
     }
-    bondDirCounts[A::bondIndex(mol, firstFromAtom1)] += 1;
+    bondDirCounts[firstFromAtom1.index()] += 1;
     atomDirCounts[atom1Idx] += 1;
 
     // Check that directions on atom2 side are present and consistent
     auto atom2DirsAreConsistent = true;
-    if (A::hasBond(secondFromAtom2)) {
-      if (!bondDirCounts[A::bondIndex(mol, firstFromAtom2)]) {
+    if (secondFromAtom2) {
+      if (!bondDirCounts[firstFromAtom2.index()]) {
         setDirectionFromNeighboringBond(
-            mol, secondFromAtom2, isSecondFromAtom2Flipped, firstFromAtom2,
+            secondFromAtom2, isSecondFromAtom2Flipped, firstFromAtom2,
             isFirstFromAtom2Flipped);
-      } else if (!bondDirCounts[A::bondIndex(mol, secondFromAtom2)]) {
-        setDirectionFromNeighboringBond(
-            mol, firstFromAtom2, isFirstFromAtom2Flipped, secondFromAtom2,
-            isSecondFromAtom2Flipped);
+      } else if (!bondDirCounts[secondFromAtom2.index()]) {
+        setDirectionFromNeighboringBond(firstFromAtom2, isFirstFromAtom2Flipped,
+                                        secondFromAtom2,
+                                        isSecondFromAtom2Flipped);
       } else {
         atom2DirsAreConsistent = sameSideDirsAreCompatible(
-            mol, firstFromAtom2, secondFromAtom2, isFirstFromAtom2Flipped,
+            firstFromAtom2, secondFromAtom2, isFirstFromAtom2Flipped,
             isSecondFromAtom2Flipped);
       }
 
-      bondDirCounts[A::bondIndex(mol, secondFromAtom2)] += 1;
+      bondDirCounts[secondFromAtom2.index()] += 1;
       atomDirCounts[atom2Idx] += 1;
     }
-    bondDirCounts[A::bondIndex(mol, firstFromAtom2)] += 1;
+    bondDirCounts[firstFromAtom2.index()] += 1;
     atomDirCounts[atom2Idx] += 1;
 
     // Finally, check that directions across the double bond are consistent
     // with what we see on each end of the double bond
     if (!handleDirConflictsAcrossDoubleBond(
-            mol, dblBond, atom1, atom1DirsAreConsistent, firstFromAtom1,
-            isFirstFromAtom1Flipped, secondFromAtom1, isSecondFromAtom1Flipped,
-            atom2, atom2DirsAreConsistent, firstFromAtom2,
-            isFirstFromAtom2Flipped, secondFromAtom2, isSecondFromAtom2Flipped,
-            bondDirCounts, atomDirCounts)) {
-      logInconsistentBondDirsWarning(A::bondIndex(mol, dblBond));
+            mol, dblBond.descriptor(), atom1.descriptor(),
+            atom1DirsAreConsistent, firstFromAtom1.descriptor(),
+            isFirstFromAtom1Flipped, secondFromAtom1.descriptor(),
+            isSecondFromAtom1Flipped, atom2.descriptor(),
+            atom2DirsAreConsistent, firstFromAtom2.descriptor(),
+            isFirstFromAtom2Flipped, secondFromAtom2.descriptor(),
+            isSecondFromAtom2Flipped, bondDirCounts, atomDirCounts)) {
+      logInconsistentBondDirsWarning(dblBond.index());
     }
 
     return;
   }
 
   bool setFromBond1 = true;
-  auto atom1ControllingBond = firstFromAtom1;
-  auto atom2ControllingBond = firstFromAtom2;
+  auto atom1ControllingBond = firstFromAtom1Descriptor;
+  auto atom2ControllingBond = firstFromAtom2Descriptor;
   if (!dir1Set && !dir2Set) {
     // ----------------------------------
     // nothing has touched our bonds so far, so set the
@@ -641,126 +651,126 @@ void canonicalizeDoubleBond(Mol &mol, BondRef dblBond,
 
     // the bond we came in on becomes ENDUPRIGHT:
     auto atom1Dir = Bond::ENDUPRIGHT;
-    A::setBondDir(mol, firstFromAtom1, atom1Dir);
+    firstFromAtom1.setBondDir(atom1Dir);
 
-    bondDirCounts[A::bondIndex(mol, firstFromAtom1)] += 1;
+    bondDirCounts[firstFromAtom1.index()] += 1;
     atomDirCounts[atom1Idx] += 1;
 
   } else if (!dir2Set) {
     // at least one of the bonds on atom1 has its directionality set already:
-    if (bondDirCounts[A::bondIndex(mol, firstFromAtom1)] > 0) {
+    if (bondDirCounts[firstFromAtom1.index()] > 0) {
       // The first bond's direction has been set at some earlier point:
-      bondDirCounts[A::bondIndex(mol, firstFromAtom1)] += 1;
+      bondDirCounts[firstFromAtom1.index()] += 1;
       atomDirCounts[atom1Idx] += 1;
 
-      if (A::hasBond(secondFromAtom1) &&
-          bondDirCounts[A::bondIndex(mol, secondFromAtom1)]) {
+      if (secondFromAtom1 && bondDirCounts[secondFromAtom1.index()]) {
         // both bonds have their directionalities set, check if
         // they are compatible.
-        if (!sameSideDirsAreCompatible(mol, firstFromAtom1, secondFromAtom1,
+        if (!sameSideDirsAreCompatible(firstFromAtom1, secondFromAtom1,
                                        isFirstFromAtom1Flipped,
                                        isSecondFromAtom1Flipped)) {
           // If the directions are incompatible, there's nothing we can do here,
           // as we don't have a reference on the other side of the bond to help
           // us figure out which one is wrong. Just log a warning and move on.
-          logInconsistentBondDirsWarning(A::bondIndex(mol, dblBond));
+          logInconsistentBondDirsWarning(dblBond.index());
         }
 
-        bondDirCounts[A::bondIndex(mol, secondFromAtom1)] += 1;
+        bondDirCounts[secondFromAtom1.index()] += 1;
         atomDirCounts[atom1Idx] += 1;
       }
     } else {
       // the second bond must be present and setting the direction:
-      CHECK_INVARIANT(A::hasBond(secondFromAtom1), "inconsistent state");
-      CHECK_INVARIANT(bondDirCounts[A::bondIndex(mol, secondFromAtom1)] > 0,
+      CHECK_INVARIANT(secondFromAtom1, "inconsistent state");
+      CHECK_INVARIANT(bondDirCounts[secondFromAtom1.index()] > 0,
                       "inconsistent state");
 
-      setDirectionFromNeighboringBond(mol, secondFromAtom1,
-                                      isSecondFromAtom1Flipped, firstFromAtom1,
-                                      isFirstFromAtom1Flipped);
+      setDirectionFromNeighboringBond(secondFromAtom1, isSecondFromAtom1Flipped,
+                                      firstFromAtom1, isFirstFromAtom1Flipped);
 
       // acknowledge that secondFromAtom1 is relevant for this bond,
       // and prevent removeRedundantBondDirSpecs from removing this
       // direction.
-      bondDirCounts[A::bondIndex(mol, secondFromAtom1)] += 1;
+      bondDirCounts[secondFromAtom1.index()] += 1;
 
-      bondDirCounts[A::bondIndex(mol, firstFromAtom1)] += 1;
+      bondDirCounts[firstFromAtom1.index()] += 1;
       atomDirCounts[atom1Idx] += 2;
-      atom1ControllingBond = secondFromAtom1;
+      atom1ControllingBond = secondFromAtom1Descriptor;
     }
   } else {
     // dir2 has been set, and dir1 hasn't: we're dealing with a stereochem
     // specification on a ring double bond:
     setFromBond1 = false;
     // at least one of the bonds on atom2 has its directionality set already:
-    if (bondDirCounts[A::bondIndex(mol, firstFromAtom2)] > 0) {
+    if (bondDirCounts[firstFromAtom2.index()] > 0) {
       // The second bond's direction has been set at some earlier point:
-      bondDirCounts[A::bondIndex(mol, firstFromAtom2)] += 1;
+      bondDirCounts[firstFromAtom2.index()] += 1;
       atomDirCounts[atom2Idx] += 1;
 
-      if (A::hasBond(secondFromAtom2) &&
-          bondDirCounts[A::bondIndex(mol, secondFromAtom2)]) {
+      if (secondFromAtom2 && bondDirCounts[secondFromAtom2.index()]) {
         // both bonds have their directionalities set, check if
         // they are compatible.
-        if (!sameSideDirsAreCompatible(mol, firstFromAtom2, secondFromAtom2,
+        if (!sameSideDirsAreCompatible(firstFromAtom2, secondFromAtom2,
                                        isFirstFromAtom2Flipped,
                                        isSecondFromAtom2Flipped)) {
           // If the directions are incompatible, there's nothing we can do here,
           // as we don't have a reference on the other side of the bond to help
           // us figure out which one is wrong. Just log a warning and move on.
-          logInconsistentBondDirsWarning(A::bondIndex(mol, dblBond));
+          logInconsistentBondDirsWarning(dblBond.index());
         }
 
-        bondDirCounts[A::bondIndex(mol, secondFromAtom2)] += 1;
+        bondDirCounts[secondFromAtom2.index()] += 1;
         atomDirCounts[atom2Idx] += 1;
       }
 
     } else {
       // the second bond must be present and setting the direction:
-      CHECK_INVARIANT(A::hasBond(secondFromAtom2), "inconsistent state");
-      CHECK_INVARIANT(bondDirCounts[A::bondIndex(mol, secondFromAtom2)] > 0,
+      CHECK_INVARIANT(secondFromAtom2, "inconsistent state");
+      CHECK_INVARIANT(bondDirCounts[secondFromAtom2.index()] > 0,
                       "inconsistent state");
 
-      setDirectionFromNeighboringBond(mol, secondFromAtom2,
-                                      isSecondFromAtom2Flipped, firstFromAtom2,
-                                      isFirstFromAtom2Flipped);
+      setDirectionFromNeighboringBond(secondFromAtom2, isSecondFromAtom2Flipped,
+                                      firstFromAtom2, isFirstFromAtom2Flipped);
 
       // acknowledge that secondFromAtom2 is relevant for this bond,
       // and prevent removeRedundantBondDirSpecs from removing this
       // direction.
-      bondDirCounts[A::bondIndex(mol, secondFromAtom2)] += 1;
+      bondDirCounts[secondFromAtom2.index()] += 1;
 
-      bondDirCounts[A::bondIndex(mol, firstFromAtom2)] += 1;
+      bondDirCounts[firstFromAtom2.index()] += 1;
       atomDirCounts[atom2Idx] += 2;
-      atom2ControllingBond = secondFromAtom2;
+      atom2ControllingBond = secondFromAtom2Descriptor;
     }
   }  // end of the ring stereochemistry if
 
   // now set the directionality on the other side:
   if (setFromBond1) {
     auto isControllingAtomFlipped =
-        (atom1ControllingBond == firstFromAtom1 ? isFirstFromAtom1Flipped
-                                                : isSecondFromAtom1Flipped);
+        (atom1ControllingBond == firstFromAtom1Descriptor
+             ? isFirstFromAtom1Flipped
+             : isSecondFromAtom1Flipped);
 
     auto atom2Dir = getReferenceDirection(
-        mol, dblBond, atom1, atom2, atom1ControllingBond,
-        isControllingAtomFlipped, firstFromAtom2, isFirstFromAtom2Flipped);
+        mol, dblBond.descriptor(), atom1.descriptor(), atom2.descriptor(),
+        atom1ControllingBond, isControllingAtomFlipped,
+        firstFromAtom2.descriptor(), isFirstFromAtom2Flipped);
 
-    A::setBondDir(mol, firstFromAtom2, atom2Dir);
+    firstFromAtom2.setBondDir(atom2Dir);
 
-    bondDirCounts[A::bondIndex(mol, firstFromAtom2)] += 1;
+    bondDirCounts[firstFromAtom2.index()] += 1;
     atomDirCounts[atom2Idx] += 1;
   } else {
     auto isControllingAtomFlipped =
-        (atom2ControllingBond == firstFromAtom2 ? isFirstFromAtom2Flipped
-                                                : isSecondFromAtom2Flipped);
+        (atom2ControllingBond == firstFromAtom2Descriptor
+             ? isFirstFromAtom2Flipped
+             : isSecondFromAtom2Flipped);
     auto atom1Dir = getReferenceDirection(
-        mol, dblBond, atom2, atom1, atom2ControllingBond,
-        isControllingAtomFlipped, firstFromAtom1, isFirstFromAtom1Flipped);
+        mol, dblBond.descriptor(), atom2.descriptor(), atom1.descriptor(),
+        atom2ControllingBond, isControllingAtomFlipped,
+        firstFromAtom1.descriptor(), isFirstFromAtom1Flipped);
 
-    A::setBondDir(mol, firstFromAtom1, atom1Dir);
+    firstFromAtom1.setBondDir(atom1Dir);
 
-    bondDirCounts[A::bondIndex(mol, firstFromAtom1)] += 1;
+    bondDirCounts[firstFromAtom1.index()] += 1;
     atomDirCounts[atom1Idx] += 1;
   }
 
@@ -769,22 +779,22 @@ void canonicalizeDoubleBond(Mol &mol, BondRef dblBond,
   // Check if there are other bonds from atoms 1 and 2 that need
   // to have their directionalities set:
   ///
-  if (A::degree(mol, atom1) == 3 && A::hasBond(secondFromAtom1)) {
-    if (!bondDirCounts[A::bondIndex(mol, secondFromAtom1)]) {
-      setDirectionFromNeighboringBond(mol, firstFromAtom1,
-                                      isFirstFromAtom1Flipped, secondFromAtom1,
+  if (atom1.degree() == 3 && secondFromAtom1) {
+    if (!bondDirCounts[secondFromAtom1.index()]) {
+      setDirectionFromNeighboringBond(firstFromAtom1, isFirstFromAtom1Flipped,
+                                      secondFromAtom1,
                                       isSecondFromAtom1Flipped);
-      bondDirCounts[A::bondIndex(mol, secondFromAtom1)] += 1;
+      bondDirCounts[secondFromAtom1.index()] += 1;
       atomDirCounts[atom1Idx] += 1;
     }
   }
 
-  if (A::degree(mol, atom2) == 3 && A::hasBond(secondFromAtom2)) {
-    if (!bondDirCounts[A::bondIndex(mol, secondFromAtom2)]) {
-      setDirectionFromNeighboringBond(mol, firstFromAtom2,
-                                      isFirstFromAtom2Flipped, secondFromAtom2,
+  if (atom2.degree() == 3 && secondFromAtom2) {
+    if (!bondDirCounts[secondFromAtom2.index()]) {
+      setDirectionFromNeighboringBond(firstFromAtom2, isFirstFromAtom2Flipped,
+                                      secondFromAtom2,
                                       isSecondFromAtom2Flipped);
-      bondDirCounts[A::bondIndex(mol, secondFromAtom2)] += 1;
+      bondDirCounts[secondFromAtom2.index()] += 1;
       atomDirCounts[atom2Idx] += 1;
     }
   }
@@ -798,7 +808,7 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
                              const Stack &molStack) {
   using A = MolAccessor<Mol>;
   using Ops = MolStackOps<typename Stack::value_type>;
-  using BondRef = decltype(A::bondWithIndex(mol, 0u));
+  using BondRef = BondDescriptor<Mol>;
   // start by removing the current directions on single bonds
   // around double bonds. At the same time, we build a prioritized
   // queue to decide the order in which we will canonicalize bonds.
@@ -809,10 +819,11 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
 
   auto getNeighboringStereoBond = [&mol](auto dblBndAtom,
                                          auto nbrBnd) -> BondRef {
-    auto otherAtom = A::otherAtom(mol, nbrBnd, dblBndAtom);
-    for (const auto bond : A::atomBonds(mol, otherAtom)) {
-      if (bond != nbrBnd && isCanonicalizableStereoDoubleBond(mol, bond)) {
-        return bond;
+    auto otherAtom = nbrBnd.otherAtom(dblBndAtom);
+    for (const auto bond : otherAtom.bonds()) {
+      if (bond.descriptor() != nbrBnd.descriptor() &&
+          isCanonicalizableStereoDoubleBond(mol, bond.descriptor())) {
+        return bond.descriptor();
       }
     }
     return A::noBond(mol);
@@ -829,8 +840,9 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
     const auto bNumStereoNbrs = stereoBondNbrs[bBnd].size();
 
     if (aNumStereoNbrs == bNumStereoNbrs) {
-      return molStackComparer(bondVisitOrders[A::bondIndex(mol, aBnd)],
-                              bondVisitOrders[A::bondIndex(mol, bBnd)]);
+      return molStackComparer(
+          bondVisitOrders[BondHandle<Mol>(mol, aBnd).index()],
+          bondVisitOrders[BondHandle<Mol>(mol, bBnd).index()]);
     }
     return numStereoNbrsComparer(aNumStereoNbrs, bNumStereoNbrs);
   };
@@ -845,29 +857,31 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
       continue;
     }
 
-    const auto bond = Ops::bondOf(msI);
-    Bond::BondDir dir = A::bondDir(mol, bond);
+    const auto bondDescriptor = Ops::bondOf(msI);
+    const auto bond = BondHandle<Mol>(mol, bondDescriptor);
+    Bond::BondDir dir = bond.bondDir();
     if (dir == Bond::ENDDOWNRIGHT || dir == Bond::ENDUPRIGHT) {
-      A::setBondDir(mol, bond, Bond::NONE);
+      bond.setBondDir(Bond::NONE);
     }
 
-    if (!isCanonicalizableStereoDoubleBond(mol, bond) ||
-        std::ranges::any_of(A::stereoAtoms(mol, bond),
+    if (!isCanonicalizableStereoDoubleBond(mol, bondDescriptor) ||
+        std::ranges::any_of(bond.stereoAtoms(),
                             [&atomVisitOrders](const auto &atomIdx) {
                               return !atomVisitOrders[atomIdx];
                             })) {
       // not a bond that can have stereo or that needs canonicalization
       // or one of the stereo atoms has not been traversed
-      A::setBondStereo(mol, bond, Bond::STEREONONE);
-      A::clearStereoAtoms(mol, bond);
+      bond.setBondStereo(Bond::STEREONONE);
+      bond.clearStereoAtoms();
       continue;
     }
 
-    auto &currentNbrs = stereoBondNbrs[bond];
-    for (const auto dblBondAtom :
-         {A::beginAtom(mol, bond), A::endAtom(mol, bond)}) {
-      for (const auto nbrBond : A::atomBonds(mol, dblBondAtom)) {
-        if (!canHaveDirection(mol, nbrBond)) {
+    auto &currentNbrs = stereoBondNbrs[bondDescriptor];
+    for (const auto dblBondAtomDescriptor :
+         {bond.beginAtom().descriptor(), bond.endAtom().descriptor()}) {
+      const auto dblBondAtom = AtomHandle<Mol>(mol, dblBondAtomDescriptor);
+      for (const auto nbrBond : dblBondAtom.bonds()) {
+        if (!canHaveDirection(nbrBond)) {
           continue;
         }
         auto nbrDblBnd = getNeighboringStereoBond(dblBondAtom, nbrBond);
@@ -884,11 +898,12 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
       // increasing order, so we want a std::less comparer,
       // which can be achieved by reversing the std::greater
       // because we can have no ties here
-      return molStackComparer(bondVisitOrders[A::bondIndex(mol, bBnd)],
-                              bondVisitOrders[A::bondIndex(mol, aBnd)]);
+      return molStackComparer(
+          bondVisitOrders[BondHandle<Mol>(mol, bBnd).index()],
+          bondVisitOrders[BondHandle<Mol>(mol, aBnd).index()]);
     });
 
-    q.emplace(bond);
+    q.emplace(bondDescriptor);
   }
 
   // Now that we have bonds in the order we want to handle them,
@@ -897,7 +912,7 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
   while (!q.empty()) {
     const auto bond = q.top();
     q.pop();
-    if (seen_bonds[A::bondIndex(mol, bond)]) {
+    if (seen_bonds[BondHandle<Mol>(mol, bond).index()]) {
       continue;
     }
 
@@ -905,24 +920,25 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
     connectedBondsQ.push(bond);
 
     while (!connectedBondsQ.empty()) {
-      const auto currentBond = connectedBondsQ.front();
+      const auto currentBondDescriptor = connectedBondsQ.front();
+      const auto currentBond = BondHandle<Mol>(mol, currentBondDescriptor);
       connectedBondsQ.pop();
-      const auto currentIdx = A::bondIndex(mol, currentBond);
+      const auto currentIdx = currentBond.index();
       if (seen_bonds[currentIdx] || !bondVisitOrders[currentIdx]) {
         continue;
       }
-      if (!isCanonicalizableStereoDoubleBond(mol, currentBond)) {
-        A::setBondStereo(mol, currentBond, Bond::STEREONONE);
-        A::clearStereoAtoms(mol, currentBond);
+      if (!isCanonicalizableStereoDoubleBond(mol, currentBondDescriptor)) {
+        currentBond.setBondStereo(Bond::STEREONONE);
+        currentBond.clearStereoAtoms();
         seen_bonds[currentIdx] = true;
         continue;
       }
 
-      canonicalizeDoubleBond(mol, currentBond, bondVisitOrders, atomVisitOrders,
+      canonicalizeDoubleBond(currentBond, bondVisitOrders, atomVisitOrders,
                              bondDirCounts, atomDirCounts);
       seen_bonds[currentIdx] = true;
-      for (auto nbrStereoBnd : stereoBondNbrs[currentBond]) {
-        if (!seen_bonds[A::bondIndex(mol, nbrStereoBnd)]) {
+      for (auto nbrStereoBnd : stereoBondNbrs[currentBondDescriptor]) {
+        if (!seen_bonds[BondHandle<Mol>(mol, nbrStereoBnd).index()]) {
           connectedBondsQ.push(nbrStereoBnd);
         }
       }
@@ -937,16 +953,14 @@ void canonicalizeDoubleBonds(Mol &mol, const UINT_VECT &bondVisitOrders,
 //! The offset, scaled by \c scale, that \c bond adds to the rank of the
 //! neighbor it leads to: less for a higher bond order, or the hash of the
 //! bond's symbol in \c bondSymbols.
-template <class Mol, class BondRef>
-unsigned int ringBondRankOffset(const Mol &mol, BondRef bond,
+template <class Mol>
+unsigned int ringBondRankOffset(BondHandle<Mol> bond,
                                 const std::vector<std::string> *bondSymbols,
                                 unsigned int scale) {
-  using A = MolAccessor<Mol>;
   if (!bondSymbols) {
-    return static_cast<int>(Canon::MAX_BONDTYPE - A::bondType(mol, bond)) *
-           scale;
+    return static_cast<int>(Canon::MAX_BONDTYPE - bond.bondType()) * scale;
   }
-  const std::string &symb = (*bondSymbols)[A::bondIndex(mol, bond)];
+  const std::string &symb = (*bondSymbols)[bond.index()];
   std::uint32_t hsh = gboost::hash_range(symb.begin(), symb.end());
   return (hsh % Canon::MAX_NATOMS) * scale;
 }
@@ -959,10 +973,9 @@ void dfsFindCycles(Mol &mol, int atomIdx, int inBondIdx,
                    const boost::dynamic_bitset<> *bondsInPlay,
                    const std::vector<std::string> *bondSymbols, bool doRandom) {
   using A = MolAccessor<Mol>;
-  using BondRef = decltype(A::bondWithIndex(mol, 0u));
   using Canon::MAX_BONDTYPE;
   using Canon::MAX_NATOMS;
-  const auto atom = A::atomWithIndex(mol, atomIdx);
+  const auto atom = atomAt(mol, atomIdx);
   const auto rings = A::ringInfo(mol);
 
   colors[atomIdx] = Canon::GREY_NODE;
@@ -972,16 +985,16 @@ void dfsFindCycles(Mol &mol, int atomIdx, int inBondIdx,
   //  Build the list of possible destinations from here
   //
   // ---------------------
-  std::vector<std::tuple<int, int, BondRef>> possibles;
-  possibles.reserve(A::degree(mol, atom));
+  std::vector<std::tuple<int, int, BondDescriptor<Mol>>> possibles;
+  possibles.reserve(atom.degree());
 
-  for (const auto theBond : A::atomBonds(mol, atom)) {
-    const auto bondIdx = A::bondIndex(mol, theBond);
+  for (const auto theBond : atom.bonds()) {
+    const auto bondIdx = theBond.index();
     if (bondsInPlay && !(*bondsInPlay)[bondIdx]) {
       continue;
     }
     if (inBondIdx < 0 || bondIdx != static_cast<unsigned int>(inBondIdx)) {
-      int otherIdx = A::otherAtomIndex(mol, theBond, atomIdx);
+      int otherIdx = theBond.otherAtomIndex(atomIdx);
       auto rank = ranks[otherIdx];
       // ---------------------
       //
@@ -1005,16 +1018,16 @@ void dfsFindCycles(Mol &mol, int atomIdx, int inBondIdx,
       if (!doRandom) {
         if (colors[otherIdx] == Canon::GREY_NODE) {
           rank -= static_cast<int>(MAX_BONDTYPE + 1) * MAX_NATOMS * MAX_NATOMS;
-          rank += ringBondRankOffset(mol, theBond, bondSymbols, MAX_NATOMS);
+          rank += ringBondRankOffset(theBond, bondSymbols, MAX_NATOMS);
         } else if (rings->numBondRings(bondIdx)) {
-          rank += ringBondRankOffset(mol, theBond, bondSymbols,
-                                     MAX_NATOMS * MAX_NATOMS);
+          rank +=
+              ringBondRankOffset(theBond, bondSymbols, MAX_NATOMS * MAX_NATOMS);
         }
       } else {
         // randomize the rank
         rank = getRandomGenerator()();
       }
-      possibles.emplace_back(rank, otherIdx, theBond);
+      possibles.emplace_back(rank, otherIdx, theBond.descriptor());
     }
   }
 
@@ -1035,21 +1048,21 @@ void dfsFindCycles(Mol &mol, int atomIdx, int inBondIdx,
   // ---------------------
   for (auto &possible : possibles) {
     int possibleIdx = std::get<1>(possible);
-    const auto bond = std::get<2>(possible);
+    const auto bond = BondHandle<Mol>(mol, std::get<2>(possible));
     switch (colors[possibleIdx]) {
       case Canon::WHITE_NODE:
         // -----
         // we haven't seen this node at all before, traverse
         // -----
-        dfsFindCycles(mol, possibleIdx, A::bondIndex(mol, bond), colors, ranks,
+        dfsFindCycles(mol, possibleIdx, bond.index(), colors, ranks,
                       atomRingClosures, bondsInPlay, bondSymbols, doRandom);
         break;
       case Canon::GREY_NODE:
         // -----
         // we've seen this, but haven't finished it (we're finishing a ring)
         // -----
-        atomRingClosures[possibleIdx].push_back(A::bondIndex(mol, bond));
-        atomRingClosures[atomIdx].push_back(A::bondIndex(mol, bond));
+        atomRingClosures[possibleIdx].push_back(bond.index());
+        atomRingClosures[atomIdx].push_back(bond.index());
         break;
       default:
         // -----
@@ -1072,14 +1085,13 @@ void dfsBuildStack(Mol &mol, int atomIdx, int inBondIdx,
                    const std::vector<std::string> *bondSymbols, bool doRandom) {
   using A = MolAccessor<Mol>;
   using Ops = MolStackOps<typename Stack::value_type>;
-  using BondRef = decltype(A::bondWithIndex(mol, 0u));
   using Canon::MAX_NATOMS;
-  const auto atom = A::atomWithIndex(mol, atomIdx);
+  const auto atom = atomAt(mol, atomIdx);
   const auto rings = A::ringInfo(mol);
   boost::dynamic_bitset<> seenFromHere(A::numAtoms(mol));
 
   seenFromHere.set(atomIdx);
-  molStack.push_back(Ops::atom(atom));
+  molStack.push_back(Ops::atom(atom.descriptor()));
   colors[atomIdx] = Canon::GREY_NODE;
 
   INT_LIST travList;
@@ -1096,15 +1108,14 @@ void dfsBuildStack(Mol &mol, int atomIdx, int inBondIdx,
     std::vector<unsigned int> ringsClosed;
     for (auto bIdx : atomRingClosures[atomIdx]) {
       travList.push_back(bIdx);
-      const auto bond = A::bondWithIndex(mol, bIdx);
-      seenFromHere.set(A::otherAtomIndex(mol, bond, atomIdx));
+      const auto bond = bondAt(mol, bIdx);
+      seenFromHere.set(bond.otherAtomIndex(atomIdx));
       unsigned int ringIdx = std::numeric_limits<unsigned int>::max();
-      if (A::bondPropIfPresent(mol, bond,
-                               common_properties::_TraversalRingClosureBond,
-                               ringIdx)) {
+      if (bond.propIfPresent(common_properties::_TraversalRingClosureBond,
+                             ringIdx)) {
         // this is end of the ring closure
         // we can just pull the ring index from the bond itself:
-        molStack.push_back(Ops::bond(bond, atomIdx));
+        molStack.push_back(Ops::bond(bond.descriptor(), atomIdx));
         molStack.push_back(Ops::ringClosure(ringIdx));
         // don't make the ring digit immediately available again: we don't want
         // to have the same
@@ -1120,8 +1131,8 @@ void dfsBuildStack(Mol &mol, int atomIdx, int inBondIdx,
         }
         cyclesAvailable.set(lowestRingIdx, false);
         ++lowestRingIdx;
-        A::setBondProp(mol, bond, common_properties::_TraversalRingClosureBond,
-                       static_cast<unsigned int>(lowestRingIdx), false);
+        bond.setProp(common_properties::_TraversalRingClosureBond,
+                     static_cast<unsigned int>(lowestRingIdx), false);
         molStack.push_back(Ops::ringClosure(static_cast<int>(lowestRingIdx)));
       }
     }
@@ -1135,15 +1146,15 @@ void dfsBuildStack(Mol &mol, int atomIdx, int inBondIdx,
   //  Build the list of possible destinations from here
   //
   // ---------------------
-  std::vector<std::tuple<int, int, BondRef>> possibles;
-  possibles.reserve(A::degree(mol, atom));
-  for (const auto theBond : A::atomBonds(mol, atom)) {
-    const auto bondIdx = A::bondIndex(mol, theBond);
+  std::vector<std::tuple<int, int, BondDescriptor<Mol>>> possibles;
+  possibles.reserve(atom.degree());
+  for (const auto theBond : atom.bonds()) {
+    const auto bondIdx = theBond.index();
     if (bondsInPlay && !(*bondsInPlay)[bondIdx]) {
       continue;
     }
     if (inBondIdx < 0 || bondIdx != static_cast<unsigned int>(inBondIdx)) {
-      int otherIdx = A::otherAtomIndex(mol, theBond, atomIdx);
+      int otherIdx = theBond.otherAtomIndex(atomIdx);
       // ---------------------
       //
       // This time we skip the ring-closure atoms (we did them
@@ -1161,15 +1172,15 @@ void dfsBuildStack(Mol &mol, int atomIdx, int inBondIdx,
       auto rank = ranks[otherIdx];
       if (!doRandom) {
         if (rings->numBondRings(bondIdx)) {
-          rank += ringBondRankOffset(mol, theBond, bondSymbols,
-                                     MAX_NATOMS * MAX_NATOMS);
+          rank +=
+              ringBondRankOffset(theBond, bondSymbols, MAX_NATOMS * MAX_NATOMS);
         }
       } else {
         // randomize the rank
         rank = getRandomGenerator()();
       }
 
-      possibles.emplace_back(rank, otherIdx, theBond);
+      possibles.emplace_back(rank, otherIdx, theBond.descriptor());
     }
   }
 
@@ -1197,18 +1208,18 @@ void dfsBuildStack(Mol &mol, int atomIdx, int inBondIdx,
       // the possibles list, but it seems logical to document it
       continue;
     }
-    const auto bond = std::get<2>(*possiblesIt);
-    const auto bondIdx = A::bondIndex(mol, bond);
+    const auto bond = BondHandle<Mol>(mol, std::get<2>(*possiblesIt));
+    const auto bondIdx = bond.index();
     // ww might have some residual data from earlier calls, clean that up:
-    A::clearAtomProp(mol, A::atomWithIndex(mol, possibleIdx),
-                     common_properties::_TraversalBondIndexOrder);
+    atomAt(mol, possibleIdx)
+        .clearProp(common_properties::_TraversalBondIndexOrder);
     travList.push_back(bondIdx);
     if (possiblesIt + 1 != possibles.end()) {
       // we're branching
       molStack.push_back(
           Ops::branch("(", rdcast<int>(possiblesIt - possibles.begin())));
     }
-    molStack.push_back(Ops::bond(bond, atomIdx));
+    molStack.push_back(Ops::bond(bond.descriptor(), atomIdx));
     dfsBuildStack(mol, possibleIdx, bondIdx, colors, ranks, cyclesAvailable,
                   molStack, atomRingClosures, atomTraversalBondOrder,
                   bondsInPlay, bondSymbols, doRandom);
@@ -1253,37 +1264,38 @@ void canonicalDFSTraversal(Mol &mol, int atomIdx, int inBondIdx,
                 bondSymbols, doRandom);
 }
 
-template <class Mol, class BondRef, class AtomRef>
-void clearBondDirs(Mol &mol, BondRef refBond, AtomRef fromAtom,
+template <class Mol>
+void clearBondDirs(BondHandle<Mol> refBond, AtomHandle<Mol> fromAtom,
                    std::vector<int8_t> &bondDirCounts,
                    std::vector<int8_t> &atomDirCounts) {
   using A = MolAccessor<Mol>;
-  PRECONDITION(bondDirCounts.size() >= A::numBonds(mol), "bad dirCount size");
+  PRECONDITION(bondDirCounts.size() >= A::numBonds(refBond.mol()),
+               "bad dirCount size");
 
-  auto clearDirection = [&mol, &atomDirCounts, &bondDirCounts](
-                            BondRef bond, AtomRef fromAtom) {
-    const auto bondIdx = A::bondIndex(mol, bond);
+  auto clearDirection = [&atomDirCounts, &bondDirCounts](
+                            BondHandle<Mol> bond, AtomHandle<Mol> fromAtom) {
+    const auto bondIdx = bond.index();
     --bondDirCounts[bondIdx];
     if (!bondDirCounts[bondIdx]) {
-      A::setBondDir(mol, bond, Bond::NONE);
-      const auto fromIdx = A::atomIndex(mol, fromAtom);
+      bond.setBondDir(Bond::NONE);
+      const auto fromIdx = fromAtom.index();
       --atomDirCounts[fromIdx];
-      if (auto otherIdx = A::otherAtomIndex(mol, bond, fromIdx);
+      if (auto otherIdx = bond.otherAtomIndex(fromIdx);
           atomDirCounts[otherIdx]) {
         --atomDirCounts[otherIdx];
       }
     }
   };
 
-  const auto refIdx = A::bondIndex(mol, refBond);
-  for (const auto oBond : A::atomBonds(mol, fromAtom)) {
-    if (oBond != refBond && canHaveDirection(mol, oBond)) {
-      if ((bondDirCounts[A::bondIndex(mol, oBond)] >= bondDirCounts[refIdx]) &&
-          atomDirCounts[A::beginAtomIndex(mol, oBond)] != 1 &&
-          atomDirCounts[A::endAtomIndex(mol, oBond)] != 1) {
+  const auto refIdx = refBond.index();
+  for (const auto oBond : fromAtom.bonds()) {
+    if (oBond.descriptor() != refBond.descriptor() && canHaveDirection(oBond)) {
+      if ((bondDirCounts[oBond.index()] >= bondDirCounts[refIdx]) &&
+          atomDirCounts[oBond.beginAtomIndex()] != 1 &&
+          atomDirCounts[oBond.endAtomIndex()] != 1) {
         clearDirection(oBond, fromAtom);
-      } else if (atomDirCounts[A::beginAtomIndex(mol, refBond)] != 1 &&
-                 atomDirCounts[A::endAtomIndex(mol, refBond)] != 1) {
+      } else if (atomDirCounts[refBond.beginAtomIndex()] != 1 &&
+                 atomDirCounts[refBond.endAtomIndex()] != 1) {
         // we found a neighbor that could have directionality set,
         // but it had a lower bondDirCount than us, so we must
         // need to be adjusted:
@@ -1307,7 +1319,6 @@ void removeUnwantedBondDirSpecs(Mol &mol, Stack &molStack,
                                 std::vector<unsigned int> &bondVisitOrders) {
   using A = MolAccessor<Mol>;
   using Ops = MolStackOps<typename Stack::value_type>;
-  using BondRef = decltype(A::bondWithIndex(mol, 0u));
   PRECONDITION(bondDirCounts.size() >= A::numBonds(mol), "bad dirCount size");
 
   for (auto &msI : molStack) {
@@ -1315,27 +1326,27 @@ void removeUnwantedBondDirSpecs(Mol &mol, Stack &molStack,
       continue;
     }
 
-    const auto stackBond = Ops::bondOf(msI);
-    if (A::bondType(mol, stackBond) != Bond::DOUBLE ||
-        A::bondStereo(mol, stackBond) > Bond::STEREOANY) {
+    const auto stackBond = BondHandle<Mol>(mol, Ops::bondOf(msI));
+    if (stackBond.bondType() != Bond::DOUBLE ||
+        stackBond.bondStereo() > Bond::STEREOANY) {
       continue;
     }
 
-    auto firstAtom = A::beginAtom(mol, stackBond);
-    auto secondAtom = A::endAtom(mol, stackBond);
-    if (A::degree(mol, firstAtom) == 1 || A::degree(mol, secondAtom) == 1) {
+    auto firstAtom = stackBond.beginAtom();
+    auto secondAtom = stackBond.endAtom();
+    if (firstAtom.degree() == 1 || secondAtom.degree() == 1) {
       // One side of the bond does not have any neighbors. There's no way for
       // this double bond to have stereo!
       continue;
     }
 
-    std::vector<BondRef> removalCandidates;
+    std::vector<BondDescriptor<Mol>> removalCandidates;
 
     // Look at the first side of the non-stereo double bond
 
-    for (const auto bond : A::atomBonds(mol, firstAtom)) {
-      if (bondDirCounts[A::bondIndex(mol, bond)]) {
-        removalCandidates.push_back(bond);
+    for (const auto bond : firstAtom.bonds()) {
+      if (bondDirCounts[bond.index()]) {
+        removalCandidates.push_back(bond.descriptor());
       }
     }
     if (removalCandidates.empty()) {
@@ -1344,7 +1355,7 @@ void removeUnwantedBondDirSpecs(Mol &mol, Stack &molStack,
       continue;
     }
 
-    if (atomDirCounts[A::atomIndex(mol, firstAtom)]) {
+    if (atomDirCounts[firstAtom.index()]) {
       // We only keep atomDirCounts for atoms at the end of a stereo double
       // bond. This means that if an end of this non-stereo double bond has
       // a dir count, then both bonds have this atom in common (like the
@@ -1357,9 +1368,9 @@ void removeUnwantedBondDirSpecs(Mol &mol, Stack &molStack,
     // Now look at the other side
 
     uint8_t candidatesOnSecondEnd = 0;
-    for (const auto bond : A::atomBonds(mol, secondAtom)) {
-      if (bondDirCounts[A::bondIndex(mol, bond)]) {
-        removalCandidates.push_back(bond);
+    for (const auto bond : secondAtom.bonds()) {
+      if (bondDirCounts[bond.index()]) {
+        removalCandidates.push_back(bond.descriptor());
         ++candidatesOnSecondEnd;
       }
     }
@@ -1370,7 +1381,7 @@ void removeUnwantedBondDirSpecs(Mol &mol, Stack &molStack,
       continue;
     }
 
-    if (atomDirCounts[A::atomIndex(mol, secondAtom)]) {
+    if (atomDirCounts[secondAtom.index()]) {
       // If we got here, and can't remove bonds on this side, this probably
       // means there's nothing we can do, and this bond will be coerced
       // into stereo.
@@ -1378,20 +1389,23 @@ void removeUnwantedBondDirSpecs(Mol &mol, Stack &molStack,
     }
 
     // Sort by position in the molStack, prefer the bond closest to the start
-    std::ranges::sort(removalCandidates,
-                      [&mol, &bondVisitOrders](const auto &a, const auto &b) {
-                        return bondVisitOrders[A::bondIndex(mol, a)] <
-                               bondVisitOrders[A::bondIndex(mol, b)];
-                      });
+    std::ranges::sort(removalCandidates, [&mol, &bondVisitOrders](
+                                             const auto &a, const auto &b) {
+      return bondVisitOrders[BondHandle<Mol>(mol, a).index()] <
+             bondVisitOrders[BondHandle<Mol>(mol, b).index()];
+    });
 
-    for (auto candidateBond : removalCandidates) {
-      auto otherAtom = A::noAtom(mol);
-      if (A::beginAtom(mol, candidateBond) == firstAtom ||
-          A::endAtom(mol, candidateBond) == firstAtom) {
-        otherAtom = A::otherAtom(mol, candidateBond, firstAtom);
-      } else if (A::beginAtom(mol, candidateBond) == secondAtom ||
-                 A::endAtom(mol, candidateBond) == secondAtom) {
-        otherAtom = A::otherAtom(mol, candidateBond, secondAtom);
+    for (auto candidateDescriptor : removalCandidates) {
+      const auto candidateBond = BondHandle<Mol>(mol, candidateDescriptor);
+      auto otherAtom = AtomHandle<Mol>(mol, A::noAtom(mol));
+      if (candidateBond.beginAtom().descriptor() == firstAtom.descriptor() ||
+          candidateBond.endAtom().descriptor() == firstAtom.descriptor()) {
+        otherAtom = candidateBond.otherAtom(firstAtom);
+      } else if (candidateBond.beginAtom().descriptor() ==
+                     secondAtom.descriptor() ||
+                 candidateBond.endAtom().descriptor() ==
+                     secondAtom.descriptor()) {
+        otherAtom = candidateBond.otherAtom(secondAtom);
       } else {
         CHECK_INVARIANT(false, "inconsistent bond ends");
       }
@@ -1399,10 +1413,10 @@ void removeUnwantedBondDirSpecs(Mol &mol, Stack &molStack,
       // to be able to remove the bond, the "other end", the atom that
       // is part of a stereo double bond, must have 2 directions, so that
       // that bond keeps stereo even if we remove one of the directions.
-      const auto otherIdx = A::atomIndex(mol, otherAtom);
+      const auto otherIdx = otherAtom.index();
       if (atomDirCounts[otherIdx] == 2) {
-        bondDirCounts[A::bondIndex(mol, candidateBond)] = 0;
-        A::setBondDir(mol, candidateBond, Bond::NONE);
+        bondDirCounts[candidateBond.index()] = 0;
+        candidateBond.setBondDir(Bond::NONE);
         atomDirCounts[otherIdx] -= 1;
         break;
       }
@@ -1419,18 +1433,21 @@ void removeRedundantBondDirSpecs(Mol &mol, Stack &molStack,
   PRECONDITION(bondDirCounts.size() >= A::numBonds(mol), "bad dirCount size");
 
   auto clearBondDirsFromAtom = [&mol, &bondDirCounts, &atomDirCounts](
-                                   auto tBond, auto atom) {
-    if (atomDirCounts[A::atomIndex(mol, atom)] < 2) {
+                                   auto tBondDescriptor, auto atomDescriptor) {
+    const auto tBond = BondHandle<Mol>(mol, tBondDescriptor);
+    const auto atom = AtomHandle<Mol>(mol, atomDescriptor);
+    if (atomDirCounts[atom.index()] < 2) {
       // if atom doesn't have 2 directional bonds, even if is a double
       // bond end, it won't have a redundant bond direction we can remove
       // so no point in checking further.
       return;
     }
 
-    for (const auto bond : A::atomBonds(mol, atom)) {
-      if (bond != tBond && A::bondType(mol, bond) == Bond::DOUBLE &&
-          A::bondStereo(mol, bond) > Bond::STEREOANY) {
-        clearBondDirs(mol, tBond, atom, bondDirCounts, atomDirCounts);
+    for (const auto bond : atom.bonds()) {
+      if (bond.descriptor() != tBond.descriptor() &&
+          bond.bondType() == Bond::DOUBLE &&
+          bond.bondStereo() > Bond::STEREOANY) {
+        clearBondDirs(tBond, atom, bondDirCounts, atomDirCounts);
         return;
       }
     }
@@ -1441,17 +1458,15 @@ void removeRedundantBondDirSpecs(Mol &mol, Stack &molStack,
     if (msI.type != Canon::MOL_STACK_BOND) {
       continue;
     }
-    const auto tBond = Ops::bondOf(msI);
-    const auto canonBeginAtom = A::atomWithIndex(mol, msI.number);
-    const auto canonEndAtom =
-        A::atomWithIndex(mol, A::otherAtomIndex(mol, tBond, msI.number));
-    if (canHaveDirection(mol, tBond) &&
-        bondDirCounts[A::bondIndex(mol, tBond)]) {
-      clearBondDirsFromAtom(tBond, canonBeginAtom);
-      clearBondDirsFromAtom(tBond, canonEndAtom);
-    } else if (A::bondDir(mol, tBond) != Bond::NONE) {
+    const auto tBond = BondHandle<Mol>(mol, Ops::bondOf(msI));
+    const auto canonBeginAtom = atomAt(mol, msI.number);
+    const auto canonEndAtom = atomAt(mol, tBond.otherAtomIndex(msI.number));
+    if (canHaveDirection(tBond) && bondDirCounts[tBond.index()]) {
+      clearBondDirsFromAtom(tBond.descriptor(), canonBeginAtom.descriptor());
+      clearBondDirsFromAtom(tBond.descriptor(), canonEndAtom.descriptor());
+    } else if (tBond.bondDir() != Bond::NONE) {
       // we aren't supposed to have a direction set, but we do:
-      A::setBondDir(mol, tBond, Bond::NONE);
+      tBond.setBondDir(Bond::NONE);
     }
   }
 }
@@ -1505,8 +1520,8 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
   if (!A::ringInfo(mol)->isSymmSssr()) {
     A::findSSSR(mol);
   }
-  A::setAtomProp(mol, A::atomWithIndex(mol, atomIdx),
-                 common_properties::_TraversalStartPoint, true, false);
+  atomAt(mol, atomIdx)
+      .setProp(common_properties::_TraversalStartPoint, true, false);
 
   VECT_INT_VECT atomRingClosures(nAtoms);
   std::vector<INT_LIST> atomTraversalBondOrder(nAtoms);
@@ -1522,35 +1537,34 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
   boost::dynamic_bitset<> numSwapsChiralAtoms(nAtoms);
   std::vector<int> atomPermutationIndices(nAtoms, 0);
   if (doIsomericSmiles) {
-    for (const auto atom : A::atoms(mol)) {
-      const auto idx = A::atomIndex(mol, atom);
+    for (const auto atom : atomsOf(mol)) {
+      const auto idx = atom.index();
       if (atomsInPlay && !(*atomsInPlay)[idx]) {
         continue;
       }
-      if (A::chiralTag(mol, atom) != Atom::CHI_UNSPECIFIED) {
+      if (atom.chiralTag() != Atom::CHI_UNSPECIFIED) {
         // check if all of this atom's bonds are in play
-        for (const auto bnd : A::atomBonds(mol, atom)) {
-          if (bondsInPlay && !(*bondsInPlay)[A::bondIndex(mol, bnd)]) {
-            A::setAtomProp(mol, atom, common_properties::_brokenChirality, true,
-                           false);
+        for (const auto bnd : atom.bonds()) {
+          if (bondsInPlay && !(*bondsInPlay)[bnd.index()]) {
+            atom.setProp(common_properties::_brokenChirality, true, false);
             break;
           }
         }
-        if (A::hasAtomProp(mol, atom, common_properties::_brokenChirality)) {
+        if (atom.hasProp(common_properties::_brokenChirality)) {
           continue;
         }
 
         // Extra check needed if/when @AL1/@AL2 supported
         if (FindStereo::isAtomPotentialTetrahedralCenter(mol, *A::ringInfo(mol),
-                                                         atom) ||
-            A::hasNonTetrahedralStereo(mol, atom)) {
+                                                         atom.descriptor()) ||
+            atom.hasNonTetrahedralStereo()) {
           int perm = 0;
-          if (A::hasNonTetrahedralStereo(mol, atom)) {
-            A::signedChiralPermutationIfPresent(mol, atom, perm);
+          if (atom.hasNonTetrahedralStereo()) {
+            atom.signedChiralPermutationIfPresent(perm);
           }
 
           const unsigned int firstIdx =
-              A::atomIndex(mol, Ops::atomOf(*molStack.begin()));
+              AtomHandle<Mol>(mol, Ops::atomOf(*molStack.begin())).index();
           const bool firstInPart = idx == firstIdx;
 
           // Check if the atom can be chiral, and if chirality needs inversion
@@ -1559,36 +1573,36 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
           // We have to make sure that trueOrder contains all the
           // bonds, even if they won't be written to the SMILES
           int nSwaps = 0;
-          if (trueOrder.size() < A::degree(mol, atom)) {
+          if (trueOrder.size() < atom.degree()) {
             INT_LIST tOrder = trueOrder;
-            for (const auto bnd : A::atomBonds(mol, atom)) {
-              int bndIdx = A::bondIndex(mol, bnd);
+            for (const auto bnd : atom.bonds()) {
+              int bndIdx = bnd.index();
               if (std::find(trueOrder.begin(), trueOrder.end(), bndIdx) ==
                   trueOrder.end()) {
                 tOrder.push_back(bndIdx);
               }
             }
             if (!perm) {
-              nSwaps = A::perturbationOrder(mol, atom, tOrder);
+              nSwaps = atom.perturbationOrder(tOrder);
             } else {
-              insertImplicitNbors(tOrder, A::chiralTag(mol, atom), firstInPart);
-              perm = A::chiralPermutationForOrder(mol, atom, tOrder);
+              insertImplicitNbors(tOrder, atom.chiralTag(), firstInPart);
+              perm = atom.chiralPermutationForOrder(tOrder);
             }
           } else {
             if (!perm) {
-              nSwaps = A::perturbationOrder(mol, atom, trueOrder);
+              nSwaps = atom.perturbationOrder(trueOrder);
             } else {
               INT_LIST tOrder = trueOrder;
-              insertImplicitNbors(tOrder, A::chiralTag(mol, atom), firstInPart);
-              perm = A::chiralPermutationForOrder(mol, atom, tOrder);
+              insertImplicitNbors(tOrder, atom.chiralTag(), firstInPart);
+              perm = atom.chiralPermutationForOrder(tOrder);
             }
           }
 
           // in future this should be moved up and simplified, there should not
           // be an option to not do chiral inversions
-          if (doChiralInversions &&
-              CanonTraversal::chiralAtomNeedsTagInversion(
-                  mol, atom, firstInPart, atomRingClosures[idx].size())) {
+          if (doChiralInversions && CanonTraversal::chiralAtomNeedsTagInversion(
+                                        mol, atom.descriptor(), firstInPart,
+                                        atomRingClosures[idx].size())) {
             // This is a special case. Here's an example:
             //   Our internal representation of a chiral center is equivalent
             //   to:
@@ -1614,13 +1628,13 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
       1;  // start at 1 since we use 0 to detect unvisited atoms/bonds
   for (const auto &msI : molStack) {
     if (msI.type == Canon::MOL_STACK_ATOM) {
-      atomVisitOrders[A::atomIndex(mol, Ops::atomOf(msI))] = pos;
+      atomVisitOrders[AtomHandle<Mol>(mol, Ops::atomOf(msI)).index()] = pos;
     } else if (msI.type == Canon::MOL_STACK_BOND) {
-      const auto bond = Ops::bondOf(msI);
-      bondVisitOrders[A::bondIndex(mol, bond)] = pos;
-      auto dir = A::bondDir(mol, bond);
+      const auto bond = BondHandle<Mol>(mol, Ops::bondOf(msI));
+      bondVisitOrders[bond.index()] = pos;
+      auto dir = bond.bondDir();
       if (dir == Bond::ENDDOWNRIGHT || dir == Bond::ENDUPRIGHT) {
-        A::setBondDir(mol, bond, Bond::NONE);
+        bond.setBondDir(Bond::NONE);
       }
     }
     ++pos;
@@ -1638,19 +1652,19 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
       if (msI.type != Canon::MOL_STACK_ATOM) {
         continue;
       }
-      const auto atom = Ops::atomOf(msI);
-      if (A::chiralTag(mol, atom) == Atom::CHI_UNSPECIFIED ||
-          A::hasAtomProp(mol, atom, common_properties::_brokenChirality)) {
+      const auto atom = AtomHandle<Mol>(mol, Ops::atomOf(msI));
+      if (atom.chiralTag() == Atom::CHI_UNSPECIFIED ||
+          atom.hasProp(common_properties::_brokenChirality)) {
         continue;
       }
-      const auto idx = A::atomIndex(mol, atom);
+      const auto idx = atom.index();
       INT_VECT ringStereoAtoms;
       size_t sgidx = 0;
-      if (A::atomPropIfPresent(mol, atom, common_properties::_ringStereoAtoms,
-                               ringStereoAtoms)) {
+      if (atom.propIfPresent(common_properties::_ringStereoAtoms,
+                             ringStereoAtoms)) {
         // FIX: handle stereogroups here too
         if (!ringStereoChemAdjusted[idx]) {
-          A::setChiralTag(mol, atom, Atom::CHI_TETRAHEDRAL_CCW);
+          atom.setChiralTag(Atom::CHI_TETRAHEDRAL_CCW);
           ringStereoChemAdjusted.set(idx);
         }
         for (auto nbrV : ringStereoAtoms) {
@@ -1659,10 +1673,10 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
           // the first one
           if (!ringStereoChemAdjusted[nbrIdx] &&
               atomVisitOrders[nbrIdx] > atomVisitOrders[idx]) {
-            const auto nbr = A::atomWithIndex(mol, nbrIdx);
-            A::setChiralTag(mol, nbr, A::chiralTag(mol, atom));
+            const auto nbr = atomAt(mol, nbrIdx);
+            nbr.setChiralTag(atom.chiralTag());
             if (nbrV < 0) {
-              A::invertChirality(mol, nbr);
+              nbr.invertChirality();
             }
             // Odd number of swaps for first chiral ring atom --> needs to be
             // swapped but we want to retain chirality
@@ -1670,7 +1684,7 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
               // Odd number of swaps for chiral ring neighbor --> needs to be
               // swapped but we want to retain chirality
               if (!numSwapsChiralAtoms[nbrIdx]) {
-                A::invertChirality(mol, nbr);
+                nbr.invertChirality();
               }
             }
             // Even number of swaps for first chiral ring atom --> don't need
@@ -1679,36 +1693,36 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
               // Odd number of swaps for chiral ring neighbor --> needs to be
               // swapped
               if (numSwapsChiralAtoms[nbrIdx]) {
-                A::invertChirality(mol, nbr);
+                nbr.invertChirality();
               }
             }
             ringStereoChemAdjusted.set(nbrIdx);
           }
         }
-      } else if (A::atomPropIfPresent(mol, atom, "_stereoGroup", sgidx) &&
+      } else if (atom.propIfPresent("_stereoGroup", sgidx) &&
                  A::numStereoGroups(mol) > sgidx) {
         // make sure that the reference atom in the stereogroup is CCW
-        bool swapIt = A::chiralTag(mol, atom) == Atom::CHI_TETRAHEDRAL_CW;
+        bool swapIt = atom.chiralTag() == Atom::CHI_TETRAHEDRAL_CW;
         if (swapIt) {
-          A::invertChirality(mol, atom);
+          atom.invertChirality();
         }
         if (swapIt || numSwapsChiralAtoms[idx]) {
           for (const auto at : A::stereoGroupAtoms(mol, sgidx)) {
-            if (at == atom) {
+            if (at == atom.descriptor()) {
               continue;
             }
-            A::invertChirality(mol, at);
+            AtomHandle<Mol>(mol, at).invertChirality();
           }
         }
 
       } else {
-        if (A::chiralTag(mol, atom) == Atom::CHI_TETRAHEDRAL_CW ||
-            A::chiralTag(mol, atom) == Atom::CHI_TETRAHEDRAL_CCW) {
+        if (atom.chiralTag() == Atom::CHI_TETRAHEDRAL_CW ||
+            atom.chiralTag() == Atom::CHI_TETRAHEDRAL_CCW) {
           if ((numSwapsChiralAtoms[idx])) {
-            A::invertChirality(mol, atom);
+            atom.invertChirality();
           }
         } else if (atomPermutationIndices[idx]) {
-          A::setSignedChiralPermutation(mol, atom, atomPermutationIndices[idx]);
+          atom.setSignedChiralPermutation(atomPermutationIndices[idx]);
         }
       }
     }
@@ -1741,10 +1755,10 @@ void canonicalizeFragment(Mol &mol, int atomIdx,
     // to set both those and the atomsInPlay here:
     atomsInPlay.set();
   } else {
-    for (const auto bnd : A::bonds(mol)) {
-      if ((*bondsInPlay)[A::bondIndex(mol, bnd)]) {
-        atomsInPlay.set(A::beginAtomIndex(mol, bnd));
-        atomsInPlay.set(A::endAtomIndex(mol, bnd));
+    for (const auto bnd : bondsOf(mol)) {
+      if ((*bondsInPlay)[bnd.index()]) {
+        atomsInPlay.set(bnd.beginAtomIndex());
+        atomsInPlay.set(bnd.endAtomIndex());
       }
     }
   }
@@ -1775,63 +1789,68 @@ void canonicalizeEnhancedStereo(Mol &mol,
     }
 
     const auto &groupAtoms = A::stereoGroupAtoms(mol, groupIdx);
-    std::vector<std::remove_cvref_t<decltype(*groupAtoms.begin())>> sgAtoms(
-        groupAtoms.begin(), groupAtoms.end());
+    std::vector<AtomDescriptor<Mol>> sgAtoms(groupAtoms.begin(),
+                                             groupAtoms.end());
     std::sort(sgAtoms.begin(), sgAtoms.end(),
               [&mol, &atomRanks](const auto at1, const auto at2) {
-                return atomRanks.at(A::atomIndex(mol, at1)) <
-                       atomRanks.at(A::atomIndex(mol, at2));
+                return atomRanks.at(AtomHandle<Mol>(mol, at1).index()) <
+                       atomRanks.at(AtomHandle<Mol>(mol, at2).index());
               });
 
     // a bond sorts by its higher-ranked atom, then by its lower-ranked one
     const auto &groupBonds = A::stereoGroupBonds(mol, groupIdx);
-    std::vector<std::remove_cvref_t<decltype(*groupBonds.begin())>> sgBonds(
-        groupBonds.begin(), groupBonds.end());
-    std::sort(sgBonds.begin(), sgBonds.end(),
-              [&mol, &atomRanks](const auto bd1, const auto bd2) {
-                unsigned int bd1at1 = atomRanks.at(A::beginAtomIndex(mol, bd1));
-                unsigned int bd1at2 = atomRanks.at(A::endAtomIndex(mol, bd1));
-                unsigned int bd2at1 = atomRanks.at(A::beginAtomIndex(mol, bd2));
-                unsigned int bd2at2 = atomRanks.at(A::endAtomIndex(mol, bd2));
-                if (bd1at1 < bd1at2) {
-                  std::swap(bd1at1, bd1at2);
-                }
-                if (bd2at1 < bd2at2) {
-                  std::swap(bd2at1, bd2at2);
-                }
-                if (bd1at1 != bd2at1) {
-                  return bd1at1 < bd2at1;
-                }
-                return bd1at2 < bd2at2;
-              });
+    std::vector<BondDescriptor<Mol>> sgBonds(groupBonds.begin(),
+                                             groupBonds.end());
+    std::sort(
+        sgBonds.begin(), sgBonds.end(),
+        [&mol, &atomRanks](const auto bd1Descriptor, const auto bd2Descriptor) {
+          const auto bd1 = BondHandle<Mol>(mol, bd1Descriptor);
+          const auto bd2 = BondHandle<Mol>(mol, bd2Descriptor);
+          unsigned int bd1at1 = atomRanks.at(bd1.beginAtomIndex());
+          unsigned int bd1at2 = atomRanks.at(bd1.endAtomIndex());
+          unsigned int bd2at1 = atomRanks.at(bd2.beginAtomIndex());
+          unsigned int bd2at2 = atomRanks.at(bd2.endAtomIndex());
+          if (bd1at1 < bd1at2) {
+            std::swap(bd1at1, bd1at2);
+          }
+          if (bd2at1 < bd2at2) {
+            std::swap(bd2at1, bd2at2);
+          }
+          if (bd1at1 != bd2at1) {
+            return bd1at1 < bd2at1;
+          }
+          return bd1at2 < bd2at2;
+        });
 
     // counterclockwise is the canonical state of the group's reference, its
     // lowest-ranked atom or, without atoms, its lowest-ranked bond
     auto foundRefState = Atom::ChiralType::CHI_TETRAHEDRAL_CCW;
     if (!sgAtoms.empty()) {
-      foundRefState = A::chiralTag(mol, sgAtoms.front());
+      foundRefState = AtomHandle<Mol>(mol, sgAtoms.front()).chiralTag();
     } else if (!sgBonds.empty()) {
-      foundRefState =
-          A::bondStereo(mol, sgBonds.front()) == Bond::STEREOATROPCCW
-              ? Atom::ChiralType::CHI_TETRAHEDRAL_CCW
-              : Atom::ChiralType::CHI_TETRAHEDRAL_CW;
+      foundRefState = BondHandle<Mol>(mol, sgBonds.front()).bondStereo() ==
+                              Bond::STEREOATROPCCW
+                          ? Atom::ChiralType::CHI_TETRAHEDRAL_CCW
+                          : Atom::ChiralType::CHI_TETRAHEDRAL_CW;
     }
     if (foundRefState != Atom::ChiralType::CHI_TETRAHEDRAL_CCW) {
       for (const auto atom : sgAtoms) {
-        A::invertChirality(mol, atom);
+        AtomHandle<Mol>(mol, atom).invertChirality();
       }
-      for (const auto bond : sgBonds) {
-        const auto stereo = A::bondStereo(mol, bond);
+      for (const auto bondDescriptor : sgBonds) {
+        const auto bond = BondHandle<Mol>(mol, bondDescriptor);
+        const auto stereo = bond.bondStereo();
         if (stereo == Bond::STEREOATROPCW) {
-          A::setBondStereo(mol, bond, Bond::STEREOATROPCCW);
+          bond.setBondStereo(Bond::STEREOATROPCCW);
         } else if (stereo == Bond::STEREOATROPCCW) {
-          A::setBondStereo(mol, bond, Bond::STEREOATROPCW);
+          bond.setBondStereo(Bond::STEREOATROPCW);
         }
       }
     }
 
     if (!sgAtoms.empty()) {
-      A::setAtomProp(mol, sgAtoms.front(), "_stereoGroup", numNewGroups, true);
+      AtomHandle<Mol>(mol, sgAtoms.front())
+          .setProp("_stereoGroup", numNewGroups, true);
     }
     A::addStereoGroup(newGroups, groupType, std::move(sgAtoms),
                       std::move(sgBonds));

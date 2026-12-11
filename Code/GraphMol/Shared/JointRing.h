@@ -17,6 +17,7 @@
 
 #include <GraphMol/JointRing.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/types.h>
 
 #include <vector>
@@ -29,7 +30,6 @@ namespace {
 //! name it as joint and as excluded.
 template <class Mol>
 std::vector<JointRingConstraint> collectJRConstraints(const Mol &mol) {
-  using A = MolAccessor<Mol>;
   std::vector<JointRingConstraint> jrToAtomIdx;
   auto transfer = [&jrToAtomIdx](const auto &b, const auto value,
                                  const bool exclude = false) {
@@ -44,13 +44,12 @@ std::vector<JointRingConstraint> collectJRConstraints(const Mol &mol) {
       }
     }
   };
-  for (const auto atom : A::atoms(mol)) {
+  for (const auto atom : atomsOf(mol)) {
     JointRingIds jrIndices;
-    if (!A::atomPropIfPresent(mol, atom, common_properties::_CXJointRingIDs,
-                              jrIndices)) {
+    if (!atom.propIfPresent(common_properties::_CXJointRingIDs, jrIndices)) {
       continue;
     }
-    const unsigned int atomIdx = A::atomIndex(mol, atom);
+    const unsigned int atomIdx = atom.index();
     transfer(jrIndices.joint, atomIdx);
     transfer(jrIndices.excluded, atomIdx, true);
   }
