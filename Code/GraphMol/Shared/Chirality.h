@@ -489,9 +489,10 @@ void detectAtropisomersPostSanitization(Mol &mol, const RingInfo &rings,
 }
 
 //! The body of the non-legacy MolOps::assignStereochemistry, returning the
-//! potential stereo it found. \c rings holds the molecule's symmetrized SSSR,
-//! and \c conf names the conformer that atropisomer detection reads, or none.
-//! The caller updates the property cache first.
+//! potential stereo it found. \c rings is the molecule's own symmetrized SSSR,
+//! which findPotentialStereo reads too, and \c conf names the conformer that
+//! atropisomer detection reads, or none. The caller updates the property cache
+//! first.
 template <class Mol, class ConfRef>
 std::vector<StereoInfo> stereoPerception(Mol &mol, const RingInfo &rings,
                                          ConfRef conf, bool cleanIt,
@@ -515,8 +516,7 @@ std::vector<StereoInfo> stereoPerception(Mol &mol, const RingInfo &rings,
   setBondStereoFromDirections(mol);
 
   // do the actual perception
-  auto sinfo = FindStereo::findPotentialStereo(mol, rings, cleanIt,
-                                               flagPossibleStereoCenters);
+  auto sinfo = molecule.findPotentialStereo(cleanIt, flagPossibleStereoCenters);
 
   if (flagPossibleStereoCenters) {
     for (const auto &si : sinfo) {

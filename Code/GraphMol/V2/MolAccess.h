@@ -287,6 +287,14 @@ class MolHandle<Mol> {
   {
     v2::Canon::canonicalizeEnhancedStereo(mol(), atomRanks);
   }
+  //! v2's Chirality::findPotentialStereo, which reads the molecule's own
+  //! rings.
+  std::vector<Chirality::StereoInfo> findPotentialStereo(
+      bool cleanIt, bool flagPossible) const
+    requires(!std::is_const_v<Mol>)
+  {
+    return v2::Chirality::findPotentialStereo(mol(), cleanIt, flagPossible);
+  }
   void cleanupAtropisomerStereoGroups() const
     requires(!std::is_const_v<Mol>)
   {
@@ -479,6 +487,22 @@ class MolHandle<Mol> {
   }
 
   // Entry points.
+  //! v2's Canon::canonicalizeFragment over the atoms in \c atomsInPlay.
+  void canonicalizeFragment(int atomIdx,
+                            std::vector<RDKit::Canon::AtomColors> &colors,
+                            const std::vector<unsigned int> &ranks,
+                            MolStack &molStack,
+                            const boost::dynamic_bitset<> *atomsInPlay,
+                            const boost::dynamic_bitset<> *bondsInPlay,
+                            const std::vector<std::string> *bondSymbols,
+                            bool doIsomericSmiles, bool doRandom,
+                            bool doChiralInversions) const
+    requires(!std::is_const_v<Mol>)
+  {
+    v2::Canon::canonicalizeFragment(
+        mol(), atomIdx, colors, ranks, molStack, atomsInPlay, bondsInPlay,
+        bondSymbols, doIsomericSmiles, doRandom, doChiralInversions);
+  }
   void kekulizeForWriting() const
     requires(!std::is_const_v<Mol>)
   {

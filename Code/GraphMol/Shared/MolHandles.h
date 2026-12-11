@@ -49,6 +49,7 @@
 #include <Geometry/point.h>
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
+#include <GraphMol/Canon.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/StereoGroup.h>
@@ -365,7 +366,11 @@ concept WritableMolHandleApi =
              const std::vector<unsigned int> *ranks,
              const boost::dynamic_bitset<> &bits, VECT_INT_VECT &rings,
              MolOps::SymmetrizeSSSRAlgorithm algorithm,
-             std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> &wedges) {
+             std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> &wedges,
+             std::vector<Canon::AtomColors> &colors,
+             const std::vector<unsigned int> &rankValues,
+             typename MolHandle<Mol>::MolStack &stack,
+             const std::vector<std::string> *symbols) {
       // Stereo.
       {
         molecule.addStereoGroup(groups, type, std::move(atoms),
@@ -374,6 +379,9 @@ concept WritableMolHandleApi =
       { molecule.setStereoGroups(std::move(groups)) } -> std::same_as<void>;
       { molecule.setStereochemDone() } -> std::same_as<void>;
       { molecule.assignStereochemistry(true) } -> std::same_as<void>;
+      {
+        molecule.findPotentialStereo(true, true)
+      } -> std::same_as<std::vector<Chirality::StereoInfo>>;
       { molecule.canonicalizeEnhancedStereo(ranks) } -> std::same_as<void>;
       { molecule.cleanupAtropisomerStereoGroups() } -> std::same_as<void>;
       {
@@ -392,6 +400,10 @@ concept WritableMolHandleApi =
       { molecule.clearProp(key) } -> std::same_as<void>;
       { molecule.updatePropertyCache(true) } -> std::same_as<void>;
       // Entry points.
+      {
+        molecule.canonicalizeFragment(0, colors, rankValues, stack, &bits,
+                                      &bits, symbols, true, true, true)
+      } -> std::same_as<void>;
       { molecule.kekulizeForWriting() } -> std::same_as<void>;
       { molecule.kekulizeFragmentForWriting(bits, bits) } -> std::same_as<void>;
       { molecule.findSSSR() } -> std::same_as<int>;
