@@ -28,13 +28,17 @@
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Rings.h>
 #include <GraphMol/Shared/MolAccessor.h>
+#include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>
 #include <GraphMol/new_canon.h>
 #include <RDGeneral/types.h>
 
+#include <concepts>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -894,6 +898,402 @@ struct MolAccessor<RWMol> : MolAccessor<ROMol> {
     MolOps::cleanupAtropisomers(mol);
   }
 };
+
+namespace Shared {
+//! An atom of an ROMol or RWMol, const or not.
+template <class Mol>
+  requires std::derived_from<std::remove_const_t<Mol>, ROMol>
+class AtomHandle<Mol>
+    : public detail::HandleBase<AtomHandle<Mol>, Mol, AtomDescriptor<Mol>> {
+  using Base = detail::HandleBase<AtomHandle<Mol>, Mol, AtomDescriptor<Mol>>;
+
+ public:
+  using Base::Base;
+  using Base::descriptor;
+  using Base::mol;
+
+  unsigned int index() const { return atom()->getIdx(); }
+
+  // Element, charge, and mass.
+  int atomicNum() const { return atom()->getAtomicNum(); }
+  //! The element symbol, or a dummy atom's label.
+  std::string symbol() const { return atom()->getSymbol(); }
+  unsigned int isotope() const { return atom()->getIsotope(); }
+  //! The isotope's mass, or the element's atomic weight without an isotope.
+  double mass() const { return atom()->getMass(); }
+  int formalCharge() const { return atom()->getFormalCharge(); }
+  unsigned int numRadicalElectrons() const {
+    return atom()->getNumRadicalElectrons();
+  }
+  int countAtomElec() const { return RDKit::MolOps::countAtomElec(atom()); }
+  //! Whether the atom is a metal, by the definition of the \c M query.
+  bool isMetal() const { return RDKit::QueryOps::isMetal(*atom()); }
+  //! Whether the atom is a dummy: atomic number 0 without a query, or a query
+  //! that matches any atom.
+  bool isDummy() const { return RDKit::isAtomDummy(atom()); }
+  int mapNum() const { return atom()->getAtomMapNum(); }
+
+  // Degree, valence, and hydrogens.
+  //! The number of bonds in the graph, without implicit hydrogens.
+  unsigned int degree() const { return atom()->getDegree(); }
+  //! The number of bonds, counting implicit hydrogens.
+  unsigned int totalDegree() const { return atom()->getTotalDegree(); }
+  //! The number of hydrogens on the atom that are not in the graph: the
+  //! explicit and implicit hydrogens.
+  unsigned int totalNumHs() const { return atom()->getTotalNumHs(); }
+  //! totalNumHs plus the hydrogen atoms bonded to the atom in the graph.
+  unsigned int totalNumHsWithNeighbors() const {
+    return atom()->getTotalNumHs(true);
+  }
+  unsigned int numExplicitHs() const { return atom()->getNumExplicitHs(); }
+  //! Whether the hydrogen count is fixed rather than computed from the
+  //! valence model: noImplicit.
+  bool hydrogenCountFixed() const { return atom()->getNoImplicit(); }
+  //! Whether the atom carries common_properties::isImplicit.
+  bool isImplicitHydrogen() const {
+    return atom()->hasProp(RDKit::common_properties::isImplicit);
+  }
+  unsigned int totalValence() const { return atom()->getTotalValence(); }
+  //! The explicit valence, counting explicit hydrogens. Needs the explicit
+  //! valence computed.
+  unsigned int explicitValence() const {
+    return atom()->getValence(Atom::ValenceType::EXPLICIT);
+  }
+  //! The implicit valence. Needs the implicit valence computed.
+  unsigned int implicitValence() const {
+    return atom()->getValence(Atom::ValenceType::IMPLICIT);
+  }
+  //! Whether the atom's cached valences are missing or stale.
+  bool needsUpdatePropertyCache() const {
+    return atom()->needsUpdatePropertyCache();
+  }
+
+  // Aromaticity and hybridization.
+  //! The atom's own aromatic flag, which isAromaticAtom widens to its bonds.
+  bool isAromatic() const { return atom()->getIsAromatic(); }
+  //! Whether the atom or one of its bonds is aromatic.
+  bool isAromaticAtom() const { return RDKit::isAromaticAtom(*atom()); }
+  Atom::HybridizationType hybridization() const {
+    return atom()->getHybridization();
+  }
+
+  // Stereo.
+  Atom::ChiralType chiralTag() const { return atom()->getChiralTag(); }
+  //! Whether the atom has square-planar, trigonal-bipyramidal, or octahedral
+  //! stereo.
+  bool hasNonTetrahedralStereo() const {
+    return RDKit::Chirality::hasNonTetrahedralStereo(atom());
+  }
+  //! The atom's common_properties::_chiralPermutation, or 0 without one.
+  unsigned int chiralPermutation() const {
+    unsigned int perm = 0;
+    atom()->getPropIfPresent(RDKit::common_properties::_chiralPermutation,
+                             perm);
+    return perm;
+  }
+  //! Reads the atom's common_properties::_chiralPermutation as an int, which
+  //! a caller may have set negative, if the atom has one.
+  bool signedChiralPermutationIfPresent(int &perm) const {
+    return atom()->getPropIfPresent(
+        RDKit::common_properties::_chiralPermutation, perm);
+  }
+  //! The permutation that describes the atom's non-tetrahedral stereo with
+  //! its bonds in the order of \c probe, or 0 without one.
+  unsigned int chiralPermutationForOrder(const INT_LIST &probe) const {
+    return RDKit::Chirality::getChiralPermutation(atom(), probe);
+  }
+  //! The number of swaps that turn \c probe into the order of the atom's
+  //! bonds.
+  int perturbationOrder(const INT_LIST &probe) const {
+    return atom()->getPerturbationOrder(probe);
+  }
+
+  // Queries.
+  bool hasQuery() const { return atom()->hasQuery(); }
+  //! Whether the atom's query requires exactly one hydrogen, as the SMARTS
+  //! [C;H1] does.
+  bool hasSingleHQuery() const {
+    return atom()->hasQuery() &&
+           RDKit::Canon::details::hasSingleHQuery(atom()->getQuery());
+  }
+  //! Whether the atom has a complex query, as isComplexQuery defines it.
+  bool isComplexQuery() const { return RDKit::isComplexQuery(atom()); }
+
+  // Properties.
+  bool hasProp(std::string_view key) const { return atom()->hasProp(key); }
+  //! Reads the atom's property into \c value, if the atom has it.
+  template <class T>
+  bool propIfPresent(std::string_view key, T &value) const {
+    return atom()->getPropIfPresent(key, value);
+  }
+  //! The atom's property as a string, converting a value of another type.
+  std::string propString(const std::string &key) const {
+    return atom()->template getProp<std::string>(key);
+  }
+  //! The names of the atom's properties that are neither private nor
+  //! computed.
+  STR_VECT propNames() const {
+    bool includePrivate = false, includeComputed = false;
+    return atom()->getPropList(includePrivate, includeComputed);
+  }
+
+  // Mutators.
+  void setIsAromatic(bool aromatic) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setIsAromatic(aromatic);
+  }
+  void setHybridization(Atom::HybridizationType hybridization) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setHybridization(hybridization);
+  }
+  void setFormalCharge(int charge) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setFormalCharge(charge);
+  }
+  void setNumRadicalElectrons(unsigned int num) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setNumRadicalElectrons(num);
+  }
+  void setMapNum(int mapNum) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setAtomMapNum(mapNum);
+  }
+  void setChiralTag(Atom::ChiralType tag) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setChiralTag(tag);
+  }
+  void invertChirality() const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->invertChirality();
+  }
+  void setChiralPermutation(unsigned int perm) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setProp(RDKit::common_properties::_chiralPermutation, perm);
+  }
+  //! Stores the permutation as an int.
+  void setSignedChiralPermutation(int perm) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setProp(RDKit::common_properties::_chiralPermutation, perm);
+  }
+  //! Marks the atom with common_properties::_UnknownStereo.
+  void setUnknownStereo() const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setProp(RDKit::common_properties::_UnknownStereo, 1);
+  }
+  template <class T>
+  void setProp(std::string_view key, const T &value, bool computed) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setProp(key, value, computed);
+  }
+  void clearProp(std::string_view key) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->clearProp(key);
+  }
+  //! Recomputes the explicit valence without checking it, and returns it as
+  //! explicitValence does.
+  unsigned int calcExplicitValence() const
+    requires(!std::is_const_v<Mol>)
+  {
+    return descriptor()->calcExplicitValence(false);
+  }
+  //! Recomputes the implicit valence without checking it, and returns it.
+  unsigned int calcImplicitValence() const
+    requires(!std::is_const_v<Mol>)
+  {
+    return descriptor()->calcImplicitValence(false);
+  }
+  //! Updates the atom's cached valences without checking them.
+  void updatePropertyCache() const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->updatePropertyCache(false);
+  }
+
+  // The graph.
+  //! The atom's bonds, as handles.
+  auto bonds() const {
+    return mol().atomBonds(atom()) |
+           std::views::transform([m = &mol()](BondDescriptor<Mol> bond) {
+             return BondHandle<Mol>(*m, bond);
+           });
+  }
+  //! The atom's neighbors in the graph, as handles.
+  auto neighbors() const {
+    return mol().atomNeighbors(atom()) |
+           std::views::transform([m = &mol()](AtomDescriptor<Mol> atom) {
+             return AtomHandle(*m, atom);
+           });
+  }
+
+ private:
+  //! The atom, for members that only read it.
+  const Atom *atom() const { return descriptor(); }
+};
+
+//! A bond of an ROMol or RWMol, const or not.
+template <class Mol>
+  requires std::derived_from<std::remove_const_t<Mol>, ROMol>
+class BondHandle<Mol>
+    : public detail::HandleBase<BondHandle<Mol>, Mol, BondDescriptor<Mol>> {
+  using Base = detail::HandleBase<BondHandle<Mol>, Mol, BondDescriptor<Mol>>;
+
+ public:
+  using Base::Base;
+  using Base::descriptor;
+  using Base::mol;
+
+  //! False when bondBetween found no bond between its atoms.
+  explicit operator bool() const { return descriptor() != nullptr; }
+
+  unsigned int index() const { return bond()->getIdx(); }
+
+  // Atoms.
+  AtomHandle<Mol> beginAtom() const { return {mol(), bond()->getBeginAtom()}; }
+  AtomHandle<Mol> endAtom() const { return {mol(), bond()->getEndAtom()}; }
+  AtomHandle<Mol> otherAtom(AtomHandle<Mol> atom) const {
+    return {mol(), bond()->getOtherAtom(atom.descriptor())};
+  }
+  unsigned int beginAtomIndex() const { return bond()->getBeginAtomIdx(); }
+  unsigned int endAtomIndex() const { return bond()->getEndAtomIdx(); }
+  unsigned int otherAtomIndex(unsigned int atomIdx) const {
+    return bond()->getOtherAtomIdx(atomIdx);
+  }
+
+  // Type, direction, aromaticity, and conjugation.
+  Bond::BondType bondType() const { return bond()->getBondType(); }
+  double bondTypeAsDouble() const { return bond()->getBondTypeAsDouble(); }
+  //! The bond's contribution to the atom's valence.
+  double valenceContrib(AtomHandle<Mol> atom) const {
+    return bond()->getValenceContrib(atom.descriptor());
+  }
+  Bond::BondDir bondDir() const { return bond()->getBondDir(); }
+  bool isAromatic() const { return bond()->getIsAromatic(); }
+  bool isConjugated() const { return bond()->getIsConjugated(); }
+
+  // Stereo.
+  Bond::BondStereo bondStereo() const { return bond()->getStereo(); }
+  //! The indices of the bond's stereo atoms, or none.
+  const INT_VECT &stereoAtoms() const { return bond()->getStereoAtoms(); }
+  //! The slot, 0 or 1, of \c atomIdx among the bond's stereo atoms, or -1.
+  int stereoAtomSlot(unsigned int atomIdx) const {
+    const auto &atoms = stereoAtoms();
+    for (unsigned int slot = 0; slot < atoms.size(); ++slot) {
+      if (atoms[slot] == static_cast<int>(atomIdx)) {
+        return static_cast<int>(slot);
+      }
+    }
+    return -1;
+  }
+
+  // Queries.
+  //! Whether the bond has a query that matches on bond type.
+  bool hasBondTypeQuery() const {
+    return RDKit::QueryOps::hasBondTypeQuery(*bond());
+  }
+  //! Whether the bond has a query that matches on bond order: a BondOrder
+  //! query or a complex bond type query.
+  bool isBondOrderQuery() const {
+    if (!bond()->hasQuery()) {
+      return false;
+    }
+    const auto q = dynamic_cast<const QueryBond *>(bond())->getQuery();
+    return q->getTypeLabel() == "BondOrder" ||
+           RDKit::QueryOps::hasComplexBondTypeQuery(*q);
+  }
+  //! Whether the bond has a complex query, as isComplexQuery defines it.
+  bool isComplexQuery() const { return RDKit::isComplexQuery(bond()); }
+
+  // Properties.
+  bool hasProp(std::string_view key) const { return bond()->hasProp(key); }
+  //! Reads the bond's property into \c value, if the bond has it.
+  template <class T>
+  bool propIfPresent(std::string_view key, T &value) const {
+    return bond()->getPropIfPresent(key, value);
+  }
+
+  // Mutators.
+  void setBondType(Bond::BondType type) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setBondType(type);
+  }
+  void setBondDir(Bond::BondDir dir) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setBondDir(dir);
+  }
+  void setIsAromatic(bool aromatic) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setIsAromatic(aromatic);
+  }
+  void setIsConjugated(bool conjugated) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setIsConjugated(conjugated);
+  }
+  void setBondStereo(Bond::BondStereo stereo) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setStereo(stereo);
+  }
+  void setStereoAtom(int slot, unsigned int atomIdx) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->getStereoAtoms()[slot] = static_cast<int>(atomIdx);
+  }
+  void setStereoAtoms(unsigned int beginAtomIdx, unsigned int endAtomIdx) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setStereoAtoms(beginAtomIdx, endAtomIdx);
+  }
+  void clearStereoAtoms() const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->getStereoAtoms().clear();
+  }
+  void setBeginAtom(AtomHandle<Mol> atom) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setBeginAtom(atom.descriptor());
+  }
+  void setEndAtom(AtomHandle<Mol> atom) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setEndAtom(atom.descriptor());
+  }
+  template <class T>
+  void setProp(std::string_view key, const T &value, bool computed) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setProp(key, value, computed);
+  }
+  void clearProp(std::string_view key) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->clearProp(key);
+  }
+
+ private:
+  //! The bond, for members that only read it.
+  const Bond *bond() const { return descriptor(); }
+};
+
+static_assert(handlesComplete<ROMol>);
+static_assert(handlesComplete<RWMol>);
+}  // namespace Shared
 
 }  // namespace RDKit
 #endif
