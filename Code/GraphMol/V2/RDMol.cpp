@@ -407,6 +407,9 @@ void RDProperties::PropArray::appendElement() {
 
 void RDProperties::PropArray::removeElement(uint32_t index) {
   URANGE_CHECK(index, size);
+  if (isSetMask[index]) {
+    --numSet;
+  }
 
   // Shift down isSetMask. Note that isSetMask is now at least one element
   // larger than data, but this is never a problem. If elements are added
@@ -1456,7 +1459,8 @@ bool RDMol::invertAtomChirality(atomindex_t atomIndex) {
   }
   uint32_t *permProp = getAtomPropArrayIfPresent<uint32_t>(
       common_properties::_chiralPermutationToken);
-  if (permProp == nullptr) {
+  if (permProp == nullptr ||
+      !hasAtomProp(common_properties::_chiralPermutationToken, atomIndex)) {
     return false;
   }
 

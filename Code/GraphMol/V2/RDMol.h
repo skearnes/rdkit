@@ -1676,9 +1676,10 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   //! @}
 
   int getAtomMapNum(uint32_t atomIndex) const {
-    const int *atomMap = getAtomPropArrayIfPresent<int>(
-        common_properties::molAtomMapNumberToken);
-    return (atomMap != nullptr) ? atomMap[atomIndex] : 0;
+    int mapNum = 0;
+    getAtomPropIfPresent(common_properties::molAtomMapNumberToken, atomIndex,
+                         mapNum);
+    return mapNum;
   }
 
   const QUERYATOM_QUERY *getAtomQuery(uint32_t atomIndex) const {
@@ -1988,8 +1989,10 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
       auto *data = static_cast<T *>(arr.data);
       data[index] = value;
     }
-    arr.isSetMask[index] = true;
-    ++arr.numSet;
+    if (!arr.isSetMask[index]) {
+      arr.isSetMask[index] = true;
+      ++arr.numSet;
+    }
   }
 
   // Overload to treat const char* as a string

@@ -2210,6 +2210,87 @@ TEST_CASE("Batch edits") {
   }
 }
 
+TEST_CASE("Atom and bond properties after clearing and removal") {
+  using v2::common_properties::_chiralPermutationToken;
+  using v2::common_properties::molAtomMapNumberToken;
+  auto molPtr = butane();
+  RDMol &mol = *molPtr;
+
+  SECTION("getAtomMapNum ignores a cleared map number") {
+    mol.setSingleAtomProp(molAtomMapNumberToken, 0, 1);
+    mol.setSingleAtomProp(molAtomMapNumberToken, 1, 2);
+    mol.clearSingleAtomProp(molAtomMapNumberToken, 1);
+    CHECK(mol.getAtomMapNum(0) == 1);
+    CHECK(mol.getAtomMapNum(1) == 0);
+  }
+
+  SECTION("getAtomMapNum reads a map number stored as a string, as v1 does") {
+    mol.setSingleAtomProp(molAtomMapNumberToken, 1, std::string("3"));
+    CHECK(mol.getAtomMapNum(0) == 0);
+    CHECK(mol.getAtomMapNum(1) == 3);
+  }
+
+  SECTION("invertAtomChirality ignores a cleared permutation") {
+    mol.getAtom(1).setChiralTag(AtomEnums::ChiralType::CHI_TETRAHEDRAL);
+    mol.getAtom(2).setChiralTag(AtomEnums::ChiralType::CHI_TETRAHEDRAL);
+    mol.setSingleAtomProp(_chiralPermutationToken, 1, 1u);
+    mol.setSingleAtomProp(_chiralPermutationToken, 2, 1u);
+    mol.clearSingleAtomProp(_chiralPermutationToken, 1);
+    CHECK(!mol.invertAtomChirality(1));
+    CHECK(!mol.hasAtomProp(_chiralPermutationToken, 1));
+    CHECK(mol.invertAtomChirality(2));
+    CHECK(mol.getAtomProp<unsigned int>(_chiralPermutationToken, 2) == 2u);
+  }
+
+  SECTION("Clearing what remains after removing atoms drops the property") {
+    for (uint32_t i = 0; i < 4; ++i) {
+      mol.setSingleAtomProp(signedIntToken, i, static_cast<int>(i));
+    }
+    mol.removeAtom(3);
+    mol.removeAtom(2);
+    for (uint32_t i = 0; i < 2; ++i) {
+      mol.clearSingleAtomProp(signedIntToken, i);
+    }
+    CHECK(mol.getAtomPropArrayIfPresent<int>(signedIntToken) == nullptr);
+  }
+
+  SECTION("Clearing what remains after a batch removal drops the property") {
+    for (uint32_t i = 0; i < 4; ++i) {
+      mol.setSingleAtomProp(signedIntToken, i, static_cast<int>(i));
+    }
+    mol.beginBatchEdit();
+    mol.removeAtom(2);
+    mol.removeAtom(3);
+    mol.commitBatchEdit();
+    for (uint32_t i = 0; i < 2; ++i) {
+      mol.clearSingleAtomProp(signedIntToken, i);
+    }
+    CHECK(mol.getAtomPropArrayIfPresent<int>(signedIntToken) == nullptr);
+  }
+
+  SECTION("Clearing what remains after removing bonds drops the property") {
+    for (uint32_t i = 0; i < 3; ++i) {
+      mol.setSingleBondProp(signedIntToken, i, static_cast<int>(i));
+    }
+    mol.removeBond(2);
+    mol.removeBond(1);
+    mol.clearSingleBondProp(signedIntToken, 0);
+    CHECK(mol.getBondPropArrayIfPresent<int>(signedIntToken) == nullptr);
+  }
+
+  SECTION("Clearing a property set twice drops it") {
+    mol.setSingleAtomProp(signedIntToken, 0, 1);
+    mol.setSingleAtomProp(signedIntToken, 0, 2);
+    mol.clearSingleAtomProp(signedIntToken, 0);
+    CHECK(mol.getAtomPropArrayIfPresent<int>(signedIntToken) == nullptr);
+
+    mol.setSingleBondProp(signedIntToken, 0, 1);
+    mol.setSingleBondProp(signedIntToken, 0, 2);
+    mol.clearSingleBondAllProps(0);
+    CHECK(mol.getBondPropArrayIfPresent<int>(signedIntToken) == nullptr);
+  }
+}
+
 TEST_CASE("PropToken") {
   SECTION("Unaligned text hashes like aligned text") {
     alignas(8) char buffer[32] = "x_MolFileBondEndPts";

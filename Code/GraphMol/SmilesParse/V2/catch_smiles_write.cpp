@@ -70,6 +70,7 @@ const std::vector<std::string> &extraSmiles() {
       "C/C=C/[C@H](Cl)/C=C\\C",
       "C=C=C",
       "C[N+]([O-])=O",
+      "[NH2:4][CH2:3][C:2](=[O:1])O.[NH2:8][CH2:7][C:6](=[O:5])O",
   };
   return smiles;
 }
