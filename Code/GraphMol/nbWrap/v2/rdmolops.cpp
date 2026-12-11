@@ -9,6 +9,7 @@
 //
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
 #include <GraphMol/Chirality.h>
@@ -18,6 +19,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -280,7 +282,8 @@ void defineStereo(nb::module_ &m) {
 void defineMatrices(nb::module_ &m) {
   m.def(
       "GetDistanceMatrix",
-      [](MolHolder &holder, bool useBO, bool useAtomWts) {
+      [](MolHolder &holder, bool useBO, bool useAtomWts, bool,
+         const std::string &) {
         auto [distances, numAtoms] =
             readMol(holder, [useBO, useAtomWts](const RDMol &mol) {
               return std::pair(MolOps::getDistanceMat(mol, useBO, useAtomWts),
@@ -288,14 +291,16 @@ void defineMatrices(nb::module_ &m) {
             });
         return newArray<double, 2>(std::move(distances), {numAtoms, numAtoms});
       },
-      "mol"_a, "useBO"_a = false, "useAtomWts"_a = false,
+      "mol"_a, "useBO"_a = false, "useAtomWts"_a = false, "force"_a = false,
+      "prefix"_a = "",
       "Returns the topological distance matrix as a (numAtoms, numAtoms) "
       "array, as Chem.GetDistanceMatrix does.\n\n"
       "With useBO a bond's length is the inverse of its order, or 2/3 for an "
       "aromatic bond, rather than 1. With useAtomWts each diagonal entry is 6 "
       "over the atom's atomic number rather than 0. Atoms that no path joins "
       "are 1e8 apart. The matrix is computed on each call and not stored on "
-      "the molecule.");
+      "the molecule, so force and prefix, which name v1's stored matrix, "
+      "change nothing.");
 }
 
 }  // namespace

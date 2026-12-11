@@ -9,16 +9,21 @@
 //
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/string.h>
 #include <nanobind/stl/vector.h>
 
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
 #include <GraphMol/V2/GraphMolEnums.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/RingInfo.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
+#include <string>
 #include <vector>
 
 #include "AtomBond.h"
@@ -44,6 +49,18 @@ struct BondHandle {
   nb::object owner;
   uint32_t index;
 };
+
+// Two handles are equal when they name the same index of the same Python
+// molecule, as v1's atoms and bonds are equal when they are the same object.
+template <class Handle>
+bool sameHandle(const Handle &handle, const Handle &other) {
+  return handle.owner.is(other.owner) && handle.index == other.index;
+}
+
+template <class Handle>
+std::size_t hashHandle(const Handle &handle) {
+  return std::hash<const void *>{}(handle.owner.ptr()) ^ handle.index;
+}
 
 template <class Handle, class F>
 auto readHandle(Handle &handle, F &&f) {
@@ -125,8 +142,29 @@ GetNoImplicit and GetNumExplicitHs have no counterpart.)DOC";
 
 void defineAtom(nb::module_ &m) {
   nb::class_<AtomHandle>(m, "Atom", atomDoc)
+      .def("__eq__", &sameHandle<AtomHandle>, nb::is_operator())
+      .def("__hash__", &hashHandle<AtomHandle>)
       .def("GetIdx", [](AtomHandle &atom) { return atom.index; })
+      .def(
+          "GetOwningMol", [](AtomHandle &atom) { return atom.owner; },
+          "Returns the molecule the atom belongs to.")
       .def("GetAtomicNum", &atomField<&AtomData::getAtomicNum>)
+      .def(
+          "GetSymbol",
+          [](AtomHandle &atom) {
+            return readHandle(atom, [](const RDMol &mol, uint32_t index) {
+              return Shared::AtomHandle<const RDMol>(mol, index).getSymbol();
+            });
+          },
+          "Returns the element symbol, or a dummy atom's label.")
+      .def(
+          "GetAtomMapNum",
+          [](AtomHandle &atom) {
+            return readHandle(atom, [](const RDMol &mol, uint32_t index) {
+              return mol.getAtomMapNum(index);
+            });
+          },
+          "Returns the atom map number, or 0 for none.")
       .def("GetFormalCharge",
            [](AtomHandle &atom) {
              return int(atomField<&AtomData::getFormalCharge>(atom));
@@ -179,6 +217,24 @@ void defineAtom(nb::module_ &m) {
           },
           "Returns the number of neighbors, counting implicit hydrogens.")
       .def(
+          "GetTotalValence",
+          [](AtomHandle &atom) {
+            return readHandle(atom, [](const RDMol &mol, uint32_t index) {
+              return Shared::AtomHandle<const RDMol>(mol, index)
+                  .getTotalValence();
+            });
+          },
+          "Returns the valence, counting implicit hydrogens.")
+      .def(
+          "IsInRing",
+          [](AtomHandle &atom) {
+            return readHandle(atom, [](const RDMol &mol, uint32_t index) {
+              return mol.getRingInfo().numAtomRings(index) != 0;
+            });
+          },
+          "Returns whether the atom is in a ring of those found already. "
+          "Raises RuntimeError if none have been found.")
+      .def(
           "GetTotalNumHs",
           [](AtomHandle &atom, bool includeNeighbors) {
             return readHandle(
@@ -217,7 +273,12 @@ void defineAtom(nb::module_ &m) {
 
 void defineBond(nb::module_ &m) {
   nb::class_<BondHandle>(m, "Bond", "A bond of a v2.Mol, which it keeps alive.")
+      .def("__eq__", &sameHandle<BondHandle>, nb::is_operator())
+      .def("__hash__", &hashHandle<BondHandle>)
       .def("GetIdx", [](BondHandle &bond) { return bond.index; })
+      .def(
+          "GetOwningMol", [](BondHandle &bond) { return bond.owner; },
+          "Returns the molecule the bond belongs to.")
       .def("GetBeginAtomIdx", &bondField<&BondData::getBeginAtomIdx>)
       .def("GetEndAtomIdx", &bondField<&BondData::getEndAtomIdx>)
       .def("GetBondType", &bondEnum<Bond::BondType, &BondData::getBondType>)
@@ -225,6 +286,15 @@ void defineBond(nb::module_ &m) {
       .def("GetStereo", &bondEnum<Bond::BondStereo, &BondData::getStereo>)
       .def("GetIsAromatic", &bondField<&BondData::getIsAromatic>)
       .def("GetIsConjugated", &bondField<&BondData::getIsConjugated>)
+      .def(
+          "IsInRing",
+          [](BondHandle &bond) {
+            return readHandle(bond, [](const RDMol &mol, uint32_t index) {
+              return mol.getRingInfo().numBondRings(index) != 0;
+            });
+          },
+          "Returns whether the bond is in a ring of those found already. "
+          "Raises RuntimeError if none have been found.")
       .def(
           "GetBeginAtom",
           [](BondHandle &bond) {

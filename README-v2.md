@@ -74,7 +74,7 @@ Compared with v1's `rdkit.Chem`:
 
 - **Molecules come from v1's parser.** `v2.MolFromSmiles` parses as `Chem.MolFromSmiles` does and converts. `v2.Mol(mol)` converts a `Chem.Mol`, and `ToV1()` converts back.
 - **One hydrogen count.** `GetNumImplicitHs()` counts every hydrogen outside the graph, and `GetNumExplicitHs` and `GetNoImplicit` are gone.
-- **Atoms and bonds are handles.** A `v2.Atom` or `v2.Bond` holds its molecule and an index, so it keeps the molecule alive.
+- **Atoms and bonds are handles.** A `v2.Atom` or `v2.Bond` holds its molecule and an index, so it keeps the molecule alive, and two handles to the same atom or bond compare equal. `IsInRing` raises until the rings are found, where v1 finds them, and `GetRingInfo()` returns a copy that later ring finding leaves as it was.
 - **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types.
 - **Parameter objects only.** A function with a parameter class, such as `MolToSmiles` with `Chem.SmilesWriteParams`, takes that object and not v1's keywords for its fields. The same holds in C++.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them.
