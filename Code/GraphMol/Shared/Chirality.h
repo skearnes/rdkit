@@ -88,23 +88,31 @@ void cleanupStereoGroups(Mol &mol) {
   molecule.setStereoGroups(std::move(newGroups));
 }
 
-// removes chirality markers from sp and sp2 hybridized centers:
+// Removes invalid chirality markers based on atom geometry
+// and tetrahedral stereo eligibility.
 template <class Mol>
 void cleanupChirality(Mol &mol) {
+  const auto canRetainTetrahedralTag = [&mol](const auto &atom) {
+    return atom.getHybridization() == HybridizationType::SP3 ||
+           (atom.getHybridization() == HybridizationType::SP2 &&
+            FindStereo::isAtomPotentialTetrahedralChalcogenCenter(
+                mol, atom.descriptor()));
+  };
+
   const MolHandle molecule(mol);
   bool needCleanupStereoGroups = false;
   for (const auto atom : molecule.atoms()) {
     switch (atom.getChiralTag()) {
       case ChiralType::CHI_TETRAHEDRAL_CW:
       case ChiralType::CHI_TETRAHEDRAL_CCW:
-        if (atom.getHybridization() != HybridizationType::SP3) {
+        if (!canRetainTetrahedralTag(atom)) {
           atom.setChiralTag(ChiralType::CHI_UNSPECIFIED);
           needCleanupStereoGroups = true;
         }
         break;
 
       case ChiralType::CHI_TETRAHEDRAL:
-        if (atom.getHybridization() != HybridizationType::SP3) {
+        if (!canRetainTetrahedralTag(atom)) {
           atom.setChiralTag(ChiralType::CHI_UNSPECIFIED);
           needCleanupStereoGroups = true;
         } else if (atom.chiralPermutation() > 2) {

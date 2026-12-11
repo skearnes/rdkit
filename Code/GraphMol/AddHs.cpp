@@ -620,8 +620,7 @@ class HydrogenCounts<RWMol> {
   void keepHydrogen(RWMol &, Atom *atom) {
     atom->setNumExplicitHs(atom->getNumExplicitHs() + 1);
   }
-  void atomRemoved(unsigned int) {}
-  void finishRemoval(RWMol &) {}
+  void finishRemoval(RWMol &, const boost::dynamic_bitset<> &) {}
 
   //! Clears the explicit count of a chiral atom without noImplicit that has
   //! more than one explicit hydrogen.
@@ -648,6 +647,7 @@ void removeHs(RWMol &mol, const RemoveHsParameters &ps, bool sanitize) {
   Shared::AddHs::removeHydrogens(mol, ps, sanitize, counts);
 }
 ROMol *removeHs(const ROMol &mol, const RemoveHsParameters &ps, bool sanitize) {
+  Shared::AddHs::checkNotInBatchEdit(mol);
   auto *res = new RWMol(mol);
   try {
     removeHs(*res, ps, sanitize);
@@ -666,6 +666,7 @@ void removeHs(RWMol &mol, bool implicitOnly, bool updateExplicitCount,
 };
 ROMol *removeHs(const ROMol &mol, bool implicitOnly, bool updateExplicitCount,
                 bool sanitize) {
+  Shared::AddHs::checkNotInBatchEdit(mol);
   auto *res = new RWMol(mol);
   RemoveHsParameters ps;
   ps.removeNonimplicit = !implicitOnly;
@@ -683,6 +684,7 @@ void removeAllHs(RWMol &mol, bool sanitize) {
   removeHs(mol, Shared::AddHs::removeAllHsParameters(), sanitize);
 };
 ROMol *removeAllHs(const ROMol &mol, bool sanitize) {
+  Shared::AddHs::checkNotInBatchEdit(mol);
   auto *res = new RWMol(mol);
   try {
     removeAllHs(*res, sanitize);

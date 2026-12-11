@@ -439,6 +439,28 @@ class MolHandle<Mol> {
   }
 
   // Editing an RWMol.
+  //! Whether the molecule is an RWMol with a batch edit in progress.
+  bool isInBatchEdit() const {
+    const auto *rwmol = dynamic_cast<const RWMol *>(&constMol());
+    return rwmol && rwmol->isInBatchEdit();
+  }
+  //! Starts a batch edit, in which removeAtom marks the atom for removal
+  //! by commitBatchEdit.
+  void beginBatchEdit() const
+    requires(isEditable)
+  {
+    mol().beginBatchEdit();
+  }
+  void commitBatchEdit() const
+    requires(isEditable)
+  {
+    mol().commitBatchEdit();
+  }
+  void rollbackBatchEdit() const
+    requires(isEditable)
+  {
+    mol().rollbackBatchEdit();
+  }
   //! Removes the atom and its bonds, leaving computed properties for the
   //! caller to clear.
   void removeAtom(AtomDescriptor atom) const

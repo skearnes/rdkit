@@ -1752,6 +1752,8 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   void commitBatchEdit();
   //! Rollback batch edit to discard changes.
   void rollbackBatchEdit();
+  //! Whether a batch edit is in progress.
+  bool isInBatchEdit() const { return dp_delAtoms != nullptr; }
 
   //! Returns the number of conformers.
   uint32_t getNumConformers() const;
