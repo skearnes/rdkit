@@ -381,19 +381,13 @@ struct RDKIT_GRAPHMOLV2_EXPORT StereoGroups {
 
   //! Compare two groups for equality. Does not compare read and write IDs.
   bool GroupsEq(uint32_t index1, uint32_t index2);
-  //! Removes atom index from all groups where present. If decrementIndices is
-  //! true, all atom indices greater than the removed index are decremented.
-  void removeAtomFromGroups(uint32_t atomIndex, bool decrementIndices = false);
-  //! Removes bond index from all groups where present. If decrementIndices is
-  //! true, all bond indices greater than the removed index are decremented.
-  void removeBondFromGroups(uint32_t bondIndex, bool decrementIndices = false);
   //! Removes the atoms in \c atomIndices, sorted in increasing order, from
-  //! all groups and renumbers the others, as removeAtomFromGroups with
-  //! decrementIndices does for each atom in decreasing order.
+  //! all groups, renumbers the others, and removes the groups left with no
+  //! atoms or bonds.
   void removeAtomsFromGroups(const std::vector<uint32_t> &atomIndices);
   //! Removes the bonds in \c bondIndices, sorted in increasing order, from
-  //! all groups and renumbers the others, as removeBondFromGroups with
-  //! decrementIndices does for each bond in decreasing order.
+  //! all groups, renumbers the others, and removes the groups left with no
+  //! atoms or bonds.
   void removeBondsFromGroups(const std::vector<uint32_t> &bondIndices);
   //! Remove any group containing the specified atom.
   void removeGroupsWithAtom(uint32_t atomIndex);
@@ -667,8 +661,6 @@ class RDKIT_GRAPHMOLV2_EXPORT PropArray {
 
   //! Adds an unset element at the end.
   void appendElement();
-  //! Removes element \c index.
-  void removeElement(uint32_t index);
   //! Removes the elements set in \c removed, which has one bit per element.
   void removeElements(const boost::dynamic_bitset<> &removed);
 
@@ -1410,13 +1402,14 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   //! with the same mark
   void replaceAtomBookmark(int atomIdx, int mark);
   //! Returns a vector of atom indices associated with a bookmark
-  std::vector<int> getAllAtomsWithBookmarks(int mark);
+  std::vector<int> getAllAtomsWithBookmarks(int mark) const;
   //! Returns the first atom index associated with a bookmark. This will be the
   //! first atom bookmarked with the given mark.
-  int getAtomWithBookmark(int mark);
+  int getAtomWithBookmark(int mark) const;
   //! Removes a bookmark.
   void clearAtomBookmark(int mark);
-  //! Removes a bookmark from a specific atom.
+  //! Removes a bookmark from a specific atom, and the bookmark once no atom
+  //! has it.
   void clearAtomBookmark(int atomIdx, int mark);
   //! Removes all atom bookmarks.
   void clearAllAtomBookmarks();
@@ -1426,13 +1419,14 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   //! Associates a bond index with a bookmark
   void setBondBookmark(int bondIdx, int mark);
   //! Returns a vector of Bond indices associated with a bookmark
-  std::vector<int> getAllBondsWithBookmarks(int mark);
+  std::vector<int> getAllBondsWithBookmarks(int mark) const;
   //! Returns the first bond index associated with a bookmark. This will be the
   //! first bond bookmarked with the given mark.
-  int getBondWithBookmark(int mark);
+  int getBondWithBookmark(int mark) const;
   //! Removes a bookmark.
   void clearBondBookmark(int mark);
-  //! Removes a bookmark from a specific bond.
+  //! Removes a bookmark from a specific bond, and the bookmark once no bond
+  //! has it.
   void clearBondBookmark(int bondIdx, int mark);
   //! Removes all bond bookmarks.
   void clearAllBondBookmarks();
@@ -1463,7 +1457,9 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   //! \name Properties
   //! @{
 
-  //! clears all of our \c computed \c properties
+  //! Clears the computed properties and whether stereochemistry was
+  //! perceived, which v1 keeps as a computed property, and the ring
+  //! information if \c includeRings.
   void clearComputedProps(bool includeRings = true);
   //! calculates any of our lazy \c properties
   /*!
@@ -1555,12 +1551,18 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   BondData &addBond(uint32_t beginAtomIdx, uint32_t endAtomIdx,
                     BondEnums::BondType bondType,
                     bool updateAromaticity = true);
+  //! Removes atom \c atomIndex and its bonds, then clears computed
+  //! properties if \c clearProps. In a batch edit, marks the atom for
+  //! removal.
   void removeAtom(atomindex_t atomIndex, bool clearProps = true);
+  //! Removes bond \c bondIndex, if there is one. In a batch edit, marks the
+  //! bond for removal.
   void removeBond(uint32_t bondIndex);
 
   //! Begin batch edit. All changes will be made upon commit.
   void beginBatchEdit();
-  //! Commit batch edit to apply changes.
+  //! Removes the marked atoms, their bonds, and the marked bonds, then clears
+  //! computed properties if anything was removed.
   void commitBatchEdit();
   //! Rollback batch edit to discard changes.
   void rollbackBatchEdit();
@@ -1589,13 +1591,14 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   bool is3DConformer(uint32_t id) const;
   //! Remove all conformers.
   void clearConformers();
-  //! Remove the given conformer ID if it exists.
+  //! Removes the first conformer with ID \c id, if there is one, keeping the
+  //! others in order.
   void removeConformer(uint32_t id);
-  //! Add a conformer, return the index. Assigns an ID if id < 0.
+  //! Adds a conformer and returns its ID, assigning one if \c id < 0.
   uint32_t addConformer(const double *positions, int32_t id = -1,
                         bool is3D = true);
-  //! Adds an unset conformer, returns the index and data pointer. Assigns an ID
-  //! if id < 0;
+  //! Adds an unset conformer and returns its ID and positions, assigning an
+  //! ID if \c id < 0.
   std::pair<uint32_t, double *> addConformer(int32_t id = -1, bool is3D = true);
   //! Allocates memory for n conformers. Helpful for performance when adding
   //! many conformers or atoms.
@@ -1622,11 +1625,14 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   Ranges::IndirectRange<true, true> atomBonds(atomindex_t atomIndex) const;
 
  private:
-  //! Removes the bonds set in \c removed, as removeBond does for each in
-  //! decreasing order.
+  //! Removes the atoms set in \c atoms, their bonds, and the bonds set in
+  //! \c bonds, then clears computed properties if \c clearComputed and
+  //! anything was removed.
+  void removeAtomsAndBonds(const boost::dynamic_bitset<> &atoms,
+                           boost::dynamic_bitset<> bonds, bool clearComputed);
+  //! Removes the bonds set in \c removed.
   void batchRemoveBonds(const boost::dynamic_bitset<> &removed);
-  //! Removes the atoms set in \c removed, which have no bonds, as removeAtom
-  //! does for each in decreasing order.
+  //! Removes the atoms set in \c removed, which have no bonds.
   void batchRemoveAtoms(const boost::dynamic_bitset<> &removed);
 
   //! Returns the number of atoms or of bonds, for \c scope.

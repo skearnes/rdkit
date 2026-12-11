@@ -14,7 +14,6 @@ rdkit_headers(Canon.h
         RDMolConversion.h
         new_canon.h
         SubstanceGroup.h
-        vector_utils.h
         DEST GraphMol/V2)
 
 # Linked into every v2 Catch2 suite, where it fails a test case that starts

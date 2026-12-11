@@ -15,13 +15,13 @@ git diff -M deb31fc15 rdkit-v2 -- Code/GraphMol/RDMol.h Code/GraphMol/V2/RDMol.h
 | `Code/GraphMol/V2/RDMol.h`, `RDMol.cpp` | `Code/GraphMol/RDMol.h`, `RDMol.cpp` | `deb31fc15` |
 | `Code/GraphMol/V2/catch_rdmol.cpp` | `Code/GraphMol/catch_rdmol.cpp` | `deb31fc15` |
 | `Code/GraphMol/V2/GraphMolEnums.h` | `Code/GraphMol/GraphMolEnums.h` | `deb31fc15` |
-| `Code/GraphMol/V2/vector_utils.h` | `Code/RDGeneral/vector_utils.h` | `deb31fc15` |
 | `Code/GraphMol/V2/PropToken.h`, `PropToken.cpp` | `PropToken` in `Code/RDGeneral/types.h` | `4eed53552` |
 | `Code/GraphMol/V2/SubstanceGroup.h`, `SubstanceGroup.cpp` | `Code/GraphMol/SubstanceGroup.h`, `SubstanceGroup.cpp`, the `RDMol`-owned version without its `ROMol` overloads | `d5ed26c49` |
 | `Code/Bench/data` | `Code/Bench/data` | `58ff37afc` |
 
 Removed:
 
+- `vector_utils.h` ([#140](https://github.com/skearnes/rdkit/pull/140)), whose only caller went with single-element removal.
 - `rdmol_throw.h` (`2892e07a5`), with the `ROMol` compatibility layer.
 - NVIDIA's ports of v1's algorithms: `RDMolKekulize.cpp`, `RDMolAromaticity.cpp`, `RDMolConjugHybrid.cpp`, `RDMolMolOps.cpp`, `RDMolChirality.cpp`, and `RDMolAddHs.cpp`. They were copied and adapted, then replaced by v1's code shared through templates ([README-shared.md](README-shared.md)), so v2 runs v1's version of each algorithm.
 
@@ -34,6 +34,7 @@ Removed:
 - **`const` is safe across threads** (`e58479f55`). `v2::SubstanceGroup` inherits `RDProps` privately and wraps its setters in non-`const` methods.
 - **Linear batch edit** ([#130](https://github.com/skearnes/rdkit/pull/130)). `commitBatchEdit` removes the marked bonds, then the marked atoms, in one pass each, rather than one call at a time; `v2::SubstanceGroup` gains v1's batch removal methods.
 - **Property storage owns its values** ([#139](https://github.com/skearnes/rdkit/pull/139)). `PropArray` keeps its values in a vector of their family's type, and a molecule value is an `OwnedRDValue`, so properties copy, move, and destroy through their default members. Names are `std::string_view`s, so lookups allocate nothing. Array access returns nullptr unless every element is set, and `addAtomProp` and `addBondProp` fill an existing property's unset elements. `copyProp`, `copySingleProp`, and `Property`'s unused type accessors are gone.
+- **One removal path** ([#140](https://github.com/skearnes/rdkit/pull/140)). `removeAtom` and `removeBond` remove a one-element set through the batch edit's code, so `PropArray::removeElement`, `StereoGroups::removeAtomFromGroups`, and `removeBondFromGroups` are gone. The bookmark getters are `const`.
 
 ## Additions
 
@@ -54,3 +55,4 @@ Each has a test in `Code/GraphMol/V2/`.
 - The implicit valence of an atom without a valence cache uses the explicit valence it computes (`4581313b6`).
 - `getAtomMapNum` ignores a cleared map number; removing an element of a property array updates its count of set elements; setting an element twice counts it once ([#129](https://github.com/skearnes/rdkit/pull/129)).
 - Clearing a molecule property or computed properties releases their values; copy-assigning a property copies its values; an out-of-range atom or bond index throws `IndexErrorException` rather than reading or writing past the arrays ([#139](https://github.com/skearnes/rdkit/pull/139)).
+- As in v1, a bookmark goes when its last atom or bond does; `clearComputedProps` resets `isStereochemDone`; a batch edit that removes anything clears computed properties; and `removeConformer` keeps the other conformers in order ([#140](https://github.com/skearnes/rdkit/pull/140)).

@@ -509,6 +509,58 @@ TEST_CASE("RDMol Bookmarks") {
     mol.clearAtomBookmark(0);
     CHECK(!mol.hasAtomBookmark(0));
   }
+
+  SECTION("A bookmark goes with its last atom or bond") {
+    mol.setAtomBookmark(0, 5);
+    mol.setBondBookmark(0, 6);
+    const auto checkGone = [](const RDMol &marked) {
+      CHECK(!marked.hasAtomBookmark(5));
+      CHECK(marked.getAtomBookmarks().count(5) == 0);
+      CHECK_THROWS_AS(marked.getAtomWithBookmark(5), Invar::Invariant);
+      CHECK_THROWS_AS(marked.getAllAtomsWithBookmarks(5), Invar::Invariant);
+      CHECK(!marked.hasBondBookmark(6));
+      CHECK(marked.getBondBookmarks().count(6) == 0);
+      CHECK_THROWS_AS(marked.getBondWithBookmark(6), Invar::Invariant);
+      CHECK_THROWS_AS(marked.getAllBondsWithBookmarks(6), Invar::Invariant);
+    };
+    {
+      INFO("removeAtom");
+      RDMol edited(mol);
+      edited.removeAtom(0);
+      checkGone(edited);
+    }
+    {
+      INFO("a batch edit");
+      RDMol edited(mol);
+      edited.beginBatchEdit();
+      edited.removeAtom(0);
+      edited.commitBatchEdit();
+      checkGone(edited);
+    }
+    {
+      INFO("removeBond and clearAtomBookmark");
+      RDMol edited(mol);
+      edited.removeBond(0);
+      edited.clearAtomBookmark(0, 5);
+      checkGone(edited);
+    }
+    {
+      INFO("clearAtomBookmark and clearBondBookmark");
+      RDMol edited(mol);
+      edited.clearAtomBookmark(0, 5);
+      edited.clearBondBookmark(0, 6);
+      checkGone(edited);
+    }
+  }
+}
+
+TEST_CASE("Clearing computed properties clears the stereo-done state") {
+  for (bool includeRings : {true, false}) {
+    RDMol mol;
+    mol.setIsStereochemDone(true);
+    mol.clearComputedProps(includeRings);
+    CHECK(!mol.getIsStereochemDone());
+  }
 }
 
 TEST_CASE("RDMol Mol properties") {
@@ -1905,7 +1957,6 @@ TEST_CASE("Remove Atom") {
     std::vector<int> atomBookmarks2 = mol.getAllAtomsWithBookmarks(2);
 
     std::vector<int> bondBookmarks0 = mol.getAllBondsWithBookmarks(0);
-    std::vector<int> bondBookmarks1 = mol.getAllBondsWithBookmarks(1);
     std::vector<int> bondBookmarks2 = mol.getAllBondsWithBookmarks(2);
 
     CHECK(atomBookmarks0 == std::vector<int>{0, 1, 2});
@@ -1913,7 +1964,7 @@ TEST_CASE("Remove Atom") {
     CHECK(atomBookmarks2 == std::vector<int>{2});
 
     CHECK(bondBookmarks0 == std::vector<int>{0});
-    CHECK(bondBookmarks1 == std::vector<int>{});
+    CHECK(!mol.hasBondBookmark(1));
     CHECK(bondBookmarks2 == std::vector<int>{0});
   }
 

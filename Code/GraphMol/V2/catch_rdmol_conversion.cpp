@@ -672,8 +672,10 @@ namespace {
 using Removal = std::pair<std::vector<uint32_t>, std::vector<uint32_t>>;
 
 //! Removes \c atoms, their bonds, and \c bonds from \c mol one call at a time:
-//! the bonds, then the atoms, each in decreasing index order.
-void removeOneAtATime(RDMol &mol, const Removal &removal) {
+//! the bonds, then the atoms, each in decreasing index order. Removing an
+//! atom clears computed properties if \c clearProps.
+void removeOneAtATime(RDMol &mol, const Removal &removal,
+                      bool clearProps = true) {
   const auto &[atoms, bonds] = removal;
   std::set<uint32_t> allBonds(bonds.begin(), bonds.end());
   for (uint32_t atom : atoms) {
@@ -685,7 +687,28 @@ void removeOneAtATime(RDMol &mol, const Removal &removal) {
   }
   const std::set<uint32_t> atomSet(atoms.begin(), atoms.end());
   for (auto it = atomSet.rbegin(); it != atomSet.rend(); ++it) {
-    mol.removeAtom(*it);
+    mol.removeAtom(*it, clearProps);
+  }
+}
+
+//! Removes \c atoms, their bonds, and \c bonds from v1's \c mol one call at a
+//! time, as removeOneAtATime does for an RDMol.
+void removeOneAtATime(RWMol &mol, const Removal &removal,
+                      bool clearProps = true) {
+  const auto &[atoms, bonds] = removal;
+  std::set<uint32_t> allBonds(bonds.begin(), bonds.end());
+  for (uint32_t atom : atoms) {
+    for (const Bond *bond : mol.atomBonds(mol.getAtomWithIdx(atom))) {
+      allBonds.insert(bond->getIdx());
+    }
+  }
+  for (auto it = allBonds.rbegin(); it != allBonds.rend(); ++it) {
+    const Bond *bond = mol.getBondWithIdx(*it);
+    mol.removeBond(bond->getBeginAtomIdx(), bond->getEndAtomIdx());
+  }
+  const std::set<uint32_t> atomSet(atoms.begin(), atoms.end());
+  for (auto it = atomSet.rbegin(); it != atomSet.rend(); ++it) {
+    mol.removeAtom(mol.getAtomWithIdx(*it), clearProps);
   }
 }
 
@@ -701,26 +724,17 @@ void removeInBatch(RDMol &mol, const Removal &removal) {
   mol.commitBatchEdit();
 }
 
-//! Drops \c mol's empty bookmarks, which an ROMol cannot hold.
-void dropEmptyBookmarks(RDMol &mol) {
-  std::vector<int> atomMarks;
-  for (const auto &[mark, atoms] : mol.getAtomBookmarks()) {
-    if (atoms.empty()) {
-      atomMarks.push_back(mark);
-    }
+//! Removes \c atoms and \c bonds from v1's \c mol in one batch edit.
+void removeInBatch(RWMol &mol, const Removal &removal) {
+  mol.beginBatchEdit();
+  for (uint32_t atom : removal.first) {
+    mol.removeAtom(atom);
   }
-  for (int mark : atomMarks) {
-    mol.clearAtomBookmark(mark);
+  for (uint32_t bond : removal.second) {
+    const Bond *removed = mol.getBondWithIdx(bond);
+    mol.removeBond(removed->getBeginAtomIdx(), removed->getEndAtomIdx());
   }
-  std::vector<int> bondMarks;
-  for (const auto &[mark, bonds] : mol.getBondBookmarks()) {
-    if (bonds.empty()) {
-      bondMarks.push_back(mark);
-    }
-  }
-  for (int mark : bondMarks) {
-    mol.clearBondBookmark(mark);
-  }
+  mol.commitBatchEdit();
 }
 
 //! Every \c step'th index below \c count, from \c offset.
@@ -871,24 +885,71 @@ std::vector<std::unique_ptr<RWMol>> batchEditInputs() {
 
 }  // namespace
 
-TEST_CASE("A batch edit matches removing atoms and bonds one at a time") {
+TEST_CASE("Removing atoms and bonds matches v1") {
   std::mt19937 rng(42);
   for (const auto &mol : batchEditInputs()) {
     const RDMol original = toRDMol(*mol);
     for (const auto &removal : removalsFor(original, rng)) {
       CAPTURE(MolToCXSmiles(*mol), removal.first, removal.second);
-      RDMol expected(original);
-      removeOneAtATime(expected, removal);
-      RDMol actual(original);
-      removeInBatch(actual, removal);
-      CHECK(sorted(actual.getAtomBookmarks()) ==
-            sorted(expected.getAtomBookmarks()));
-      CHECK(sorted(actual.getBondBookmarks()) ==
-            sorted(expected.getBondBookmarks()));
-      dropEmptyBookmarks(actual);
-      checkSame(toRWMol(expected), actual);
+      {
+        INFO("in a batch edit");
+        RWMol expected(*mol);
+        removeInBatch(expected, removal);
+        RDMol actual(original);
+        removeInBatch(actual, removal);
+        checkSame(expected, actual);
+      }
+      for (bool clearProps : {true, false}) {
+        INFO("one call at a time, clearProps " << clearProps);
+        RWMol expected(*mol);
+        removeOneAtATime(expected, removal, clearProps);
+        if (!removal.first.empty()) {
+          // RDMol resets its ring information whenever it removes an atom;
+          // v1 keeps it, unrenumbered, after removing an atom with no bonds.
+          expected.getRingInfo()->reset();
+        }
+        RDMol actual(original);
+        removeOneAtATime(actual, removal, clearProps);
+        checkSame(expected, actual);
+      }
     }
   }
+}
+
+TEST_CASE("Removing a conformer keeps the others in order, as v1 does") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("CO"));
+  REQUIRE(mol);
+  for (bool sequentialIds : {true, false}) {
+    for (uint32_t removed = 0; removed < 3; ++removed) {
+      CAPTURE(sequentialIds, removed);
+      RWMol expected(*mol);
+      for (uint32_t i = 0; i < 3; ++i) {
+        auto *conformer = new Conformer(2);
+        conformer->setAtomPos(0, RDGeom::Point3D(i, 0.0, 0.0));
+        conformer->setAtomPos(1, RDGeom::Point3D(0.0, i, 1.0));
+        conformer->setId(sequentialIds ? i : 5 + 2 * i);
+        expected.addConformer(conformer, false);
+      }
+      RDMol actual = toRDMol(expected);
+      const uint32_t id = sequentialIds ? removed : 5 + 2 * removed;
+      expected.removeConformer(id);
+      actual.removeConformer(id);
+      checkSame(expected, actual);
+    }
+  }
+}
+
+TEST_CASE("Removing hydrogens clears the stereo-done state, as v1 does") {
+  std::unique_ptr<RWMol> expected(SmilesToMol("F[C@H](Cl)C"));
+  REQUIRE(expected);
+  MolOps::addHs(*expected);
+  expected->setProp(common_properties::_StereochemDone, 1, true);
+  RDMol actual = toRDMol(*expected);
+  REQUIRE(actual.getIsStereochemDone());
+  MolOps::removeHs(*expected, MolOps::RemoveHsParameters());
+  v2::MolOps::removeHs(actual);
+  CHECK(!expected->hasProp(common_properties::_StereochemDone));
+  CHECK(!actual.getIsStereochemDone());
 }
 
 TEST_CASE("A batch edit keeps the remaining atoms' and bonds' queries") {
