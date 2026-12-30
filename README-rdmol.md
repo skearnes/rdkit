@@ -15,12 +15,12 @@ git diff -M deb31fc15 rdkit-v2 -- Code/GraphMol/RDMol.h Code/GraphMol/V2/RDMol.h
 | `Code/GraphMol/V2/RDMol.h`, `RDMol.cpp` | `Code/GraphMol/RDMol.h`, `RDMol.cpp` | `deb31fc15` |
 | `Code/GraphMol/V2/catch_rdmol.cpp` | `Code/GraphMol/catch_rdmol.cpp` | `deb31fc15` |
 | `Code/GraphMol/V2/GraphMolEnums.h` | `Code/GraphMol/GraphMolEnums.h` | `deb31fc15` |
-| `Code/GraphMol/V2/PropToken.h`, `PropToken.cpp` | `PropToken` in `Code/RDGeneral/types.h` | `4eed53552` |
 | `Code/GraphMol/V2/SubstanceGroup.h`, `SubstanceGroup.cpp` | `Code/GraphMol/SubstanceGroup.h`, `SubstanceGroup.cpp`, the `RDMol`-owned version without its `ROMol` overloads | `d5ed26c49` |
 | `Code/Bench/data` | `Code/Bench/data` | `58ff37afc` |
 
 Removed:
 
+- `PropToken.h` and `PropToken.cpp`, copied from `Code/RDGeneral/types.h` in `4eed53552` ([#153](https://github.com/skearnes/rdkit/pull/153)). Property names are strings, and v1's constants name them.
 - `vector_utils.h` ([#140](https://github.com/skearnes/rdkit/pull/140)), whose only caller went with single-element removal.
 - `rdmol_throw.h` (`2892e07a5`), with the `ROMol` compatibility layer.
 - NVIDIA's ports of v1's algorithms: `RDMolKekulize.cpp`, `RDMolAromaticity.cpp`, `RDMolConjugHybrid.cpp`, `RDMolMolOps.cpp`, `RDMolChirality.cpp`, and `RDMolAddHs.cpp`. They were copied and adapted, then replaced by v1's code shared through templates ([README-shared.md](README-shared.md)), so v2 runs v1's version of each algorithm.
@@ -37,6 +37,10 @@ Removed:
 - **One removal path** ([#140](https://github.com/skearnes/rdkit/pull/140)). `removeAtom` and `removeBond` remove a one-element set through the batch edit's code, so `PropArray::removeElement`, `StereoGroups::removeAtomFromGroups`, and `removeBondFromGroups` are gone. The bookmark getters are `const`.
 - **One computed flag per value** ([#151](https://github.com/skearnes/rdkit/pull/151)). Each atom's and bond's value has its own flag, where NVIDIA's code has one for the whole property, so `clearComputedProps` keeps the values that are not computed. As in v1, a value set as computed stays computed until it is cleared.
 - **Values of any type** ([#151](https://github.com/skearnes/rdkit/pull/151)). `setSingleAtomProp` and `setSingleBondProp` take a value of another type than the property's, as v1 does, by storing the property's values as `RDValue`s. The `supportTypeMismatch` argument, without which this raised, is gone.
+- **One atom and bond API** ([#153](https://github.com/skearnes/rdkit/pull/153)). `atoms()`, `bonds()`, `atomNeighbors()`, and `atomBonds()` return the shared bodies' handles, which have v1's member names, and queries match them. NVIDIA's `RDMolAtom`, `ConstRDMolAtom`, `RDMolBond`, and `ConstRDMolBond`, which gave access only to the data record, are gone.
+- **v1's enums** ([#153](https://github.com/skearnes/rdkit/pull/153)). `AtomEnums` and `BondEnums` name v1's enums rather than copying them, so no code casts between the two.
+- **No default `NeighborType`** ([#153](https://github.com/skearnes/rdkit/pull/153)). `getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take it from the caller; the default, `ALL`, gave a different count than v1's functions of similar names.
+- **No Boost graph interface** ([#153](https://github.com/skearnes/rdkit/pull/153)). `getTopology`, the vertex and edge descriptors, and their iterators had no callers, nor did anything depend on `updateBondPropertyCache`, which did nothing.
 
 ## Additions
 
