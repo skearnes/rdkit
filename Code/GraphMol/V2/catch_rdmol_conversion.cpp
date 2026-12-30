@@ -14,6 +14,7 @@
 #include <GraphMol/MonomerInfo.h>
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/V2/MolOps.h>
 #include <GraphMol/RingInfo.h>
@@ -40,7 +41,6 @@
 
 using namespace RDKit;
 using Catch::Matchers::ContainsSubstring;
-using RDKit::v2::PropToken;
 using RDKit::v2::AtomEnums::NeighborType;
 using RDKit::v2::RDMol;
 using RDKit::v2::toRDMol;
@@ -83,7 +83,7 @@ PropMap propsOf(const RDMol &mol, v2::RDProperties::Scope scope,
   PropMap result;
   for (auto it = mol.beginProps(true, scope, index); it != mol.endProps();
        ++it) {
-    result[it->name().getString()] =
+    result[it->name()] =
         describe(it->getValueAsRDValue(index).get(), it->isComputed(index));
   }
   return result;
@@ -133,16 +133,19 @@ void checkSame(const ROMol &expected, const RDMol &actual) {
       CHECK(actual.getAtomNumHs(index, NeighborType::IMPLICIT) == implicitHs);
       CHECK(actual.getAtomNumHs(index, NeighborType::EXPLICIT) ==
             atom->getTotalNumHs(true) - implicitHs);
-      CHECK(actual.getAtomNumHs(index) == atom->getTotalNumHs(true));
+      CHECK(actual.getAtomNumHs(index, v2::AtomEnums::NeighborType::ALL) ==
+            atom->getTotalNumHs(true));
       CHECK(actual.getAtomDegree(index, NeighborType::EXPLICIT) ==
             atom->getDegree());
       CHECK(actual.getAtomDegree(index, NeighborType::IMPLICIT) == implicitHs);
-      CHECK(actual.getAtomDegree(index) == atom->getTotalDegree());
+      CHECK(actual.getAtomDegree(index, v2::AtomEnums::NeighborType::ALL) ==
+            atom->getTotalDegree());
       CHECK(actual.getAtomValence(index, NeighborType::EXPLICIT) ==
             atom->getTotalValence() - implicitHs);
       CHECK(actual.getAtomValence(index, NeighborType::IMPLICIT) ==
             implicitHs);
-      CHECK(actual.getAtomValence(index) == atom->getTotalValence());
+      CHECK(actual.getAtomValence(index, v2::AtomEnums::NeighborType::ALL) ==
+            atom->getTotalValence());
     } else if (atom->getNoImplicit()) {
       CHECK(data.getNumImplicitHs() == atom->getNumExplicitHs());
     }
@@ -446,7 +449,8 @@ TEST_CASE("Conversion copies cached hydrogen counts") {
     REQUIRE(mol.getAtomWithIdx(nitrogen)->getIsAromatic());
     REQUIRE(mol.getAtomWithIdx(nitrogen)->getTotalNumHs() == 1);
     const RDMol converted = toRDMol(mol);
-    CHECK(converted.getAtomNumHs(nitrogen) == 1);
+    CHECK(converted.getAtomNumHs(nitrogen, v2::AtomEnums::NeighborType::ALL) ==
+          1);
     roundTrip(mol);
   }
 
@@ -454,7 +458,7 @@ TEST_CASE("Conversion copies cached hydrogen counts") {
     RDMol mol = toRDMol(*kekule);
     v2::MolOps::setAromaticity(mol);
     REQUIRE(mol.getAtom(nitrogen).getIsAromatic());
-    REQUIRE(mol.getAtomNumHs(nitrogen) == 1);
+    REQUIRE(mol.getAtomNumHs(nitrogen, v2::AtomEnums::NeighborType::ALL) == 1);
     const RWMol back = toRWMol(mol);
     CHECK(back.getAtomWithIdx(nitrogen)->getTotalNumHs() == 1);
     checkSame(back, mol);
@@ -497,7 +501,7 @@ TEST_CASE("Properties keep their types and computed flags") {
   auto atomProperty = [&converted](const char *name) {
     for (auto it = converted.beginProps(true, v2::RDProperties::Scope::ATOM);
          it != converted.endProps(); ++it) {
-      if (it->name() == PropToken(name)) {
+      if (it->name() == name) {
         return *it;
       }
     }
@@ -1001,8 +1005,9 @@ std::string describeConst(const RDMol &mol) {
   for (uint32_t atom = 0; atom < mol.getNumAtoms(); ++atom) {
     out << mol.hasAtomValenceViolation(atom);
     if (!mol.getAtom(atom).needsUpdatePropertyCache()) {
-      out << ' ' << mol.getAtomNumHs(atom) << ' ' << mol.getAtomDegree(atom)
-          << ' ' << mol.getAtomValence(atom);
+      out << ' ' << mol.getAtomNumHs(atom, v2::AtomEnums::NeighborType::ALL)
+          << ' ' << mol.getAtomDegree(atom, v2::AtomEnums::NeighborType::ALL)
+          << ' ' << mol.getAtomValence(atom, v2::AtomEnums::NeighborType::ALL);
     }
     out << ' ';
     write(propsOf(mol, Scope::ATOM, atom));
@@ -1155,7 +1160,7 @@ TEST_CASE("RDMolFromSmiles takes MolFromSmiles's parameters") {
     CHECK(mol->getNumAtoms() == 7);
   }
   SECTION("parseName") {
-    const PropToken nameToken(common_properties::_Name);
+    const std::string_view nameToken = common_properties::_Name;
     std::string name;
     const auto named = v2::SmilesParse::RDMolFromSmiles("CCO ethanol", params);
     REQUIRE(named);

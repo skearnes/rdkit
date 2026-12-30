@@ -1,5 +1,5 @@
 rdkit_library(GraphMolV2
-        RDMol.cpp SubstanceGroup.cpp RDMolConversion.cpp PropToken.cpp
+        RDMol.cpp SubstanceGroup.cpp RDMolConversion.cpp
         ConjugHybrid.cpp AddHs.cpp FindRings.cpp MolOps.cpp Kekulize.cpp
         Aromaticity.cpp Chirality.cpp Atropisomers.cpp Matrices.cpp Atom.cpp
         new_canon.cpp Canon.cpp WedgeBonds.cpp JointRing.cpp
@@ -8,13 +8,15 @@ target_compile_definitions(GraphMolV2 PRIVATE RDKIT_GRAPHMOLV2_BUILD)
 
 rdkit_headers(Canon.h
         GraphMolEnums.h
+        MolAccess.h
         MolOps.h
-        PropToken.h
         RDMol.h
         RDMolConversion.h
+        Rings.h
         new_canon.h
         SubstanceGroup.h
         DEST GraphMol/V2)
+rdkit_headers(../Shared/MolHandles.h DEST GraphMol/Shared)
 
 # Linked into every v2 Catch2 suite, where it fails a test case that starts
 # a thread without the [threads] tag.

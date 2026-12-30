@@ -14,6 +14,7 @@
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/SmilesParse/V2/SmilesWrite.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/V2/rdmol_test_molecules.h>

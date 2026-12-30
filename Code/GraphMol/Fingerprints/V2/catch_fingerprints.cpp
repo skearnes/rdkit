@@ -34,6 +34,7 @@
 #include <GraphMol/SanitException.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/V2/rdmol_test_molecules.h>
@@ -306,7 +307,7 @@ void checkChirality(const V1Generator<OutputType> &v1,
     }
     CHECK(rdmol.getIsStereochemDone() ==
           mol->hasProp(common_properties::_StereochemDone));
-    CHECK_FALSE(rdmol.hasProp(v2::common_properties::_CIPComputedToken));
+    CHECK_FALSE(rdmol.hasProp(common_properties::_CIPComputed));
     CHECK(MolToCXSmiles(v2::toRWMol(rdmol)) == before);
   }
 

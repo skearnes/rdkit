@@ -17,7 +17,6 @@
 
 #include <RDGeneral/export.h>
 #include <RDGeneral/types.h>
-#include <GraphMol/V2/PropToken.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
 #include <GraphMol/Conformer.h>  // ConformerException
@@ -42,13 +41,24 @@
 #include <variant>
 #include <vector>
 
+namespace RDKit::Shared {
+template <class Mol>
+class AtomHandle;
+template <class Mol>
+class BondHandle;
+}  // namespace RDKit::Shared
+
 namespace RDKit::v2 {
 
 class RDMol;
-class ConstRDMolAtom;
-class RDMolAtom;
-class ConstRDMolBond;
-class RDMolBond;
+//! An atom or bond of an RDMol: the molecule and an index, with v1's member
+//! names. Include GraphMol/V2/MolAccess.h, which defines them, to use them. A
+//! handle does not keep its molecule alive, and removing atoms or bonds
+//! invalidates the handles to them and to those after them.
+using AtomHandle = Shared::AtomHandle<RDMol>;
+using ConstAtomHandle = Shared::AtomHandle<const RDMol>;
+using BondHandle = Shared::BondHandle<RDMol>;
+using ConstBondHandle = Shared::BondHandle<const RDMol>;
 namespace detail {
 class ValenceCaches;
 }
@@ -502,18 +512,12 @@ RDValue makeRDValue(const T &value) {
   }
 }
 
-//! Converts \c value to T as from_rdvalue does, except that a PropToken reads
-//! as its string.
+//! Converts \c value to T as from_rdvalue does, except that a value of any
+//! type reads as a string.
 template <typename T>
 T fromRDValue(const RDValue &value) {
   if constexpr (std::is_same_v<std::remove_cv_t<std::remove_reference_t<T>>,
                                std::string>) {
-    if (value.getTag() == RDTypeTag::AnyTag) {
-      const auto &any = rdvalue_cast<const std::any &>(value);
-      if (const auto *token = std::any_cast<PropToken>(&any)) {
-        return token->getString();
-      }
-    }
     std::string result;
     rdvalue_tostring(value, result);
     return result;
@@ -737,7 +741,7 @@ enum class Scope : uint8_t {
 
 //! A named property of a molecule, or of every atom or every bond
 class RDKIT_GRAPHMOLV2_EXPORT Property {
-  PropToken d_name;
+  std::string d_name;
   Scope d_scope = Scope::MOL;
   //! Whether a molecule property is computed
   bool d_isComputed = false;
@@ -752,7 +756,7 @@ class RDKIT_GRAPHMOLV2_EXPORT Property {
  public:
   static constexpr uint32_t anyIndex = uint32_t(-1);
 
-  const PropToken &name() const { return d_name; }
+  const std::string &name() const { return d_name; }
   Scope scope() const { return d_scope; }
   //! Whether the molecule property is computed, or element \c index of an atom
   //! or bond property, or with \c anyIndex every element that is set.
@@ -805,9 +809,9 @@ class RDKIT_GRAPHMOLV2_EXPORT PropIterator {
   static constexpr uint32_t anyIndexMarker = Property::anyIndex;
 
   using difference_type = size_t;
-  using value_type = PropToken;
-  using pointer = PropToken *;
-  using reference = PropToken &;
+  using value_type = Property;
+  using pointer = const Property *;
+  using reference = const Property &;
   using iterator_category = std::forward_iterator_tag;
 
   PropIterator() = default;
@@ -908,8 +912,8 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   std::vector<ConformerIdAndFlags> conformerIdsAndFlags;
 
  public:
-  using QUERYATOM_QUERY = Queries::Query<int, ConstRDMolAtom, true>;
-  using QUERYBOND_QUERY = Queries::Query<int, ConstRDMolBond, true>;
+  using QUERYATOM_QUERY = Queries::Query<int, ConstAtomHandle, true>;
+  using QUERYBOND_QUERY = Queries::Query<int, ConstBondHandle, true>;
 
  private:
   std::vector<std::unique_ptr<QUERYATOM_QUERY>> atomQueries;
@@ -934,7 +938,7 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
  public:
   using ADJ_ITER_PAIR = std::pair<const uint32_t *, const uint32_t *>;
 
-  RDMol() = default;
+  RDMol();
   explicit RDMol(const RDMol &other);
   RDMol(const RDMol &other, bool quickCopy, int confId = -1);
   RDMol &operator=(const RDMol &other);
@@ -943,81 +947,6 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
 
   ~RDMol();
   void clear();
-
-  //! Returns the molecule itself, as the graph that VF2 and Boost-graph-style
-  //! algorithms traverse.
-  const RDMol &getTopology() const { return *this; }
-
-  // Boost-graph descriptor and iterator concept aliases for the substructure
-  // VF2 implementation.
-  using vertex_descriptor = std::size_t;
-  class edge_descriptor {
-    uint32_t index;
-
-   public:
-    edge_descriptor() : index(uint32_t(-1)) {}
-    explicit edge_descriptor(uint32_t i) : index(i) {}
-    bool operator==(const edge_descriptor &that) const {
-      return index == that.index;
-    }
-    bool operator!=(const edge_descriptor &that) const {
-      return index != that.index;
-    }
-    uint32_t operator*() const { return index; }
-    edge_descriptor &operator++() {
-      ++index;
-      return *this;
-    }
-  };
-  class vertex_iterator {
-    vertex_descriptor i;
-
-   public:
-    vertex_iterator() : i(std::size_t(-1)) {}
-    explicit vertex_iterator(vertex_descriptor index) : i(index) {}
-    bool operator==(const vertex_iterator &that) const { return i == that.i; }
-    bool operator!=(const vertex_iterator &that) const { return i != that.i; }
-    vertex_descriptor operator*() const { return i; }
-    vertex_iterator &operator++() {
-      ++i;
-      return *this;
-    }
-  };
-  class adjacency_iterator {
-    const uint32_t *p;
-
-   public:
-    adjacency_iterator() : p(nullptr) {}
-    explicit adjacency_iterator(const uint32_t *neighbors) : p(neighbors) {}
-    bool operator==(const adjacency_iterator &that) const {
-      return p == that.p;
-    }
-    bool operator!=(const adjacency_iterator &that) const {
-      return p != that.p;
-    }
-    bool operator<(const adjacency_iterator &that) const {
-      return p < that.p;
-    }
-    vertex_descriptor operator*() const { return vertex_descriptor{*p}; }
-    adjacency_iterator &operator++() {
-      ++p;
-      return *this;
-    }
-  };
-  class out_edge_iterator {
-    const uint32_t *p;
-
-   public:
-    out_edge_iterator() : p(nullptr) {}
-    explicit out_edge_iterator(const uint32_t *edges) : p(edges) {}
-    bool operator==(const out_edge_iterator &that) const { return p == that.p; }
-    bool operator!=(const out_edge_iterator &that) const { return p != that.p; }
-    edge_descriptor operator*() const { return edge_descriptor{*p}; }
-    out_edge_iterator &operator++() {
-      ++p;
-      return *this;
-    }
-  };
 
   // Returns the number of explicit atoms
   uint32_t getNumAtoms() const { return uint32_t(atomData.size()); }
@@ -1061,9 +990,8 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
 
   //! Returns the number of hydrogens on an atom: hydrogen atoms bonded to it
   //! (\c EXPLICIT), its implicit hydrogens (\c IMPLICIT), or both.
-  uint32_t getAtomNumHs(
-      uint32_t atomIndex,
-      AtomEnums::NeighborType which = AtomEnums::NeighborType::ALL) const {
+  uint32_t getAtomNumHs(uint32_t atomIndex,
+                        AtomEnums::NeighborType which) const {
     URANGE_CHECK(atomIndex, getNumAtoms());
     uint32_t res = 0;
     if (which != AtomEnums::NeighborType::EXPLICIT) {
@@ -1081,9 +1009,8 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   }
   //! Returns an atom's degree: its neighbors in the graph (\c EXPLICIT), its
   //! implicit hydrogens (\c IMPLICIT), or both.
-  uint32_t getAtomDegree(
-      uint32_t atomIndex,
-      AtomEnums::NeighborType which = AtomEnums::NeighborType::ALL) const {
+  uint32_t getAtomDegree(uint32_t atomIndex,
+                         AtomEnums::NeighborType which) const {
     URANGE_CHECK(atomIndex, getNumAtoms());
     uint32_t res = 0;
     if (which != AtomEnums::NeighborType::EXPLICIT) {
@@ -1100,9 +1027,8 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
     Needs a preceding call to updatePropertyCache, or to calcAtomExplicitValence
     and calcAtomImplicitValence, for the parts it includes.
   */
-  uint32_t getAtomValence(
-      uint32_t atomIndex,
-      AtomEnums::NeighborType which = AtomEnums::NeighborType::ALL) const {
+  uint32_t getAtomValence(uint32_t atomIndex,
+                          AtomEnums::NeighborType which) const {
     URANGE_CHECK(atomIndex, getNumAtoms());
     const AtomData &atom = atomData[atomIndex];
     uint32_t res = 0;
@@ -1242,8 +1168,8 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
     return bondDataIndices;
   }
 
-  // Property names are views: a PropToken, a std::string, or a string
-  // literal. Calls that take an atom or bond index throw IndexErrorException
+  // Property names are views, such as RDKit::common_properties' names. Calls
+  // that take an atom or bond index throw IndexErrorException
   // when it is out of range.
 
   bool hasProp(std::string_view name) const;
@@ -1527,11 +1453,6 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
     calcAtomExplicitValence(atomIndex, strict);
     calcAtomImplicitValence(atomIndex, strict);
   }
-  void updateBondPropertyCache([[maybe_unused]] uint32_t bondIndex,
-                               [[maybe_unused]] bool strict = true) {
-    // Currently nothing
-  }
-
   bool needsUpdatePropertyCache() const;
   void clearPropertyCache();
 
@@ -1539,7 +1460,7 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
 
   int getAtomMapNum(uint32_t atomIndex) const {
     int mapNum = 0;
-    getAtomPropIfPresent(common_properties::molAtomMapNumberToken, atomIndex,
+    getAtomPropIfPresent(common_properties::molAtomMapNumber, atomIndex,
                          mapNum);
     return mapNum;
   }
@@ -1670,6 +1591,7 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
                     std::unique_ptr<QUERYATOM_QUERY> query);
   void setBondQuery(uint32_t bondIndex, std::unique_ptr<QUERYBOND_QUERY> query);
 
+  // Handles of the atoms and bonds, for range-based for loops.
   Ranges::IndexRange<false, false> atoms();
   Ranges::IndexRange<false, true> atoms() const;
   Ranges::IndexRange<true, false> bonds();
@@ -1705,7 +1627,7 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   static auto *findPropIn(MolType &mol, std::string_view name,
                           RDProperties::Scope scope) {
     for (auto &property : mol.properties) {
-      if (property.d_scope == scope && property.d_name.getString() == name) {
+      if (property.d_scope == scope && property.d_name == name) {
         return &property;
       }
     }
@@ -1828,115 +1750,6 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
                                    bool checkIt) const;
 };
 
-template <bool ISCONST>
-class RDMolWrapperBase {
- protected:
-  using MolType = std::conditional_t<ISCONST, const RDMol, RDMol>;
-
- private:
-  MolType *d_mol;
-  uint32_t d_index;
-
- protected:
-  RDMolWrapperBase() : d_mol(nullptr), d_index(0) {}
-  RDMolWrapperBase(MolType *mol, uint32_t index) : d_mol(mol), d_index(index) {}
-  RDMolWrapperBase(const RDMolWrapperBase &) = default;
-  RDMolWrapperBase &operator=(const RDMolWrapperBase &) = default;
-
- public:
-  bool isValid() const { return (d_mol != nullptr); }
-  MolType &mol() { return *d_mol; }
-  const RDMol &mol() const { return *d_mol; }
-  uint32_t index() const { return d_index; }
-};
-
-template <bool ISCONST>
-class RDMolAtomBase : public RDMolWrapperBase<ISCONST> {
-  using MolType = typename RDMolWrapperBase<ISCONST>::MolType;
-
- protected:
-  RDMolAtomBase() : RDMolWrapperBase<ISCONST>() {}
-  RDMolAtomBase(MolType *mol, uint32_t atomIndex)
-      : RDMolWrapperBase<ISCONST>(mol, atomIndex) {}
-  RDMolAtomBase(const RDMolAtomBase &) = default;
-  RDMolAtomBase &operator=(const RDMolAtomBase &) = default;
-};
-
-class ConstRDMolAtom : public RDMolAtomBase<true> {
- private:
-  const AtomData *d_data = nullptr;
-
- public:
-  ConstRDMolAtom() = delete;
-  ConstRDMolAtom(const RDMol *mol, uint32_t atomIndex)
-      : RDMolAtomBase(mol, atomIndex), d_data(&mol->getAtom(atomIndex)) {}
-  ConstRDMolAtom(const ConstRDMolAtom &) = default;
-  ConstRDMolAtom &operator=(const ConstRDMolAtom &other) = default;
-  ConstRDMolAtom(const RDMolAtom &);
-
-  const AtomData &data() const { return *d_data; }
-};
-
-class RDMolAtom : public RDMolAtomBase<false> {
-  AtomData *d_data = nullptr;
-
- public:
-  RDMolAtom() = delete;
-  RDMolAtom(RDMol *mol, uint32_t atomIndex)
-      : RDMolAtomBase(mol, atomIndex), d_data(&mol->getAtom(atomIndex)) {}
-  RDMolAtom(const RDMolAtom &) = default;
-  RDMolAtom &operator=(const RDMolAtom &other) = default;
-
-  AtomData &data() { return *d_data; }
-  const AtomData &data() const { return *d_data; }
-};
-
-inline ConstRDMolAtom::ConstRDMolAtom(const RDMolAtom &other)
-    : RDMolAtomBase(&other.mol(), other.index()), d_data(&other.data()) {}
-
-template <bool ISCONST>
-class RDMolBondBase : public RDMolWrapperBase<ISCONST> {
-  using MolType = typename RDMolWrapperBase<ISCONST>::MolType;
-
- protected:
-  RDMolBondBase() : RDMolWrapperBase<ISCONST>() {}
-  RDMolBondBase(MolType *mol, uint32_t bondIndex)
-      : RDMolWrapperBase<ISCONST>(mol, bondIndex) {}
-  RDMolBondBase(const RDMolBondBase &) = default;
-  RDMolBondBase &operator=(const RDMolBondBase &) = default;
-};
-
-class ConstRDMolBond : public RDMolBondBase<true> {
-  const BondData *d_data = nullptr;
-
- public:
-  ConstRDMolBond() = delete;
-  ConstRDMolBond(const RDMol *mol, uint32_t bondIndex)
-      : RDMolBondBase(mol, bondIndex), d_data(&mol->getBond(bondIndex)) {}
-  ConstRDMolBond(const ConstRDMolBond &) = default;
-  ConstRDMolBond &operator=(const ConstRDMolBond &) = default;
-  ConstRDMolBond(const RDMolBond &);
-
-  const BondData &data() const { return *d_data; }
-};
-
-class RDMolBond : public RDMolBondBase<false> {
-  BondData *d_data = nullptr;
-
- public:
-  RDMolBond() : RDMolBondBase() {}
-  RDMolBond(RDMol *mol, uint32_t bondIndex)
-      : RDMolBondBase(mol, bondIndex), d_data(&mol->getBond(bondIndex)) {}
-  RDMolBond(const RDMolBond &) = default;
-  RDMolBond &operator=(const RDMolBond &) = default;
-
-  BondData &data() { return *d_data; }
-  const BondData &data() const { return *d_data; }
-};
-
-inline ConstRDMolBond::ConstRDMolBond(const RDMolBond &other)
-    : RDMolBondBase(&other.mol(), other.index()), d_data(&other.data()) {}
-
 namespace Ranges {
 //! This class is only intended to be used by IndexRange
 template <bool ISBOND, bool ISCONST>
@@ -1946,8 +1759,8 @@ class IndexIter {
   uint32_t d_index;
 
   using value_type = std::conditional_t<
-      ISBOND, std::conditional_t<ISCONST, ConstRDMolBond, RDMolBond>,
-      std::conditional_t<ISCONST, ConstRDMolAtom, RDMolAtom>>;
+      ISBOND, std::conditional_t<ISCONST, ConstBondHandle, BondHandle>,
+      std::conditional_t<ISCONST, ConstAtomHandle, AtomHandle>>;
   using iterator_category = std::forward_iterator_tag;
 
   friend class IndexRange<ISBOND, ISCONST>;
@@ -1958,7 +1771,7 @@ class IndexIter {
   IndexIter(const IndexIter &) = default;
   IndexIter &operator=(const IndexIter &) = default;
 
-  value_type operator*() const { return value_type(d_mol, d_index); }
+  value_type operator*() const { return value_type(*d_mol, d_index); }
 
   IndexIter &operator++() {
     ++d_index;
@@ -2003,8 +1816,8 @@ class IndirectIter {
   const uint32_t *d_indices;
 
   using value_type = std::conditional_t<
-      ISBOND, std::conditional_t<ISCONST, ConstRDMolBond, RDMolBond>,
-      std::conditional_t<ISCONST, ConstRDMolAtom, RDMolAtom>>;
+      ISBOND, std::conditional_t<ISCONST, ConstBondHandle, BondHandle>,
+      std::conditional_t<ISCONST, ConstAtomHandle, AtomHandle>>;
   using iterator_category = std::forward_iterator_tag;
 
   friend class IndirectRange<ISBOND, ISCONST>;
@@ -2016,7 +1829,7 @@ class IndirectIter {
   IndirectIter(const IndirectIter &) = default;
   IndirectIter &operator=(const IndirectIter &) = default;
 
-  value_type operator*() const { return value_type(d_mol, *d_indices); }
+  value_type operator*() const { return value_type(*d_mol, *d_indices); }
 
   IndirectIter &operator++() {
     ++d_indices;

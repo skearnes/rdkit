@@ -24,7 +24,7 @@ v1's molecule, `ROMol` (and `RWMol`), is a graph of `Atom` and `Bond` objects. v
 v2's code is in the `RDKit::v2` namespace, in `V2/` directories beside v1's (`Code/GraphMol/V2/`, `Code/GraphMol/SmilesParse/V2/`, and so on), each building a library on top of v1's.
 
 - `RDMol` (`Code/GraphMol/V2/RDMol.h`): atoms and bonds as records addressed by index, with compressed adjacency lists, conformers in one buffer, and properties stored per property.
-- Handles (`Code/GraphMol/Shared/MolHandles.h`): how a shared body reads and edits a molecule of either type.
+- Handles (`AtomHandle` and `BondHandle` in `Code/GraphMol/V2/MolAccess.h`): an atom or bond as its molecule and an index, with v1's member names. `RDMol`'s `atoms()`, `bonds()`, `atomNeighbors()`, and `atomBonds()` return them, and the shared bodies read and edit both molecule types through them.
 - `toRDMol` and `toRWMol` (`Code/GraphMol/V2/RDMolConversion.h`): copies between the types that keep atom and bond order.
 - Ports of v1's ring finding, sanitization, Kekulization, aromaticity, stereo cleanup and perception, hydrogen removal, distance matrices, subgraph enumeration, canonical ranking, CIP labeling, fingerprint generators, and SMILES, CXSMILES, and mol block writers. Each takes v1's arguments and gives v1's results, except that:
   - A v2 function never writes to a `const` molecule. What v1 stores on its input, such as the SMILES writers' output order, v2 returns. Where v1 would compute something on its input first, such as the CIP labels that the fingerprints' chirality options read, v2 raises `ValueErrorException`.
@@ -41,7 +41,7 @@ Bugs found in v1 along the way are filed as issues on the fork.
 
 - Explicit hydrogens are atoms in the graph; implicit hydrogens are the ones that are not. v1's stored explicit-hydrogen count has no counterpart.
 - Each atom holds one implicit-hydrogen count, either computed from the valence model or fixed. `setNumImplicitHs(n)` fixes it at `n`, and `setImplicitHsFixed(false)` makes it computed again. A fixed count stays as set when the atom's bonds change, as a bracket atom's does in v1.
-- `getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take an `AtomEnums::NeighborType`: `EXPLICIT`, `IMPLICIT`, or `ALL`, the default.
+- `getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take an `AtomEnums::NeighborType`: `EXPLICIT`, `IMPLICIT`, or `ALL`. The caller always names one, since v1's `getDegree` and `getTotalNumHs` leave out what `ALL` includes.
 - Where v1 raises an atom's explicit-hydrogen count so that a hydrogen is not lost, v2 fixes the atom's count.
 - The conversions map v1's `noImplicit` to and from a fixed count, so a v1 atom with explicit hydrogens but without `noImplicit` comes back from a round trip with `noImplicit` set.
 
@@ -78,6 +78,7 @@ Compared with v1's `rdkit.Chem`:
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them.
 - **Inputs stay unchanged.** Where v1 stores results on a molecule it only reads, v2 leaves the molecule as it is. The SMILES writers' output order comes from `MolToSmilesWithOrder` and its fragment versions.
 - **Arrays.** A `v2.Mol` returns its adjacency lists and conformer positions as read-only numpy views, and per-atom and per-bond fields as arrays.
+- **Editing, once bound,** will follow two rules. Removing an atom or bond makes the handles made before it raise when used, since the remaining indices shift. Adjacency lists will be returned as copies rather than views, since an edit can move the arrays behind a view.
 - **Not bound yet:** properties, conformer objects, stereo and substance groups, editing, pickling, and everything outside the ported functions. Use `ToV1()` for these.
 
 ## Branch-only files
@@ -98,7 +99,7 @@ Leave these out of pull requests to rdkit/rdkit:
 
 ## Temporary code
 
-Once v1's functions take `RDMol` and `ROMol` is retired, remove the conversions, the tests' comparisons with v1, v1's handle specializations (`Code/GraphMol/MolAccess.h`), and v2's copies of v1 declarations, such as `v2::SubstanceGroup`, the atom and bond enums, and the fingerprint generator classes. The templates in `Shared/` then need only `RDMol`.
+Once v1's functions take `RDMol` and `ROMol` is retired, remove the conversions, the tests' comparisons with v1, v1's handle specializations (`Code/GraphMol/MolAccess.h`), and v2's copies of v1 declarations, such as `v2::SubstanceGroup` and the fingerprint generator classes. The templates in `Shared/` then need only `RDMol`.
 
 ## Merging
 

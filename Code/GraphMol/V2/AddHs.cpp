@@ -30,7 +30,8 @@ class HydrogenCounts<v2::RDMol> {
   }
 
   void cacheValence(const v2::RDMol &mol, atomindex_t atomIdx) {
-    records[atomIdx].valence = mol.getAtomValence(atomIdx);
+    records[atomIdx].valence =
+        mol.getAtomValence(atomIdx, v2::AtomEnums::NeighborType::ALL);
   }
   bool fixedBefore(const v2::RDMol &, atomindex_t atomIdx) const {
     return records[atomIdx].fixedBefore;

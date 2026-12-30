@@ -67,7 +67,7 @@ jobs:
         run: |
           v2only='/V2/|^Code/GraphMol/nbWrap/v2/|^Code/Demos/RDKit/Basement/'
           names='#include *[<"]([A-Za-z]+/)*V2/|v2::detail'
-          names+='|\b(RDMol|AtomEnums|BondEnums|PropToken)\b'
+          names+='|\b(RDMol|AtomEnums|BondEnums)\b'
           found=$(git ls-files 'Code/*.h' 'Code/*.cpp' | grep -vE "$v2only" |
             xargs grep -lE "$names" || true)
           if [ -n "$found" ]; then
