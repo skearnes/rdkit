@@ -1320,16 +1320,17 @@ void RDMol::clearComputedProps(bool includeRings) {
     ringInfo.reset();
   }
   isStereochemDone = false;
-  std::erase_if(properties, [](RDProperties::Property &property) {
-    if (property.scope() == RDProperties::Scope::MOL) {
-      return property.isComputed();
+  for (auto it = properties.begin(); it != properties.end();) {
+    bool erase = it->d_isComputed;
+    if (it->d_scope != RDProperties::Scope::MOL) {
+      // A property with no elements set stays unless its values were computed.
+      RDProperties::PropArray &values = it->d_arrayData;
+      const bool wasSet = values.numSet() != 0;
+      values.unsetComputed();
+      erase = wasSet && values.numSet() == 0;
     }
-    // A property with no elements set stays unless its values were computed.
-    RDProperties::PropArray &values = property.d_arrayData;
-    const uint32_t numSet = values.numSet();
-    values.unsetComputed();
-    return numSet != 0 && values.numSet() == 0;
-  });
+    it = erase ? properties.erase(it) : it + 1;
+  }
 }
 
 std::vector<std::string> RDMol::getPropList(bool includePrivate,
