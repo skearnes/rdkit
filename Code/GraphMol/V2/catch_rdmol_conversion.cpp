@@ -84,7 +84,7 @@ PropMap propsOf(const RDMol &mol, v2::RDProperties::Scope scope,
   for (auto it = mol.beginProps(true, scope, index); it != mol.endProps();
        ++it) {
     result[it->name().getString()] =
-        describe(it->getValueAsRDValue(index).get(), it->isComputed());
+        describe(it->getValueAsRDValue(index).get(), it->isComputed(index));
   }
   return result;
 }
@@ -504,19 +504,12 @@ TEST_CASE("Properties keep their types and computed flags") {
     FAIL("no atom property " << name);
     return v2::RDProperties::Property();
   };
-  auto propertyComputed = [&atomProperty](const char *name) {
-    return atomProperty(name).isComputed();
-  };
   CHECK(atomProperty("partly").getRawType() ==
         v2::RDProperties::PropertyType::DOUBLE);
-  CHECK(propertyComputed("rank"));
-  // RDMol has one computed flag per atom property, so a property computed on
-  // only some atoms is not computed on any.
-  CHECK(!propertyComputed("partly"));
+  CHECK(atomProperty("rank").isComputed(0));
+  CHECK(!atomProperty("partly").isComputed(0));
+  CHECK(atomProperty("partly").isComputed(1));
 
-  // With "partly" computed on no atom, every flag survives the round trip.
-  mol->getAtomWithIdx(1)->clearProp("partly");
-  mol->getAtomWithIdx(1)->setProp("partly", 2.5);
   roundTrip(*mol);
 }
 

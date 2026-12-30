@@ -265,16 +265,29 @@ RDProperties::PropArray::PropArray(uint32_t size, PropertyType family)
     : d_values(makeStorage(
           family, size,
           std::make_index_sequence<std::variant_size_v<Storage>>())),
-      d_isSet(size, false) {}
+      d_states(size, State::UNSET) {}
 
 void RDProperties::PropArray::unset(uint32_t index) {
-  if (!d_isSet[index]) {
+  if (!isSet(index)) {
     return;
   }
-  d_isSet[index] = false;
+  d_states[index] = State::UNSET;
   --d_numSet;
   if (auto *values = valuesIf<OwnedRDValue>()) {
     (*values)[index] = OwnedRDValue();
+  }
+}
+
+bool RDProperties::PropArray::allComputed() const {
+  return d_numSet != 0 && std::find(d_states.begin(), d_states.end(),
+                                    State::SET) == d_states.end();
+}
+
+void RDProperties::PropArray::unsetComputed() {
+  for (uint32_t i = 0; i < size(); ++i) {
+    if (isComputed(i)) {
+      unset(i);
+    }
   }
 }
 
@@ -287,7 +300,7 @@ RDProperties::OwnedRDValue RDProperties::PropArray::toRDValue(
 
 void RDProperties::PropArray::appendElement() {
   std::visit([](auto &values) { values.emplace_back(); }, d_values);
-  d_isSet.push_back(false);
+  d_states.push_back(State::UNSET);
 }
 
 void RDProperties::PropArray::removeElements(
@@ -295,9 +308,9 @@ void RDProperties::PropArray::removeElements(
   PRECONDITION(removed.size() == size(), "removal mask size mismatch");
   std::visit([&removed](auto &values) { eraseMarked(values, removed); },
              d_values);
-  eraseMarked(d_isSet, removed);
-  d_numSet =
-      static_cast<uint32_t>(std::count(d_isSet.begin(), d_isSet.end(), true));
+  eraseMarked(d_states, removed);
+  d_numSet = size() - static_cast<uint32_t>(std::count(
+                          d_states.begin(), d_states.end(), State::UNSET));
 }
 
 void RDProperties::PropArray::convertToRDValue() {
@@ -306,7 +319,7 @@ void RDProperties::PropArray::convertToRDValue() {
   }
   PropVector<OwnedRDValue> converted(size());
   for (uint32_t i = 0; i < size(); ++i) {
-    if (d_isSet[i]) {
+    if (isSet(i)) {
       converted[i] = toRDValue(i);
     }
   }
@@ -1307,11 +1320,16 @@ void RDMol::clearComputedProps(bool includeRings) {
     ringInfo.reset();
   }
   isStereochemDone = false;
-  properties.erase(std::remove_if(properties.begin(), properties.end(),
-                                  [](const RDProperties::Property &property) {
-                                    return property.isComputed();
-                                  }),
-                   properties.end());
+  std::erase_if(properties, [](RDProperties::Property &property) {
+    if (property.scope() == RDProperties::Scope::MOL) {
+      return property.isComputed();
+    }
+    // A property with no elements set stays unless its values were computed.
+    RDProperties::PropArray &values = property.d_arrayData;
+    const uint32_t numSet = values.numSet();
+    values.unsetComputed();
+    return numSet != 0 && values.numSet() == 0;
+  });
 }
 
 std::vector<std::string> RDMol::getPropList(bool includePrivate,
@@ -1332,7 +1350,7 @@ std::vector<std::string> RDMol::getPropList(bool includePrivate,
         !prop.d_arrayData.isSet(index)) {
       continue;
     }
-    if (!includeComputed && prop.isComputed()) {
+    if (!includeComputed && prop.isComputed(index)) {
       continue;
     }
     const std::string &name = prop.name().getString();
@@ -1391,8 +1409,8 @@ void RDMol::clearSingleElementAllProps(RDProperties::Scope scope,
   checkElementIndex(scope, index);
   for (auto it = properties.begin(); it != properties.end();) {
     RDProperties::PropArray &values = it->d_arrayData;
-    if (it->d_scope == scope && (!onlyComputed || it->d_isComputed) &&
-        values.isSet(index)) {
+    if (it->d_scope == scope && values.isSet(index) &&
+        (!onlyComputed || values.isComputed(index))) {
       values.unset(index);
       if (values.numSet() == 0) {
         it = properties.erase(it);

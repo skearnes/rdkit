@@ -23,6 +23,7 @@
 #include <RDGeneral/utils.h>
 
 #include <memory>
+#include <numeric>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -588,5 +589,35 @@ TEST_CASE("Writing CXSMILES of one const RDMol on several threads",
   }
   for (const auto &result : results) {
     CHECK(result == expected);
+  }
+}
+
+TEST_CASE("The writer replaces properties of other types") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("C[Pt@SP1](F)(Cl)[C@H](F)Br"));
+  REQUIRE(mol);
+  mol->getAtomWithIdx(1)->setProp(common_properties::_chiralPermutation, 2);
+  CHECK(v2::MolToSmiles(v2::toRDMol(*mol)) == MolToSmiles(*mol));
+}
+
+TEST_CASE("Molecules of many fragments") {
+  // Counts around powers of two, since the writer halves the fragments, and
+  // atoms of different fragments next to each other.
+  for (const unsigned int count : {2u, 3u, 5u, 8u, 9u}) {
+    CAPTURE(count);
+    std::string smiles;
+    for (unsigned int i = 0; i < count; ++i) {
+      smiles += (i ? "." : "") + std::string(i % 3 + 1, 'C') + "[C@H](F)" +
+                (i % 2 ? "/C=C/Cl" : "c1ccccc1");
+    }
+    const std::unique_ptr<RWMol> mol(SmilesToMol(smiles));
+    REQUIRE(mol);
+    std::vector<unsigned int> order(mol->getNumAtoms());
+    const unsigned int stride = order.size() % 7 ? 7 : 11;
+    REQUIRE(std::gcd(stride, order.size()) == 1);
+    for (unsigned int i = 0; i < order.size(); ++i) {
+      order[i] = i * stride % order.size();
+    }
+    const std::unique_ptr<ROMol> mixed(MolOps::renumberAtoms(*mol, order));
+    CHECK(v2::MolToSmiles(v2::toRDMol(*mixed)) == MolToSmiles(*mixed));
   }
 }

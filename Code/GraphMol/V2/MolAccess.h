@@ -449,19 +449,11 @@ class MolHandle<Mol> {
     }
     std::vector<std::unique_ptr<v2::RDMol>> res;
     res.reserve(numFragments);
-    for (unsigned int fragIdx = 0; fragIdx < numFragments; ++fragIdx) {
-      auto &frag = *res.emplace_back(std::make_unique<v2::RDMol>(mol));
-      frag.clearConformers();
-      if (numFragments == 1) {
-        break;
-      }
-      frag.beginBatchEdit();
-      for (atomindex_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
-        if (fragmentOf[atomIdx] != static_cast<int>(fragIdx)) {
-          frag.removeAtom(atomIdx);
-        }
-      }
-      frag.commitBatchEdit();
+    if (numFragments) {
+      auto copy = std::make_unique<v2::RDMol>(mol);
+      copy->clearConformers();
+      splitFragments(std::move(copy), std::move(fragmentOf), 0, numFragments,
+                     res);
     }
     return res;
   }
@@ -632,6 +624,44 @@ class MolHandle<Mol> {
       Mol &mol, const boost::dynamic_bitset<> &atomsInPlay,
       const boost::dynamic_bitset<> &bondsInPlay) {
     v2::MolOps::details::KekulizeFragment(mol, atomsInPlay, bondsInPlay);
+  }
+
+  //! Appends to \c res each of the fragments in [first, last), which \c part
+  //! holds; \c fragmentOf gives the fragment of each of its atoms.
+  /*!
+    Halves the range until a part holds one fragment, so each atom is copied
+    once per halving rather than once per fragment.
+  */
+  static void splitFragments(std::unique_ptr<v2::RDMol> part,
+                             std::vector<int> fragmentOf, int first, int last,
+                             std::vector<std::unique_ptr<v2::RDMol>> &res) {
+    if (last - first == 1) {
+      res.push_back(std::move(part));
+      return;
+    }
+    const int middle = first + (last - first) / 2;
+    auto upper = std::make_unique<v2::RDMol>(*part);
+    const auto keep = [&fragmentOf](v2::RDMol &half, auto inHalf) {
+      std::vector<int> kept;
+      half.beginBatchEdit();
+      for (atomindex_t atomIdx = 0; atomIdx < fragmentOf.size(); ++atomIdx) {
+        if (inHalf(fragmentOf[atomIdx])) {
+          kept.push_back(fragmentOf[atomIdx]);
+        } else {
+          half.removeAtom(atomIdx);
+        }
+      }
+      half.commitBatchEdit();
+      return kept;
+    };
+    auto lowerFragmentOf =
+        keep(*part, [middle](int fragment) { return fragment < middle; });
+    auto upperFragmentOf =
+        keep(*upper, [middle](int fragment) { return fragment >= middle; });
+    splitFragments(std::move(part), std::move(lowerFragmentOf), first, middle,
+                   res);
+    splitFragments(std::move(upper), std::move(upperFragmentOf), middle, last,
+                   res);
   }
 
   //! Fills \c fragmentOf with each atom's fragment, numbered in the order of
