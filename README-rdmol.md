@@ -35,6 +35,8 @@ Removed:
 - **Linear batch edit** ([#130](https://github.com/skearnes/rdkit/pull/130)). `commitBatchEdit` removes the marked bonds, then the marked atoms, in one pass each, rather than one call at a time; `v2::SubstanceGroup` gains v1's batch removal methods.
 - **Property storage owns its values** ([#139](https://github.com/skearnes/rdkit/pull/139)). `PropArray` keeps its values in a vector of their family's type, and a molecule value is an `OwnedRDValue`, so properties copy, move, and destroy through their default members. Names are `std::string_view`s, so lookups allocate nothing. Array access returns nullptr unless every element is set, and `addAtomProp` and `addBondProp` fill an existing property's unset elements. `copyProp`, `copySingleProp`, and `Property`'s unused type accessors are gone.
 - **One removal path** ([#140](https://github.com/skearnes/rdkit/pull/140)). `removeAtom` and `removeBond` remove a one-element set through the batch edit's code, so `PropArray::removeElement`, `StereoGroups::removeAtomFromGroups`, and `removeBondFromGroups` are gone. The bookmark getters are `const`.
+- **One computed flag per value** ([#151](https://github.com/skearnes/rdkit/pull/151)). Each atom's and bond's value has its own flag, where NVIDIA's code has one for the whole property, so `clearComputedProps` keeps the values that are not computed. As in v1, a value set as computed stays computed until it is cleared.
+- **Values of any type** ([#151](https://github.com/skearnes/rdkit/pull/151)). `setSingleAtomProp` and `setSingleBondProp` take a value of another type than the property's, as v1 does, by storing the property's values as `RDValue`s. The `supportTypeMismatch` argument, without which this raised, is gone.
 
 ## Additions
 

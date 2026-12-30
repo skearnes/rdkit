@@ -38,6 +38,7 @@
 #include <string_view>
 #include <type_traits>
 #include <unordered_map>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -579,7 +580,8 @@ constexpr bool sameSizeIntegerFamilies(PropertyType a, PropertyType b) {
   return (is32(a) && is32(b)) || (is64(a) && is64(b));
 }
 
-//! One property's values for every atom or every bond, and which are set
+//! One property's values for every atom or every bond, and which are set and
+//! which are computed
 class RDKIT_GRAPHMOLV2_EXPORT PropArray {
  public:
   //! The values, in a vector of their family's type. The alternatives follow
@@ -594,12 +596,25 @@ class RDKIT_GRAPHMOLV2_EXPORT PropArray {
   //! Makes \c size unset elements of \c family's type.
   PropArray(uint32_t size, PropertyType family);
 
-  uint32_t size() const { return static_cast<uint32_t>(d_isSet.size()); }
+  uint32_t size() const { return static_cast<uint32_t>(d_states.size()); }
   PropertyType family() const {
     return static_cast<PropertyType>(d_values.index());
   }
-  bool isSet(uint32_t index) const { return d_isSet[index]; }
+  bool isSet(uint32_t index) const { return d_states[index] != State::UNSET; }
   uint32_t numSet() const { return d_numSet; }
+  //! Whether element \c index is set and marked computed.
+  bool isComputed(uint32_t index) const {
+    return d_states[index] == State::COMPUTED;
+  }
+  //! Whether any element is set and all that are set are marked computed.
+  bool allComputed() const;
+  //! Marks element \c index, which is set, as computed or not.
+  void setComputed(uint32_t index, bool computed) {
+    PRECONDITION(isSet(index), "element is not set");
+    d_states[index] = computed ? State::COMPUTED : State::SET;
+  }
+  //! Marks the computed elements unset.
+  void unsetComputed();
 
   //! Returns the values if they have type T, else nullptr.
   template <typename T>
@@ -612,11 +627,15 @@ class RDKIT_GRAPHMOLV2_EXPORT PropArray {
     return std::get_if<PropVector<T>>(&d_values);
   }
 
-  //! Sets element \c index to \c value. Unless the values are RDValues, which
-  //! take any type, \c value must have their type, or that of the same size
-  //! and the other signedness.
+  //! Sets element \c index to \c value. The values become RDValues if their
+  //! type cannot hold it: they take \c value's type, or the integer type of the
+  //! same size and other signedness when \c value is in its range. An element
+  //! that was unset is not computed.
   template <typename T>
   void setValue(uint32_t index, const T &value) {
+    if (!canHold(value)) {
+      convertToRDValue();
+    }
     std::visit(
         [index, &value](auto &values) {
           using Stored = typename std::decay_t<decltype(values)>::value_type;
@@ -628,12 +647,13 @@ class RDKIT_GRAPHMOLV2_EXPORT PropArray {
                                    TypeToPropertyType<T>::family)) {
             values[index] = static_cast<Stored>(value);
           } else {
+            // canHold rules this out.
             throw ValueErrorException("Property type mismatch");
           }
         },
         d_values);
-    if (!d_isSet[index]) {
-      d_isSet[index] = true;
+    if (!isSet(index)) {
+      d_states[index] = State::SET;
       ++d_numSet;
     }
   }
@@ -668,8 +688,34 @@ class RDKIT_GRAPHMOLV2_EXPORT PropArray {
   void convertToRDValue();
 
  private:
+  enum class State : uint8_t {
+    UNSET,
+    SET,
+    COMPUTED
+  };
+
+  //! Whether the values' type holds \c value unchanged.
+  template <typename T>
+  bool canHold(const T &value) const {
+    return std::visit(
+        [&value](const auto &values) {
+          using Stored = typename std::decay_t<decltype(values)>::value_type;
+          if constexpr (std::is_same_v<Stored, OwnedRDValue> ||
+                        std::is_same_v<Stored, T>) {
+            return true;
+          } else if constexpr (sameSizeIntegerFamilies(
+                                   TypeToPropertyType<Stored>::family,
+                                   TypeToPropertyType<T>::family)) {
+            return std::in_range<Stored>(value);
+          } else {
+            return false;
+          }
+        },
+        d_values);
+  }
+
   Storage d_values;
-  std::vector<bool> d_isSet;
+  std::vector<State> d_states;
   uint32_t d_numSet = 0;
 };
 
@@ -693,6 +739,7 @@ enum class Scope : uint8_t {
 class RDKIT_GRAPHMOLV2_EXPORT Property {
   PropToken d_name;
   Scope d_scope = Scope::MOL;
+  //! Whether a molecule property is computed
   bool d_isComputed = false;
   //! The value of a molecule property
   OwnedRDValue d_inPlaceData;
@@ -703,9 +750,19 @@ class RDKIT_GRAPHMOLV2_EXPORT Property {
   friend class RDKit::v2::RDMol;
 
  public:
+  static constexpr uint32_t anyIndex = uint32_t(-1);
+
   const PropToken &name() const { return d_name; }
   Scope scope() const { return d_scope; }
-  bool isComputed() const { return d_isComputed; }
+  //! Whether the molecule property is computed, or element \c index of an atom
+  //! or bond property, or with \c anyIndex every element that is set.
+  bool isComputed(uint32_t index = anyIndex) const {
+    if (d_scope == Scope::MOL) {
+      return d_isComputed;
+    }
+    return index == anyIndex ? d_arrayData.allComputed()
+                             : d_arrayData.isComputed(index);
+  }
 
   //! Returns the family of an atom or bond property's values. A molecule
   //! property's is PropertyType::ANY.
@@ -737,18 +794,15 @@ class RDKIT_GRAPHMOLV2_EXPORT PropIterator {
     if (d_current->scope() != d_scope) {
       return false;
     }
-    if (!d_includeComputed && d_current->isComputed()) {
-      return false;
-    }
     if (d_scope != Scope::MOL && d_index != anyIndexMarker &&
         !d_current->d_arrayData.isSet(d_index)) {
       return false;
     }
-    return true;
+    return d_includeComputed || !d_current->isComputed(d_index);
   }
 
  public:
-  static constexpr uint32_t anyIndexMarker = uint32_t(-1);
+  static constexpr uint32_t anyIndexMarker = Property::anyIndex;
 
   using difference_type = size_t;
   using value_type = PropToken;
@@ -780,7 +834,7 @@ class RDKIT_GRAPHMOLV2_EXPORT PropIterator {
     PRECONDITION(d_current != d_end, "PropIterator::operator* end");
     PRECONDITION(d_current->scope() == d_scope,
                  "PropIterator::operator* scope");
-    PRECONDITION(d_includeComputed || !d_current->isComputed(),
+    PRECONDITION(d_includeComputed || !d_current->isComputed(d_index),
                  "PropIterator::operator* isComputed");
     PRECONDITION(d_scope == Scope::MOL || d_index == anyIndexMarker ||
                      (d_index < d_current->d_arrayData.size() &&
@@ -1298,7 +1352,8 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
     return propArrayIfPresent<T>(*this, name, RDProperties::Scope::BOND);
   }
 
-  //! Sets molecule property \c name to \c value, replacing any it had.
+  //! Sets molecule property \c name to \c value, replacing any it had. As in
+  //! v1, a property set as computed stays computed until it is cleared.
   template <typename T>
   void addMolProp(std::string_view name, const T &value,
                   bool computed = false) {
@@ -1308,7 +1363,7 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
                            RDProperties::PropertyType::ANY);
     }
     prop->d_inPlaceData = RDProperties::OwnedRDValue(value);
-    prop->d_isComputed = computed;
+    prop->d_isComputed = computed || prop->d_isComputed;
   }
 
   //! Alias of addMolProp
@@ -1336,24 +1391,24 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
     return getBondPropArrayIfPresent<T>(name);
   }
 
-  //! Sets atom \c index's property \c name. A value of another type than the
-  //! property's throws ValueErrorException unless \c supportTypeMismatch is
-  //! true, which stores the property's values as RDValues as needed.
+  //! Sets atom \c index's property \c name, whatever type the property's other
+  //! values have. As in v1, a value set as computed stays computed until it is
+  //! cleared.
+  /*!
+    A property whose values have different types keeps them as RDValues, for
+    which getAtomPropArrayIfPresent returns nullptr.
+  */
   template <typename T>
   void setSingleAtomProp(std::string_view name, const std::uint32_t index,
-                         const T &value, bool computed = false,
-                         bool supportTypeMismatch = false) {
-    setSingleProp(name, RDProperties::Scope::ATOM, index, value, computed,
-                  supportTypeMismatch);
+                         const T &value, bool computed = false) {
+    setSingleProp(name, RDProperties::Scope::ATOM, index, value, computed);
   }
 
   //! Sets bond \c index's property \c name, as setSingleAtomProp does.
   template <typename T>
   void setSingleBondProp(std::string_view name, const std::uint32_t index,
-                         const T &value, bool computed = false,
-                         bool supportTypeMismatch = false) {
-    setSingleProp(name, RDProperties::Scope::BOND, index, value, computed,
-                  supportTypeMismatch);
+                         const T &value, bool computed = false) {
+    setSingleProp(name, RDProperties::Scope::BOND, index, value, computed);
   }
 
   //! Clears molecule property \c name if present
@@ -1729,37 +1784,30 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
     if (prop == nullptr) {
       prop = &addEmptyProp(name, scope, family);
     }
-    prop->d_isComputed = computed;
     RDProperties::PropArray &values = prop->d_arrayData;
     for (uint32_t i = 0; i < values.size(); ++i) {
       if (!values.isSet(i)) {
         values.setValue(i, defaultValue);
+        values.setComputed(i, computed);
+      } else if (computed) {
+        values.setComputed(i, true);
       }
     }
   }
 
   template <typename T>
   void setSingleProp(std::string_view name, RDProperties::Scope scope,
-                     std::uint32_t index, const T &value, bool computed,
-                     bool supportTypeMismatch) {
+                     std::uint32_t index, const T &value, bool computed) {
     checkElementIndex(scope, index);
     constexpr auto family = RDProperties::TypeToPropertyType<T>::family;
     RDProperties::Property *prop = findProp(name, scope);
     if (prop == nullptr) {
       prop = &addEmptyProp(name, scope, family);
     }
-    prop->d_isComputed = computed;
     RDProperties::PropArray &values = prop->d_arrayData;
-    if (values.family() != family &&
-        values.family() != RDProperties::PropertyType::ANY) {
-      if (!supportTypeMismatch) {
-        throw ValueErrorException("Property type mismatch");
-      }
-      if (!RDProperties::sameSizeIntegerFamilies(values.family(), family)) {
-        values.convertToRDValue();
-      }
-    }
+    const bool wasComputed = values.isComputed(index);
     values.setValue(index, value);
+    values.setComputed(index, computed || wasComputed);
   }
 
   bool hasElementProp(std::string_view name, RDProperties::Scope scope,

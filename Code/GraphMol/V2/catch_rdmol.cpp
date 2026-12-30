@@ -2401,23 +2401,73 @@ TEST_CASE("Property storage") {
     CHECK(Counted::live == 0);
   }
 
-  SECTION("A value of another type converts the values when allowed") {
+  SECTION("A value of another type converts the values") {
     auto family = [&mol]() {
       return mol.beginProps(true, Scope::ATOM)->getRawType();
     };
     mol.setSingleAtomProp(signedIntToken, 0, 1);
-    CHECK_THROWS_AS(mol.setSingleAtomProp(signedIntToken, 1, 3u),
-                    ValueErrorException);
-    CHECK_THROWS_AS(mol.setSingleAtomProp(signedIntToken, 1, 2.5),
-                    ValueErrorException);
-    mol.setSingleAtomProp(signedIntToken, 1, 3u, false, true);
+    mol.setSingleAtomProp(signedIntToken, 1, 3u);
     CHECK(family() == RDProperties::PropertyType::INT32);
-    mol.setSingleAtomProp(signedIntToken, 2, std::string("x"), false, true);
+    mol.setSingleAtomProp(signedIntToken, 2, std::string("x"));
     CHECK(family() == RDProperties::PropertyType::ANY);
     CHECK(mol.getAtomProp<int>(signedIntToken, 0) == 1);
     CHECK(mol.getAtomProp<unsigned int>(signedIntToken, 1) == 3u);
     CHECK(mol.getAtomProp<std::string>(signedIntToken, 2) == "x");
     CHECK(!mol.hasAtomProp(signedIntToken, 3));
+  }
+
+  SECTION("An integer out of the values' range converts the values") {
+    constexpr auto large = std::numeric_limits<unsigned int>::max();
+    mol.setSingleAtomProp(signedIntToken, 0, -1);
+    mol.setSingleAtomProp(signedIntToken, 1, large);
+    CHECK(mol.getAtomProp<int>(signedIntToken, 0) == -1);
+    CHECK(mol.getAtomProp<unsigned int>(signedIntToken, 1) == large);
+  }
+
+  SECTION("Each atom's value is computed or not") {
+    mol.setSingleAtomProp("note", 0, 1);
+    mol.setSingleAtomProp("note", 1, 2, true);
+    // As in v1, a computed value stays computed when it is set again.
+    mol.setSingleAtomProp("note", 1, 3);
+    mol.setSingleAtomProp("rank", 0, 1, true);
+    CHECK(mol.getPropList(true, false, Scope::ATOM) ==
+          std::vector<std::string>{"note"});
+    CHECK(mol.getPropList(true, false, Scope::ATOM, 0) ==
+          std::vector<std::string>{"note"});
+    CHECK(mol.getPropList(true, false, Scope::ATOM, 1).empty());
+    CHECK(mol.beginProps(false, Scope::ATOM, 1) == mol.endProps());
+
+    SECTION("and a property set on no atom is not computed") {
+      RDMol empty;
+      empty.addAtomProp("none", 0, true);
+      CHECK(empty.getPropList(true, false, Scope::ATOM) ==
+            std::vector<std::string>{"none"});
+    }
+    SECTION("when the molecule's computed properties are cleared") {
+      mol.clearComputedProps();
+      CHECK(mol.getAtomProp<int>("note", 0) == 1);
+      CHECK(!mol.hasAtomProp("note", 1));
+      CHECK(mol.getPropList(true, true, Scope::ATOM) ==
+            std::vector<std::string>{"note"});
+      // Clearing the value clears its mark.
+      mol.setSingleAtomProp("note", 1, 4);
+      mol.clearComputedProps();
+      CHECK(mol.getAtomProp<int>("note", 1) == 4);
+    }
+    SECTION("when one atom's computed properties are cleared") {
+      mol.clearSingleAtomAllProps(0, true);
+      mol.clearSingleAtomAllProps(1, true);
+      CHECK(mol.hasAtomProp("note", 0));
+      CHECK(!mol.hasAtomProp("note", 1));
+      CHECK(!mol.hasAtomProp("rank", 0));
+    }
+    SECTION("when an atom is removed") {
+      mol.removeAtom(0, false);
+      mol.setSingleAtomProp("note", 1, 5);
+      mol.clearComputedProps();
+      CHECK(!mol.hasAtomProp("note", 0));
+      CHECK(mol.getAtomProp<int>("note", 1) == 5);
+    }
   }
 
   SECTION("Lookups take names as strings") {

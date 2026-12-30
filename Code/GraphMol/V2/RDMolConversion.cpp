@@ -20,7 +20,6 @@
 
 #include <memory>
 #include <string>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -152,34 +151,14 @@ std::unordered_set<std::string> computedNames(const RDProps &props) {
   return {names.begin(), names.end()};
 }
 
-//! Returns, for each property name on \c elements, whether every element
-//! with that property marks it computed. RDMol keeps one computed flag per
-//! atom or bond property, so a property computed on only some elements is
-//! not marked computed, and clearing computed properties keeps it.
-template <typename Range>
-std::unordered_map<std::string, bool> computedOnAll(Range elements) {
-  std::unordered_map<std::string, bool> result;
-  for (const auto *element : elements) {
-    const auto computed = computedNames(*element);
-    for (const auto &pair : element->getDict()) {
-      if (pair.key == RDKit::detail::computedPropName) {
-        continue;
-      }
-      auto it = result.try_emplace(pair.key, true).first;
-      it->second = it->second && computed.contains(pair.key);
-    }
-  }
-  return result;
-}
-
 template <typename T>
 void setElementProp(RDMol &mol, RDProperties::Scope scope,
                     std::string_view name, uint32_t index, const T &value,
                     bool computed) {
   if (scope == RDProperties::Scope::ATOM) {
-    mol.setSingleAtomProp(name, index, value, computed, true);
+    mol.setSingleAtomProp(name, index, value, computed);
   } else {
-    mol.setSingleBondProp(name, index, value, computed, true);
+    mol.setSingleBondProp(name, index, value, computed);
   }
 }
 
@@ -217,26 +196,26 @@ void setElementProp(RDMol &mol, RDProperties::Scope scope,
 template <typename Range>
 void copyElementProps(Range elements, RDProperties::Scope scope,
                       RDMol &mol) {
-  const auto computed = computedOnAll(elements);
   for (const auto *element : elements) {
+    const auto computed = computedNames(*element);
     for (const auto &pair : element->getDict()) {
       if (pair.key == RDKit::detail::computedPropName) {
         continue;
       }
       setElementProp(mol, scope, pair.key, element->getIdx(), pair.val,
-                     computed.at(pair.key));
+                     computed.contains(pair.key));
     }
   }
 }
 
 //! Appends a property to \c props, which takes \c value.
 void addProp(Dict &props, STR_VECT &computed,
-             const RDProperties::Property &prop,
+             const RDProperties::Property &prop, bool isComputed,
              RDProperties::OwnedRDValue value) {
   Dict::Pair pair(prop.name().getString());
   pair.val = value.release();
   props.insert(std::move(pair));
-  if (prop.isComputed()) {
+  if (isComputed) {
     computed.push_back(prop.name().getString());
   }
 }
@@ -247,7 +226,8 @@ void copyElementProps(const RDMol &mol, RDProperties::Scope scope,
   STR_VECT computed;
   for (auto it = mol.beginProps(true, scope, index); it != mol.endProps();
        ++it) {
-    addProp(props.getDict(), computed, *it, it->getValueAsRDValue(index));
+    addProp(props.getDict(), computed, *it, it->isComputed(index),
+            it->getValueAsRDValue(index));
   }
   if (!computed.empty()) {
     props.setProp(RDKit::detail::computedPropName, computed);
@@ -527,7 +507,8 @@ RWMol toRWMol(const RDMol &mol) {
   STR_VECT molComputed;
   for (auto it = mol.beginProps(true, RDProperties::Scope::MOL);
        it != mol.endProps(); ++it) {
-    addProp(result.getDict(), molComputed, *it, it->getValueAsRDValue());
+    addProp(result.getDict(), molComputed, *it, it->isComputed(),
+            it->getValueAsRDValue());
   }
   if (mol.getIsStereochemDone()) {
     result.setProp(RDKit::common_properties::_StereochemDone, 1);
