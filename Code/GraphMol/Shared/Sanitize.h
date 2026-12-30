@@ -673,9 +673,8 @@ void sanitizeMol(Mol &mol, unsigned int &operationThatFailed,
        (MolOps::SANITIZE_KEKULIZE | MolOps::SANITIZE_SETAROMATICITY));
   boost::dynamic_bitset<> atomsToAdjustHs(
       trackAromaticAtomsForAdjustHs ? molecule.getNumAtoms() : 0);
-  const bool needsKekulization =
-      !trackAromaticAtomsForAdjustHs ||
-      includeAromaticAtoms(mol, atomsToAdjustHs);
+  const bool needsKekulization = !trackAromaticAtomsForAdjustHs ||
+                                 includeAromaticAtoms(mol, atomsToAdjustHs);
 
   // kekulizations
   operationThatFailed = MolOps::SANITIZE_KEKULIZE;

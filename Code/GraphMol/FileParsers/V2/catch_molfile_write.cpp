@@ -331,12 +331,10 @@ TEST_CASE("The mol block writers match v1 for each conformer") {
   }
   CHECK(MolToMolBlock(*mol, params, 5).find("3D") != std::string::npos);
 
-  // TODO(skearnes/rdkit#125): v1's message ends with the ID as a char, so
-  // only its prefix is compared.
-  const std::string missing = "Can't find conformation with ID: ";
-  CHECK_THROWS_WITH(MolToMolBlock(*mol, params, 7),
-                    Catch::Matchers::StartsWith(missing));
-  const auto message = Catch::Matchers::Message(missing + "7");
+  const auto message =
+      Catch::Matchers::Message("Can't find conformation with ID: 7");
+  CHECK_THROWS_MATCHES(MolToMolBlock(*mol, params, 7), ConformerException,
+                       message);
   CHECK_THROWS_MATCHES(v2::MolToMolBlock(rdmol, params, 7), ConformerException,
                        message);
   CHECK_THROWS_MATCHES(v2::MolToV2KMolBlock(rdmol, params, 7),

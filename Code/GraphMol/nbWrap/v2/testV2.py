@@ -1340,12 +1340,10 @@ class TestMolBlockWriting(unittest.TestCase):
     mol = v2.Mol(v1)
     for name in self.WRITERS:
       with self.subTest(writer=name):
-        # TODO(skearnes/rdkit#125): v1's message ends with the ID as a char.
-        with self.assertRaisesRegex(Chem.ConformerException, "^Can't find conformation with ID: "):
-          getattr(Chem, name)(v1, Chem.MolWriterParams(), 7)
-        with self.assertRaisesRegex(Chem.ConformerException,
-                                    "^Can't find conformation with ID: 7$"):
-          getattr(v2, name)(mol, Chem.MolWriterParams(), 7)
+        for module, molecule in ((Chem, v1), (v2, mol)):
+          with self.assertRaisesRegex(Chem.ConformerException,
+                                      "^Can't find conformation with ID: 7$"):
+            getattr(module, name)(molecule, Chem.MolWriterParams(), 7)
 
   def test_without_a_conformer(self):
     # v1 computes 2D coordinates to write stereo; v2 has no depictor.
