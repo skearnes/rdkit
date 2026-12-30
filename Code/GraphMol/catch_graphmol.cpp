@@ -2348,6 +2348,26 @@ TEST_CASE("valence edge") {
   }
 }
 
+TEST_CASE("removeHs respects sanitization when there are no H atoms") {
+  SmilesParserParams ps;
+  ps.sanitize = false;
+  ps.removeHs = false;
+  std::unique_ptr<RWMol> mol{SmilesToMol("CFC", ps)};
+  REQUIRE(mol);
+  MolOps::RemoveHsParameters removal;
+  SECTION("default sanitization detects invalid fluorine valence") {
+    CHECK_THROWS_AS(MolOps::removeHs(*mol, removal), AtomValenceException);
+  }
+  SECTION("explicitly disabled sanitization") {
+    CHECK_NOTHROW(MolOps::removeHs(*mol, removal, false));
+    CHECK_FALSE(mol->needsUpdatePropertyCache());
+  }
+  SECTION("removing only implicit hydrogens skips sanitization") {
+    removal.removeNonimplicit = false;
+    CHECK_NOTHROW(MolOps::removeHs(*mol, removal));
+  }
+}
+
 TEST_CASE("SetQuery on normal atoms") {
   auto m = "CC"_smiles;
   REQUIRE(m);
@@ -5715,4 +5735,12 @@ TEST_CASE("Bond copy assignment matches copy construction") {
   CHECK(assigned.getStereoAtoms() == copied.getStereoAtoms());
   CHECK(!copied.hasOwningMol());
   CHECK(!assigned.hasOwningMol());
+}
+
+TEST_CASE("getConformer error names the missing conformer id") {
+  auto m = "CC"_smiles;
+  REQUIRE(m);
+  m->addConformer(new Conformer(m->getNumAtoms()), true);
+  CHECK_THROWS_WITH(m->getConformer(42),
+                    Catch::Matchers::ContainsSubstring("ID: 42"));
 }

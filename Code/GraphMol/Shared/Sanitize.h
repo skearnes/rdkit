@@ -432,10 +432,15 @@ void adjustHs(Mol &mol, const boost::dynamic_bitset<> *atomsToAdjust) {
   }
 }
 
+// With atomsToAdjust initially clear, returns true if Kekulization may be
+// needed. Unsanitized inputs can have aromatic bond order without the
+// aromatic flag. Those bonds still need Kekulization, but only the flags
+// determine which atoms need H adjustment.
 template <class Mol>
-void includeAromaticAtoms(const Mol &mol,
+bool includeAromaticAtoms(const Mol &mol,
                           boost::dynamic_bitset<> &atomsToAdjust) {
   const MolHandle molecule(mol);
+  bool hasAromaticType = false;
   for (const auto atom : molecule.atoms()) {
     if (atom.getIsAromatic()) {
       atomsToAdjust[atom.getIdx()] = 1;
@@ -445,8 +450,11 @@ void includeAromaticAtoms(const Mol &mol,
     if (bond.getIsAromatic()) {
       atomsToAdjust[bond.getBeginAtomIdx()] = 1;
       atomsToAdjust[bond.getEndAtomIdx()] = 1;
+    } else if (bond.getBondType() == BondType::AROMATIC) {
+      hasAromaticType = true;
     }
   }
+  return hasAromaticType || atomsToAdjust.any();
 }
 
 template <class Mol>
@@ -638,7 +646,17 @@ void sanitizeMol(Mol &mol, unsigned int &operationThatFailed,
   // fix things like non-metal to metal bonds that should be dative.
   operationThatFailed = MolOps::SANITIZE_CLEANUP_ORGANOMETALLICS;
   if (sanitizeOps & operationThatFailed) {
-    cleanUpOrganometallics(mol);
+    // Screen for metals before running the more expensive
+    // organometallic cleanup.
+    const int maxElement = PeriodicTable::getTable()->getMaxAtomicNumber();
+    for (const auto atom : molecule.atoms()) {
+      if (atom.isMetal() ||
+          static_cast<int>(atom.getAtomicNum()) - atom.getFormalCharge() >
+              maxElement) {
+        cleanUpOrganometallics(mol);
+        break;
+      }
+    }
   }
 
   // update computed properties on atoms and bonds:
@@ -655,13 +673,13 @@ void sanitizeMol(Mol &mol, unsigned int &operationThatFailed,
        (MolOps::SANITIZE_KEKULIZE | MolOps::SANITIZE_SETAROMATICITY));
   boost::dynamic_bitset<> atomsToAdjustHs(
       trackAromaticAtomsForAdjustHs ? molecule.getNumAtoms() : 0);
-  if (trackAromaticAtomsForAdjustHs) {
-    includeAromaticAtoms(mol, atomsToAdjustHs);
-  }
+  const bool needsKekulization =
+      !trackAromaticAtomsForAdjustHs ||
+      includeAromaticAtoms(mol, atomsToAdjustHs);
 
   // kekulizations
   operationThatFailed = MolOps::SANITIZE_KEKULIZE;
-  if (sanitizeOps & operationThatFailed) {
+  if ((sanitizeOps & operationThatFailed) && needsKekulization) {
     kekulizeForSanitize(mol);
   }
 

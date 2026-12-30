@@ -50,8 +50,8 @@ inline std::string MolToMolBlock(const RDMol &mol, bool includeStereo = true,
 //! Returns the molecule's V2000 mol block, as v1's MolToV2KMolBlock.
 /*!
   \throws ValueErrorException as MolToMolBlock does, and if the molecule has
-  more than 999 atoms, bonds, or substance groups, or coordinates outside
-  V2000's range.
+  more than 999 atoms, bonds, or substance groups, an atom map number or
+  isotope above 999, or coordinates outside V2000's range.
   \throws ConformerException if there is no conformer with \c confId.
 */
 RDKIT_FILEPARSERSV2_EXPORT std::string MolToV2KMolBlock(

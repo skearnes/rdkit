@@ -703,6 +703,30 @@ void checkNotInBatchEdit(const Mol &mol) {
   }
 }
 
+// Sanitization refreshes the property cache and clears computed properties.
+// We can go straight to it only when there are no H vertices to remove and
+// no isotope or substance group bookkeeping to do.
+template <class Mol>
+bool canSanitizeDirectly(const Mol &mol, const RemoveHsParameters &ps) {
+  const MolHandle molecule(mol);
+  if (molecule.getNumAtoms() == 0) {
+    return false;
+  }
+  // Isotope tracking clears stored _isotopicHs even when no H atoms remain.
+  if (ps.removeAndTrackIsotopes) {
+    return false;
+  }
+  if (!molecule.getSubstanceGroups().empty()) {
+    return false;
+  }
+  for (const auto atom : molecule.atoms()) {
+    if (atom.getAtomicNum() == 1) {
+      return false;
+    }
+  }
+  return true;
+}
+
 //! The parameters removeAllHs runs removeHs with.
 inline RemoveHsParameters removeAllHsParameters() {
   RemoveHsParameters ps;
@@ -727,6 +751,13 @@ void removeHydrogens(Mol &mol, const RemoveHsParameters &ps, bool sanitize,
                      HydrogenCounts<Mol> &counts) {
   checkNotInBatchEdit(mol);
   const MolHandle molecule(mol);
+  const bool sanitizeAfterRemoval = sanitize && ps.removeNonimplicit;
+  // Without sanitization the full path must update the cache itself.
+  if (sanitizeAfterRemoval && canSanitizeDirectly(mol, ps)) {
+    molecule.sanitizeMol();
+    counts.resetStereocenters(mol);
+    return;
+  }
   if (ps.removeAndTrackIsotopes) {
     // if there are any non-isotopic Hs remove them first
     // to make sure chirality is preserved
@@ -805,7 +836,7 @@ void removeHydrogens(Mol &mol, const RemoveHsParameters &ps, bool sanitize,
   //  even when there are no Hs to remove (for example, SmilesToMol() calls
   //  removeHs() instead of sanitizeMol()).
   //
-  if (!atomsToRemove.empty() && ps.removeNonimplicit && sanitize) {
+  if (!atomsToRemove.empty() && sanitizeAfterRemoval) {
     molecule.sanitizeMol();
   }
 

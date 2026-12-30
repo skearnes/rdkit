@@ -1111,6 +1111,20 @@ std::string outputMolToMolBlock(Mol &mol, int confId, MolFileFormat whichFormat,
         "V2000 format does not support more than 999 atoms, bonds or SGroups.");
   }
 
+  // the V2000 fields for atom map numbers and isotopes have three characters
+  bool atomValueTooLargeForV2K = false;
+  for (const auto atom : molecule.atoms()) {
+    if (atom.getAtomMapNum() > 999 || atom.getIsotope() > 999) {
+      atomValueTooLargeForV2K = true;
+      break;
+    }
+  }
+  if (whichFormat == MolFileFormat::V2000 && atomValueTooLargeForV2K) {
+    throw ValueErrorException(
+        "V2000 format does not support atom map numbers or isotopes above "
+        "999.");
+  }
+
   chiralFlag = 0;
   nsText = 0;
   nRxnComponents = 0;
@@ -1182,8 +1196,9 @@ std::string outputMolToMolBlock(Mol &mol, int confId, MolFileFormat whichFormat,
   if (whichFormat == MolFileFormat::V3000) {
     isV3000 = true;
   } else if (whichFormat == MolFileFormat::unspecified &&
-             (coordMagnitudeTooLargeForV2K || hasDative || nAtoms > 999 ||
-              nBonds > 999 || nSGroups > 999 || molecule.numStereoGroups())) {
+             (coordMagnitudeTooLargeForV2K || atomValueTooLargeForV2K ||
+              hasDative || nAtoms > 999 || nBonds > 999 || nSGroups > 999 ||
+              molecule.numStereoGroups())) {
     isV3000 = true;
   }
 

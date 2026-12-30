@@ -523,6 +523,25 @@ TEST_CASE("More than 999 atoms") {
                                "atoms, bonds or SGroups."));
 }
 
+TEST_CASE("Atom map numbers and isotopes above 999") {
+  UseLegacyStereoPerceptionFixture stereo(false);
+  const MolWriterParams params;
+  for (const auto *smiles : {"C[CH2:1000]O", "C[1000CH2]O"}) {
+    CAPTURE(smiles);
+    std::unique_ptr<RWMol> mol(SmilesToMol(smiles));
+    REQUIRE(mol);
+    RDDepict::compute2DCoords(*mol);
+    const v2::RDMol rdmol = v2::toRDMol(*mol);
+    const auto block = v2::MolToMolBlock(rdmol, params);
+    CHECK(block.find("V3000") != std::string::npos);
+    CHECK(block == MolToMolBlock(*mol, params));
+    CHECK_THROWS_MATCHES(
+        v2::MolToV2KMolBlock(rdmol, params), ValueErrorException,
+        Catch::Matchers::Message("V2000 format does not support atom map "
+                                 "numbers or isotopes above 999."));
+  }
+}
+
 TEST_CASE("Coordinates outside V2000's range") {
   UseLegacyStereoPerceptionFixture stereo(false);
   std::unique_ptr<RWMol> mol(SmilesToMol("CCO"));

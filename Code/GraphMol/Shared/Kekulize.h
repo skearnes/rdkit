@@ -26,9 +26,11 @@
 #include <RDGeneral/RDLog.h>
 #include <RDGeneral/types.h>
 
+#include <boost/container/small_vector.hpp>
 #include <boost/dynamic_bitset.hpp>
 
 #include <algorithm>
+#include <map>
 #include <numeric>
 #include <sstream>
 #include <utility>
@@ -42,8 +44,8 @@ using BondType = Bond::BondType;
 // header, lets the compiler inline each body into its caller.
 namespace {
 template <class Mol>
-void backTrack(Mol &mol, INT_INT_DEQ_MAP &, int lastOpt, INT_VECT &done,
-               INT_DEQUE &aqueue, boost::dynamic_bitset<> &dBndCands,
+void backTrack(Mol &mol, int lastOpt, INT_VECT &done, INT_DEQUE &aqueue,
+               boost::dynamic_bitset<> &dBndCands,
                boost::dynamic_bitset<> &dBndAdds) {
   const MolHandle molecule(mol);
   // so we made a wrong turn at the lastOpt
@@ -254,8 +256,9 @@ bool kekulizeWorker(Mol &mol, const INT_VECT &allAtms,
                     boost::dynamic_bitset<> dBndAdds, INT_VECT done,
                     const UINT_VECT &atomRanks, unsigned int maxBackTracks) {
   const MolHandle molecule(mol);
+  using boost::container::small_vector;
   INT_DEQUE astack;
-  INT_INT_DEQ_MAP options;
+  std::map<int, small_vector<int, 4>> options;
   int lastOpt = -1;
   boost::dynamic_bitset<> localBondsAdded(molecule.getNumBonds());
   boost::dynamic_bitset<> inAllAtms(molecule.getNumAtoms());
@@ -336,7 +339,7 @@ bool kekulizeWorker(Mol &mol, const INT_VECT &allAtms,
 
     // loop over the neighbors if we can add double bonds or
     // simply push them onto the stack
-    INT_DEQUE opts;
+    small_vector<int, 4> opts;
     bool cCand = false;
     if (dBndCands[curr]) {
       cCand = true;
@@ -347,10 +350,10 @@ bool kekulizeWorker(Mol &mol, const INT_VECT &allAtms,
       opts = options[curr];
       CHECK_INVARIANT(opts.size() > 0, "");
     } else {
-      INT_DEQUE lstack;
-      std::vector<int> optsV;
-      std::vector<int> wedgedOptsV;
-      std::vector<int> nbrs;
+      small_vector<int, 4> lstack;
+      small_vector<int, 4> optsV;
+      small_vector<int, 4> wedgedOptsV;
+      small_vector<int, 4> nbrs;
       for (auto nbrAtom : molecule.getAtomWithIdx(curr).neighbors()) {
         const auto nbrIdx = static_cast<int>(nbrAtom.getIdx());
         // ignore if the neighbor is not part of the fused system
@@ -413,7 +416,7 @@ bool kekulizeWorker(Mol &mol, const INT_VECT &allAtms,
     if (cCand) {
       if (!opts.empty()) {
         ncnd = opts.front();
-        opts.pop_front();
+        opts.erase(opts.begin());
         auto bnd = molecule.getBondBetweenAtoms(curr, ncnd);
         bnd.setBondType(BondType::DOUBLE);
         if (bnd.getBondDir() != BondDir::NONE) {
@@ -461,7 +464,7 @@ bool kekulizeWorker(Mol &mol, const INT_VECT &allAtms,
         // bond but none of the neighbors can take one. Most likely
         // because of a wrong choice earlier so back track
         if ((lastOpt >= 0) && (numBT < maxBackTracks)) {
-          backTrack(mol, options, lastOpt, done, astack, dBndCands, dBndAdds);
+          backTrack(mol, lastOpt, done, astack, dBndCands, dBndAdds);
           ++numBT;
         } else {
           // undo any remaining changes we made while here
