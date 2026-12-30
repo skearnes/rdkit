@@ -11,8 +11,8 @@
 //! The handles of v2::RDMol, through which a V2/ file builds an algorithm
 //! body from Shared/. Shared/MolHandles.h describes the members.
 //!
-//! The members cast v2's AtomEnums and BondEnums to and from v1's enums,
-//! which RDMolConversion.cpp checks have the same values.
+//! Include it to use the handles that RDMol::atoms(), bonds(),
+//! atomNeighbors(), and atomBonds() return, whose members have v1's names.
 #ifndef RD_V2_MOLACCESS_H
 #define RD_V2_MOLACCESS_H
 
@@ -25,7 +25,6 @@
 #include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/V2/Canon.h>
 #include <GraphMol/V2/MolOps.h>
-#include <GraphMol/V2/PropToken.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/Rings.h>
 #include <GraphMol/V2/SubstanceGroup.h>
@@ -751,7 +750,8 @@ class AtomHandle<Mol>
   }
   //! The number of bonds, counting implicit hydrogens.
   unsigned int getTotalDegree() const {
-    return constMol().getAtomDegree(descriptor());
+    return constMol().getAtomDegree(descriptor(),
+                                    v2::AtomEnums::NeighborType::ALL);
   }
   //! The number of hydrogens on the atom that are not in the graph, its
   //! implicit count, plus, with \c includeNeighbors, the hydrogen atoms
@@ -776,7 +776,8 @@ class AtomHandle<Mol>
                                   descriptor());
   }
   unsigned int getTotalValence() const {
-    return constMol().getAtomValence(descriptor());
+    return constMol().getAtomValence(descriptor(),
+                                     v2::AtomEnums::NeighborType::ALL);
   }
   //! v1's valences. The explicit valence is v2's plus getNumExplicitHs, and
   //! needs the explicit valence computed. The implicit valence is the
@@ -803,7 +804,7 @@ class AtomHandle<Mol>
     return constMol().isAromaticAtom(descriptor());
   }
   Atom::HybridizationType getHybridization() const {
-    return static_cast<Atom::HybridizationType>(atomData().getHybridization());
+    return atomData().getHybridization();
   }
 
   // Rings.
@@ -814,9 +815,7 @@ class AtomHandle<Mol>
   }
 
   // Stereo.
-  Atom::ChiralType getChiralTag() const {
-    return static_cast<Atom::ChiralType>(atomData().getChiralTag());
-  }
+  Atom::ChiralType getChiralTag() const { return atomData().getChiralTag(); }
   //! Whether the atom has square-planar, trigonal-bipyramidal, or octahedral
   //! stereo.
   bool hasNonTetrahedralStereo() const {
@@ -829,17 +828,16 @@ class AtomHandle<Mol>
   //! The atom's common_properties::_chiralPermutation, or 0 without one.
   unsigned int chiralPermutation() const {
     unsigned int perm = 0;
-    constMol().getAtomPropIfPresent(
-        v2::common_properties::_chiralPermutationToken, descriptor(), perm);
+    constMol().getAtomPropIfPresent(common_properties::_chiralPermutation,
+                                    descriptor(), perm);
     return perm;
   }
   //! Reads the atom's permutation as an int, if the atom has one. v2 stores
   //! it unsigned.
   bool signedChiralPermutationIfPresent(int &perm) const {
     unsigned int value = 0;
-    if (!constMol().getAtomPropIfPresent(
-            v2::common_properties::_chiralPermutationToken, descriptor(),
-            value)) {
+    if (!constMol().getAtomPropIfPresent(common_properties::_chiralPermutation,
+                                         descriptor(), value)) {
       return false;
     }
     perm = static_cast<int>(value);
@@ -903,10 +901,7 @@ class AtomHandle<Mol>
   void setHybridization(Atom::HybridizationType hybridization) const
     requires(!std::is_const_v<Mol>)
   {
-    mol()
-        .getAtom(descriptor())
-        .setHybridization(
-            static_cast<v2::AtomEnums::HybridizationType>(hybridization));
+    mol().getAtom(descriptor()).setHybridization(hybridization);
   }
   void setFormalCharge(int charge) const
     requires(!std::is_const_v<Mol>)
@@ -923,19 +918,17 @@ class AtomHandle<Mol>
     requires(!std::is_const_v<Mol>)
   {
     if (mapNum) {
-      mol().setSingleAtomProp(v2::common_properties::molAtomMapNumberToken,
-                              descriptor(), mapNum);
+      mol().setSingleAtomProp(common_properties::molAtomMapNumber, descriptor(),
+                              mapNum);
     } else {
-      mol().clearSingleAtomProp(v2::common_properties::molAtomMapNumberToken,
+      mol().clearSingleAtomProp(common_properties::molAtomMapNumber,
                                 descriptor());
     }
   }
   void setChiralTag(Atom::ChiralType tag) const
     requires(!std::is_const_v<Mol>)
   {
-    mol()
-        .getAtom(descriptor())
-        .setChiralTag(static_cast<v2::AtomEnums::ChiralType>(tag));
+    mol().getAtom(descriptor()).setChiralTag(tag);
   }
   void invertChirality() const
     requires(!std::is_const_v<Mol>)
@@ -945,8 +938,8 @@ class AtomHandle<Mol>
   void setChiralPermutation(unsigned int perm) const
     requires(!std::is_const_v<Mol>)
   {
-    mol().setSingleAtomProp(v2::common_properties::_chiralPermutationToken,
-                            descriptor(), perm);
+    mol().setSingleAtomProp(common_properties::_chiralPermutation, descriptor(),
+                            perm);
   }
   //! Stores a permutation that is not negative.
   void setSignedChiralPermutation(int perm) const
@@ -1069,9 +1062,7 @@ class BondHandle<Mol>
   atomindex_t endAtomDescriptor() const { return bondData().getEndAtomIdx(); }
 
   // Type, direction, aromaticity, and conjugation.
-  Bond::BondType getBondType() const {
-    return static_cast<Bond::BondType>(bondData().getBondType());
-  }
+  Bond::BondType getBondType() const { return bondData().getBondType(); }
   double getBondTypeAsDouble() const {
     return 0.5 * v2::getTwiceBondType(bondData().getBondType());
   }
@@ -1079,16 +1070,12 @@ class BondHandle<Mol>
   double getValenceContrib(AtomHandle<Mol> atom) const {
     return bondData().getValenceContrib(atom.descriptor());
   }
-  Bond::BondDir getBondDir() const {
-    return static_cast<Bond::BondDir>(bondData().getBondDir());
-  }
+  Bond::BondDir getBondDir() const { return bondData().getBondDir(); }
   bool getIsAromatic() const { return bondData().getIsAromatic(); }
   bool getIsConjugated() const { return bondData().getIsConjugated(); }
 
   // Stereo.
-  Bond::BondStereo getStereo() const {
-    return static_cast<Bond::BondStereo>(bondData().getStereo());
-  }
+  Bond::BondStereo getStereo() const { return bondData().getStereo(); }
   //! The indices of the bond's stereo atoms, or none.
   v2::detail::BondStereoAtoms getStereoAtoms() const {
     if (!constMol().hasBondStereoAtoms(descriptor())) {
@@ -1144,16 +1131,12 @@ class BondHandle<Mol>
   void setBondType(Bond::BondType type) const
     requires(!std::is_const_v<Mol>)
   {
-    mol()
-        .getBond(descriptor())
-        .setBondType(static_cast<v2::BondEnums::BondType>(type));
+    mol().getBond(descriptor()).setBondType(type);
   }
   void setBondDir(Bond::BondDir dir) const
     requires(!std::is_const_v<Mol>)
   {
-    mol()
-        .getBond(descriptor())
-        .setBondDir(static_cast<v2::BondEnums::BondDir>(dir));
+    mol().getBond(descriptor()).setBondDir(dir);
   }
   void setIsAromatic(bool aromatic) const
     requires(!std::is_const_v<Mol>)
@@ -1168,9 +1151,7 @@ class BondHandle<Mol>
   void setStereo(Bond::BondStereo stereo) const
     requires(!std::is_const_v<Mol>)
   {
-    mol()
-        .getBond(descriptor())
-        .setStereo(static_cast<v2::BondEnums::BondStereo>(stereo));
+    mol().getBond(descriptor()).setStereo(stereo);
   }
   void setStereoAtom(int slot, unsigned int atomIdx) const
     requires(!std::is_const_v<Mol>)

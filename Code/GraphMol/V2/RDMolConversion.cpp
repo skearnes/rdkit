@@ -66,84 +66,6 @@ class ValenceCaches {
 
 namespace {
 
-// The conversions cast between the v1 enums nested in Atom and Bond and the
-// v2 enums in GraphMolEnums.h, which must keep the same values.
-#define RDK_SAME_ENUMERATOR(V1, V2, NAME)                                 \
-  static_assert(static_cast<int>(V1::NAME) == static_cast<int>(V2::NAME), \
-                #V1 "::" #NAME " differs from " #V2 "::" #NAME)
-
-RDK_SAME_ENUMERATOR(Atom::HybridizationType, AtomEnums::HybridizationType,
-                    UNSPECIFIED);
-RDK_SAME_ENUMERATOR(Atom::HybridizationType, AtomEnums::HybridizationType, S);
-RDK_SAME_ENUMERATOR(Atom::HybridizationType, AtomEnums::HybridizationType, SP);
-RDK_SAME_ENUMERATOR(Atom::HybridizationType, AtomEnums::HybridizationType,
-                    SP2);
-RDK_SAME_ENUMERATOR(Atom::HybridizationType, AtomEnums::HybridizationType,
-                    SP3);
-RDK_SAME_ENUMERATOR(Atom::HybridizationType, AtomEnums::HybridizationType,
-                    SP2D);
-RDK_SAME_ENUMERATOR(Atom::HybridizationType, AtomEnums::HybridizationType,
-                    SP3D);
-RDK_SAME_ENUMERATOR(Atom::HybridizationType, AtomEnums::HybridizationType,
-                    SP3D2);
-RDK_SAME_ENUMERATOR(Atom::HybridizationType, AtomEnums::HybridizationType,
-                    OTHER);
-
-RDK_SAME_ENUMERATOR(Atom::ChiralType, AtomEnums::ChiralType, CHI_UNSPECIFIED);
-RDK_SAME_ENUMERATOR(Atom::ChiralType, AtomEnums::ChiralType,
-                    CHI_TETRAHEDRAL_CW);
-RDK_SAME_ENUMERATOR(Atom::ChiralType, AtomEnums::ChiralType,
-                    CHI_TETRAHEDRAL_CCW);
-RDK_SAME_ENUMERATOR(Atom::ChiralType, AtomEnums::ChiralType, CHI_OTHER);
-RDK_SAME_ENUMERATOR(Atom::ChiralType, AtomEnums::ChiralType, CHI_TETRAHEDRAL);
-RDK_SAME_ENUMERATOR(Atom::ChiralType, AtomEnums::ChiralType, CHI_ALLENE);
-RDK_SAME_ENUMERATOR(Atom::ChiralType, AtomEnums::ChiralType, CHI_SQUAREPLANAR);
-RDK_SAME_ENUMERATOR(Atom::ChiralType, AtomEnums::ChiralType,
-                    CHI_TRIGONALBIPYRAMIDAL);
-RDK_SAME_ENUMERATOR(Atom::ChiralType, AtomEnums::ChiralType, CHI_OCTAHEDRAL);
-
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, UNSPECIFIED);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, SINGLE);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, DOUBLE);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, TRIPLE);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, QUADRUPLE);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, QUINTUPLE);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, HEXTUPLE);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, ONEANDAHALF);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, TWOANDAHALF);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, THREEANDAHALF);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, FOURANDAHALF);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, FIVEANDAHALF);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, AROMATIC);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, IONIC);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, HYDROGEN);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, THREECENTER);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, DATIVEONE);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, DATIVE);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, DATIVEL);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, DATIVER);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, OTHER);
-RDK_SAME_ENUMERATOR(Bond::BondType, BondEnums::BondType, ZERO);
-
-RDK_SAME_ENUMERATOR(Bond::BondDir, BondEnums::BondDir, NONE);
-RDK_SAME_ENUMERATOR(Bond::BondDir, BondEnums::BondDir, BEGINWEDGE);
-RDK_SAME_ENUMERATOR(Bond::BondDir, BondEnums::BondDir, BEGINDASH);
-RDK_SAME_ENUMERATOR(Bond::BondDir, BondEnums::BondDir, ENDDOWNRIGHT);
-RDK_SAME_ENUMERATOR(Bond::BondDir, BondEnums::BondDir, ENDUPRIGHT);
-RDK_SAME_ENUMERATOR(Bond::BondDir, BondEnums::BondDir, EITHERDOUBLE);
-RDK_SAME_ENUMERATOR(Bond::BondDir, BondEnums::BondDir, UNKNOWN);
-
-RDK_SAME_ENUMERATOR(Bond::BondStereo, BondEnums::BondStereo, STEREONONE);
-RDK_SAME_ENUMERATOR(Bond::BondStereo, BondEnums::BondStereo, STEREOANY);
-RDK_SAME_ENUMERATOR(Bond::BondStereo, BondEnums::BondStereo, STEREOZ);
-RDK_SAME_ENUMERATOR(Bond::BondStereo, BondEnums::BondStereo, STEREOE);
-RDK_SAME_ENUMERATOR(Bond::BondStereo, BondEnums::BondStereo, STEREOCIS);
-RDK_SAME_ENUMERATOR(Bond::BondStereo, BondEnums::BondStereo, STEREOTRANS);
-RDK_SAME_ENUMERATOR(Bond::BondStereo, BondEnums::BondStereo, STEREOATROPCW);
-RDK_SAME_ENUMERATOR(Bond::BondStereo, BondEnums::BondStereo, STEREOATROPCCW);
-
-#undef RDK_SAME_ENUMERATOR
-
 //! Returns the names of the properties marked computed in \c props.
 std::unordered_set<std::string> computedNames(const RDProps &props) {
   STR_VECT names;
@@ -212,11 +134,11 @@ void copyElementProps(Range elements, RDProperties::Scope scope,
 void addProp(Dict &props, STR_VECT &computed,
              const RDProperties::Property &prop, bool isComputed,
              RDProperties::OwnedRDValue value) {
-  Dict::Pair pair(prop.name().getString());
+  Dict::Pair pair(prop.name());
   pair.val = value.release();
   props.insert(std::move(pair));
   if (isComputed) {
-    computed.push_back(prop.name().getString());
+    computed.push_back(prop.name());
   }
 }
 
@@ -274,10 +196,8 @@ RDMol toRDMol(const ROMol &mol) {
     }
     data.setFormalCharge(static_cast<int8_t>(atom->getFormalCharge()));
     data.setIsotope(atom->getIsotope());
-    data.setChiralTag(
-        static_cast<AtomEnums::ChiralType>(atom->getChiralTag()));
-    data.setHybridization(
-        static_cast<AtomEnums::HybridizationType>(atom->getHybridization()));
+    data.setChiralTag(atom->getChiralTag());
+    data.setHybridization(atom->getHybridization());
     data.setIsAromatic(atom->getIsAromatic());
     data.setNumRadicalElectrons(atom->getNumRadicalElectrons());
     data.setFlags(atom->getFlags());
@@ -290,11 +210,11 @@ RDMol toRDMol(const ROMol &mol) {
       throw ValueErrorException("toRDMol does not support query bonds");
     }
     BondData &data = bondData[bond->getIdx()];
-    data.setBondType(static_cast<BondEnums::BondType>(bond->getBondType()));
+    data.setBondType(bond->getBondType());
     data.setBeginAtomIdx(bond->getBeginAtomIdx());
     data.setEndAtomIdx(bond->getEndAtomIdx());
-    data.setBondDir(static_cast<BondEnums::BondDir>(bond->getBondDir()));
-    data.setStereo(static_cast<BondEnums::BondStereo>(bond->getStereo()));
+    data.setBondDir(bond->getBondDir());
+    data.setStereo(bond->getStereo());
     data.setIsAromatic(bond->getIsAromatic());
     data.setIsConjugated(bond->getIsConjugated());
     if (const INT_VECT &stereoAtoms = bond->getStereoAtoms();
@@ -442,9 +362,8 @@ RWMol toRWMol(const RDMol &mol) {
     }
     atom->setFormalCharge(data.getFormalCharge());
     atom->setIsotope(data.getIsotope());
-    atom->setChiralTag(static_cast<Atom::ChiralType>(data.getChiralTag()));
-    atom->setHybridization(
-        static_cast<Atom::HybridizationType>(data.getHybridization()));
+    atom->setChiralTag(data.getChiralTag());
+    atom->setHybridization(data.getHybridization());
     atom->setIsAromatic(data.getIsAromatic());
     atom->setNumRadicalElectrons(data.getNumRadicalElectrons());
     atom->getFlags() = data.getFlags();
@@ -457,17 +376,16 @@ RWMol toRWMol(const RDMol &mol) {
       throw ValueErrorException("toRWMol does not support query bonds");
     }
     const BondData &data = mol.getBond(index);
-    auto bond =
-        std::make_unique<Bond>(static_cast<Bond::BondType>(data.getBondType()));
+    auto bond = std::make_unique<Bond>(data.getBondType());
     bond->setBeginAtomIdx(data.getBeginAtomIdx());
     bond->setEndAtomIdx(data.getEndAtomIdx());
-    bond->setBondDir(static_cast<Bond::BondDir>(data.getBondDir()));
+    bond->setBondDir(data.getBondDir());
     if (data.hasStereoAtoms()) {
       const atomindex_t *stereoAtoms = data.getStereoAtoms();
       bond->getStereoAtoms() = {static_cast<int>(stereoAtoms[0]),
                                 static_cast<int>(stereoAtoms[1])};
     }
-    bond->setStereo(static_cast<Bond::BondStereo>(data.getStereo()));
+    bond->setStereo(data.getStereo());
     bond->setIsAromatic(data.getIsAromatic());
     bond->setIsConjugated(data.getIsConjugated());
     bond->getFlags() = data.getFlags();

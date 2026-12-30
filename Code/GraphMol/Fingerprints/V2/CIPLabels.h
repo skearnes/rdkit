@@ -18,7 +18,6 @@
 #ifndef RD_V2_FINGERPRINTS_CIPLABELS_H
 #define RD_V2_FINGERPRINTS_CIPLABELS_H
 
-#include <GraphMol/V2/PropToken.h>
 #include <GraphMol/V2/RDMol.h>
 #include <RDGeneral/Exceptions.h>
 
@@ -30,7 +29,7 @@ namespace RDKit::v2::detail {
 //! Raises ValueErrorException for a molecule without _CIPComputed, whose
 //! labels v1 would assign with CIPLabeler.
 inline void requireCIPLabels(const RDMol &mol) {
-  if (!mol.hasProp(common_properties::_CIPComputedToken)) {
+  if (!mol.hasProp(common_properties::_CIPComputed)) {
     throw ValueErrorException(
         "the chirality options need CIPLabeler's labels: assign them first "
         "with v2's CIPLabeler");
@@ -40,14 +39,14 @@ inline void requireCIPLabels(const RDMol &mol) {
 //! The atom's stored CIP label, or an empty string.
 inline std::string atomCIPCode(const RDMol &mol, atomindex_t atom) {
   std::string code;
-  mol.getAtomPropIfPresent(common_properties::_CIPCodeToken, atom, code);
+  mol.getAtomPropIfPresent(common_properties::_CIPCode, atom, code);
   return code;
 }
 
 //! The bond's stored CIP label, or an empty string.
 inline std::string bondCIPCode(const RDMol &mol, std::uint32_t bond) {
   std::string code;
-  mol.getBondPropIfPresent(common_properties::_CIPCodeToken, bond, code);
+  mol.getBondPropIfPresent(common_properties::_CIPCode, bond, code);
   return code;
 }
 

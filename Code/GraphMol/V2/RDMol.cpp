@@ -12,6 +12,7 @@
 
 #include <GraphMol/PeriodicTable.h>
 #include <GraphMol/SanitException.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <RDGeneral/Exceptions.h>
 #include <Query/EqualityQuery.h>
 
@@ -643,6 +644,8 @@ void StereoGroups::forwardStereoGroupIds() {
   }
 }
 
+RDMol::RDMol() = default;
+
 RDMol::~RDMol() = default;
 
 void RDMol::clear() {
@@ -774,7 +777,8 @@ bool isComplexQuery(const RDMol::QUERYBOND_QUERY *query) {
     // detect the types of queries that appear for unspecified bonds in
     // SMARTS:
     if (query->endChildren() - query->beginChildren() == 2) {
-      using BondEqualsQuery = Queries::EqualityQuery<int, ConstRDMolBond, true>;
+      using BondEqualsQuery =
+          Queries::EqualityQuery<int, ConstBondHandle, true>;
       for (auto child = query->beginChildren(); child != query->endChildren();
            ++child) {
         if ((*child)->getDescription() != "BondOrder" ||
@@ -783,8 +787,8 @@ bool isComplexQuery(const RDMol::QUERYBOND_QUERY *query) {
         }
         const auto *equals =
             dynamic_cast<const BondEqualsQuery *>(child->get());
-        if (equals == nullptr || (equals->getVal() != BondEnums::SINGLE &&
-                                  equals->getVal() != BondEnums::AROMATIC)) {
+        if (equals == nullptr || (equals->getVal() != Bond::SINGLE &&
+                                  equals->getVal() != Bond::AROMATIC)) {
           return true;
         }
       }
@@ -1280,7 +1284,7 @@ bool RDMol::invertAtomChirality(atomindex_t atomIndex) {
     return true;
   }
   RDProperties::Property *permProp = findProp(
-      common_properties::_chiralPermutationToken, RDProperties::Scope::ATOM);
+      common_properties::_chiralPermutation, RDProperties::Scope::ATOM);
   auto *perms = permProp == nullptr
                     ? nullptr
                     : permProp->d_arrayData.valuesIf<uint32_t>();
@@ -1354,7 +1358,7 @@ std::vector<std::string> RDMol::getPropList(bool includePrivate,
     if (!includeComputed && prop.isComputed(index)) {
       continue;
     }
-    const std::string &name = prop.name().getString();
+    const std::string &name = prop.name();
     if (!includePrivate && name[0] == '_') {
       continue;
     }
@@ -1377,7 +1381,7 @@ RDProperties::Property &RDMol::addEmptyProp(std::string_view name,
                                             RDProperties::Scope scope,
                                             RDProperties::PropertyType family) {
   RDProperties::Property &prop = properties.emplace_back();
-  prop.d_name = PropToken(name);
+  prop.d_name = name;
   prop.d_scope = scope;
   if (scope != RDProperties::Scope::MOL) {
     prop.d_arrayData = RDProperties::PropArray(numElements(scope), family);
@@ -1447,10 +1451,6 @@ void RDMol::updatePropertyCache(bool strict) {
   for (uint32_t atomIndex = 0, numAtoms = getNumAtoms(); atomIndex < numAtoms;
        ++atomIndex) {
     updateAtomPropertyCache(atomIndex, strict);
-  }
-  for (uint32_t bondIndex = 0, numBonds = getNumBonds(); bondIndex < numBonds;
-       ++bondIndex) {
-    updateBondPropertyCache(bondIndex, strict);
   }
 }
 
@@ -1620,7 +1620,7 @@ void removeIndicesFromBookmarks(
 void adjustMolFileBondEndPts(RDMol &mol, uint32_t bondIndex,
                              uint32_t atomIndex) {
   std::string sprop;
-  if (!mol.getBondPropIfPresent(common_properties::_MolFileBondEndPtsToken,
+  if (!mol.getBondPropIfPresent(common_properties::_MolFileBondEndPts,
                                 bondIndex, sprop)) {
     return;
   }
@@ -1646,10 +1646,8 @@ void adjustMolFileBondEndPts(RDMol &mol, uint32_t bondIndex,
     --num_ats;
   }
   if (!num_ats) {
-    mol.clearSingleBondProp(common_properties::_MolFileBondEndPtsToken,
-                            bondIndex);
-    mol.clearSingleBondProp(common_properties::_MolFileBondAttachToken,
-                            bondIndex);
+    mol.clearSingleBondProp(common_properties::_MolFileBondEndPts, bondIndex);
+    mol.clearSingleBondProp(common_properties::_MolFileBondAttach, bondIndex);
   } else {
     sprop = "(" + std::to_string(num_ats) + " ";
     for (auto &i : oats) {
@@ -1659,7 +1657,7 @@ void adjustMolFileBondEndPts(RDMol &mol, uint32_t bondIndex,
       sprop += std::to_string(i) + " ";
     }
     sprop[sprop.length() - 1] = ')';
-    mol.setSingleBondProp(common_properties::_MolFileBondEndPtsToken, bondIndex,
+    mol.setSingleBondProp(common_properties::_MolFileBondEndPts, bondIndex,
                           sprop);
   }
 }
@@ -1891,11 +1889,11 @@ void RDMol::batchRemoveAtoms(const boost::dynamic_bitset<> &removed) {
   }
 
   // Each removed atom visits only the bonds that have end points.
-  if (findProp(common_properties::_MolFileBondEndPtsToken,
+  if (findProp(common_properties::_MolFileBondEndPts,
                RDProperties::Scope::BOND) != nullptr) {
     std::vector<uint32_t> endPtsBonds;
     for (uint32_t bond = 0, numBonds = getNumBonds(); bond < numBonds; ++bond) {
-      if (hasBondProp(common_properties::_MolFileBondEndPtsToken, bond)) {
+      if (hasBondProp(common_properties::_MolFileBondEndPts, bond)) {
         endPtsBonds.push_back(bond);
       }
     }

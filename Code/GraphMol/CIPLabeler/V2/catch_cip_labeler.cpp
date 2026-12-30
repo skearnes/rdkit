@@ -17,7 +17,6 @@
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
-#include <GraphMol/V2/PropToken.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/V2/rdmol_test_molecules.h>
@@ -74,16 +73,16 @@ Labels readLabels(const ROMol &mol) {
 
 Labels readLabels(const RDMol &mol) {
   Labels labels;
-  const v2::PropToken orderToken(common_properties::_CIPNeighborOrder);
+  const std::string_view orderToken = common_properties::_CIPNeighborOrder;
   for (atomindex_t atom = 0; atom < mol.getNumAtoms(); ++atom) {
     auto &code = labels.atomCodes.emplace_back();
-    mol.getAtomPropIfPresent(v2::common_properties::_CIPCodeToken, atom, code);
+    mol.getAtomPropIfPresent(common_properties::_CIPCode, atom, code);
     auto &order = labels.atomOrders.emplace_back();
     mol.getAtomPropIfPresent(orderToken, atom, order);
   }
   for (std::uint32_t bond = 0; bond < mol.getNumBonds(); ++bond) {
     auto &code = labels.bondCodes.emplace_back();
-    mol.getBondPropIfPresent(v2::common_properties::_CIPCodeToken, bond, code);
+    mol.getBondPropIfPresent(common_properties::_CIPCode, bond, code);
     auto &order = labels.bondOrders.emplace_back();
     mol.getBondPropIfPresent(orderToken, bond, order);
     labels.bondStereos.push_back(
@@ -94,7 +93,7 @@ Labels readLabels(const RDMol &mol) {
       stereoAtoms = {static_cast<int>(atoms[0]), static_cast<int>(atoms[1])};
     }
   }
-  labels.computed = mol.hasProp(v2::common_properties::_CIPComputedToken);
+  labels.computed = mol.hasProp(common_properties::_CIPComputed);
   return labels;
 }
 
@@ -310,7 +309,7 @@ TEST_CASE("v2 raises past the iteration limit", "[accurateCIP][v2]") {
                        v1CIP::MaxIterationsExceeded,
                        Catch::Matchers::Message(
                            "Max Iterations Exceeded in CIP label calculation"));
-  CHECK_FALSE(rdmol.hasProp(v2::common_properties::_CIPComputedToken));
+  CHECK_FALSE(rdmol.hasProp(common_properties::_CIPComputed));
   // The limit applies to that call alone.
   v2CIP::assignCIPLabels(rdmol);
   v1CIP::assignCIPLabels(*mol);

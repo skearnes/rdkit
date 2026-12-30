@@ -11,6 +11,7 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_session.hpp>
 
+#include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/RDMol.h>
 
 #include <string>
@@ -77,11 +78,11 @@ std::unique_ptr<RDMol> basicMol() {
   return mol;
 }
 
-static PropToken unusedToken("unused");
-static PropToken unsignedIntToken("unsigned int");
-static PropToken floatToken("float");
-static PropToken complexToken("nonPOD");
-static PropToken signedIntToken("signed int");
+constexpr std::string_view unusedToken = "unused";
+constexpr std::string_view unsignedIntToken = "unsigned int";
+constexpr std::string_view floatToken = "float";
+constexpr std::string_view complexToken = "nonPOD";
+constexpr std::string_view signedIntToken = "signed int";
 
 }  // namespace
 
@@ -675,14 +676,6 @@ TEST_CASE("RDMol Atom/bond properties") {
     CHECK(!mol.getAtomPropIfPresent<int>(unusedToken, 2, res1));
   }
 
-  SECTION("PropToken values read as their strings") {
-    mol.setSingleAtomProp(signedIntToken, 1, PropToken("label"));
-    const RDMol &constMol = mol;
-    std::string res;
-    REQUIRE(constMol.getAtomPropIfPresent<std::string>(signedIntToken, 1, res));
-    CHECK(res == "label");
-  }
-
   SECTION("Atom single access/set new property") {
     mol.setSingleAtomProp<int>(signedIntToken, 1, 4);
     // Not present, the above should only set the second atom present bit.
@@ -876,7 +869,7 @@ TEST_CASE("RDMol Atom/bond properties") {
   }
 }
 
-static PropToken testToken("test");
+constexpr std::string_view testToken = "test";
 
 template <typename initT, typename resT>
 void checkCast(RDMol &mol) {
@@ -1265,7 +1258,7 @@ TEST_CASE("Atom valence") {
     CHECK(mol.getAtomValence(3, NeighborType::IMPLICIT) == 2);
 
     for (uint32_t atom = 0; atom < mol.getNumAtoms(); ++atom) {
-      CHECK(mol.getAtomValence(atom) == 4);
+      CHECK(mol.getAtomValence(atom, AtomEnums::NeighborType::ALL) == 4);
     }
   }
 
@@ -1313,7 +1306,7 @@ TEST_CASE("Fixed implicit hydrogen counts") {
     mol.addBond(0, 4, BondType::SINGLE);
     mol.updatePropertyCache(false);
     CHECK(mol.getAtomNumHs(0, NeighborType::IMPLICIT) == 3);
-    CHECK(mol.getAtomValence(0) == 5);
+    CHECK(mol.getAtomValence(0, AtomEnums::NeighborType::ALL) == 5);
     CHECK(mol.hasAtomValenceViolation(0));
   }
 
@@ -1368,7 +1361,7 @@ TEST_CASE("Fixed counts in aromatic rounding") {
   mol.getAtom(0).setNumImplicitHs(1);
   mol.updatePropertyCache(false);
   // Rounding takes the bonds and hydrogen together to nitrogen's valence.
-  CHECK(mol.getAtomValence(0) == 3);
+  CHECK(mol.getAtomValence(0, AtomEnums::NeighborType::ALL) == 3);
   CHECK(mol.getAtomValence(0, NeighborType::EXPLICIT) == 2);
 
   // A computed count starts from the bonds alone.
@@ -1388,16 +1381,16 @@ TEST_CASE("Hydrogens, degree, and valence by neighbor type") {
 
   CHECK(mol.getAtomNumHs(0, NeighborType::EXPLICIT) == 1);
   CHECK(mol.getAtomNumHs(0, NeighborType::IMPLICIT) == 3);
-  CHECK(mol.getAtomNumHs(0) == 4);
+  CHECK(mol.getAtomNumHs(0, AtomEnums::NeighborType::ALL) == 4);
   CHECK(mol.getAtomDegree(0, NeighborType::EXPLICIT) == 1);
   CHECK(mol.getAtomDegree(0, NeighborType::IMPLICIT) == 3);
-  CHECK(mol.getAtomDegree(0) == 4);
+  CHECK(mol.getAtomDegree(0, AtomEnums::NeighborType::ALL) == 4);
   CHECK(mol.getAtomValence(0, NeighborType::EXPLICIT) == 1);
   CHECK(mol.getAtomValence(0, NeighborType::IMPLICIT) == 3);
-  CHECK(mol.getAtomValence(0) == 4);
+  CHECK(mol.getAtomValence(0, AtomEnums::NeighborType::ALL) == 4);
 
-  CHECK(mol.getAtomNumHs(1) == 0);
-  CHECK(mol.getAtomDegree(1) == 1);
+  CHECK(mol.getAtomNumHs(1, AtomEnums::NeighborType::ALL) == 0);
+  CHECK(mol.getAtomDegree(1, AtomEnums::NeighborType::ALL) == 1);
   CHECK(mol.getNumAtoms(false) == 2 + 3);
   CHECK(mol.getNumBonds(false) == 1 + 3);
 }
@@ -2256,21 +2249,21 @@ TEST_CASE("Batch edits") {
 }
 
 TEST_CASE("Atom and bond properties after clearing and removal") {
-  using v2::common_properties::_chiralPermutationToken;
-  using v2::common_properties::molAtomMapNumberToken;
+  using common_properties::_chiralPermutation;
+  using common_properties::molAtomMapNumber;
   auto molPtr = butane();
   RDMol &mol = *molPtr;
 
   SECTION("getAtomMapNum ignores a cleared map number") {
-    mol.setSingleAtomProp(molAtomMapNumberToken, 0, 1);
-    mol.setSingleAtomProp(molAtomMapNumberToken, 1, 2);
-    mol.clearSingleAtomProp(molAtomMapNumberToken, 1);
+    mol.setSingleAtomProp(molAtomMapNumber, 0, 1);
+    mol.setSingleAtomProp(molAtomMapNumber, 1, 2);
+    mol.clearSingleAtomProp(molAtomMapNumber, 1);
     CHECK(mol.getAtomMapNum(0) == 1);
     CHECK(mol.getAtomMapNum(1) == 0);
   }
 
   SECTION("getAtomMapNum reads a map number stored as a string, as v1 does") {
-    mol.setSingleAtomProp(molAtomMapNumberToken, 1, std::string("3"));
+    mol.setSingleAtomProp(molAtomMapNumber, 1, std::string("3"));
     CHECK(mol.getAtomMapNum(0) == 0);
     CHECK(mol.getAtomMapNum(1) == 3);
   }
@@ -2278,13 +2271,13 @@ TEST_CASE("Atom and bond properties after clearing and removal") {
   SECTION("invertAtomChirality ignores a cleared permutation") {
     mol.getAtom(1).setChiralTag(AtomEnums::ChiralType::CHI_TETRAHEDRAL);
     mol.getAtom(2).setChiralTag(AtomEnums::ChiralType::CHI_TETRAHEDRAL);
-    mol.setSingleAtomProp(_chiralPermutationToken, 1, 1u);
-    mol.setSingleAtomProp(_chiralPermutationToken, 2, 1u);
-    mol.clearSingleAtomProp(_chiralPermutationToken, 1);
+    mol.setSingleAtomProp(_chiralPermutation, 1, 1u);
+    mol.setSingleAtomProp(_chiralPermutation, 2, 1u);
+    mol.clearSingleAtomProp(_chiralPermutation, 1);
     CHECK(!mol.invertAtomChirality(1));
-    CHECK(!mol.hasAtomProp(_chiralPermutationToken, 1));
+    CHECK(!mol.hasAtomProp(_chiralPermutation, 1));
     CHECK(mol.invertAtomChirality(2));
-    CHECK(mol.getAtomProp<unsigned int>(_chiralPermutationToken, 2) == 2u);
+    CHECK(mol.getAtomProp<unsigned int>(_chiralPermutation, 2) == 2u);
   }
 
   SECTION("Clearing what remains after removing atoms drops the property") {
@@ -2354,10 +2347,10 @@ TEST_CASE("Property storage") {
   SECTION("Clearing computed properties releases their values") {
     {
       RDMol counted;
-      counted.addMolProp(PropToken("computed"), Counted(), true);
-      counted.addMolProp(PropToken("kept"), Counted());
+      counted.addMolProp("computed", Counted(), true);
+      counted.addMolProp("kept", Counted());
       counted.clearComputedProps();
-      CHECK(counted.hasProp(PropToken("kept")));
+      CHECK(counted.hasProp("kept"));
       CHECK(Counted::live == 1);
     }
     CHECK(Counted::live == 0);
@@ -2476,7 +2469,7 @@ TEST_CASE("Property storage") {
     CHECK(mol.hasAtomProp("signed int", 1));
     CHECK(mol.hasAtomProp(std::string("signed int"), 1));
     CHECK(mol.getAtomProp<int>(std::string_view("signed int"), 1) == 7);
-    CHECK(mol.getMolProp<int>(PropToken("molecule")) == 2);
+    CHECK(mol.getMolProp<int>("molecule") == 2);
     mol.clearSingleAtomProp(std::string("signed int"), 1);
     CHECK(!mol.hasAtomProp(signedIntToken, 1));
   }
@@ -2558,31 +2551,62 @@ TEST_CASE("Property storage") {
   }
 }
 
-TEST_CASE("PropToken") {
-  SECTION("Unaligned text hashes like aligned text") {
-    alignas(8) char buffer[32] = "x_MolFileBondEndPts";
-    const PropToken unaligned(buffer + 1);
-    const PropToken aligned("_MolFileBondEndPts");
-    CHECK(PropToken::computeHash(buffer + 1) ==
-          PropToken::computeHash("_MolFileBondEndPts"));
-    CHECK(unaligned == aligned);
-    CHECK(unaligned == v2::common_properties::_MolFileBondEndPtsToken);
+TEST_CASE("Ranges give handles with v1's member names") {
+  auto molPtr = basicMol();
+  RDMol &mol = *molPtr;
+  const RDMol &constMol = mol;
+  STATIC_CHECK(std::is_same_v<decltype(*mol.atoms().begin()), v2::AtomHandle>);
+  STATIC_CHECK(
+      std::is_same_v<decltype(*constMol.atoms().begin()), v2::ConstAtomHandle>);
+  STATIC_CHECK(std::is_same_v<decltype(*mol.bonds().begin()), v2::BondHandle>);
+  STATIC_CHECK(
+      std::is_same_v<decltype(*constMol.bonds().begin()), v2::ConstBondHandle>);
+
+  uint32_t numAtoms = 0;
+  for (const auto atom : constMol.atoms()) {
+    CHECK(atom.getIdx() == numAtoms++);
+    CHECK(atom.getAtomicNum() ==
+          static_cast<int>(constMol.getAtom(atom.getIdx()).getAtomicNum()));
+    std::vector<unsigned int> neighbors;
+    for (const auto neighbor : constMol.atomNeighbors(atom.getIdx())) {
+      neighbors.push_back(neighbor.getIdx());
+    }
+    std::vector<unsigned int> others;
+    for (const auto bond : constMol.atomBonds(atom.getIdx())) {
+      others.push_back(bond.getOtherAtom(atom).getIdx());
+    }
+    CHECK(neighbors == others);
+    CHECK(neighbors.size() == atom.getDegree());
   }
-  SECTION("Null tokens compare unequal to non-null ones") {
-    const PropToken null;
-    const PropToken name("name");
-    CHECK(null.isNull());
-    CHECK(null == PropToken());
-    CHECK(null != name);
-    CHECK(name != null);
-    CHECK(null != std::string("name"));
-    CHECK(null != "name");
+  CHECK(numAtoms == mol.getNumAtoms());
+
+  uint32_t numBonds = 0;
+  for (const auto bond : constMol.bonds()) {
+    CHECK(bond.getIdx() == numBonds++);
   }
-  SECTION("Conversion to bool is explicit") {
-    STATIC_CHECK(!std::is_convertible_v<PropToken, bool>);
-    STATIC_CHECK(std::is_constructible_v<bool, PropToken>);
-    CHECK(static_cast<bool>(PropToken("name")));
-    CHECK(!PropToken());
+  CHECK(numBonds == mol.getNumBonds());
+
+  // A handle of a molecule that is not const edits it.
+  for (const auto atom : mol.atoms()) {
+    atom.setFormalCharge(1);
+  }
+  for (const auto neighbor : mol.atomNeighbors(1)) {
+    neighbor.setFormalCharge(2);
+  }
+  for (const auto bond : mol.atomBonds(1)) {
+    bond.setBondType(BondType::TRIPLE);
+  }
+  for (const auto atom : constMol.atoms()) {
+    CHECK(atom.getFormalCharge() ==
+          (constMol.getBondIndexBetweenAtoms(1, atom.getIdx()) <
+                   constMol.getNumBonds()
+               ? 2
+               : 1));
+  }
+  for (const auto bond : constMol.bonds()) {
+    const bool changed =
+        bond.getBeginAtomIdx() == 1 || bond.getEndAtomIdx() == 1;
+    CHECK((bond.getBondType() == BondType::TRIPLE) == changed);
   }
 }
 

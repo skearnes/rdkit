@@ -80,7 +80,7 @@ FingerprintGenerator<OutputType>::getFingerprintHelper(
       !mol.getIsStereochemDone()) {
     assigned.emplace(mol);
     MolOps::assignStereochemistry(*assigned);
-    if (!assigned->hasProp(common_properties::_CIPComputedToken)) {
+    if (!assigned->hasProp(common_properties::_CIPComputed)) {
       CIPLabeler::assignCIPLabels(*assigned);
     }
     envMol = &*assigned;

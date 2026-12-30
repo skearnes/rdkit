@@ -20,6 +20,7 @@
 #include <GraphMol/QueryAtom.h>
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/V2/MolOps.h>
@@ -546,8 +547,7 @@ SanitizationStep aromaticityStep(std::string name, unsigned int prepareOps,
                         RDKit::MolOps::setAromaticity(mol, model));
           },
           [=](RDMol &mol) {
-            mol.setMolProp(v2::PropToken(stepResult),
-                           v2::MolOps::setAromaticity(mol, model));
+            mol.setMolProp(stepResult, v2::MolOps::setAromaticity(mol, model));
           },
           sanitizeWith(prepareOps),
           {},
@@ -618,9 +618,7 @@ SanitizationStep sanitizeStep(std::string name, unsigned int ops) {
                 [&](unsigned int &failed) {
                   v2::MolOps::sanitizeMol(mol, failed, ops);
                 },
-                [&](int failed) {
-                  mol.setMolProp(v2::PropToken(stepResult), failed);
-                });
+                [&](int failed) { mol.setMolProp(stepResult, failed); });
           },
           [](RWMol &) {},
           {},
@@ -1462,7 +1460,7 @@ TEST_CASE("countAtomElec counts bonds without valence that have order queries") 
       queryBond.expandQuery(makeBondOrderEqualsQuery(Bond::DOUBLE),
                             Queries::COMPOSITE_OR);
       auto orQuery =
-          std::make_unique<Queries::OrQuery<int, v2::ConstRDMolBond, true>>();
+          std::make_unique<Queries::OrQuery<int, v2::ConstBondHandle, true>>();
       for (int i = 0; i < 2; ++i) {
         auto child = std::make_shared<RDMol::QUERYBOND_QUERY>();
         child->setDescription("BondOrder");
@@ -1587,7 +1585,7 @@ TEST_CASE("KekulizeFragment matches v1") {
 TEST_CASE("hasBondTypeQuery matches v1") {
   using V1Query = Queries::Query<int, const Bond *, true>;
   using V1OrQuery = Queries::OrQuery<int, const Bond *, true>;
-  using V2OrQuery = Queries::OrQuery<int, v2::ConstRDMolBond, true>;
+  using V2OrQuery = Queries::OrQuery<int, v2::ConstBondHandle, true>;
   CHECK(!v2::QueryOps::hasBondTypeQuery(nullptr));
   const std::vector<std::pair<std::string, std::string>> labels = {
       {"BondOrder", "BondOrder"},     {"BondOrder", ""},
@@ -1832,15 +1830,14 @@ TEST_CASE("isComplexQuery matches v1") {
     for (const auto &[name, bond, expected] : cases) {
       INFO(name);
       CHECK(isComplexQuery(bond.get()) == expected);
-      const auto mirrored =
-          mirrorQuery<v2::ConstRDMolBond>(*bond->getQuery());
+      const auto mirrored = mirrorQuery<v2::ConstBondHandle>(*bond->getQuery());
       CHECK(v2::QueryOps::isComplexQuery(mirrored.get()) == expected);
     }
   }
 
   SECTION("a bond order v2 cannot read") {
     auto orQuery =
-        std::make_unique<Queries::OrQuery<int, v2::ConstRDMolBond, true>>();
+        std::make_unique<Queries::OrQuery<int, v2::ConstBondHandle, true>>();
     orQuery->setDescription("BondOr");
     for (int i = 0; i < 2; ++i) {
       auto child = std::make_shared<RDMol::QUERYBOND_QUERY>();
@@ -1914,8 +1911,7 @@ TEST_CASE("isComplexQuery matches v1") {
     for (const auto &[name, atom, expected] : cases) {
       INFO(name);
       CHECK(isComplexQuery(atom.get()) == expected);
-      const auto mirrored =
-          mirrorQuery<v2::ConstRDMolAtom>(*atom->getQuery());
+      const auto mirrored = mirrorQuery<v2::ConstAtomHandle>(*atom->getQuery());
       CHECK(v2::QueryOps::isComplexQuery(mirrored.get()) == expected);
     }
   }
@@ -2112,8 +2108,8 @@ void checkCleanupChirality(const std::string &smiles, Atom::ChiralType tag,
         (keepTag ? static_cast<v2::AtomEnums::ChiralType>(tag)
                  : v2::AtomEnums::ChiralType::CHI_UNSPECIFIED));
   unsigned int v2Permutation = 0;
-  CHECK(rdmol.getAtomPropIfPresent(
-      v2::common_properties::_chiralPermutationToken, 1, v2Permutation));
+  CHECK(rdmol.getAtomPropIfPresent(common_properties::_chiralPermutation, 1,
+                                   v2Permutation));
   CHECK(v2Permutation == expectedPermutation);
 }
 }  // namespace
