@@ -95,6 +95,8 @@ SanitizeFlags.SANITIZE_NONE
 'CC(N)O'
 ```
 
+There is no `GetMol()`, since the molecule needs no conversion. Drop the call, or use `v2.Mol(mol)` where the copy matters.
+
 An atom or bond obtained before a removal raises when used after it, since its index may have changed. Remove in a batch edit to keep using them until it ends:
 
 ```pycon

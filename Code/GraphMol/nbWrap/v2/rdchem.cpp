@@ -250,11 +250,6 @@ void defineEditing(nb::class_<MolHolder> &mol) {
           "traceback"_a = nb::none(),
           "Ends the batch edit, without its removals if the block raised.")
       .def(
-          "GetMol", [](MolHolder &self) { return new MolHolder(copyOf(self)); },
-          nb::rv_policy::take_ownership,
-          "Returns a copy of the molecule, as v2.Mol(mol) does. v1's "
-          "RWMol.GetMol returns a Mol, but v2 has one molecule type.")
-      .def(
           "UpdatePropertyCache",
           [](MolHolder &self, bool strict) {
             writeMol(self, [strict](RDMol &rdmol) {
