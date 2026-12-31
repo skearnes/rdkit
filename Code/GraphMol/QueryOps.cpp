@@ -12,12 +12,164 @@
 #include <algorithm>
 #include <array>
 #include <RDGeneral/types.h>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/QueryAtom.h>
+#include <GraphMol/Shared/QueryFunctions.h>
 #include <boost/range/iterator_range.hpp>
 #include <boost/dynamic_bitset.hpp>
 #include <boost/algorithm/string.hpp>
 
 namespace RDKit {
+
+namespace {
+Shared::AtomHandle<const ROMol> atomHandle(Atom const *at) {
+  return {at->getOwningMol(), at};
+}
+Shared::BondHandle<const ROMol> bondHandle(Bond const *bond) {
+  return {bond->getOwningMol(), bond};
+}
+}  // namespace
+
+int queryAtomAromatic(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomAromatic(*at);
+}
+int queryAtomAliphatic(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomAliphatic(*at);
+}
+int queryAtomExplicitDegree(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomExplicitDegree(*at);
+}
+int queryAtomTotalDegree(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomTotalDegree(*at);
+}
+int queryAtomNonHydrogenDegree(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomNonHydrogenDegree(atomHandle(at));
+}
+int queryAtomHeavyAtomDegree(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomHeavyAtomDegree(atomHandle(at));
+}
+int queryAtomHCount(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomHCount(*at);
+}
+int queryAtomImplicitHCount(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomImplicitHCount(*at);
+}
+int queryAtomHasImplicitH(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomHasImplicitH(*at);
+}
+int queryAtomImplicitValence(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomImplicitValence(*at);
+}
+int queryAtomExplicitValence(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomExplicitValence(*at);
+}
+int queryAtomTotalValence(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomTotalValence(*at);
+}
+int queryAtomUnsaturated(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomUnsaturated(*at);
+}
+int queryAtomNum(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomNum(*at);
+}
+int queryAtomType(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomType(*at);
+}
+int queryAtomMass(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomMass(*at);
+}
+int queryAtomIsotope(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomIsotope(*at);
+}
+int queryAtomFormalCharge(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomFormalCharge(*at);
+}
+int queryAtomNegativeFormalCharge(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomNegativeFormalCharge(*at);
+}
+int queryAtomHybridization(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomHybridization(*at);
+}
+int queryAtomNumRadicalElectrons(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomNumRadicalElectrons(*at);
+}
+int queryAtomHasChiralTag(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomHasChiralTag(*at);
+}
+int queryAtomMissingChiralTag(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomMissingChiralTag(*at);
+}
+int queryAtomHasHeteroatomNbrs(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomHasHeteroatomNbrs(atomHandle(at));
+}
+int queryAtomNumHeteroatomNbrs(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomNumHeteroatomNbrs(atomHandle(at));
+}
+int queryAtomHasAliphaticHeteroatomNbrs(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomHasAliphaticHeteroatomNbrs(
+      atomHandle(at));
+}
+int queryAtomNumAliphaticHeteroatomNbrs(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomNumAliphaticHeteroatomNbrs(
+      atomHandle(at));
+}
+int queryBondOrder(Bond const *bond) {
+  return Shared::QueryFunctions::queryBondOrder(*bond);
+}
+int queryBondIsSingleOrAromatic(Bond const *bond) {
+  return Shared::QueryFunctions::queryBondIsSingleOrAromatic(*bond);
+}
+int queryBondIsDoubleOrAromatic(Bond const *bond) {
+  return Shared::QueryFunctions::queryBondIsDoubleOrAromatic(*bond);
+}
+int queryBondIsSingleOrDouble(Bond const *bond) {
+  return Shared::QueryFunctions::queryBondIsSingleOrDouble(*bond);
+}
+int queryBondIsSingleOrDoubleOrAromatic(Bond const *bond) {
+  return Shared::QueryFunctions::queryBondIsSingleOrDoubleOrAromatic(*bond);
+}
+int queryBondDir(Bond const *bond) {
+  return Shared::QueryFunctions::queryBondDir(*bond);
+}
+int queryIsBondInNRings(Bond const *bond) {
+  return Shared::QueryFunctions::queryIsBondInNRings(bondHandle(bond));
+}
+int queryBondHasStereo(Bond const *bond) {
+  return Shared::QueryFunctions::queryBondHasStereo(*bond);
+}
+int queryIsAtomInNRings(Atom const *at) {
+  return Shared::QueryFunctions::queryIsAtomInNRings(atomHandle(at));
+}
+int queryIsAtomInRing(Atom const *at) {
+  return Shared::QueryFunctions::queryIsAtomInRing(atomHandle(at));
+}
+int queryAtomHasRingBond(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomHasRingBond(atomHandle(at));
+}
+int queryIsBondInRing(Bond const *bond) {
+  return Shared::QueryFunctions::queryIsBondInRing(bondHandle(bond));
+}
+int queryAtomMinRingSize(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomMinRingSize(atomHandle(at));
+}
+int queryBondMinRingSize(Bond const *bond) {
+  return Shared::QueryFunctions::queryBondMinRingSize(bondHandle(bond));
+}
+int queryAtomRingBondCount(Atom const *at) {
+  return Shared::QueryFunctions::queryAtomRingBondCount(atomHandle(at));
+}
+int queryAtomIsInRingOfSize(Atom const *at, int tgt) {
+  return Shared::QueryFunctions::queryAtomIsInRingOfSize(atomHandle(at), tgt);
+}
+int queryAtomIsInRingOfSize(Atom const *at, int lower, int upper,
+                            bool lowerOpen, bool upperOpen) {
+  return Shared::QueryFunctions::queryAtomIsInRingOfSize(
+      atomHandle(at), lower, upper, lowerOpen, upperOpen);
+}
+int queryAtomRingMembership(Atom const *at) { return queryIsAtomInNRings(at); }
+int queryBondIsInRingOfSize(Bond const *bond, int tgt) {
+  return Shared::QueryFunctions::queryBondIsInRingOfSize(bondHandle(bond), tgt);
+}
 
 // common general queries
 
