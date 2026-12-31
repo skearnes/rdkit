@@ -62,3 +62,4 @@ Each has a test in `Code/GraphMol/V2/`.
 - `getAtomMapNum` ignores a cleared map number; removing an element of a property array updates its count of set elements; setting an element twice counts it once ([#129](https://github.com/skearnes/rdkit/pull/129)).
 - Clearing a molecule property or computed properties releases their values; copy-assigning a property copies its values; an out-of-range atom or bond index throws `IndexErrorException` rather than reading or writing past the arrays ([#139](https://github.com/skearnes/rdkit/pull/139)).
 - As in v1, a bookmark goes when its last atom or bond does; `clearComputedProps` resets `isStereochemDone`; a batch edit that removes anything clears computed properties; and `removeConformer` keeps the other conformers in order ([#140](https://github.com/skearnes/rdkit/pull/140)).
+- Setting a property with an empty name throws `ValueErrorException`, as in v1 ([#157](https://github.com/skearnes/rdkit/pull/157)).

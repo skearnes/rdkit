@@ -123,13 +123,13 @@ v2 tells whether an unspecified double bond is crossed from the atom ranks of st
 
 ## Stereo and CIP labels
 
-`AssignStereochemistry`, `SetBondStereoFromDirections`, and `FindPotentialStereo` run v1's perception without legacy stereo perception, whatever `Chem.SetUseLegacyStereoPerception` says. `rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels` stores v1's CIP labels. A `v2.Mol` has no `GetProp` yet, so read them from `ToV1()`:
+`AssignStereochemistry`, `SetBondStereoFromDirections`, and `FindPotentialStereo` run v1's perception without legacy stereo perception, whatever `Chem.SetUseLegacyStereoPerception` says. `rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels` stores v1's CIP labels as properties:
 
 ```pycon
 >>> from rdkit.Chem.v2 import rdCIPLabeler as v2CIPLabeler
 >>> v2_mol = v2.MolFromSmiles("C/C=C/[C@@H](F)Cl")
 >>> v2CIPLabeler.AssignCIPLabels(v2_mol)
->>> [(atom.GetIdx(), atom.GetProp("_CIPCode")) for atom in v2_mol.ToV1().GetAtoms() if atom.HasProp("_CIPCode")]
+>>> [(atom.GetIdx(), atom.GetProp("_CIPCode")) for atom in v2_mol.GetAtoms() if atom.HasProp("_CIPCode")]
 [(3, 'S')]
 ```
 

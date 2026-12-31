@@ -27,7 +27,9 @@
 #include <vector>
 
 #include "AtomBond.h"
+#include "Handles.h"
 #include "MolHolder.h"
+#include "Properties.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -36,19 +38,6 @@ namespace RDKit::v2::python {
 namespace {
 
 using AtomEnums::NeighborType;
-
-//! An atom of a v2.Mol: the Python molecule, which it keeps alive, and the
-//! atom's index. It holds no pointer into the molecule's arrays.
-struct AtomHandle {
-  nb::object owner;
-  uint32_t index;
-};
-
-//! A bond of a v2.Mol, held as AtomHandle holds an atom.
-struct BondHandle {
-  nb::object owner;
-  uint32_t index;
-};
 
 // Two handles are equal when they name the same index of the same Python
 // molecule, as v1's atoms and bonds are equal when they are the same object.
@@ -60,23 +49,6 @@ bool sameHandle(const Handle &handle, const Handle &other) {
 template <class Handle>
 std::size_t hashHandle(const Handle &handle) {
   return std::hash<const void *>{}(handle.owner.ptr()) ^ handle.index;
-}
-
-template <class Handle, class F>
-auto readHandle(Handle &handle, F &&f) {
-  auto &holder = nb::cast<MolHolder &>(handle.owner);
-  return readMol(
-      holder,
-      [&f, index = handle.index](const RDMol &mol) { return f(mol, index); },
-      false);
-}
-
-template <class Handle, class F>
-auto writeHandle(Handle &handle, F &&f) {
-  auto &holder = nb::cast<MolHolder &>(handle.owner);
-  return writeMol(
-      holder, [&f, index = handle.index](RDMol &mol) { return f(mol, index); },
-      false);
 }
 
 template <auto Getter>
@@ -141,8 +113,8 @@ them, so it includes what v1 calls explicit hydrogens, and v1's
 GetNoImplicit and GetNumExplicitHs have no counterpart.)DOC";
 
 void defineAtom(nb::module_ &m) {
-  nb::class_<AtomHandle>(m, "Atom", atomDoc)
-      .def("__eq__", &sameHandle<AtomHandle>, nb::is_operator())
+  nb::class_<AtomHandle> atomClass(m, "Atom", atomDoc);
+  atomClass.def("__eq__", &sameHandle<AtomHandle>, nb::is_operator())
       .def("__hash__", &hashHandle<AtomHandle>)
       .def("GetIdx", [](AtomHandle &atom) { return atom.index; })
       .def(
@@ -269,11 +241,14 @@ void defineAtom(nb::module_ &m) {
             return bondHandles(atom.owner, indices);
           },
           "Returns the atom's bonds.");
+  defineProperties(atomClass);
+  defineBitVectProperties(atomClass);
 }
 
 void defineBond(nb::module_ &m) {
-  nb::class_<BondHandle>(m, "Bond", "A bond of a v2.Mol, which it keeps alive.")
-      .def("__eq__", &sameHandle<BondHandle>, nb::is_operator())
+  nb::class_<BondHandle> bondClass(m, "Bond",
+                                   "A bond of a v2.Mol, which it keeps alive.");
+  bondClass.def("__eq__", &sameHandle<BondHandle>, nb::is_operator())
       .def("__hash__", &hashHandle<BondHandle>)
       .def("GetIdx", [](BondHandle &bond) { return bond.index; })
       .def(
@@ -309,6 +284,7 @@ void defineBond(nb::module_ &m) {
                               bondField<&BondData::getEndAtomIdx>(bond)};
           },
           "Returns the bond's second atom.");
+  defineProperties(bondClass);
 }
 
 void defineMolMethods(nb::class_<MolHolder> &mol) {

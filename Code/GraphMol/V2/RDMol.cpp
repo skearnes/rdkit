@@ -1380,6 +1380,9 @@ void RDMol::checkElementIndex(RDProperties::Scope scope, uint32_t index) const {
 RDProperties::Property &RDMol::addEmptyProp(std::string_view name,
                                             RDProperties::Scope scope,
                                             RDProperties::PropertyType family) {
+  if (name.empty()) {
+    throw ValueErrorException("Cannot set value with empty key");
+  }
   RDProperties::Property &prop = properties.emplace_back();
   prop.d_name = name;
   prop.d_scope = scope;

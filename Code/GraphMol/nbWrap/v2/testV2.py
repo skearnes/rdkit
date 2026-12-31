@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from rdkit import Chem, RDConfig, rdBase
+from rdkit import Chem, DataStructs, RDConfig, rdBase
 from rdkit.Chem import rdCIPLabeler, rdDepictor, rdFingerprintGenerator, v2
 from rdkit.Chem.v2 import rdCIPLabeler as v2CIPLabeler
 from rdkit.Chem.v2 import rdFingerprintGenerator as v2FingerprintGenerator
@@ -1453,6 +1453,186 @@ def overloads(function):
   return result
 
 
+def outcome(function, *args, **kwargs):
+  """Returns what a call returns, or the type and text of the exception it raises."""
+  try:
+    return function(*args, **kwargs)
+  except Exception as error:
+    return type(error), str(error)
+
+
+class TestProperties(unittest.TestCase):
+
+  # A setter and a value for each type, with strings that read as numbers.
+  VALUES = (("SetProp", "text"), ("SetProp", "12"), ("SetProp", " 1.5 "), ("SetProp", ""),
+            ("SetIntProp", -3), ("SetIntProp", 0), ("SetUnsignedProp", 4000000000),
+            ("SetUnsignedProp", 7), ("SetDoubleProp", 2.5), ("SetDoubleProp", 4.0),
+            ("SetBoolProp", True), ("SetBoolProp", False))
+  GETTERS = ("GetProp", "GetIntProp", "GetUnsignedProp", "GetDoubleProp", "GetBoolProp")
+
+  def pairs(self, smiles="CCO"):
+    """Yields v1's and v2's molecule, second atom, and second bond."""
+    v1 = Chem.MolFromSmiles(smiles)
+    mol = v2.Mol(v1)
+    yield "mol", v1, mol
+    yield "atom", v1.GetAtomWithIdx(1), mol.GetAtomWithIdx(1)
+    yield "bond", v1.GetBondWithIdx(1), mol.GetBondWithIdx(1)
+
+  def assert_same(self, expected, actual):
+    self.assertEqual(actual, expected)
+    self.assertIs(type(actual), type(expected))
+
+  def test_values_match_v1(self):
+    for kind, expected, actual in self.pairs():
+      for setter, value in self.VALUES:
+        with self.subTest(kind=kind, setter=setter, value=value):
+          for target in (expected, actual):
+            getattr(target, setter)("key", value)
+          self.assertTrue(actual.HasProp("key"))
+          for getter in self.GETTERS:
+            for args in (("key", ), ("key", "default")):
+              if getter == "GetProp" and len(args) == 2:
+                args = ("key", False, "default")
+              self.assert_same(outcome(getattr(expected, getter), *args),
+                               outcome(getattr(actual, getter), *args))
+          self.assert_same(outcome(expected.GetProp, "key", autoConvert=True),
+                           outcome(actual.GetProp, "key", autoConvert=True))
+          for auto_convert in (True, False):
+            v1_dict = expected.GetPropsAsDict(autoConvertStrings=auto_convert)
+            v2_dict = actual.GetPropsAsDict(autoConvertStrings=auto_convert)
+            self.assert_same(v1_dict["key"], v2_dict["key"])
+
+  def test_missing_properties_match_v1(self):
+    for kind, expected, actual in self.pairs():
+      with self.subTest(kind=kind):
+        self.assertFalse(actual.HasProp("missing"))
+        for getter in self.GETTERS:
+          self.assertEqual(outcome(getattr(actual, getter), "missing"),
+                           outcome(getattr(expected, getter), "missing"))
+          with self.assertRaisesRegex(KeyError, "missing"):
+            getattr(actual, getter)("missing")
+          default = object()
+          self.assertIs(getattr(actual, getter)("missing", default=default), default)
+        self.assertIsNone(actual.GetProp("missing", default=None))
+        actual.ClearProp("missing")
+
+  def test_replacing_and_clearing(self):
+    for kind, _, actual in self.pairs():
+      with self.subTest(kind=kind):
+        actual.SetIntProp("key", 1)
+        actual.SetProp("key", "text")
+        self.assertEqual(actual.GetProp("key"), "text")
+        with self.assertRaisesRegex(ValueError, "key `key` exists but does not result in"):
+          actual.GetIntProp("key")
+        actual.ClearProp("key")
+        self.assertFalse(actual.HasProp("key"))
+        self.assertEqual(list(actual.GetPropNames()), [])
+
+  def test_names_match_v1(self):
+    for kind, expected, actual in self.pairs():
+      for target in (expected, actual):
+        target.SetProp("public", "a")
+        target.SetIntProp("_private", 1)
+        if kind == "mol":
+          target.SetDoubleProp("computed", 1.5, computed=True)
+          target.SetBoolProp("_both", True, True)
+      for private, computed in itertools.product((False, True), repeat=2):
+        with self.subTest(kind=kind, private=private, computed=computed):
+          # v1 keeps these as properties. v2 marks each computed property, and
+          # keeps whether stereo was perceived as a flag.
+          v1_only = {"__computedProps", "_StereochemDone"}
+          self.assertEqual(set(actual.GetPropNames(private, computed)),
+                           set(expected.GetPropNames(private, computed)) - v1_only)
+          v1_dict = expected.GetPropsAsDict(private, computed)
+          self.assertEqual(actual.GetPropsAsDict(private, computed),
+                           {name: value
+                            for name, value in v1_dict.items() if name not in v1_only})
+      self.assertIn("public", actual.GetPropsAsDict())
+      self.assertEqual("_private" in actual.GetPropsAsDict(), kind != "mol")
+
+  def test_clear_computed_props(self):
+    mol = v2.MolFromSmiles("C1CC1")
+    mol.SetIntProp("computed", 1, computed=True)
+    mol.SetIntProp("kept", 1)
+    mol.ClearComputedProps(includeRings=False)
+    self.assertFalse(mol.HasProp("computed"))
+    self.assertTrue(mol.HasProp("kept"))
+    self.assertTrue(mol.GetAtomWithIdx(0).IsInRing())
+    mol.ClearComputedProps()
+    with self.assertRaisesRegex(RuntimeError, "RingInfo not initialized"):
+      mol.GetAtomWithIdx(0).IsInRing()
+
+  def test_elements_are_separate(self):
+    mol = v2.MolFromSmiles("CCO")
+    first, second, _ = mol.GetAtoms()
+    first.SetIntProp("key", 1)
+    self.assertFalse(second.HasProp("key"))
+    second.SetProp("key", "text")
+    self.assertEqual((first.GetIntProp("key"), second.GetProp("key")), (1, "text"))
+    self.assertFalse(mol.HasProp("key"))
+    self.assertFalse(mol.GetBondWithIdx(0).HasProp("key"))
+    first.ClearProp("key")
+    self.assertEqual(second.GetProp("key"), "text")
+
+  def test_name(self):
+    mol = v2.MolFromSmiles("CCO ethanol")
+    self.assertEqual(mol.GetName(), "ethanol")
+    mol.SetName("renamed")
+    self.assertEqual(mol.GetProp("_Name"), "renamed")
+    self.assertEqual(v2.MolFromSmiles("CCO").GetName(), "")
+
+  def test_empty_key_raises(self):
+    for kind, expected, actual in self.pairs():
+      with self.subTest(kind=kind):
+        for target in (expected, actual):
+          with self.assertRaisesRegex(ValueError, "empty key"):
+            target.SetProp("", "text")
+
+  def test_vectors_match_v1(self):
+    v1 = Chem.MolFromSmiles("OCC")
+    Chem.MolToSmiles(v1)
+    mol = v2.Mol(v1)
+    name = "_smilesAtomOutputOrder"
+    expected = list(v1.GetPropsAsDict(True, True)[name])
+    self.assertEqual(list(mol.GetPropsAsDict(True, True)[name]), expected)
+    self.assertEqual(list(mol.GetProp(name, autoConvert=True)), expected)
+
+  def test_bit_vectors(self):
+    bits = DataStructs.CreateFromBitString("0101")
+    atom = v2.MolFromSmiles("C").GetAtomWithIdx(0)
+    atom.SetExplicitBitVectProp("bits", bits)
+    self.assertEqual(atom.GetExplicitBitVectProp("bits"), bits)
+    with self.assertRaisesRegex(KeyError, "missing"):
+      atom.GetExplicitBitVectProp("missing")
+    self.assertNotIn("bits", atom.GetPropsAsDict())
+
+  def test_properties_reach_v1_and_the_writers(self):
+    mol = v2.MolFromSmiles("CCO")
+    mol.SetProp("mol", "a")
+    mol.GetAtomWithIdx(1).SetProp("atomNote", "b")
+    mol.GetBondWithIdx(1).SetDoubleProp("bond", 1.5)
+    v1 = mol.ToV1()
+    self.assertEqual(v1.GetProp("mol"), "a")
+    self.assertEqual(v1.GetAtomWithIdx(1).GetProp("atomNote"), "b")
+    self.assertEqual(v1.GetBondWithIdx(1).GetDoubleProp("bond"), 1.5)
+    self.assertEqual(v2.MolToCXSmiles(mol), Chem.MolToCXSmiles(v1))
+    self.assertIn("atomNote", v2.MolToCXSmiles(mol))
+
+  def test_signatures_match_v1(self):
+    if not hasattr(Chem.Mol.SetProp, "__nb_signature__"):
+      self.skipTest("v1's bindings are not nanobind's")
+    for v1_class, v2_class in ((Chem.Mol, v2.Mol), (Chem.Atom, v2.Atom), (Chem.Bond, v2.Bond)):
+      names = [name for name in dir(v1_class) if "Prop" in name and "Cache" not in name]
+      self.assertGreater(len(names), 10)
+      for name in names:
+        with self.subTest(cls=v2_class.__name__, method=name):
+          expected = [(parameters[1:], defaults)
+                      for parameters, defaults in overloads(getattr(v1_class, name))]
+          actual = [(parameters[1:], defaults)
+                    for parameters, defaults in overloads(getattr(v2_class, name))]
+          self.assertEqual(actual, expected)
+
+
 class TestSignatures(unittest.TestCase):
 
   MODULES = ((Chem, v2), (rdFingerprintGenerator, v2FingerprintGenerator),
@@ -1587,6 +1767,25 @@ class TestThreads(unittest.TestCase):
 
     results = self.run_threads(write, read, read, read, read)
     self.assertLessEqual(set().union(*results[1:]), {"c1ccc2ccccc2c1", "C1=CC=C2C=CC=CC2=C1"})
+
+  def test_concurrent_properties(self):
+    mol = v2.Mol(Chem.MolFromSmiles("C" * 20))
+
+    def write(name):
+      for i in range(500):
+        mol.SetProp(name, "x" * (i % 50))
+        mol.GetAtomWithIdx(i % 20).SetIntProp(name, i)
+        mol.GetAtomWithIdx(i % 20).ClearProp(name)
+        mol.ClearProp(name)
+
+    def read():
+      for i in range(500):
+        for text in mol.GetPropsAsDict(autoConvertStrings=False).values():
+          self.assertEqual(text.strip("x"), "")
+        mol.GetAtomWithIdx(i % 20).GetPropsAsDict()
+        mol.GetProp("a", default=None)
+
+    self.run_threads(*(lambda name=name: write(name) for name in "ab"), read, read)
 
   def test_logging_writer_does_not_deadlock(self):
     # A failed Kekulization logs while SanitizeMol holds the exclusive lock.

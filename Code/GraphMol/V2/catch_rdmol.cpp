@@ -2339,6 +2339,18 @@ struct Counted {
 };
 }  // namespace
 
+TEST_CASE("A property needs a name") {
+  auto molPtr = basicMol();
+  RDMol &mol = *molPtr;
+  const auto message =
+      Catch::Matchers::Message("Cannot set value with empty key");
+  CHECK_THROWS_MATCHES(mol.setMolProp("", 1), ValueErrorException, message);
+  CHECK_THROWS_MATCHES(mol.setSingleAtomProp("", 0, 1), ValueErrorException,
+                       message);
+  CHECK_THROWS_MATCHES(mol.addBondProp("", 1), ValueErrorException, message);
+  CHECK(mol.getPropList().empty());
+}
+
 TEST_CASE("Property storage") {
   using RDProperties::Scope;
   auto molPtr = butane();
