@@ -35,8 +35,9 @@ const char *molDoc = R"DOC(A molecule stored as RDKit v2's flat arrays.
 Constructed empty, from a v1 Chem.Mol, which is converted, or from another
 v2.Mol, which is copied. It has the methods of v1's Chem.RWMol that add and
 remove atoms and bonds. As a context manager, it makes the removals in the
-block together when the block ends, or none of them if it raises. Calls that only read a molecule may run on it from several
-threads at once; a call that changes it waits for them.)DOC";
+block together when the block ends, or none of them if it raises. Calls that
+only read a molecule may run on it from several threads at once; a call that
+changes it waits for them.)DOC";
 
 RDMol copyOf(MolHolder &holder) {
   return readMol(holder, [](const RDMol &mol) { return RDMol(mol); });
