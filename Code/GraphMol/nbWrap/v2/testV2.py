@@ -1918,9 +1918,9 @@ class TestEditing(unittest.TestCase):
     mol.RemoveAtom(0)
     self.assertEqual(mol.GetNumAtoms(), 1)
 
-  def test_get_mol_is_a_copy(self):
+  def test_constructor_copies_a_molecule(self):
     mol = v2.MolFromSmiles("CO")
-    copied = mol.GetMol()
+    copied = v2.Mol(mol)
     self.assertIsInstance(copied, v2.Mol)
     mol.RemoveAtom(0)
     self.assertEqual(copied.GetNumAtoms(), 2)
