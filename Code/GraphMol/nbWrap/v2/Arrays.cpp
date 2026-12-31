@@ -26,81 +26,56 @@
 namespace nb = nanobind;
 using namespace nb::literals;
 
-// The views below point into the RDMol and are owned by the Python v2.Mol, so
-// they stay valid for the molecule's life only because no binding adds or
-// removes atoms, bonds, or conformers in place, and none writes the arrays
-// they cover; the functions that add or remove atoms, such as RemoveHs, return
-// a new molecule. That is also why a view needs no lock once it is made.
+// Every array is a copy, since adding or removing an atom or bond can move the
+// molecule's storage.
 
 namespace RDKit::v2::python {
 namespace {
 
-template <class T, size_t N>
-using View = nb::ndarray<nb::numpy, const T, nb::ndim<N>>;
+using IndexArray = Array<uint32_t, 1>;
 
-using IndexView = View<uint32_t, 1>;
-
-std::tuple<IndexView, IndexView, IndexView> getAdjacency(MolHolder &holder) {
-  struct Adjacency {
-    const uint32_t *starts;
-    const uint32_t *neighbors;
-    const uint32_t *bonds;
-    size_t numStarts;
-    size_t numEntries;
-  };
-  const auto adjacency = readMol(
-      holder,
-      [](const RDMol &mol) {
-        return Adjacency{mol.getAtomBondStarts(), mol.getOtherAtomIndices(),
-                         mol.getBondDataIndices(),
-                         mol.getAtomBondStartsVector().size(),
-                         mol.getOtherAtomIndicesVector().size()};
-      },
-      false);
-  const nb::object owner = ownerOf(holder);
-  const size_t numStarts[1] = {adjacency.numStarts};
-  const size_t numEntries[1] = {adjacency.numEntries};
-  return {IndexView(adjacency.starts, 1, numStarts, owner),
-          IndexView(adjacency.neighbors, 1, numEntries, owner),
-          IndexView(adjacency.bonds, 1, numEntries, owner)};
+IndexArray newIndexArray(std::vector<uint32_t> &&values) {
+  const size_t size = values.size();
+  return newArray<uint32_t, 1>(std::move(values), {size});
 }
 
-View<double, 2> getConformerPositions(MolHolder &holder, int32_t confId) {
-  const auto [positions, numAtoms] = readMol(
-      holder,
-      [confId](const RDMol &mol) {
-        return std::pair(mol.getConformerPositions(confId),
-                         size_t(mol.getNumAtoms()));
-      },
-      false);
-  const size_t shape[2] = {numAtoms, 3};
-  return View<double, 2>(positions, 2, shape, ownerOf(holder));
+std::tuple<IndexArray, IndexArray, IndexArray> getAdjacency(MolHolder &holder) {
+  auto [starts, neighbors, bonds] = readMol(holder, [](const RDMol &mol) {
+    return std::tuple(mol.getAtomBondStartsVector(),
+                      mol.getOtherAtomIndicesVector(),
+                      mol.getBondDataIndicesVector());
+  });
+  return {newIndexArray(std::move(starts)), newIndexArray(std::move(neighbors)),
+          newIndexArray(std::move(bonds))};
 }
 
-View<double, 3> getAllConformerPositions(MolHolder &holder) {
-  struct Block {
-    const double *positions;
-    size_t numConformers;
-    size_t numAtoms;
-    size_t atomCapacity;
-  };
-  const auto block = readMol(
-      holder,
-      [](const RDMol &mol) {
+Array<double, 2> getConformerPositions(MolHolder &holder, int32_t confId) {
+  auto positions = readMol(holder, [confId](const RDMol &mol) {
+    const double *begin = mol.getConformerPositions(confId);
+    return std::vector<double>(begin, begin + 3 * size_t(mol.getNumAtoms()));
+  });
+  const size_t numAtoms = positions.size() / 3;
+  return newArray<double, 2>(std::move(positions), {numAtoms, 3});
+}
+
+Array<double, 3> getAllConformerPositions(MolHolder &holder) {
+  auto [positions, numConformers, numAtoms] =
+      readMol(holder, [](const RDMol &mol) {
         // Throws ConformerException, as v1 does, when there are none.
-        const double *positions = mol.getConformerPositions();
-        return Block{positions, mol.getNumConformers(), mol.getNumAtoms(),
-                     mol.getConformerAtomCapacity()};
-      },
-      false);
-  const size_t shape[3] = {block.numConformers, block.numAtoms, 3};
-  const int64_t strides[3] = {static_cast<int64_t>(3 * block.atomCapacity), 3,
-                              1};
-  return View<double, 3>(block.positions, 3, shape, ownerOf(holder), strides);
+        const double *begin = mol.getConformerPositions();
+        const size_t rowSize = 3 * size_t(mol.getNumAtoms());
+        const size_t stride = 3 * mol.getConformerAtomCapacity();
+        const size_t numRows = mol.getNumConformers();
+        std::vector<double> res;
+        res.reserve(numRows * rowSize);
+        for (size_t row = 0; row < numRows; ++row, begin += stride) {
+          res.insert(res.end(), begin, begin + rowSize);
+        }
+        return std::tuple(std::move(res), numRows, size_t(mol.getNumAtoms()));
+      });
+  return newArray<double, 3>(std::move(positions),
+                             {numConformers, numAtoms, 3});
 }
-
-// The copies loop over every atom or bond, so they release the GIL while they
-// read; the views above take constant time and keep it.
 
 Array<uint8_t, 1> getAtomicNums(MolHolder &holder) {
   auto values = readMol(holder, [](const RDMol &mol) {
@@ -159,20 +134,18 @@ Array<uint8_t, 1> getBondTypes(MolHolder &holder) {
 
 void defineArrays(nb::class_<MolHolder> &mol) {
   mol.def("GetAdjacency", &getAdjacency,
-          "Returns read-only views of the molecule's adjacency, as (starts, "
-          "neighbors, bonds) uint32 arrays.\n\n"
+          "Returns the molecule's adjacency as new (starts, neighbors, bonds) "
+          "uint32 arrays.\n\n"
           "Atom i's neighbors are neighbors[starts[i]:starts[i + 1]], joined "
-          "to it by the bonds at the same positions in bonds. The views keep "
-          "the molecule alive.")
+          "to it by the bonds at the same positions in bonds.")
       .def("GetConformerPositions", &getConformerPositions, "confId"_a = -1,
-           "Returns a read-only (numAtoms, 3) view of a conformer's positions, "
-           "which keeps the molecule alive. The default confId gives the "
-           "first conformer. Raises Chem.ConformerException without one.")
+           "Returns a new (numAtoms, 3) array of a conformer's positions. The "
+           "default confId gives the first conformer. Raises "
+           "Chem.ConformerException without one.")
       .def("GetAllConformerPositions", &getAllConformerPositions,
-           "Returns a read-only (numConformers, numAtoms, 3) view of every "
-           "conformer's positions, in the order GetConformerId gives, which "
-           "keeps the molecule alive. Raises Chem.ConformerException without "
-           "conformers.")
+           "Returns a new (numConformers, numAtoms, 3) array of every "
+           "conformer's positions, in the order GetConformerId gives. Raises "
+           "Chem.ConformerException without conformers.")
       .def(
           "GetConformerId",
           [](MolHolder &holder, uint32_t index) {

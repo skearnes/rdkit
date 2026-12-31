@@ -683,6 +683,11 @@ class RDKIT_GRAPHMOLV2_EXPORT PropArray {
     return fromRDValue<T>(toRDValue(index).get());
   }
 
+  //! Sets element \c index to element \c sourceIndex of \c source, which is
+  //! set, computed mark included.
+  void copyElement(uint32_t index, const PropArray &source,
+                   uint32_t sourceIndex);
+
   //! Adds an unset element at the end.
   void appendElement();
   //! Removes the elements set in \c removed, which has one bit per element.
@@ -1521,6 +1526,9 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
 
   //! Add a new atom to the molecule.
   AtomData &addAtom();
+  //! Adds a copy of an atom, with its properties, query, and monomer info, and
+  //! returns the new atom's index. \c other may be this molecule.
+  atomindex_t addAtom(const RDMol &other, atomindex_t atomIndex);
   //! Add a new bond to the molecule between the atoms with the given indices.
   //! If updateAromaticity is true, the atoms will be marked as aromatic if the
   //! bond is aromatic.
@@ -1732,6 +1740,10 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
     values.setComputed(index, computed || wasComputed);
   }
 
+  //! Copies the properties of an atom or bond of \c other, which may be this
+  //! molecule, to atom or bond \c index.
+  void copyElementProps(RDProperties::Scope scope, uint32_t index,
+                        const RDMol &other, uint32_t otherIndex);
   bool hasElementProp(std::string_view name, RDProperties::Scope scope,
                       uint32_t index) const;
   void clearPropIfPresent(std::string_view name, RDProperties::Scope scope);

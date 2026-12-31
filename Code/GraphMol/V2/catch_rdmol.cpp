@@ -2351,6 +2351,55 @@ TEST_CASE("A property needs a name") {
   CHECK(mol.getPropList().empty());
 }
 
+TEST_CASE("Adding a copy of an atom") {
+  RDMol other;
+  other.addAtom().setAtomicNum(6);
+  other.addAtom().setAtomicNum(7);
+  other.getAtom(1).setFormalCharge(1);
+  other.getAtom(1).setNumImplicitHs(3);
+  other.setSingleAtomProp("text", 1, std::string("a"));
+  other.setSingleAtomProp("computed", 1, 4, true);
+  other.setSingleAtomProp("mixed", 1, 1.5);
+  other.setSingleAtomProp("first", 0, 1);
+  other.setAtomMonomerInfo(
+      1, std::make_unique<AtomMonomerInfo>(AtomMonomerInfo::OTHER, "name"));
+  auto query = std::make_unique<RDMol::QUERYATOM_QUERY>();
+  query->setDescription("query");
+  other.setAtomQuery(1, std::move(query));
+
+  // An atom of this molecule, whose storage the addition moves, or of another.
+  const bool same = GENERATE(true, false);
+  CAPTURE(same);
+  RDMol separate;
+  separate.addAtom().setAtomicNum(8);
+  separate.setSingleAtomProp("mixed", 0, 2);
+  RDMol &mol = same ? other : separate;
+  const uint32_t numAtoms = mol.getNumAtoms();
+  REQUIRE(mol.addAtom(other, 1) == numAtoms);
+  REQUIRE(mol.getNumAtoms() == numAtoms + 1);
+
+  CHECK(mol.getAtom(numAtoms).getAtomicNum() == 7);
+  CHECK(mol.getAtom(numAtoms).getFormalCharge() == 1);
+  CHECK(mol.getAtom(numAtoms).getNumImplicitHs() == 3);
+  CHECK(mol.getAtom(numAtoms).getImplicitHsFixed());
+  CHECK(mol.getAtomProp<std::string>("text", numAtoms) == "a");
+  CHECK(mol.getAtomProp<int>("computed", numAtoms) == 4);
+  CHECK(mol.getAtomProp<double>("mixed", numAtoms) == 1.5);
+  CHECK(!mol.hasAtomProp("first", numAtoms));
+  CHECK(mol.getAtomMonomerInfo(numAtoms)->getName() == "name");
+  CHECK(mol.getAtomMonomerInfo(numAtoms) != other.getAtomMonomerInfo(1));
+  CHECK(mol.getAtomQuery(numAtoms)->getDescription() == "query");
+  CHECK(mol.getAtomQuery(numAtoms) != other.getAtomQuery(1));
+  if (!same) {
+    CHECK(mol.getAtomProp<int>("mixed", 0) == 2);
+    CHECK(!mol.hasAtomProp("text", 0));
+    CHECK(mol.getAtomQuery(0) == nullptr);
+  }
+  mol.clearComputedProps();
+  CHECK(!mol.hasAtomProp("computed", numAtoms));
+  CHECK_THROWS_AS(mol.addAtom(other, 50), Invar::Invariant);
+}
+
 TEST_CASE("Property storage") {
   using RDProperties::Scope;
   auto molPtr = butane();

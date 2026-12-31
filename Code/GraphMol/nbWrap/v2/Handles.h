@@ -20,6 +20,7 @@
 #include <GraphMol/V2/RDMol.h>
 
 #include <cstdint>
+#include <stdexcept>
 
 #include "MolHolder.h"
 
@@ -30,32 +31,69 @@ namespace RDKit::v2::python {
 struct AtomHandle {
   nanobind::object owner;
   uint32_t index;
+  //! The molecule's removals when the index was read. Removing an atom shifts
+  //! the indices of others, so the handle is stale once the count changes.
+  Removals removals;
+
+  bool isCurrent(const Removals &current) const {
+    return removals.atoms == current.atoms;
+  }
 };
 
-//! A bond of a v2.Mol, held as AtomHandle holds an atom.
+//! A bond of a v2.Mol, held as AtomHandle holds an atom. Removing an atom
+//! makes it stale too, even one without bonds, since the atoms it joins shift.
 struct BondHandle {
   nanobind::object owner;
   uint32_t index;
+  Removals removals;
+
+  bool isCurrent(const Removals &current) const {
+    return removals.atoms == current.atoms && removals.bonds == current.bonds;
+  }
 };
 
+//! Returns the holder of the handle's molecule. Needs the GIL.
+template <class Handle>
+MolHolder &holderOf(const Handle &handle) {
+  return nanobind::cast<MolHolder &>(handle.owner);
+}
+
+//! Throws if the handle is stale. Needs the molecule's lock.
+template <class Handle>
+void checkCurrent(const Handle &handle, const MolHolder &holder) {
+  if (!handle.isCurrent(holder.removals)) {
+    throw std::runtime_error(
+        "Atoms or bonds have been removed from the molecule since this atom "
+        "or bond was obtained from it, so its index may have changed. Get it "
+        "from the molecule again.");
+  }
+}
+
 //! Calls \c f with the handle's molecule and index as readMol does, without
-//! releasing the GIL unless it has to wait.
+//! releasing the GIL unless it has to wait. Throws if the handle is stale.
 template <class Handle, class F>
 auto readHandle(Handle &handle, F &&f) {
-  auto &holder = nanobind::cast<MolHolder &>(handle.owner);
+  auto &holder = holderOf(handle);
   return readMol(
       holder,
-      [&f, index = handle.index](const RDMol &mol) { return f(mol, index); },
+      [&](const RDMol &mol) {
+        checkCurrent(handle, holder);
+        return f(mol, handle.index);
+      },
       false);
 }
 
 //! Calls \c f with the handle's molecule and index as writeMol does, without
-//! releasing the GIL unless it has to wait.
+//! releasing the GIL unless it has to wait. Throws if the handle is stale.
 template <class Handle, class F>
 auto writeHandle(Handle &handle, F &&f) {
-  auto &holder = nanobind::cast<MolHolder &>(handle.owner);
+  auto &holder = holderOf(handle);
   return writeMol(
-      holder, [&f, index = handle.index](RDMol &mol) { return f(mol, index); },
+      holder,
+      [&](RDMol &mol) {
+        checkCurrent(handle, holder);
+        return f(mol, handle.index);
+      },
       false);
 }
 
