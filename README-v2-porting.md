@@ -111,6 +111,8 @@ Traceback (most recent call last):
 RuntimeError: Atoms or bonds have been removed from the molecule since this atom or bond was obtained from it, so its index may have changed. Get it from the molecule again.
 ```
 
+`ReplaceAtom` and `ReplaceBond` with `preserveProps=True` keep the old properties that the new atom or bond does not have, as v1 documents; v1 drops the new one's properties ([#159](https://github.com/skearnes/rdkit/issues/159)). `ReplaceBond` takes the new bond's stereo atoms only if they are neighbors of the bond's atoms. `InsertMol` also takes the molecule itself.
+
 ## SMILES and canonical ranking
 
 The SMILES and CXSMILES writers and the canonical ranking functions take v1's arguments and give v1's results. They leave the molecule as it is, where v1 stores the output order on it; `MolToSmilesWithOrder`, `MolFragmentToSmilesWithOrder`, and `MolFragmentToCXSmilesWithOrder` return the order with the SMILES instead.

@@ -205,6 +205,17 @@ void defineEditing(nb::class_<MolHolder> &mol) {
           "obtained from the molecule before then raise RuntimeError when "
           "used.")
       .def(
+          "InsertMol",
+          [](MolHolder &self, MolHolder &other) {
+            writeMolFrom(self, other, [](RDMol &rdmol, const RDMol &source) {
+              rdmol.insertMol(source);
+            });
+          },
+          "mol"_a,
+          "Adds copies of another molecule's atoms, bonds, stereo groups, and "
+          "substance groups. A molecule without conformers takes the other's; "
+          "one with as many as the other takes the added atoms' positions.")
+      .def(
           "BeginBatchEdit",
           [](MolHolder &self) {
             writeMol(self, [](RDMol &rdmol) { rdmol.beginBatchEdit(); }, false);
@@ -240,7 +251,9 @@ void defineEditing(nb::class_<MolHolder> &mol) {
           "Ends the batch edit, without its removals if the block raised.")
       .def(
           "GetMol", [](MolHolder &self) { return new MolHolder(copyOf(self)); },
-          nb::rv_policy::take_ownership, "Returns a copy of the molecule.")
+          nb::rv_policy::take_ownership,
+          "Returns a copy of the molecule, as v2.Mol(mol) does. v1's "
+          "RWMol.GetMol returns a Mol, but v2 has one molecule type.")
       .def(
           "UpdatePropertyCache",
           [](MolHolder &self, bool strict) {

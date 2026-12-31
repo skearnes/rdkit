@@ -11,6 +11,7 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/catch_session.hpp>
 
+#include <GraphMol/JointRing.h>
 #include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/RDMol.h>
 
@@ -2398,6 +2399,191 @@ TEST_CASE("Adding a copy of an atom") {
   mol.clearComputedProps();
   CHECK(!mol.hasAtomProp("computed", numAtoms));
   CHECK_THROWS_AS(mol.addAtom(other, 50), Invar::Invariant);
+}
+
+TEST_CASE("Replacing an atom") {
+  RDMol mol;
+  mol.addAtom().setAtomicNum(6);
+  mol.addAtom().setAtomicNum(8);
+  mol.addBond(0, 1, BondEnums::BondType::SINGLE);
+  mol.setSingleAtomProp("both", 0, 1);
+  mol.setSingleAtomProp("old", 0, 2);
+  auto query = std::make_unique<RDMol::QUERYATOM_QUERY>();
+  query->setDescription("query");
+  mol.setAtomQuery(0, std::move(query));
+  mol.setAtomMonomerInfo(
+      0, std::make_unique<AtomMonomerInfo>(AtomMonomerInfo::OTHER, "name"));
+
+  RDMol other;
+  other.addAtom().setAtomicNum(7);
+  other.setSingleAtomProp("both", 0, std::string("a"));
+
+  const bool preserveProps = GENERATE(true, false);
+  CAPTURE(preserveProps);
+  mol.replaceAtom(0, other, 0, preserveProps);
+  CHECK(mol.getAtom(0).getAtomicNum() == 7);
+  CHECK(mol.getAtomDegree(0, NeighborType::EXPLICIT) == 1);
+  CHECK(mol.getAtomProp<std::string>("both", 0) == "a");
+  CHECK(mol.hasAtomProp("old", 0) == preserveProps);
+  CHECK(mol.getAtomQuery(0) == nullptr);
+  CHECK(mol.getAtomMonomerInfo(0) == nullptr);
+
+  mol.replaceAtom(0, mol, 0);
+  CHECK(mol.getAtomProp<std::string>("both", 0) == "a");
+  CHECK_THROWS_AS(mol.replaceAtom(2, other, 0), Invar::Invariant);
+  CHECK_THROWS_AS(mol.replaceAtom(0, other, 1), Invar::Invariant);
+}
+
+TEST_CASE("Replacing a bond") {
+  RDMol mol;
+  for (int i = 0; i < 3; ++i) {
+    mol.addAtom().setAtomicNum(6);
+  }
+  mol.getAtom(0).setNumImplicitHs(3);
+  mol.getAtom(1).setNumImplicitHs(1);
+  mol.addBond(0, 1, BondEnums::BondType::SINGLE);
+  mol.addBond(2, 1, BondEnums::BondType::SINGLE);
+  auto query = std::make_unique<RDMol::QUERYBOND_QUERY>();
+  query->setDescription("query");
+  mol.setBondQuery(1, std::move(query));
+
+  RDMol other;
+  other.addAtom();
+  other.addAtom();
+  other.addBond(0, 1, BondEnums::BondType::TRIPLE);
+
+  mol.replaceBond(0, other, 0);
+  CHECK(mol.getBond(0).getBondType() == BondEnums::BondType::TRIPLE);
+  CHECK(mol.getAtom(0).getNumImplicitHs() == 1);
+  CHECK(mol.getAtom(1).getNumImplicitHs() == 0);
+
+  // A bond of this molecule, which keeps its own atoms and query.
+  mol.replaceBond(0, mol, 1);
+  CHECK(mol.getBond(0).getBeginAtomIdx() == 0);
+  CHECK(mol.getBond(0).getEndAtomIdx() == 1);
+  CHECK(mol.getBondQuery(0)->getDescription() == "query");
+  CHECK(mol.getBondQuery(0) != mol.getBondQuery(1));
+  CHECK(mol.getAtom(0).getNumImplicitHs() == 1);
+  mol.replaceBond(1, other, 0);
+  CHECK(mol.getBondQuery(1) == nullptr);
+  CHECK_THROWS_AS(mol.replaceBond(2, other, 0), Invar::Invariant);
+  CHECK_THROWS_AS(mol.replaceBond(0, other, 1), Invar::Invariant);
+}
+
+TEST_CASE("Inserting a molecule") {
+  RDMol other;
+  for (int i = 0; i < 3; ++i) {
+    other.addAtom().setAtomicNum(6 + i);
+  }
+  other.addBond(1, 2, BondEnums::BondType::DOUBLE);
+  other.addBond(0, 1, BondEnums::BondType::SINGLE);
+  other.setSingleBondProp("bond", 1, std::string("b"));
+  auto query = std::make_unique<RDMol::QUERYBOND_QUERY>();
+  query->setDescription("query");
+  other.setBondQuery(0, std::move(query));
+  other.setSingleAtomProp(common_properties::_ringStereoAtoms, 0,
+                          std::vector<int>{3, -2}, true);
+  other.setSingleAtomProp(common_properties::_ringStereoOtherAtom, 0, 2u, true);
+  JointRingIds ids;
+  ids.joint = {4};
+  ids.excluded = {0, 5};
+  other.setSingleAtomProp(common_properties::_CXJointRingIDs, 1, ids);
+  v2::SubstanceGroup group(&other, "DAT");
+  group.setAtoms({0});
+  group.setParentAtoms({1});
+  group.setBonds({1});
+  group.addCState(1, RDGeom::Point3D());
+  group.addAttachPoint(0, 2, "1");
+  group.addAttachPoint(1, -1, "2");
+  addSubstanceGroup(other, group);
+
+  const bool same = GENERATE(true, false);
+  CAPTURE(same);
+  RDMol separate;
+  separate.addAtom();
+  separate.addAtom();
+  separate.addBond(0, 1, BondEnums::BondType::SINGLE);
+  separate.setSingleBondProp("own", 0, 1);
+  RDMol &mol = same ? other : separate;
+  const int atomOffset = mol.getNumAtoms();
+  const unsigned int bondOffset = mol.getNumBonds();
+  const unsigned int ringOffset = same ? 6 : 1;
+  const RDMol source(other);
+  mol.insertMol(other);
+
+  REQUIRE(mol.getNumAtoms() == atomOffset + source.getNumAtoms());
+  REQUIRE(mol.getNumBonds() == bondOffset + source.getNumBonds());
+  for (unsigned int bond = 0; bond < source.getNumBonds(); ++bond) {
+    const auto begin = source.getBond(bond).getBeginAtomIdx() + atomOffset;
+    const auto end = source.getBond(bond).getEndAtomIdx() + atomOffset;
+    CHECK(mol.getBond(bondOffset + bond).getBeginAtomIdx() == begin);
+    CHECK(mol.getBond(bondOffset + bond).getEndAtomIdx() == end);
+    CHECK(mol.getBondIndexBetweenAtoms(begin, end) == bondOffset + bond);
+  }
+  CHECK(mol.getAtomDegree(atomOffset + 1, NeighborType::EXPLICIT) == 2);
+  CHECK(mol.getBondProp<std::string>("bond", bondOffset + 1) == "b");
+  CHECK(!mol.hasBondProp("bond", bondOffset));
+  CHECK(mol.getBondQuery(bondOffset)->getDescription() == "query");
+  CHECK(mol.getBondQuery(bondOffset + 1) == nullptr);
+  CHECK(mol.getAtomProp<std::vector<int>>(common_properties::_ringStereoAtoms,
+                                          atomOffset) ==
+        std::vector<int>{3 + atomOffset, -2 - atomOffset});
+  CHECK(mol.getAtomProp<unsigned int>(common_properties::_ringStereoOtherAtom,
+                                      atomOffset) == 2u + atomOffset);
+  const auto newIds = mol.getAtomProp<JointRingIds>(
+      common_properties::_CXJointRingIDs, atomOffset + 1);
+  CHECK(newIds.joint == std::vector<unsigned int>{4 + ringOffset});
+  CHECK(newIds.excluded ==
+        std::vector<unsigned int>{ringOffset, 5 + ringOffset});
+
+  const v2::SubstanceGroup &added = mol.getSubstanceGroups().back();
+  const unsigned int offset = atomOffset;
+  CHECK(&added.getOwningMol() == &mol);
+  CHECK(added.getAtoms() == std::vector<unsigned int>{offset});
+  CHECK(added.getParentAtoms() == std::vector<unsigned int>{offset + 1});
+  CHECK(added.getBonds() == std::vector<unsigned int>{bondOffset + 1});
+  CHECK(added.getCStates()[0].bondIdx == bondOffset + 1);
+  CHECK(added.getAttachPoints()[0].aIdx == offset);
+  CHECK(added.getAttachPoints()[0].lvIdx == atomOffset + 2);
+  CHECK(added.getAttachPoints()[1].lvIdx == -1);
+}
+
+TEST_CASE("Inserting a molecule with stereo groups") {
+  auto makeMol = []() {
+    RDMol res;
+    for (int i = 0; i < 3; ++i) {
+      res.addAtom().setAtomicNum(6);
+    }
+    res.addBond(0, 1, BondEnums::BondType::SINGLE);
+    auto groups = std::make_unique<StereoGroups>();
+    groups->addGroup(StereoGroupType::STEREO_ABSOLUTE, {0}, {});
+    groups->addGroup(StereoGroupType::STEREO_AND, {1}, {0}, 5);
+    groups->setWriteID(1, 7);
+    res.setStereoGroups(std::move(groups));
+    return res;
+  };
+  RDMol mol = makeMol();
+  mol.insertMol(makeMol());
+
+  using Indices = std::vector<uint32_t>;
+  const StereoGroups &groups = *std::as_const(mol).getStereoGroups();
+  auto atomsOf = [&groups](uint32_t group) {
+    return Indices(groups.getAtoms(group).first, groups.getAtoms(group).second);
+  };
+  auto bondsOf = [&groups](uint32_t group) {
+    return Indices(groups.getBonds(group).first, groups.getBonds(group).second);
+  };
+  REQUIRE(groups.getNumGroups() == 3);
+  CHECK(atomsOf(0) == Indices{1});
+  CHECK(bondsOf(0) == Indices{0});
+  CHECK(groups.getReadID(0) == 5);
+  CHECK(groups.getWriteID(0) == 7);
+  CHECK(atomsOf(1) == Indices{4});
+  CHECK(bondsOf(1) == Indices{1});
+  CHECK(groups.getReadID(1) == 5);
+  CHECK(groups.getWriteID(1) == StereoGroups::undefinedGroupId);
+  CHECK(groups.getGroupType(2) == StereoGroupType::STEREO_ABSOLUTE);
+  CHECK(atomsOf(2) == Indices{0, 3});
 }
 
 TEST_CASE("Property storage") {
