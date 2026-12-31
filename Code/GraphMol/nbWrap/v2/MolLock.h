@@ -1,0 +1,186 @@
+//
+//  Copyright (C) 2026 RDKit contributors
+//
+//   @@ All Rights Reserved @@
+//  This file is part of the RDKit.
+//  The contents are covered by the terms of the BSD license
+//  which is included in the file license.txt, found at the root
+//  of the RDKit source tree.
+//
+/*! \file MolLock.h
+
+  \brief The lock rules for the RDMol behind a Python v2.Mol.
+
+  The functions take the type that releases the GIL while it exists as
+  \c GilRelease, so that this file needs no Python and
+  V2/catch_mol_lock.cpp can test it under ThreadSanitizer. Bindings call the
+  functions of the same names in MolHolder.h.
+*/
+#ifndef RD_V2_PYTHON_MOLLOCK_H
+#define RD_V2_PYTHON_MOLLOCK_H
+
+#include <GraphMol/V2/RDMol.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <shared_mutex>
+#include <utility>
+#include <vector>
+
+namespace RDKit::v2::python {
+
+//! How many times atoms and bonds have been removed from a molecule.
+struct Removals {
+  std::uint64_t atoms = 0;
+  std::uint64_t bonds = 0;
+};
+
+//! An RDMol shared with Python, with a lock that keeps writers from racing
+//! readers once bindings release the GIL.
+/*!
+  Bindings reach the molecule only through readMol, readMols, writeMol, and
+  writeMolFrom in MolHolder.h. None waits on a lock while holding the GIL, and
+  each drops its locks before taking the GIL back: RDKit's log can be redirected
+  to Python, so a C++ call that holds the lock may need the GIL, and a thread
+  waiting on the lock with the GIL held would deadlock against it.
+*/
+struct MolHolder {
+  explicit MolHolder(RDMol &&rdmol) : mol(std::move(rdmol)) {}
+  MolHolder(const MolHolder &) = delete;
+  MolHolder &operator=(const MolHolder &) = delete;
+
+  RDMol mol;
+  //! Counted by writeMol, and guarded by the lock as the molecule is.
+  Removals removals;
+  std::shared_mutex lock;
+};
+
+//! Counts a removal if the molecule has fewer atoms or bonds when this is
+//! destroyed than when it was made.
+class RemovalCounter {
+ public:
+  explicit RemovalCounter(MolHolder &holder)
+      : d_holder(holder),
+        d_numAtoms(holder.mol.getNumAtoms()),
+        d_numBonds(holder.mol.getNumBonds()) {}
+  RemovalCounter(const RemovalCounter &) = delete;
+  RemovalCounter &operator=(const RemovalCounter &) = delete;
+  ~RemovalCounter() {
+    d_holder.removals.atoms += d_holder.mol.getNumAtoms() < d_numAtoms;
+    d_holder.removals.bonds += d_holder.mol.getNumBonds() < d_numBonds;
+  }
+
+ private:
+  MolHolder &d_holder;
+  const std::uint32_t d_numAtoms;
+  const std::uint32_t d_numBonds;
+};
+
+namespace detail {
+
+//! Calls \c f with the molecule under the shared lock and returns its result.
+/*!
+  With \c releaseGil the GIL is released for the whole call, so other Python
+  threads run while \c f works. Without it the lock is first tried with the
+  GIL held, which suits calls too short to be worth releasing it, and the GIL
+  is released only to wait. \c f must not touch Python objects.
+*/
+template <class GilRelease, class F>
+auto readMol(MolHolder &holder, F &&f, bool releaseGil = true) {
+  if (!releaseGil && holder.lock.try_lock_shared()) {
+    std::shared_lock guard(holder.lock, std::adopt_lock);
+    return f(std::as_const(holder.mol));
+  }
+  const GilRelease release;
+  std::shared_lock guard(holder.lock);
+  return f(std::as_const(holder.mol));
+}
+
+//! Calls \c f with the molecules under their shared locks, with the GIL
+//! released, and returns its result.
+/*!
+  \c f receives a pointer to each holder's molecule, or null for a null
+  holder. The locks are taken once each, in address order, so that two calls
+  over the same molecules cannot each hold a lock the other waits on while a
+  writer waits too. \c f must not touch Python objects.
+*/
+template <class GilRelease, class F>
+auto readMols(const std::vector<MolHolder *> &holders, F &&f) {
+  std::vector<MolHolder *> ordered;
+  std::vector<const RDMol *> mols;
+  mols.reserve(holders.size());
+  for (MolHolder *holder : holders) {
+    if (holder) {
+      ordered.push_back(holder);
+    }
+    mols.push_back(holder ? &holder->mol : nullptr);
+  }
+  std::sort(ordered.begin(), ordered.end(), std::less<MolHolder *>());
+  ordered.erase(std::unique(ordered.begin(), ordered.end()), ordered.end());
+  const GilRelease release;
+  std::vector<std::shared_lock<std::shared_mutex>> guards;
+  guards.reserve(ordered.size());
+  for (MolHolder *holder : ordered) {
+    guards.emplace_back(holder->lock);
+  }
+  return f(std::as_const(mols));
+}
+
+//! Calls \c f with the molecule under the exclusive lock and returns its
+//! result.
+/*!
+  \c releaseGil works as for readMol. \c f must not touch Python objects, nor
+  remove atoms or bonds and add as many, which would not count as a removal.
+*/
+template <class GilRelease, class F>
+auto writeMol(MolHolder &holder, F &&f, bool releaseGil = true) {
+  if (!releaseGil && holder.lock.try_lock()) {
+    std::unique_lock guard(holder.lock, std::adopt_lock);
+    RemovalCounter counter(holder);
+    return f(holder.mol);
+  }
+  const GilRelease release;
+  std::unique_lock guard(holder.lock);
+  RemovalCounter counter(holder);
+  return f(holder.mol);
+}
+
+//! Calls \c f with \c target under its exclusive lock and \c source under its
+//! shared lock, and returns its result.
+/*!
+  The holders may be the same. \c releaseGil works as for readMol. \c f must
+  keep the rules for writeMol.
+*/
+template <class GilRelease, class F>
+auto writeMolFrom(MolHolder &target, MolHolder &source, F &&f,
+                  bool releaseGil = true) {
+  if (&target == &source) {
+    return detail::writeMol<GilRelease>(
+        target, [&f](RDMol &mol) { return f(mol, std::as_const(mol)); },
+        releaseGil);
+  }
+  // std::lock and std::try_lock hold neither lock while they wait for the
+  // other, so calls in opposite directions cannot deadlock.
+  if (!releaseGil) {
+    std::unique_lock targetGuard(target.lock, std::defer_lock);
+    std::shared_lock sourceGuard(source.lock, std::defer_lock);
+    if (std::try_lock(targetGuard, sourceGuard) == -1) {
+      RemovalCounter counter(target);
+      return f(target.mol, std::as_const(source.mol));
+    }
+  }
+  const GilRelease release;
+  std::unique_lock targetGuard(target.lock, std::defer_lock);
+  std::shared_lock sourceGuard(source.lock, std::defer_lock);
+  std::lock(targetGuard, sourceGuard);
+  RemovalCounter counter(target);
+  return f(target.mol, std::as_const(source.mol));
+}
+
+}  // namespace detail
+
+}  // namespace RDKit::v2::python
+
+#endif
