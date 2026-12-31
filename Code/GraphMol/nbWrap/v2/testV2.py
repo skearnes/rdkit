@@ -1611,6 +1611,13 @@ def bond_state(bond):
           bond.GetIsConjugated(), bond.GetPropsAsDict(includeComputed=False))
 
 
+def stereo_groups(mol):
+  """Returns the type, atoms, bonds, and IDs of a v1 molecule's stereo groups."""
+  return [(group.GetGroupType(), [atom.GetIdx() for atom in group.GetAtoms()],
+           [bond.GetIdx() for bond in group.GetBonds()], group.GetReadId(), group.GetWriteId())
+          for group in mol.GetStereoGroups()]
+
+
 class TestEditing(unittest.TestCase):
 
   def assert_same_mol(self, v1, mol):
@@ -1724,6 +1731,150 @@ class TestEditing(unittest.TestCase):
             getattr(mol, method)()
             batch = not batch
           self.assert_same_mol(v1, mol)
+
+  def test_insert_mol_matches_v1(self):
+    smiles = CX_SMILES + ["C[C@H]1CC[C@@H](F)CC1", "C/C=C/C", "CC.[13CH4:3]"]
+    pairs = list(itertools.product(smiles, repeat=2))
+    for first, second in random.Random(0).sample(pairs, 300):
+      with self.subTest(first=first, second=second):
+        v1, other = Chem.RWMol(Chem.MolFromSmiles(first)), Chem.MolFromSmiles(second)
+        mol, v2_other = v2.Mol(v1), v2.Mol(other)
+        before = v2.MolToCXSmiles(v2_other)
+        v1.InsertMol(other)
+        mol.InsertMol(v2_other)
+        self.assert_same_mol(v1, mol)
+        self.assertEqual([atom.GetPropsAsDict() for atom in mol.GetAtoms()],
+                         [{key: value for key, value in atom.GetPropsAsDict().items()
+                           if key != "__computedProps"} for atom in v1.GetAtoms()])
+        self.assertEqual(stereo_groups(mol.ToV1()), stereo_groups(v1))
+        self.assertEqual(v2.MolToCXSmiles(mol), Chem.MolToCXSmiles(v1))
+        self.assertEqual(v2.MolToCXSmiles(v2_other), before)
+
+  def test_insert_mol_conformers_match_v1(self):
+    for ids, other_ids in itertools.product(([], [0], [3], [0, 1], [2, 5]), repeat=2):
+      with self.subTest(ids=ids, other_ids=other_ids):
+        v1 = Chem.RWMol(with_conformers("CO", ids))
+        other = with_conformers("CCN", other_ids)
+        mol = v2.Mol(v1)
+        v1.InsertMol(other)
+        mol.InsertMol(v2.Mol(other))
+        self.assert_same_mol(v1, mol)
+        self.assertEqual([mol.GetConformerId(k) for k in range(mol.GetNumConformers())],
+                         [conformer.GetId() for conformer in v1.GetConformers()])
+
+  def test_insert_mol_into_itself(self):
+    for smiles in CX_SMILES:
+      with self.subTest(smiles=smiles):
+        v1 = Chem.RWMol(Chem.MolFromSmiles(smiles))
+        mol = v2.Mol(v1)
+        v1.InsertMol(Chem.Mol(v1))
+        mol.InsertMol(mol)
+        self.assert_same_mol(v1, mol)
+        self.assertEqual(v2.MolToCXSmiles(mol), Chem.MolToCXSmiles(v1))
+
+  def test_insert_mol_keeps_handles(self):
+    mol = v2.MolFromSmiles("CO")
+    atom, bond = mol.GetAtomWithIdx(1), mol.GetBondWithIdx(0)
+    mol.InsertMol(v2.MolFromSmiles("CCN"))
+    self.assertEqual((atom.GetSymbol(), bond.GetEndAtomIdx()), ("O", 1))
+    self.assertEqual(v2.MolToSmiles(mol), "CCN.CO")
+
+  def test_replace_atom_matches_v1(self):
+    for smiles in SMILES + CX_SMILES:
+      v1 = Chem.RWMol(with_conformers(smiles, [0]))
+      v1.GetAtomWithIdx(0).SetProp("old", "text")
+      mol = v2.Mol(v1)
+      with self.subTest(smiles=smiles):
+        for index in range(v1.GetNumAtoms()):
+          new_atom, v2_new_atom = Chem.Atom(7), v2.Atom(7)
+          for atom in (new_atom, v2_new_atom):
+            atom.SetIntProp("new", index)
+            atom.SetFormalCharge(1)
+          v1.ReplaceAtom(index, new_atom)
+          mol.ReplaceAtom(index, v2_new_atom)
+          self.assert_same_mol(v1, mol)
+        self.assertEqual(stereo_groups(mol.ToV1()), stereo_groups(v1))
+        # Atoms of the molecule itself.
+        for index, new_index in ((0, -1), (-1, 0), (0, 0)):
+          index, new_index = index % v1.GetNumAtoms(), new_index % v1.GetNumAtoms()
+          v1.ReplaceAtom(index, v1.GetAtomWithIdx(new_index))
+          mol.ReplaceAtom(index, mol.GetAtomWithIdx(new_index))
+          self.assert_same_mol(v1, mol)
+
+  def test_replace_bond_matches_v1(self):
+    donor = Chem.MolFromSmiles("CC=CC#CC:C->[Fe]", sanitize=False)
+    for bond in donor.GetBonds():
+      bond.SetIntProp("new", bond.GetIdx())
+    v2_donor = v2.Mol(donor)
+    for smiles in SMILES + CX_SMILES + ["[CH3][CH2][NH]O"]:
+      for new_index in range(donor.GetNumBonds()):
+        for keep_groups in (True, False):
+          v1 = Chem.RWMol(Chem.MolFromSmiles(smiles))
+          # v2's fixed count, which v1 would add computed hydrogens to.
+          for atom in v1.GetAtoms():
+            if atom.GetNumExplicitHs():
+              atom.SetNoImplicit(True)
+          mol = v2.Mol(v1)
+          for index in range(v1.GetNumBonds()):
+            with self.subTest(smiles=smiles, index=index, new=new_index, keep=keep_groups):
+              v1.ReplaceBond(index, donor.GetBondWithIdx(new_index), keepSGroups=keep_groups)
+              mol.ReplaceBond(index, v2_donor.GetBondWithIdx(new_index), keepSGroups=keep_groups)
+              v1_groups = Chem.GetMolSubstanceGroups(v1)
+              v2_groups = Chem.GetMolSubstanceGroups(mol.ToV1())
+              self.assertEqual([list(group.GetBonds()) for group in v2_groups],
+                               [list(group.GetBonds()) for group in v1_groups])
+              self.assertEqual([bond_state(bond) for bond in mol.GetBonds()],
+                               [bond_state(bond) for bond in v1.GetBonds()])
+          v1.UpdatePropertyCache(strict=False)
+          mol.UpdatePropertyCache(strict=False)
+          self.assertEqual([atom.GetTotalNumHs() for atom in mol.GetAtoms()],
+                           [atom.GetTotalNumHs() for atom in v1.GetAtoms()])
+
+  def test_replace_bond_keeps_stereo_atoms_that_are_neighbors(self):
+    cis, trans = (v2.MolFromSmiles(smiles) for smiles in ("F/C=C\\F", "F/C=C/F"))
+    for mol in (cis, trans):
+      bond = mol.GetBondWithIdx(1)
+      bond.SetStereo(Chem.BondStereo.STEREOCIS if mol is cis else Chem.BondStereo.STEREOTRANS)
+    cis.ReplaceBond(1, trans.GetBondWithIdx(1))
+    bond = cis.GetBondWithIdx(1)
+    self.assertEqual((bond.GetStereo(), bond.GetStereoAtoms()),
+                     (Chem.BondStereo.STEREOTRANS, [0, 3]))
+    mol = v2.MolFromSmiles("CCCCC=C")
+    mol.ReplaceBond(4, trans.GetBondWithIdx(1))
+    bond = mol.GetBondWithIdx(4)
+    self.assertEqual((bond.GetBondType(), bond.GetStereo(), bond.GetStereoAtoms()),
+                     (Chem.BondType.DOUBLE, Chem.BondStereo.STEREONONE, []))
+
+  def test_replace_preserving_props(self):
+    # v1 drops the new atom's and bond's properties (skearnes/rdkit#159).
+    mol, donor = v2.MolFromSmiles("CC"), v2.MolFromSmiles("NN")
+    for target, source, replace in ((mol.GetAtomWithIdx(0), donor.GetAtomWithIdx(0),
+                                     mol.ReplaceAtom),
+                                    (mol.GetBondWithIdx(0), donor.GetBondWithIdx(0),
+                                     mol.ReplaceBond)):
+      with self.subTest(function=replace.__name__):
+        target.SetProp("both", "old")
+        target.SetProp("old", "old")
+        source.SetIntProp("both", 1)
+        source.SetProp("new", "new")
+        replace(0, source, preserveProps=True)
+        self.assertEqual(target.GetPropsAsDict(includePrivate=False),
+                         {"both": 1, "old": "old", "new": "new"})
+        replace(0, source)
+        self.assertEqual(target.GetPropsAsDict(includePrivate=False), {"both": 1, "new": "new"})
+
+  def test_replace_errors(self):
+    mol = v2.MolFromSmiles("CO")
+    with self.assertRaisesRegex(RuntimeError, "Range Error"):
+      mol.ReplaceAtom(2, v2.Atom(6))
+    with self.assertRaisesRegex(RuntimeError, "Range Error"):
+      mol.ReplaceBond(1, mol.GetBondWithIdx(0))
+    stale, stale_bond = mol.GetAtomWithIdx(0), mol.GetBondWithIdx(0)
+    other = v2.MolFromSmiles("CO")
+    mol.RemoveAtom(1)
+    for replace, handle in ((other.ReplaceAtom, stale), (other.ReplaceBond, stale_bond)):
+      with self.assertRaisesRegex(RuntimeError, "Get it from the molecule again"):
+        replace(0, handle)
 
   def test_add_bond_clears_the_cached_valences(self):
     mol = v2.MolFromSmiles("C.C.C")
@@ -2048,6 +2199,25 @@ class TestThreads(unittest.TestCase):
 
     self.run_threads(edit, read, read, read)
     self.assertEqual(mol.GetNumAtoms(), 20)
+
+  def test_concurrent_inserts_in_both_directions(self):
+    first, second = v2.MolFromSmiles("CO"), v2.MolFromSmiles("NCC")
+    atom, second_atom = first.GetAtomWithIdx(0), second.GetAtomWithIdx(0)
+
+    def copy_atoms(target, source):
+      for _ in range(500):
+        target.AddAtom(source)
+        target.ReplaceAtom(1, source)
+
+    def insert(target, source):
+      for _ in range(5):
+        target.InsertMol(source)
+
+    self.run_threads(lambda: copy_atoms(first, second_atom), lambda: copy_atoms(second, atom),
+                     lambda: insert(first, second), lambda: insert(second, first),
+                     lambda: insert(first, first))
+    self.assertGreaterEqual(first.GetNumAtoms(), 502)
+    self.assertGreaterEqual(second.GetNumAtoms(), 503)
 
   def test_concurrent_properties(self):
     mol = v2.Mol(Chem.MolFromSmiles("C" * 20))

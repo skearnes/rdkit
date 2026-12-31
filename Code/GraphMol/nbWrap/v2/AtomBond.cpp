@@ -543,17 +543,48 @@ void defineMolMethods(nb::class_<MolHolder> &mol) {
       .def(
           "AddAtom",
           [](MolHolder &self, AtomHandle &atom) {
-            // The atom may belong to this molecule, so its lock is dropped
-            // before this one's is taken.
-            const RDMol source = copyAtom(atom);
-            return writeMol(
-                self,
-                [&source](RDMol &rdmol) { return rdmol.addAtom(source, 0); },
-                false);
+            return writeFromHandle(
+                self, atom,
+                [](RDMol &rdmol, const RDMol &source, uint32_t index) {
+                  return rdmol.addAtom(source, index);
+                });
           },
           "atom"_a,
           "Adds a copy of an atom, without its bonds, and returns the new "
           "atom's index.")
+      .def(
+          "ReplaceAtom",
+          [](MolHolder &self, uint32_t index, AtomHandle &newAtom, bool,
+             bool preserveProps) {
+            writeFromHandle(
+                self, newAtom,
+                [&](RDMol &rdmol, const RDMol &source, uint32_t newIndex) {
+                  rdmol.replaceAtom(index, source, newIndex, preserveProps);
+                });
+          },
+          "index"_a, "newAtom"_a, "updateLabel"_a = false,
+          "preserveProps"_a = false,
+          "Replaces an atom with a copy of another, keeping its index, bonds, "
+          "and coordinates. With preserveProps it keeps the properties that "
+          "newAtom does not have. updateLabel has no effect, as in v1.")
+      .def(
+          "ReplaceBond",
+          [](MolHolder &self, uint32_t index, BondHandle &newBond,
+             bool preserveProps, bool keepSGroups) {
+            writeFromHandle(
+                self, newBond,
+                [&](RDMol &rdmol, const RDMol &source, uint32_t newIndex) {
+                  rdmol.replaceBond(index, source, newIndex, preserveProps,
+                                    keepSGroups);
+                });
+          },
+          "index"_a, "newBond"_a, "preserveProps"_a = false,
+          "keepSGroups"_a = true,
+          "Replaces a bond with a copy of another, keeping its index and "
+          "atoms. A higher bond order takes hydrogens from atoms with a fixed "
+          "count of them. With preserveProps the bond keeps the properties "
+          "that newBond does not have. Without keepSGroups, the substance "
+          "groups that refer to it are removed.")
       .def(
           "GetRingInfo",
           [](MolHolder &self) {

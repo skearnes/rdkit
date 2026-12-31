@@ -97,6 +97,21 @@ auto writeHandle(Handle &handle, F &&f) {
       false);
 }
 
+//! Calls \c f with the molecule of \c target, and with the handle's molecule
+//! and index, as writeMolFrom does, without releasing the GIL unless it has to
+//! wait. Throws if the handle is stale.
+template <class Handle, class F>
+auto writeFromHandle(MolHolder &target, Handle &handle, F &&f) {
+  auto &holder = holderOf(handle);
+  return writeMolFrom(
+      target, holder,
+      [&](RDMol &mol, const RDMol &source) {
+        checkCurrent(handle, holder);
+        return f(mol, source, handle.index);
+      },
+      false);
+}
+
 }  // namespace RDKit::v2::python
 
 #endif

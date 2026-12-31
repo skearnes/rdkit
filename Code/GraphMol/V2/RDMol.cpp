@@ -10,6 +10,7 @@
 //
 #include <GraphMol/V2/RDMol.h>
 
+#include <GraphMol/JointRing.h>
 #include <GraphMol/PeriodicTable.h>
 #include <GraphMol/SanitException.h>
 #include <GraphMol/V2/MolAccess.h>
@@ -1508,6 +1509,102 @@ void RDMol::clearPropertyCache() {
   }
 }
 
+namespace {
+
+std::vector<uint32_t> offsetBy(std::vector<uint32_t> indices, uint32_t offset) {
+  for (uint32_t &index : indices) {
+    index += offset;
+  }
+  return indices;
+}
+
+//! Returns the largest joint ring ID that an atom's ring query refers to, or 0.
+unsigned int maxJointRingId(const RDMol &mol) {
+  unsigned int res = 0;
+  for (atomindex_t atom = 0; atom < mol.getNumAtoms(); ++atom) {
+    JointRingIds ids;
+    if (mol.getAtomPropIfPresent(common_properties::_CXJointRingIDs, atom,
+                                 ids)) {
+      for (const auto &group : {ids.excluded, ids.joint}) {
+        for (const auto id : group) {
+          res = std::max(res, id);
+        }
+      }
+    }
+  }
+  return res;
+}
+
+//! Updates the properties of an atom copied by RDMol::insertMol that refer to
+//! other atoms by index, or to joint rings by ID.
+void updateAtomReferences(RDMol &mol, atomindex_t atom, uint32_t atomOffset,
+                          unsigned int jointRingOffset) {
+  // The entries are one more than an atom index, negated when the two atoms'
+  // chiral tags differ.
+  std::vector<int> ringStereoAtoms;
+  if (mol.getAtomPropIfPresent(common_properties::_ringStereoAtoms, atom,
+                               ringStereoAtoms)) {
+    for (int &entry : ringStereoAtoms) {
+      entry += entry < 0 ? -int(atomOffset) : int(atomOffset);
+    }
+    mol.setSingleAtomProp(common_properties::_ringStereoAtoms, atom,
+                          ringStereoAtoms, true);
+  }
+  unsigned int otherAtom = 0;
+  if (mol.getAtomPropIfPresent(common_properties::_ringStereoOtherAtom, atom,
+                               otherAtom)) {
+    mol.setSingleAtomProp(common_properties::_ringStereoOtherAtom, atom,
+                          otherAtom + atomOffset, true);
+  }
+  JointRingIds ids;
+  if (mol.getAtomPropIfPresent(common_properties::_CXJointRingIDs, atom, ids)) {
+    for (auto *group : {&ids.excluded, &ids.joint}) {
+      for (auto &id : *group) {
+        id += jointRingOffset;
+      }
+    }
+    mol.setSingleAtomProp(common_properties::_CXJointRingIDs, atom, ids);
+  }
+}
+
+//! Adds stereo groups to those of \c mol, whose absolute groups and the added
+//! ones merge into one at the end.
+void insertStereoGroups(RDMol &mol, const StereoGroups &added,
+                        uint32_t atomOffset, uint32_t bondOffset) {
+  auto res = std::make_unique<StereoGroups>();
+  std::vector<uint32_t> absoluteAtoms;
+  std::vector<uint32_t> absoluteBonds;
+  auto append = [&](const StereoGroups &groups, uint32_t firstAtom,
+                    uint32_t firstBond, bool keepWriteIds) {
+    for (uint32_t i = 0; i < groups.getNumGroups(); ++i) {
+      const auto [atomsBegin, atomsEnd] = groups.getAtoms(i);
+      const auto [bondsBegin, bondsEnd] = groups.getBonds(i);
+      const auto atoms = offsetBy({atomsBegin, atomsEnd}, firstAtom);
+      const auto bonds = offsetBy({bondsBegin, bondsEnd}, firstBond);
+      if (groups.getGroupType(i) == StereoGroupType::STEREO_ABSOLUTE) {
+        absoluteAtoms.insert(absoluteAtoms.end(), atoms.begin(), atoms.end());
+        absoluteBonds.insert(absoluteBonds.end(), bonds.begin(), bonds.end());
+        continue;
+      }
+      res->addGroup(groups.getGroupType(i), atoms, bonds, groups.getReadID(i));
+      if (keepWriteIds) {
+        res->setWriteID(res->getNumGroups() - 1, groups.getWriteID(i));
+      }
+    }
+  };
+  if (const StereoGroups *groups = std::as_const(mol).getStereoGroups()) {
+    append(*groups, 0, 0, true);
+  }
+  append(added, atomOffset, bondOffset, false);
+  if (!absoluteAtoms.empty() || !absoluteBonds.empty()) {
+    res->addGroup(StereoGroupType::STEREO_ABSOLUTE, absoluteAtoms,
+                  absoluteBonds);
+  }
+  mol.setStereoGroups(std::move(res));
+}
+
+}  // namespace
+
 AtomData &RDMol::addAtom() {
   const atomindex_t newAtomIndex = atomData.size();
   auto &newAtom = atomData.emplace_back();
@@ -1541,26 +1638,187 @@ AtomData &RDMol::addAtom() {
 }
 
 atomindex_t RDMol::addAtom(const RDMol &other, atomindex_t atomIndex) {
-  // Copied first, since adding the atom can move other's storage if other is
-  // this molecule.
-  const AtomData data = other.getAtom(atomIndex);
-  std::unique_ptr<QUERYATOM_QUERY> query;
-  if (const auto *otherQuery = other.getAtomQuery(atomIndex)) {
-    query.reset(otherQuery->copy());
+  URANGE_CHECK(atomIndex, other.getNumAtoms());
+  addAtom();
+  const atomindex_t newIndex = getNumAtoms() - 1;
+  replaceAtom(newIndex, other, atomIndex);
+  return newIndex;
+}
+
+void RDMol::replaceAtom(atomindex_t atomIndex, const RDMol &other,
+                        atomindex_t otherIndex, bool preserveProps) {
+  URANGE_CHECK(atomIndex, getNumAtoms());
+  URANGE_CHECK(otherIndex, other.getNumAtoms());
+  if (&other == this && atomIndex == otherIndex) {
+    return;
   }
-  std::unique_ptr<AtomMonomerInfo> info;
-  if (const auto *otherInfo = other.getAtomMonomerInfo(atomIndex)) {
-    info.reset(otherInfo->copy());
+  atomData[atomIndex] = other.atomData[otherIndex];
+
+  if (!preserveProps) {
+    clearSingleElementAllProps(RDProperties::Scope::ATOM, atomIndex, false);
+  }
+  copyElementProps(RDProperties::Scope::ATOM, atomIndex, other, otherIndex);
+
+  const auto *query = other.getAtomQuery(otherIndex);
+  if (query != nullptr || hasAtomQuery(atomIndex)) {
+    setAtomQuery(atomIndex, std::unique_ptr<QUERYATOM_QUERY>(
+                                query ? query->copy() : nullptr));
+  }
+  const auto *info = other.getAtomMonomerInfo(otherIndex);
+  setAtomMonomerInfo(atomIndex, std::unique_ptr<AtomMonomerInfo>(
+                                    info ? info->copy() : nullptr));
+}
+
+void RDMol::replaceBond(uint32_t bondIndex, const RDMol &other,
+                        uint32_t otherIndex, bool preserveProps,
+                        bool keepSubstanceGroups) {
+  URANGE_CHECK(bondIndex, getNumBonds());
+  URANGE_CHECK(otherIndex, other.getNumBonds());
+  if (!keepSubstanceGroups) {
+    removeSubstanceGroupsReferencingBonds(*this, {bondIndex});
+  }
+  if (&other == this && bondIndex == otherIndex) {
+    return;
   }
 
-  addAtom() = data;
-  const atomindex_t newIndex = getNumAtoms() - 1;
-  copyElementProps(RDProperties::Scope::ATOM, newIndex, other, atomIndex);
-  if (query) {
-    setAtomQuery(newIndex, std::move(query));
+  BondData &bond = bondData[bondIndex];
+  const BondData old = bond;
+  bond = other.bondData[otherIndex];
+  bond.beginAtomIdx = old.beginAtomIdx;
+  bond.endAtomIdx = old.endAtomIdx;
+  auto isNeighbor = [this](atomindex_t atom, atomindex_t neighbor) {
+    return neighbor < getNumAtoms() &&
+           getBondIndexBetweenAtoms(atom, neighbor) !=
+               std::numeric_limits<uint32_t>::max();
+  };
+  if (!isNeighbor(bond.beginAtomIdx, bond.stereoAtoms[0]) ||
+      !isNeighbor(bond.endAtomIdx, bond.stereoAtoms[1])) {
+    bond.clearStereoAtoms();
+    if (bond.getStereo() == BondEnums::BondStereo::STEREOCIS ||
+        bond.getStereo() == BondEnums::BondStereo::STEREOTRANS) {
+      bond.setStereo(BondEnums::BondStereo::STEREONONE);
+    }
   }
-  setAtomMonomerInfo(newIndex, std::move(info));
-  return newIndex;
+
+  const int twiceOrderIncrease = int(getTwiceBondType(bond.getBondType())) -
+                                 int(getTwiceBondType(old.getBondType()));
+  if (twiceOrderIncrease > 0) {
+    for (atomindex_t atomIndex : {bond.beginAtomIdx, bond.endAtomIdx}) {
+      AtomData &atom = atomData[atomIndex];
+      if (atom.getImplicitHsFixed() && atom.getNumImplicitHs() > 0) {
+        const int twiceHs = 2 * int(atom.getNumImplicitHs());
+        atom.setNumImplicitHs(std::max(twiceHs - twiceOrderIncrease, 0) / 2);
+      }
+    }
+  }
+
+  if (!preserveProps) {
+    clearSingleElementAllProps(RDProperties::Scope::BOND, bondIndex, false);
+  }
+  copyElementProps(RDProperties::Scope::BOND, bondIndex, other, otherIndex);
+
+  const auto *query = other.getBondQuery(otherIndex);
+  if (query != nullptr || hasBondQuery(bondIndex)) {
+    setBondQuery(bondIndex, std::unique_ptr<QUERYBOND_QUERY>(
+                                query ? query->copy() : nullptr));
+  }
+}
+
+void RDMol::insertMol(const RDMol &other) {
+  if (&other == this) {
+    const RDMol copy(other);
+    insertMol(copy);
+    return;
+  }
+  const uint32_t atomOffset = getNumAtoms();
+  const uint32_t bondOffset = getNumBonds();
+  const uint32_t numConformersBefore = numConformers;
+  const uint32_t numNewAtoms = other.getNumAtoms();
+  const uint32_t numNewBonds = other.getNumBonds();
+  const uint32_t jointRingOffset = maxJointRingId(*this) + 1;
+
+  for (atomindex_t atom = 0; atom < numNewAtoms; ++atom) {
+    addAtom(other, atom);
+    updateAtomReferences(*this, atomOffset + atom, atomOffset, jointRingOffset);
+  }
+
+  // The added atoms have no bonds to the earlier ones, so their adjacency lists
+  // follow those of the earlier atoms.
+  for (uint32_t atom = 0; atom <= numNewAtoms; ++atom) {
+    atomBondStarts[atomOffset + atom] =
+        2 * bondOffset + other.atomBondStarts[atom];
+  }
+  for (const uint32_t atom : other.otherAtomIndices) {
+    otherAtomIndices.push_back(atomOffset + atom);
+  }
+  for (const uint32_t bond : other.bondDataIndices) {
+    bondDataIndices.push_back(bondOffset + bond);
+  }
+  for (const BondData &source : other.bondData) {
+    BondData &bond = bondData.emplace_back(source);
+    bond.beginAtomIdx += atomOffset;
+    bond.endAtomIdx += atomOffset;
+    if (bond.hasStereoAtoms()) {
+      bond.stereoAtoms[0] += atomOffset;
+      bond.stereoAtoms[1] += atomOffset;
+    }
+  }
+  for (RDProperties::Property &property : properties) {
+    if (property.scope() == RDProperties::Scope::BOND) {
+      for (uint32_t bond = 0; bond < numNewBonds; ++bond) {
+        property.d_arrayData.appendElement();
+      }
+    }
+  }
+  if (!bondQueries.empty()) {
+    bondQueries.resize(getNumBonds());
+  }
+  for (uint32_t bond = 0; bond < numNewBonds; ++bond) {
+    copyElementProps(RDProperties::Scope::BOND, bondOffset + bond, other, bond);
+    if (const auto *query = other.getBondQuery(bond)) {
+      setBondQuery(bondOffset + bond,
+                   std::unique_ptr<QUERYBOND_QUERY>(query->copy()));
+    }
+  }
+
+  // addAtom puts atoms at the origin.
+  if (numConformersBefore == 0) {
+    for (uint32_t i = 0; i < other.numConformers; ++i) {
+      const uint32_t id = other.getConformerId(i);
+      const std::vector<double> origin(3 * size_t(getNumAtoms()), 0.0);
+      addConformer(origin.data(), id, other.is3DConformer(id));
+    }
+  }
+  if (numConformers == other.numConformers) {
+    for (uint32_t i = 0; i < numConformers; ++i) {
+      const double *source = other.conformerPositionData.data() +
+                             3 * other.conformerAtomCapacity * i;
+      std::copy(source, source + 3 * size_t(numNewAtoms),
+                conformerPositionData.data() +
+                    3 * (conformerAtomCapacity * i + atomOffset));
+    }
+  }
+
+  if (other.stereoGroups && other.stereoGroups->getNumGroups() > 0) {
+    insertStereoGroups(*this, *other.stereoGroups, atomOffset, bondOffset);
+  }
+  for (const SubstanceGroup &source : other.substanceGroups) {
+    SubstanceGroup group = source;
+    group.setOwningMol(this);
+    group.setAtoms(offsetBy(group.getAtoms(), atomOffset));
+    group.setBonds(offsetBy(group.getBonds(), bondOffset));
+    group.setParentAtoms(offsetBy(group.getParentAtoms(), atomOffset));
+    for (auto &state : group.getCStates()) {
+      state.bondIdx += bondOffset;
+    }
+    for (auto &point : group.getAttachPoints()) {
+      point.aIdx += atomOffset;
+      if (point.lvIdx != -1) {
+        point.lvIdx += static_cast<int>(atomOffset);
+      }
+    }
+    addSubstanceGroup(*this, std::move(group));
+  }
 }
 
 BondData &RDMol::addBond(uint32_t beginAtomIdx, uint32_t endAtomIdx,

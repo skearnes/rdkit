@@ -1529,6 +1529,38 @@ class RDKIT_GRAPHMOLV2_EXPORT RDMol {
   //! Adds a copy of an atom, with its properties, query, and monomer info, and
   //! returns the new atom's index. \c other may be this molecule.
   atomindex_t addAtom(const RDMol &other, atomindex_t atomIndex);
+  //! Replaces an atom's fields, properties, query, and monomer info with those
+  //! of an atom of \c other, which may be this molecule.
+  /*!
+    The atom keeps its index, bonds, coordinates, and membership in groups.
+    With \c preserveProps it also keeps the properties that the other atom does
+    not have.
+  */
+  void replaceAtom(atomindex_t atomIndex, const RDMol &other,
+                   atomindex_t otherIndex, bool preserveProps = false);
+  //! Replaces a bond's fields, properties, and query with those of a bond of
+  //! \c other, which may be this molecule.
+  /*!
+    The bond keeps its index and the atoms it joins. It takes the other bond's
+    stereo atoms only if they are neighbors of its own atoms here, and becomes
+    STEREONONE if it needs stereo atoms and has none. A higher bond order takes
+    hydrogens from atoms with a fixed count of them, as far as they have any.
+    With \c preserveProps it also keeps the properties that the other bond does
+    not have. Without \c keepSubstanceGroups the substance groups that refer to
+    the bond are removed.
+  */
+  void replaceBond(uint32_t bondIndex, const RDMol &other, uint32_t otherIndex,
+                   bool preserveProps = false, bool keepSubstanceGroups = true);
+  //! Adds copies of the atoms, bonds, stereo groups, and substance groups of
+  //! \c other, which may be this molecule.
+  /*!
+    Absolute stereo groups merge into one, and the added groups have no write
+    ID. If this molecule has no conformers it takes other's, with its earlier
+    atoms at the origin. If both have the same number, the added atoms take
+    their positions in order; otherwise they are at the origin. The properties
+    of \c other itself are not copied.
+  */
+  void insertMol(const RDMol &other);
   //! Add a new bond to the molecule between the atoms with the given indices.
   //! If updateAromaticity is true, the atoms will be marked as aromatic if the
   //! bond is aromatic.
