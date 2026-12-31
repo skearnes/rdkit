@@ -25,11 +25,11 @@ v2's code is in the `RDKit::v2` namespace, in `V2/` directories beside v1's (`Co
 
 - `RDMol` (`Code/GraphMol/V2/RDMol.h`): atoms and bonds as records addressed by index, with compressed adjacency lists, conformers in one buffer, and properties stored per property.
 - Handles (`AtomHandle` and `BondHandle` in `Code/GraphMol/V2/MolAccess.h`): an atom or bond as its molecule and an index, with v1's member names. `RDMol`'s `atoms()`, `bonds()`, `atomNeighbors()`, and `atomBonds()` return them, and the shared bodies read and edit both molecule types through them.
-- `toRDMol` and `toRWMol` (`Code/GraphMol/V2/RDMolConversion.h`): copies between the types that keep atom and bond order.
+- `toRDMol` and `toRWMol` (`Code/GraphMol/V2/RDMolConversion.h`): copies between the types that keep atom and bond order, and queries.
 - Ports of v1's ring finding, sanitization, Kekulization, aromaticity, stereo cleanup and perception, hydrogen removal, distance matrices, subgraph enumeration, canonical ranking, CIP labeling, fingerprint generators, and SMILES, CXSMILES, and mol block writers. Each takes v1's arguments and gives v1's results, except that:
   - A v2 function never writes to a `const` molecule. What v1 stores on its input, such as the SMILES writers' output order, v2 returns. Where v1 would compute something on its input first, such as the CIP labels that the fingerprints' chirality options read, v2 raises `ValueErrorException`.
   - v2 has no depictor. v1's mol block writers compute 2D coordinates for a molecule without a conformer when `includeStereo` is set; v2's raise `ValueErrorException` instead.
-  - v2 cannot build query atoms or bonds yet, so converting or parsing a molecule with them raises.
+  - v2 holds query atoms and bonds, which `RDMolFromSmarts` reads, but has no substructure search yet, and its writers raise for a molecule with them.
 - `rdkit.Chem.v2`: Python bindings ([Python](#python)).
 - `Code/Bench/data`: NVIDIA's curated SMILES sets, on which the v2 tests compare each port with v1.
 
@@ -43,7 +43,7 @@ Bugs found in v1 along the way are filed as issues on the fork.
 - Each atom holds one implicit-hydrogen count, either computed from the valence model or fixed. `setNumImplicitHs(n)` fixes it at `n`, and `setImplicitHsFixed(false)` makes it computed again. A fixed count stays as set when the atom's bonds change, as a bracket atom's does in v1.
 - `getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take an `AtomEnums::NeighborType`: `EXPLICIT`, `IMPLICIT`, or `ALL`. The caller always names one, since v1's `getDegree` and `getTotalNumHs` leave out what `ALL` includes.
 - Where v1 raises an atom's explicit-hydrogen count so that a hydrogen is not lost, v2 fixes the atom's count.
-- The conversions map v1's `noImplicit` to and from a fixed count, so a v1 atom with explicit hydrogens but without `noImplicit` comes back from a round trip with `noImplicit` set.
+- The conversions map v1's `noImplicit` to and from a fixed count, so a v1 atom with explicit hydrogens but without `noImplicit` comes back from a round trip with `noImplicit` set. Its `AtomImplicitValence` query reads 0 in v2, where v1 gives the hydrogens it computes.
 
 ## Threads
 

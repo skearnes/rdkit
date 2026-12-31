@@ -29,9 +29,12 @@
   count as explicit hydrogens with noImplicit. A v1 atom with explicit
   hydrogens and without noImplicit therefore comes back with noImplicit.
 
-  Query atoms and bonds, and atoms with macro atom information, have no
-  RDMol counterpart here; converting a molecule that has them throws
-  ValueErrorException.
+  Queries keep their class, values, negation, description, and type label, and
+  read each value with the function that their description names. The matches
+  that v1 stores in a recursive query are not copied.
+
+  Atoms with macro atom information have no RDMol counterpart here; converting a
+  molecule that has them throws ValueErrorException.
 */
 #pragma once
 
@@ -43,9 +46,9 @@ namespace RDKit::v2 {
 
 //! Returns an RDMol with the same contents as \c mol.
 /*!
-  \throws ValueErrorException if \c mol has query atoms or bonds, an atom
-  with macro atom information, or a conformer whose ID does not fit in an
-  int32_t.
+  \throws ValueErrorException if \c mol has a query whose class or description
+  is not one of RDKit's, an atom with macro atom information, or a conformer
+  whose ID does not fit in an int32_t.
 */
 RDKIT_GRAPHMOLV2_EXPORT RDMol toRDMol(const ROMol &mol);
 
@@ -53,8 +56,9 @@ RDKIT_GRAPHMOLV2_EXPORT RDMol toRDMol(const ROMol &mol);
 /*!
   ROMol merges absolute stereo groups, so several in \c mol become one.
 
-  \throws ValueErrorException if \c mol has query atoms or bonds, or an atom
-  whose bonds are not in index order, which ROMol cannot represent.
+  \throws ValueErrorException if \c mol has a query whose class or description
+  is not one of RDKit's, or an atom whose bonds are not in index order, which
+  ROMol cannot represent.
 */
 RDKIT_GRAPHMOLV2_EXPORT RWMol toRWMol(const RDMol &mol);
 

@@ -814,11 +814,11 @@ class TestParsing(unittest.TestCase):
           self.assertIsNone(v2.MolFromSmiles(smi))
       self.assertEqual(v2.MolFromSmiles("CC |foo|", params).GetNumAtoms(), 2)
 
-  def test_queries_raise(self):
-    with self.assertRaisesRegex(ValueError, "does not support query bonds"):
-      v2.MolFromSmiles("C~C")
-    with self.assertRaisesRegex(ValueError, "does not support query atoms"):
-      v2.MolFromSmiles("CO* |$;;star_e$|")
+  def test_queries(self):
+    for smi in ("C~C", "CO* |$;;star_e$|", "CC* |$;;Q_e$|"):
+      with self.subTest(smiles=smi):
+        self.assertEqual(Chem.MolToCXSmarts(v2.MolFromSmiles(smi).ToV1()),
+                         Chem.MolToCXSmarts(Chem.MolFromSmiles(smi)))
 
 
 # Writer inputs that SMILES and STEREO_SMILES lack: double-bond stereo across

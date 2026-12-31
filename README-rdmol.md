@@ -49,6 +49,7 @@ Removed:
 - `addAtom(other, atomIndex)`, which copies an atom with its properties, query, and monomer information, for the Python bindings' `AddAtom` ([#158](https://github.com/skearnes/rdkit/pull/158)).
 - `replaceAtom`, `replaceBond`, and `insertMol`, with v1's behavior on indices instead of pointers ([#162](https://github.com/skearnes/rdkit/pull/162)).
 - `v2::QueryOps::isMetal`, `hasComplexBondTypeQuery`, `hasBondTypeQuery`, and `isComplexQuery` for atom and bond queries (`87e582f40`, `057c89df6`, `a7b178274`).
+- `Code/GraphMol/V2/QueryOps.h`: ring, recursive, and property query classes, and conversions of queries to and from v1's (PRLINK). A recursive query holds its molecule but not its matches, so threads can share it.
 
 ## Fixes
 
