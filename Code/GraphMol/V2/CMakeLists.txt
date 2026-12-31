@@ -39,5 +39,12 @@ rdkit_catch_test(rdmolOpsCatch catch_rdmol_ops.cpp
 rdkit_catch_test(rdmolCanonCatch catch_rdmol_canon.cpp
         LINK_LIBRARIES SmilesParse GraphMolV2 v2CatchThreadsTag)
 
+rdkit_catch_test(molLockCatch catch_mol_lock.cpp
+        LINK_LIBRARIES GraphMolV2 v2CatchThreadsTag)
+if(RDK_BUILD_CPP_TESTS)
+  # A deadlock shows up as a timeout.
+  set_tests_properties(molLockCatch PROPERTIES TIMEOUT 300)
+endif()
+
 rdkit_catch_test(rdmolStereoCatch catch_rdmol_stereo.cpp
         LINK_LIBRARIES FileParsers SmilesParse GraphMolV2 v2CatchThreadsTag)
