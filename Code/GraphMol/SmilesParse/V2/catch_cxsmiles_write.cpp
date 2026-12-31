@@ -273,9 +273,10 @@ TEST_CASE("MolToCXSmiles matches v1 for each field") {
   UseLegacyStereoPerceptionFixture stereo(false);
   for (const auto &input : inputs()) {
     const v2::RDMol rdmol = v2::toRDMol(*input.mol);
+    CAPTURE(MolToCXSmiles(*input.mol));
     for (const auto flags : fieldFlags()) {
       for (const bool restore : {false, true}) {
-        CAPTURE(MolToCXSmiles(*input.mol), flags, restore);
+        CAPTURE(flags, restore);
         checkMolToCXSmiles(
             *input.mol, rdmol, {}, flags,
             restore ? RestoreBondDirOptionTrue : RestoreBondDirOptionClear);
@@ -299,9 +300,10 @@ TEST_CASE("MolToCXSmiles matches v1 for each write parameter") {
     if (input.getNumAtoms()) {
       roots.push_back(static_cast<int>(input.getNumAtoms()) - 1);
     }
+    CAPTURE(MolToCXSmiles(input));
     for (const auto mask : masks) {
       for (const auto rootedAtAtom : roots) {
-        CAPTURE(MolToCXSmiles(input), mask, rootedAtAtom);
+        CAPTURE(mask, rootedAtAtom);
         checkMolToCXSmiles(input, rdmol, paramsFor(mask, rootedAtAtom),
                            CX::CX_ALL, RestoreBondDirOptionClear);
       }
@@ -335,6 +337,7 @@ TEST_CASE("MolFragmentToCXSmiles matches v1") {
         evenBonds.push_back(bond->getIdx());
       }
     }
+    CAPTURE(MolToCXSmiles(input));
     // every atom, the even atoms, and all but the first atom
     for (unsigned int subset = 0; subset < 3; ++subset) {
       std::vector<int> atoms;
@@ -347,7 +350,7 @@ TEST_CASE("MolFragmentToCXSmiles matches v1") {
         continue;
       }
       for (unsigned int variant = 0; variant < 8; ++variant) {
-        CAPTURE(MolToCXSmiles(input), subset, variant);
+        CAPTURE(subset, variant);
         const auto params = paramsFor((variant & 4) ? 2 | 4 : 0, -1);
         const auto *bonds = (variant & 1) ? &evenBonds : nullptr;
         const auto *atomSyms = (variant & 2) ? &atomSymbols : nullptr;

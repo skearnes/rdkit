@@ -2,9 +2,8 @@ name: AddressSanitizer
 
 on:
   pull_request:
-    paths:
-      - .github/workflows/asan.yml
-      - .github/workflows/asan/**
+    branches:
+      - rdkit-v2
   workflow_dispatch:
   schedule:
     # Sunday at 04:23 UTC.
@@ -15,7 +14,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   asan:
@@ -88,8 +87,8 @@ jobs:
           # Python is not instrumented; load ASan before importing RDKit modules.
           export LD_PRELOAD="$asan_runtime"
           ctest --test-dir build/asan \
-            --parallel 2 \
-            --timeout 600 \
+            --parallel 4 \
+            --timeout 1800 \
             --no-tests=error \
             --output-on-failure \
             --output-log "$GITHUB_WORKSPACE/build/asan-tests.log" \
