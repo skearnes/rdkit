@@ -15,6 +15,7 @@ import gc
 import itertools
 import logging
 import os
+import random
 import re
 import tempfile
 import unittest
@@ -665,40 +666,18 @@ class TestArrays(unittest.TestCase):
           self.assertEqual(neighbors[span].tolist(), [a.GetIdx() for a in atom.GetNeighbors()])
           self.assertEqual(bonds[span].tolist(), [b.GetIdx() for b in atom.GetBonds()])
 
-  def test_views_are_read_only_zero_copy_and_keep_mol_alive(self):
-    mol = v2.Mol(Chem.MolFromSmiles("CCO"))
-    starts = mol.GetAdjacency()[0]
-    with self.assertRaisesRegex(ValueError, "read-only"):
-      starts[0] = 1
-    self.assertTrue(np.shares_memory(starts, mol.GetAdjacency()[0]))
-    positions = v2.Mol(with_conformers("CCO", [0])).GetConformerPositions()
-    with self.assertRaisesRegex(ValueError, "read-only"):
-      positions[0, 0] = 1.0
+  def test_arrays_keep_their_values_through_edits(self):
+    mol = v2.Mol(with_conformers("CCO", [0, 1]))
+    arrays = [*mol.GetAdjacency(), mol.GetConformerPositions(1), mol.GetAllConformerPositions()]
+    before = [array.tolist() for array in arrays]
+    mol.AddBond(2, mol.AddAtom(v2.Atom(6)), Chem.BondType.SINGLE)
+    mol.RemoveAtom(0)
+    self.assertEqual([array.tolist() for array in arrays], before)
+    arrays[-1][:] = 0.0
+    self.assertNotEqual(mol.GetAllConformerPositions().tolist(), np.zeros((2, 3, 3)).tolist())
     del mol
     gc.collect()
-    self.assertEqual(starts.tolist(), [0, 1, 3, 4])
-    self.assertEqual(positions[2].tolist(), [6.0, 7.0, 8.0])
-
-  def test_views_survive_in_place_functions(self):
-    in_place = [
-      v2.SanitizeMol, v2.Kekulize, v2.KekulizeIfPossible, v2.SetAromaticity, v2.Cleanup,
-      v2.CleanupOrganometallics, v2.AssignRadicals, v2.SetConjugation, v2.SetHybridization,
-      v2.CleanupChirality, v2.CleanupAtropisomers, v2.FastFindRings, v2.FindRingFamilies,
-      v2.GetSSSR, v2.GetSymmSSSR, v2.AssignStereochemistry, v2.SetBondStereoFromDirections,
-      lambda mol: v2.FindPotentialStereo(mol, cleanIt=True)
-    ]
-    # SanitizeMol turns the second molecule's Pt-N bond into a dative N->Pt bond.
-    for smi, sanitize in (("c1ccc2ccccc2c1O", True), ("[Pt]N(C)(C)C", False)):
-      with self.subTest(smiles=smi):
-        mol = v2.Mol(with_conformers(smi, [0, 1], sanitize=sanitize))
-        views = [*mol.GetAdjacency(), mol.GetAllConformerPositions()]
-        before = [view.tolist() for view in views]
-        for function in in_place:
-          function(mol)
-        after = [*mol.GetAdjacency(), mol.GetAllConformerPositions()]
-        for view, fresh, values in zip(views, after, before):
-          self.assertTrue(np.shares_memory(view, fresh))
-          self.assertEqual(view.tolist(), values)
+    self.assertEqual(arrays[0].tolist(), before[0])
 
   def test_positions(self):
     v1 = with_conformers("CCO", [3, 7])
@@ -711,7 +690,6 @@ class TestArrays(unittest.TestCase):
       np.testing.assert_array_equal(mol.GetConformerPositions(conf_id), expected)
       np.testing.assert_array_equal(every[k], expected)
     np.testing.assert_array_equal(mol.GetConformerPositions(), v1.GetConformer().GetPositions())
-    self.assertTrue(np.shares_memory(every, mol.GetConformerPositions(7)))
     with self.assertRaisesRegex(Chem.ConformerException, "Can't find conformation with ID: 5"):
       mol.GetConformerPositions(5)
 
@@ -721,8 +699,6 @@ class TestArrays(unittest.TestCase):
     expected = Chem.RemoveHs(v1)
     every = mol.GetAllConformerPositions()
     self.assertEqual(every.shape, (2, 3, 3))
-    # Each conformer keeps room for the removed hydrogens, so the slices are padded.
-    self.assertGreater(every.strides[0], every.shape[1] * 3 * every.itemsize)
     for k in range(2):
       np.testing.assert_array_equal(every[k], expected.GetConformer(k).GetPositions())
       np.testing.assert_array_equal(mol.GetConformerPositions(k), every[k])
@@ -1618,19 +1594,281 @@ class TestProperties(unittest.TestCase):
     self.assertEqual(v2.MolToCXSmiles(mol), Chem.MolToCXSmiles(v1))
     self.assertIn("atomNote", v2.MolToCXSmiles(mol))
 
-  def test_signatures_match_v1(self):
-    if not hasattr(Chem.Mol.SetProp, "__nb_signature__"):
-      self.skipTest("v1's bindings are not nanobind's")
-    for v1_class, v2_class in ((Chem.Mol, v2.Mol), (Chem.Atom, v2.Atom), (Chem.Bond, v2.Bond)):
-      names = [name for name in dir(v1_class) if "Prop" in name and "Cache" not in name]
-      self.assertGreater(len(names), 10)
-      for name in names:
-        with self.subTest(cls=v2_class.__name__, method=name):
-          expected = [(parameters[1:], defaults)
-                      for parameters, defaults in overloads(getattr(v1_class, name))]
-          actual = [(parameters[1:], defaults)
-                    for parameters, defaults in overloads(getattr(v2_class, name))]
-          self.assertEqual(actual, expected)
+
+def atom_state(atom):
+  """Returns the fields and properties that v1's and v2's atoms share."""
+  return (atom.GetAtomicNum(), atom.GetFormalCharge(), atom.GetIsotope(),
+          atom.GetNumRadicalElectrons(), atom.GetIsAromatic(), atom.GetChiralTag(),
+          atom.GetHybridization(), atom.GetAtomMapNum(), atom.NeedsUpdatePropertyCache(),
+          [neighbor.GetIdx() for neighbor in atom.GetNeighbors()],
+          [bond.GetIdx() for bond in atom.GetBonds()], atom.GetPropsAsDict(includeComputed=False))
+
+
+def bond_state(bond):
+  """Returns the fields and properties that v1's and v2's bonds share."""
+  return (bond.GetBeginAtomIdx(), bond.GetEndAtomIdx(), bond.GetBondType(), bond.GetBondDir(),
+          bond.GetStereo(), list(bond.GetStereoAtoms()), bond.GetIsAromatic(),
+          bond.GetIsConjugated(), bond.GetPropsAsDict(includeComputed=False))
+
+
+class TestEditing(unittest.TestCase):
+
+  def assert_same_mol(self, v1, mol):
+    self.assertEqual([atom_state(atom) for atom in mol.GetAtoms()],
+                     [atom_state(atom) for atom in v1.GetAtoms()])
+    self.assertEqual([bond_state(bond) for bond in mol.GetBonds()],
+                     [bond_state(bond) for bond in v1.GetBonds()])
+    self.assertEqual(mol.GetNumConformers(), v1.GetNumConformers())
+    if v1.GetNumConformers():
+      np.testing.assert_array_equal(
+        mol.GetAllConformerPositions(),
+        [conformer.GetPositions() for conformer in v1.GetConformers()])
+    self.assertEqual(mol.GetPropsAsDict(includePrivate=True),
+                     v1.GetPropsAsDict(includePrivate=True))
+
+  def test_build_a_molecule(self):
+    mol = v2.Mol()
+    self.assertEqual((mol.GetNumAtoms(), mol.GetNumBonds()), (0, 0))
+    for i, number in enumerate((6, 6, 8)):
+      self.assertEqual(mol.AddAtom(v2.Atom(number)), i)
+    self.assertEqual(mol.AddBond(0, 1, Chem.BondType.SINGLE), 1)
+    self.assertEqual(mol.AddBond(1, 2, Chem.BondType.DOUBLE), 2)
+    v2.SanitizeMol(mol)
+    self.assertEqual(v2.MolToSmiles(mol), "CC=O")
+
+  def test_new_atoms(self):
+    for what in (6, 0, 118, "C", "Cl", "*"):
+      with self.subTest(what=what):
+        expected, actual = Chem.Atom(what), v2.Atom(what)
+        self.assertEqual(actual.GetAtomicNum(), expected.GetAtomicNum())
+        self.assertEqual(actual.GetIdx(), 0)
+        self.assertTrue(actual.NeedsUpdatePropertyCache())
+    with self.assertRaisesRegex(RuntimeError, "Element 'Xx' not found"):
+      v2.Atom("Xx")
+    for number in (-1, 256):
+      with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+        v2.Atom(number)
+
+  def test_atom_copies_are_separate(self):
+    mol = v2.MolFromSmiles("[13CH3:5]O")
+    atom = mol.GetAtomWithIdx(0)
+    atom.SetProp("key", "text")
+    copied = v2.Atom(atom)
+    mol.RemoveAtom(0)
+    self.assertEqual((copied.GetIsotope(), copied.GetAtomMapNum(), copied.GetProp("key")),
+                     (13, 5, "text"))
+    self.assertEqual((copied.GetDegree(), copied.GetNumImplicitHs()), (0, 3))
+    copied.SetIsotope(0)
+    index = mol.AddAtom(copied)
+    copied.SetProp("key", "changed")
+    self.assertEqual(mol.GetAtomWithIdx(index).GetProp("key"), "text")
+
+  def test_add_atom_copies_everything(self):
+    v1 = Chem.RWMol(with_conformers("[13CH3:5][N+](C)(C)[C@H](F)Cl", [0, 4]))
+    v1.GetAtomWithIdx(0).SetProp("text", "a")
+    v1.GetAtomWithIdx(0).SetDoubleProp("mixed", 1.5)
+    v1.GetAtomWithIdx(1).SetIntProp("mixed", 2)
+    v1.GetAtomWithIdx(0).SetMonomerInfo(
+      Chem.AtomPDBResidueInfo(" CA ", residueName="ALA", residueNumber=3))
+    donor = Chem.MolFromSmiles("[CH2]O")
+    donor.GetAtomWithIdx(0).SetBoolProp("mixed", True)
+    donor.GetAtomWithIdx(0).SetProp("new", "b")
+    mol, v2_donor = v2.Mol(v1), v2.Mol(donor)
+    # Atoms from the molecule itself, then from another.
+    for index in range(v1.GetNumAtoms()):
+      self.assertEqual(mol.AddAtom(mol.GetAtomWithIdx(index)),
+                       v1.AddAtom(v1.GetAtomWithIdx(index)))
+    for index in range(2):
+      mol.AddAtom(v2_donor.GetAtomWithIdx(index))
+      v1.AddAtom(donor.GetAtomWithIdx(index))
+    self.assert_same_mol(v1, mol)
+    info = mol.ToV1().GetAtomWithIdx(7).GetPDBResidueInfo()
+    self.assertEqual((info.GetResidueName(), info.GetResidueNumber()), ("ALA", 3))
+
+  def test_random_edits_match_v1(self):
+    orders = (Chem.BondType.SINGLE, Chem.BondType.DOUBLE, Chem.BondType.AROMATIC,
+              Chem.BondType.DATIVE)
+    for seed, smiles in enumerate(SMILES * 4):
+      rng = random.Random(seed)
+      v1 = Chem.RWMol(with_conformers(smiles, [0, 1]))
+      for atom in v1.GetAtoms():
+        atom.SetIntProp("index", atom.GetIdx())
+      for bond in v1.GetBonds():
+        bond.SetProp("index", str(bond.GetIdx()))
+      mol = v2.Mol(v1)
+      batch = False
+      for step in range(25):
+        count = v1.GetNumAtoms()
+        pair = [rng.randrange(count + 1) for _ in range(2)]
+        edits = {
+          "AddBond": (*pair, rng.choice(orders)),
+          "RemoveBond": pair,
+          "RemoveAtom": pair[:1],
+          "AddAtom": None,
+        }
+        name = rng.choice(["AddBond"] * 3 + ["AddAtom"] * 2 + ["RemoveBond", "RemoveAtom"])
+        with self.subTest(smiles=smiles, seed=seed, step=step, edit=name, batch=batch):
+          if name == "AddAtom":
+            number = rng.choice((6, 7, 8))
+            expected, actual = v1.AddAtom(Chem.Atom(number)), mol.AddAtom(v2.Atom(number))
+          else:
+            expected = outcome(getattr(v1, name), *edits[name])
+            actual = outcome(getattr(mol, name), *edits[name])
+          if isinstance(expected, tuple):
+            self.assertEqual(actual[0], expected[0])
+          else:
+            self.assertEqual(actual, expected)
+          if rng.random() < 0.2:
+            method = rng.choice(("CommitBatchEdit", "RollbackBatchEdit")) if batch else "BeginBatchEdit"
+            getattr(v1, method)()
+            getattr(mol, method)()
+            batch = not batch
+          self.assert_same_mol(v1, mol)
+
+  def test_add_bond_clears_the_cached_valences(self):
+    mol = v2.MolFromSmiles("C.C.C")
+    mol.AddBond(0, 1, Chem.BondType.SINGLE)
+    self.assertEqual([atom.NeedsUpdatePropertyCache() for atom in mol.GetAtoms()],
+                     [True, True, False])
+    self.assertTrue(mol.NeedsUpdatePropertyCache())
+    mol.GetAtomWithIdx(0).UpdatePropertyCache()
+    self.assertEqual(mol.GetAtomWithIdx(0).GetNumImplicitHs(), 3)
+    mol.UpdatePropertyCache()
+    self.assertFalse(mol.NeedsUpdatePropertyCache())
+    mol.GetAtomWithIdx(0).ClearPropertyCache()
+    self.assertTrue(mol.GetAtomWithIdx(0).NeedsUpdatePropertyCache())
+    mol.ClearPropertyCache()
+    self.assertTrue(mol.GetAtomWithIdx(2).NeedsUpdatePropertyCache())
+
+  def test_strict_property_cache_matches_v1(self):
+    v1 = Chem.MolFromSmiles("C(C)(C)(C)(C)C", sanitize=False)
+    mol = v2.Mol(v1)
+    for update in (mol.UpdatePropertyCache, mol.GetAtomWithIdx(0).UpdatePropertyCache):
+      with self.assertRaisesRegex(Chem.AtomValenceException, "Explicit valence for atom # 0 C"):
+        update()
+      update(strict=False)
+
+  def test_context_manager(self):
+    mol = v2.MolFromSmiles("CCON")
+    with mol as editing:
+      self.assertIs(editing, mol)
+      for atom in mol.GetAtoms():
+        if atom.GetAtomicNum() == 6:
+          mol.RemoveAtom(atom.GetIdx())
+      self.assertEqual(mol.GetNumAtoms(), 4)
+      with self.assertRaisesRegex(ValueError, "re-enter batchEdit"):
+        mol.BeginBatchEdit()
+    self.assertEqual(v2.MolToSmiles(mol), "NO")
+    with self.assertRaisesRegex(KeyError, "stop"):
+      with mol:
+        mol.RemoveAtom(0)
+        raise KeyError("stop")
+    self.assertEqual(mol.GetNumAtoms(), 2)
+    mol.RemoveAtom(0)
+    self.assertEqual(mol.GetNumAtoms(), 1)
+
+  def test_get_mol_is_a_copy(self):
+    mol = v2.MolFromSmiles("CO")
+    copied = mol.GetMol()
+    self.assertIsInstance(copied, v2.Mol)
+    mol.RemoveAtom(0)
+    self.assertEqual(copied.GetNumAtoms(), 2)
+
+  def test_atom_setters_match_v1(self):
+    v1 = Chem.MolFromSmiles("C[C@H](F)Cl")
+    mol = v2.Mol(v1)
+    edits = (("SetAtomicNum", 7), ("SetFormalCharge", -2), ("SetIsotope", 15),
+             ("SetNumRadicalElectrons", 2), ("SetIsAromatic", True),
+             ("SetHybridization", Chem.HybridizationType.SP2D), ("InvertChirality", ),
+             ("SetChiralTag", Chem.ChiralType.CHI_SQUAREPLANAR), ("InvertChirality", ),
+             ("SetAtomMapNum", 3), ("SetAtomMapNum", 2000), ("SetAtomMapNum", 0),
+             ("SetAtomMapNum", 2000, True), ("SetAtomMapNum", -1, True))
+    for name, *args in edits:
+      with self.subTest(edit=name, args=args):
+        expected = outcome(getattr(v1.GetAtomWithIdx(1), name), *args)
+        actual = outcome(getattr(mol.GetAtomWithIdx(1), name), *args)
+        self.assertEqual(actual if expected is None else type(actual),
+                         expected if expected is None else type(expected))
+        self.assert_same_mol(v1, mol)
+    with self.assertRaisesRegex(RuntimeError, "atom map number out of range"):
+      mol.GetAtomWithIdx(0).SetAtomMapNum(1000, strict=True)
+
+  def test_out_of_range_values_raise(self):
+    atom = v2.Atom(6)
+    for name, value in (("SetAtomicNum", 256), ("SetFormalCharge", 128), ("SetIsotope", 65536),
+                        ("SetNumRadicalElectrons", -1)):
+      with self.subTest(method=name):
+        with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+          getattr(atom, name)(value)
+
+  def test_bond_setters_match_v1(self):
+    v1 = Chem.MolFromSmiles("CC(F)=C(Cl)C")
+    mol = v2.Mol(v1)
+    edits = (("SetStereo", Chem.BondStereo.STEREOCIS), ("SetStereoAtoms", 5, 0),
+             ("SetStereoAtoms", 0, 1), ("SetStereoAtoms", 0, 4),
+             ("SetStereo", Chem.BondStereo.STEREOCIS), ("SetBondDir", Chem.BondDir.EITHERDOUBLE),
+             ("SetIsAromatic", True), ("SetIsConjugated", True),
+             ("SetBondType", Chem.BondType.TRIPLE), ("SetStereo", Chem.BondStereo.STEREONONE))
+    for name, *args in edits:
+      with self.subTest(edit=name, args=args):
+        expected = outcome(getattr(v1.GetBondWithIdx(2), name), *args)
+        actual = outcome(getattr(mol.GetBondWithIdx(2), name), *args)
+        self.assertEqual(type(actual), type(expected))
+        self.assert_same_mol(v1, mol)
+
+  def test_removals_make_handles_stale(self):
+    message = "Get it from the molecule again"
+    mol = v2.MolFromSmiles("CCCC")
+    atom, bond = mol.GetAtomWithIdx(3), mol.GetBondWithIdx(2)
+    mol.AddBond(3, mol.AddAtom(v2.Atom(8)), Chem.BondType.SINGLE)
+    self.assertEqual((atom.GetIdx(), bond.GetIdx()), (3, 2))
+
+    # Removing a bond leaves atoms' indices as they are.
+    mol.RemoveBond(3, 4)
+    self.assertEqual(atom.GetDegree(), 1)
+    self.assertEqual(atom, mol.GetAtomWithIdx(3))
+    for use in (bond.GetIdx, bond.GetBondType, bond.GetBeginAtom,
+                lambda: bond.SetIsAromatic(True), lambda: bond.SetProp("key", "text")):
+      with self.assertRaisesRegex(RuntimeError, message):
+        use()
+    self.assertNotEqual(bond, mol.GetBondWithIdx(2))
+
+    bond = mol.GetBondWithIdx(0)
+    neighbor, bond_atom = atom.GetNeighbors()[0], bond.GetBeginAtom()
+    mol.RemoveAtom(4)
+    for handle in (atom, bond, neighbor, bond_atom):
+      with self.assertRaisesRegex(RuntimeError, message):
+        handle.GetIdx()
+    for use in (atom.GetAtomicNum, atom.GetNeighbors, atom.GetPropNames,
+                lambda: atom.SetFormalCharge(1), lambda: mol.AddAtom(atom), lambda: v2.Atom(atom)):
+      with self.assertRaisesRegex(RuntimeError, message):
+        use()
+    self.assertNotEqual(atom, mol.GetAtomWithIdx(3))
+    self.assertIs(atom.GetOwningMol(), mol)
+
+  def test_batch_removals_count_when_committed(self):
+    mol = v2.MolFromSmiles("CCCC")
+    atom, bond = mol.GetAtomWithIdx(0), mol.GetBondWithIdx(0)
+    mol.BeginBatchEdit()
+    mol.RemoveAtom(3)
+    mol.RemoveBond(1, 2)
+    self.assertEqual((atom.GetIdx(), bond.GetIdx()), (0, 0))
+    mol.RollbackBatchEdit()
+    self.assertEqual((atom.GetIdx(), bond.GetIdx()), (0, 0))
+    mol.BeginBatchEdit()
+    mol.RemoveAtom(3)
+    mol.CommitBatchEdit()
+    for handle in (atom, bond):
+      with self.assertRaisesRegex(RuntimeError, "Get it from the molecule again"):
+        handle.GetIdx()
+
+  def test_new_atom_keeps_its_molecule_alive(self):
+    atom = v2.Atom("N")
+    gc.collect()
+    atom.SetFormalCharge(1)
+    owner = atom.GetOwningMol()
+    self.assertEqual(owner.GetNumAtoms(), 1)
+    self.assertEqual(owner.GetAtomWithIdx(0), atom)
 
 
 class TestSignatures(unittest.TestCase):
@@ -1665,6 +1903,25 @@ class TestSignatures(unittest.TestCase):
             self.assertIn(defaults,
                           [{key: v2_defaults.get(key)
                             for key in defaults} for v2_defaults in matching])
+
+
+  def test_methods_take_v1s_arguments(self):
+    """Each method v2 shares with v1 binds v1's overloads, with v1's names and defaults."""
+    if not hasattr(Chem.Mol.SetProp, "__nb_signature__"):
+      self.skipTest("v1's bindings are not nanobind's")
+    for v1_class, v2_class in ((Chem.RWMol, v2.Mol), (Chem.Atom, v2.Atom), (Chem.Bond, v2.Bond)):
+      for name in dir(v2_class):
+        v1_method = getattr(v1_class, name, None)
+        if name.startswith("_") or v1_method is None:
+          continue
+        with self.subTest(cls=v2_class.__name__, method=name):
+          expected = [(parameters[1:], defaults) for parameters, defaults in overloads(v1_method)]
+          if name == "GetNumAtoms":
+            # v1's overload without arguments repeats the defaults of the other.
+            expected.remove(((), {}))
+          actual = [(parameters[1:], defaults)
+                    for parameters, defaults in overloads(getattr(v2_class, name))]
+          self.assertEqual(actual, expected)
 
 
 class TestThreads(unittest.TestCase):
@@ -1767,6 +2024,30 @@ class TestThreads(unittest.TestCase):
 
     results = self.run_threads(write, read, read, read, read)
     self.assertLessEqual(set().union(*results[1:]), {"c1ccc2ccccc2c1", "C1=CC=C2C=CC=CC2=C1"})
+
+  def test_concurrent_edits(self):
+    mol = v2.Mol(Chem.MolFromSmiles("C" * 20))
+
+    def edit():
+      for _ in range(300):
+        mol.AddBond(0, mol.AddAtom(v2.Atom(8)), Chem.BondType.SINGLE)
+        mol.RemoveAtom(20)
+
+    def read():
+      stale = 0
+      for _ in range(300):
+        try:
+          for atom in mol.GetAtoms():
+            self.assertEqual(atom.GetAtomicNum(), 6 if atom.GetIdx() < 20 else 8)
+        except RuntimeError as error:
+          self.assertIn("Get it from the molecule again", str(error))
+          stale += 1
+        starts, neighbors, _ = mol.GetAdjacency()
+        self.assertEqual(starts[-1], len(neighbors))
+      return stale
+
+    self.run_threads(edit, read, read, read)
+    self.assertEqual(mol.GetNumAtoms(), 20)
 
   def test_concurrent_properties(self):
     mol = v2.Mol(Chem.MolFromSmiles("C" * 20))

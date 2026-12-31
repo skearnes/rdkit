@@ -16,6 +16,7 @@
 #include <GraphMol/Bond.h>
 #include <GraphMol/V2/GraphMolEnums.h>
 #include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/PeriodicTable.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/RingInfo.h>
 
@@ -24,6 +25,10 @@
 #include <functional>
 #include <limits>
 #include <string>
+#include <memory>
+#include <numeric>
+#include <string>
+#include <type_traits>
 #include <vector>
 
 #include "AtomBond.h"
@@ -40,15 +45,36 @@ namespace {
 using AtomEnums::NeighborType;
 
 // Two handles are equal when they name the same index of the same Python
-// molecule, as v1's atoms and bonds are equal when they are the same object.
+// molecule, as v1's atoms and bonds are equal when they are the same object. A
+// stale handle does not equal a current one.
 template <class Handle>
 bool sameHandle(const Handle &handle, const Handle &other) {
-  return handle.owner.is(other.owner) && handle.index == other.index;
+  return handle.owner.is(other.owner) && handle.index == other.index &&
+         handle.isCurrent(other.removals);
 }
 
 template <class Handle>
 std::size_t hashHandle(const Handle &handle) {
   return std::hash<const void *>{}(handle.owner.ptr()) ^ handle.index;
+}
+
+template <class Handle>
+uint32_t handleIndex(Handle &handle) {
+  return readHandle(handle,
+                    [](const RDMol &, uint32_t index) { return index; });
+}
+
+//! Sets a field through its AtomData or BondData setter. \c Value has the
+//! field's width, so that a value out of its range raises TypeError.
+template <class Value, auto Setter, class Handle>
+void setField(Handle &handle, Value value) {
+  writeHandle(handle, [value](RDMol &mol, uint32_t index) {
+    if constexpr (std::is_same_v<Handle, AtomHandle>) {
+      (mol.getAtom(index).*Setter)(value);
+    } else {
+      (mol.getBond(index).*Setter)(value);
+    }
+  });
 }
 
 template <auto Getter>
@@ -77,35 +103,66 @@ V1Enum bondEnum(BondHandle &bond) {
   return static_cast<V1Enum>(bondField<Getter>(bond));
 }
 
-std::vector<AtomHandle> atomHandles(const nb::object &owner,
-                                    const std::vector<uint32_t> &indices) {
-  std::vector<AtomHandle> res;
-  res.reserve(indices.size());
-  for (auto index : indices) {
-    res.push_back({owner, index});
-  }
-  return res;
-}
+//! The indices of atoms or bonds, and the molecule's removals when they were
+//! read, which a handle needs from under the same lock.
+struct Indices {
+  std::vector<uint32_t> values;
+  Removals removals;
+};
 
-std::vector<BondHandle> bondHandles(const nb::object &owner,
-                                    const std::vector<uint32_t> &indices) {
-  std::vector<BondHandle> res;
-  res.reserve(indices.size());
-  for (auto index : indices) {
-    res.push_back({owner, index});
+template <class Handle>
+std::vector<Handle> makeHandles(const nb::object &owner,
+                                const Indices &indices) {
+  std::vector<Handle> res;
+  res.reserve(indices.values.size());
+  for (auto index : indices.values) {
+    res.push_back({owner, index, indices.removals});
   }
   return res;
 }
 
 std::vector<uint32_t> range(uint32_t count) {
   std::vector<uint32_t> res(count);
-  for (uint32_t i = 0; i < count; ++i) {
-    res[i] = i;
-  }
+  std::iota(res.begin(), res.end(), 0);
   return res;
 }
 
+//! Returns the atom at one end of the bond.
+template <auto Getter>
+AtomHandle bondAtom(BondHandle &bond) {
+  // An atom's removal makes the bond stale, so its count holds for the atom.
+  return {bond.owner, bondField<Getter>(bond), bond.removals};
+}
+
+//! Returns a molecule that holds only a copy of the atom.
+RDMol copyAtom(AtomHandle &atom) {
+  return readHandle(atom, [](const RDMol &mol, uint32_t index) {
+    RDMol res;
+    res.addAtom(mol, index);
+    return res;
+  });
+}
+
+//! Makes \c self the only atom of a new v2.Mol.
+void initAtom(AtomHandle *self, RDMol &&mol) {
+  auto holder = std::make_unique<MolHolder>(std::move(mol));
+  auto owner = nb::cast(holder.get(), nb::rv_policy::take_ownership);
+  holder.release();
+  new (self) AtomHandle{std::move(owner), 0, {}};
+}
+
+void initAtomFromNumber(AtomHandle *self, uint8_t num) {
+  RDMol mol;
+  mol.addAtom().setAtomicNum(num);
+  initAtom(self, std::move(mol));
+}
+
 const char *atomDoc = R"DOC(An atom of a v2.Mol, which it keeps alive.
+
+Constructed from an atomic number, an element symbol, or another atom, which
+is copied, it is the only atom of a molecule of its own, for v2.Mol.AddAtom to
+copy. Using an atom raises RuntimeError once atoms have been removed from its
+molecule, since that changes the indices of others.
 
 Hydrogens not in the graph are implicit hydrogens: their count is either
 computed from the valence model or fixed. GetNumImplicitHs counts all of
@@ -114,9 +171,26 @@ GetNoImplicit and GetNumExplicitHs have no counterpart.)DOC";
 
 void defineAtom(nb::module_ &m) {
   nb::class_<AtomHandle> atomClass(m, "Atom", atomDoc);
-  atomClass.def("__eq__", &sameHandle<AtomHandle>, nb::is_operator())
+  atomClass
+      .def(
+          "__init__",
+          [](AtomHandle *self, const std::string &what) {
+            initAtomFromNumber(
+                self, static_cast<uint8_t>(
+                          PeriodicTable::getTable()->getAtomicNumber(what)));
+          },
+          "what"_a, "Makes an atom of the element with a symbol.")
+      .def(
+          "__init__",
+          [](AtomHandle *self, AtomHandle &other) {
+            initAtom(self, copyAtom(other));
+          },
+          "other"_a, "Copies an atom.")
+      .def("__init__", &initAtomFromNumber, "num"_a,
+           "Makes an atom with an atomic number.")
+      .def("__eq__", &sameHandle<AtomHandle>, nb::is_operator())
       .def("__hash__", &hashHandle<AtomHandle>)
-      .def("GetIdx", [](AtomHandle &atom) { return atom.index; })
+      .def("GetIdx", &handleIndex<AtomHandle>)
       .def(
           "GetOwningMol", [](AtomHandle &atom) { return atom.owner; },
           "Returns the molecule the atom belongs to.")
@@ -222,35 +296,125 @@ void defineAtom(nb::module_ &m) {
       .def(
           "GetNeighbors",
           [](AtomHandle &atom) {
+            const auto &holder = holderOf(atom);
             auto indices =
-                readHandle(atom, [](const RDMol &mol, uint32_t index) {
+                readHandle(atom, [&holder](const RDMol &mol, uint32_t index) {
                   auto [begin, end] = mol.getAtomNeighbors(index);
-                  return std::vector<uint32_t>(begin, end);
+                  return Indices{{begin, end}, holder.removals};
                 });
-            return atomHandles(atom.owner, indices);
+            return makeHandles<AtomHandle>(atom.owner, indices);
           },
           "Returns the atom's neighbors.")
       .def(
           "GetBonds",
           [](AtomHandle &atom) {
+            const auto &holder = holderOf(atom);
             auto indices =
-                readHandle(atom, [](const RDMol &mol, uint32_t index) {
+                readHandle(atom, [&holder](const RDMol &mol, uint32_t index) {
                   auto [begin, end] = mol.getAtomBonds(index);
-                  return std::vector<uint32_t>(begin, end);
+                  return Indices{{begin, end}, holder.removals};
                 });
-            return bondHandles(atom.owner, indices);
+            return makeHandles<BondHandle>(atom.owner, indices);
           },
-          "Returns the atom's bonds.");
+          "Returns the atom's bonds.")
+      .def("SetAtomicNum",
+           &setField<uint8_t, &AtomData::setAtomicNum, AtomHandle>, "newNum"_a)
+      .def("SetFormalCharge",
+           &setField<int8_t, &AtomData::setFormalCharge, AtomHandle>, "what"_a)
+      .def("SetIsotope", &setField<uint16_t, &AtomData::setIsotope, AtomHandle>,
+           "what"_a)
+      .def("SetNumRadicalElectrons",
+           &setField<uint8_t, &AtomData::setNumRadicalElectrons, AtomHandle>,
+           "num"_a)
+      .def("SetIsAromatic",
+           &setField<bool, &AtomData::setIsAromatic, AtomHandle>, "what"_a)
+      .def("SetChiralTag",
+           &setField<Atom::ChiralType, &AtomData::setChiralTag, AtomHandle>,
+           "what"_a)
+      .def("SetHybridization",
+           &setField<Atom::HybridizationType, &AtomData::setHybridization,
+                     AtomHandle>,
+           "what"_a)
+      .def(
+          "InvertChirality",
+          [](AtomHandle &atom) {
+            return writeHandle(atom, [](RDMol &mol, uint32_t index) {
+              return mol.invertAtomChirality(index);
+            });
+          },
+          "Inverts the atom's chiral tag and returns whether it changed.")
+      .def(
+          "SetAtomMapNum",
+          [](AtomHandle &atom, int mapno, bool strict) {
+            PRECONDITION(!strict || (mapno >= 0 && mapno < 1000),
+                         "atom map number out of range [0..1000], use "
+                         "strict=false to override");
+            writeHandle(atom, [mapno](RDMol &mol, uint32_t index) {
+              Shared::AtomHandle<RDMol>(mol, index).setAtomMapNum(mapno);
+            });
+          },
+          "mapno"_a, "strict"_a = false,
+          "Sets the atom's map number, or clears it for 0. With strict, a "
+          "number outside 0 to 999 raises RuntimeError.")
+      .def(
+          "UpdatePropertyCache",
+          [](AtomHandle &atom, bool strict) {
+            writeHandle(atom, [strict](RDMol &mol, uint32_t index) {
+              mol.updateAtomPropertyCache(index, strict);
+            });
+          },
+          "strict"_a = true,
+          "Computes the atom's valences and implicit hydrogens. With strict, "
+          "a valence that is not allowed raises AtomValenceException.")
+      .def("NeedsUpdatePropertyCache",
+           &atomField<&AtomData::needsUpdatePropertyCache>,
+           "Returns whether the atom's valences are yet to be computed.")
+      .def(
+          "ClearPropertyCache",
+          [](AtomHandle &atom) {
+            writeHandle(atom, [](RDMol &mol, uint32_t index) {
+              mol.getAtom(index).clearPropertyCache();
+            });
+          },
+          "Clears the atom's computed valences and implicit hydrogens.");
   defineProperties(atomClass);
   defineBitVectProperties(atomClass);
 }
 
+const char *bondDoc = R"DOC(A bond of a v2.Mol, which it keeps alive.
+
+Using a bond raises RuntimeError once atoms or bonds have been removed from
+its molecule, since that changes the indices of others.)DOC";
+
+void setBondStereo(BondHandle &bond, Bond::BondStereo what) {
+  writeHandle(bond, [what](RDMol &mol, uint32_t index) {
+    PRECONDITION((what != Bond::STEREOCIS && what != Bond::STEREOTRANS) ||
+                     mol.hasBondStereoAtoms(index),
+                 "Stereo atoms should be specified before specifying CIS/TRANS "
+                 "bond stereochemistry");
+    mol.getBond(index).setStereo(what);
+  });
+}
+
+void setBondStereoAtoms(BondHandle &bond, uint32_t bgnIdx, uint32_t endIdx) {
+  writeHandle(bond, [bgnIdx, endIdx](RDMol &mol, uint32_t index) {
+    const auto &data = mol.getBond(index);
+    constexpr auto noBond = std::numeric_limits<uint32_t>::max();
+    PRECONDITION(
+        mol.getBondIndexBetweenAtoms(data.getBeginAtomIdx(), bgnIdx) != noBond,
+        "bgnIdx not connected to begin atom of bond");
+    PRECONDITION(
+        mol.getBondIndexBetweenAtoms(data.getEndAtomIdx(), endIdx) != noBond,
+        "endIdx not connected to end atom of bond");
+    mol.setBondStereoAtoms(index, bgnIdx, endIdx);
+  });
+}
+
 void defineBond(nb::module_ &m) {
-  nb::class_<BondHandle> bondClass(m, "Bond",
-                                   "A bond of a v2.Mol, which it keeps alive.");
+  nb::class_<BondHandle> bondClass(m, "Bond", bondDoc);
   bondClass.def("__eq__", &sameHandle<BondHandle>, nb::is_operator())
       .def("__hash__", &hashHandle<BondHandle>)
-      .def("GetIdx", [](BondHandle &bond) { return bond.index; })
+      .def("GetIdx", &handleIndex<BondHandle>)
       .def(
           "GetOwningMol", [](BondHandle &bond) { return bond.owner; },
           "Returns the molecule the bond belongs to.")
@@ -270,20 +434,40 @@ void defineBond(nb::module_ &m) {
           },
           "Returns whether the bond is in a ring of those found already. "
           "Raises RuntimeError if none have been found.")
+      .def("GetBeginAtom", &bondAtom<&BondData::getBeginAtomIdx>,
+           "Returns the bond's first atom.")
+      .def("GetEndAtom", &bondAtom<&BondData::getEndAtomIdx>,
+           "Returns the bond's second atom.")
+      .def("SetBondType",
+           &setField<Bond::BondType, &BondData::setBondType, BondHandle>,
+           "bT"_a)
+      .def("SetBondDir",
+           &setField<Bond::BondDir, &BondData::setBondDir, BondHandle>,
+           "what"_a)
+      .def("SetIsAromatic",
+           &setField<bool, &BondData::setIsAromatic, BondHandle>, "what"_a)
+      .def("SetIsConjugated",
+           &setField<bool, &BondData::setIsConjugated, BondHandle>, "what"_a)
+      .def("SetStereo", &setBondStereo, "what"_a,
+           "Sets the bond's stereo. STEREOCIS and STEREOTRANS need the stereo "
+           "atoms to be set first.")
+      .def("SetStereoAtoms", &setBondStereoAtoms, "bgnIdx"_a, "endIdx"_a,
+           "Sets the neighbors of the bond's first and second atoms that its "
+           "stereo refers to.")
       .def(
-          "GetBeginAtom",
+          "GetStereoAtoms",
           [](BondHandle &bond) {
-            return AtomHandle{bond.owner,
-                              bondField<&BondData::getBeginAtomIdx>(bond)};
+            return readHandle(bond, [](const RDMol &mol, uint32_t index) {
+              std::vector<uint32_t> res;
+              if (mol.hasBondStereoAtoms(index)) {
+                const auto *atoms = mol.getBondStereoAtoms(index);
+                res.assign(atoms, atoms + 2);
+              }
+              return res;
+            });
           },
-          "Returns the bond's first atom.")
-      .def(
-          "GetEndAtom",
-          [](BondHandle &bond) {
-            return AtomHandle{bond.owner,
-                              bondField<&BondData::getEndAtomIdx>(bond)};
-          },
-          "Returns the bond's second atom.");
+          "Returns the indices of the atoms that the bond's stereo refers to, "
+          "or an empty list without them.");
   defineProperties(bondClass);
 }
 
@@ -291,34 +475,43 @@ void defineMolMethods(nb::class_<MolHolder> &mol) {
   mol.def(
          "GetAtomWithIdx",
          [](MolHolder &self, uint32_t idx) {
-           readMol(
-               self, [idx](const RDMol &rdmol) { (void)rdmol.getAtom(idx); },
+           const auto removals = readMol(
+               self,
+               [&self, idx](const RDMol &rdmol) {
+                 (void)rdmol.getAtom(idx);
+                 return self.removals;
+               },
                false);
-           return AtomHandle{ownerOf(self), idx};
+           return AtomHandle{ownerOf(self), idx, removals};
          },
          "idx"_a, "Returns the atom with index idx.")
       .def(
           "GetBondWithIdx",
           [](MolHolder &self, uint32_t idx) {
-            readMol(
-                self, [idx](const RDMol &rdmol) { (void)rdmol.getBond(idx); },
+            const auto removals = readMol(
+                self,
+                [&self, idx](const RDMol &rdmol) {
+                  (void)rdmol.getBond(idx);
+                  return self.removals;
+                },
                 false);
-            return BondHandle{ownerOf(self), idx};
+            return BondHandle{ownerOf(self), idx, removals};
           },
           "idx"_a, "Returns the bond with index idx.")
       .def(
           "GetBondBetweenAtoms",
           [](MolHolder &self, uint32_t idx1, uint32_t idx2) -> nb::object {
-            auto index = readMol(
+            const auto [index, removals] = readMol(
                 self,
-                [idx1, idx2](const RDMol &rdmol) {
-                  return rdmol.getBondIndexBetweenAtoms(idx1, idx2);
+                [&self, idx1, idx2](const RDMol &rdmol) {
+                  return std::pair(rdmol.getBondIndexBetweenAtoms(idx1, idx2),
+                                   self.removals);
                 },
                 false);
             if (index == std::numeric_limits<uint32_t>::max()) {
               return nb::none();
             }
-            return nb::cast(BondHandle{ownerOf(self), index});
+            return nb::cast(BondHandle{ownerOf(self), index, removals});
           },
           "idx1"_a, "idx2"_a,
           "Returns the bond between two atoms, or None if they are not "
@@ -326,21 +519,41 @@ void defineMolMethods(nb::class_<MolHolder> &mol) {
       .def(
           "GetAtoms",
           [](MolHolder &self) {
-            auto count = readMol(
-                self, [](const RDMol &rdmol) { return rdmol.getNumAtoms(); },
+            const auto indices = readMol(
+                self,
+                [&self](const RDMol &rdmol) {
+                  return Indices{range(rdmol.getNumAtoms()), self.removals};
+                },
                 false);
-            return atomHandles(ownerOf(self), range(count));
+            return makeHandles<AtomHandle>(ownerOf(self), indices);
           },
           "Returns the molecule's atoms.")
       .def(
           "GetBonds",
           [](MolHolder &self) {
-            auto count = readMol(
-                self, [](const RDMol &rdmol) { return rdmol.getNumBonds(); },
+            const auto indices = readMol(
+                self,
+                [&self](const RDMol &rdmol) {
+                  return Indices{range(rdmol.getNumBonds()), self.removals};
+                },
                 false);
-            return bondHandles(ownerOf(self), range(count));
+            return makeHandles<BondHandle>(ownerOf(self), indices);
           },
           "Returns the molecule's bonds.")
+      .def(
+          "AddAtom",
+          [](MolHolder &self, AtomHandle &atom) {
+            // The atom may belong to this molecule, so its lock is dropped
+            // before this one's is taken.
+            const RDMol source = copyAtom(atom);
+            return writeMol(
+                self,
+                [&source](RDMol &rdmol) { return rdmol.addAtom(source, 0); },
+                false);
+          },
+          "atom"_a,
+          "Adds a copy of an atom, without its bonds, and returns the new "
+          "atom's index.")
       .def(
           "GetRingInfo",
           [](MolHolder &self) {

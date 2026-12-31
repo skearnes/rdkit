@@ -32,16 +32,30 @@ namespace {
 
 const char *molDoc = R"DOC(A molecule stored as RDKit v2's flat arrays.
 
-Constructed from a v1 Chem.Mol, which is converted, or from another v2.Mol,
-which is copied. Calls that only read a molecule may run on it from several
-threads at once; a call that changes it waits for them.)DOC";
+Constructed empty, from a v1 Chem.Mol, which is converted, or from another
+v2.Mol, which is copied. It has the methods of v1's Chem.RWMol that add and
+remove atoms and bonds. As a context manager, it makes the removals in the
+block together when the block ends, or none of them if it raises. Calls that
+only read a molecule may run on it from several threads at once; a call that
+changes it waits for them.)DOC";
 
 RDMol copyOf(MolHolder &holder) {
   return readMol(holder, [](const RDMol &mol) { return RDMol(mol); });
 }
 
+void commitBatchEdit(MolHolder &holder) {
+  writeMol(holder, [](RDMol &mol) { mol.commitBatchEdit(); });
+}
+
+void rollbackBatchEdit(MolHolder &holder) {
+  writeMol(holder, [](RDMol &mol) { mol.rollbackBatchEdit(); }, false);
+}
+
 nb::class_<MolHolder> defineMol(nb::module_ &m) {
   return nb::class_<MolHolder>(m, "Mol", molDoc)
+      .def(
+          "__init__", [](MolHolder *self) { new (self) MolHolder(RDMol()); },
+          "Makes a molecule without atoms.")
       .def(
           "__init__",
           // v1's bindings hold the GIL while they change a molecule, so the
@@ -147,6 +161,112 @@ nb::class_<MolHolder> defineMol(nb::module_ &m) {
           "includeRings is True.");
 }
 
+// v1's Chem.RWMol methods. A short call holds the GIL, as in MolHolder.h.
+void defineEditing(nb::class_<MolHolder> &mol) {
+  mol.def(
+         "AddBond",
+         [](MolHolder &self, uint32_t beginAtomIdx, uint32_t endAtomIdx,
+            Bond::BondType order) {
+           return writeMol(
+               self,
+               [=](RDMol &rdmol) {
+                 rdmol.addBond(beginAtomIdx, endAtomIdx, order);
+                 rdmol.getAtom(beginAtomIdx).clearPropertyCache();
+                 rdmol.getAtom(endAtomIdx).clearPropertyCache();
+                 return rdmol.getNumBonds();
+               },
+               false);
+         },
+         "beginAtomIdx"_a, "endAtomIdx"_a, "order"_a = Bond::UNSPECIFIED,
+         "Adds a bond and returns the new number of bonds. An aromatic bond "
+         "makes its atoms aromatic. Clears the atoms' computed valences.")
+      .def(
+          "RemoveAtom",
+          [](MolHolder &self, uint32_t idx) {
+            writeMol(
+                self, [idx](RDMol &rdmol) { rdmol.removeAtom(idx); }, false);
+          },
+          "idx"_a,
+          "Removes an atom and its bonds. The atoms and bonds obtained from "
+          "the molecule before then raise RuntimeError when used.")
+      .def(
+          "RemoveBond",
+          [](MolHolder &self, uint32_t idx1, uint32_t idx2) {
+            writeMol(
+                self,
+                [idx1, idx2](RDMol &rdmol) {
+                  // removeBond ignores the index that stands for no bond.
+                  rdmol.removeBond(rdmol.getBondIndexBetweenAtoms(idx1, idx2));
+                },
+                false);
+          },
+          "idx1"_a, "idx2"_a,
+          "Removes the bond between two atoms, if there is one. The bonds "
+          "obtained from the molecule before then raise RuntimeError when "
+          "used.")
+      .def(
+          "BeginBatchEdit",
+          [](MolHolder &self) {
+            writeMol(self, [](RDMol &rdmol) { rdmol.beginBatchEdit(); }, false);
+          },
+          "Begins a batch edit: RemoveAtom and RemoveBond take effect at "
+          "CommitBatchEdit, so indices stay as they are until then.")
+      .def("CommitBatchEdit", &commitBatchEdit,
+           "Ends a batch edit and makes its removals.")
+      .def("RollbackBatchEdit", &rollbackBatchEdit,
+           "Ends a batch edit without its removals. Atoms and bonds added "
+           "during it stay.")
+      .def(
+          "__enter__",
+          [](nb::handle_t<MolHolder> self) {
+            writeMol(
+                nb::cast<MolHolder &>(self),
+                [](RDMol &rdmol) { rdmol.beginBatchEdit(); }, false);
+            return nb::borrow(self);
+          },
+          "Begins a batch edit.")
+      .def(
+          "__exit__",
+          [](MolHolder &self, nb::object excType, nb::object, nb::object) {
+            if (excType.is_none()) {
+              commitBatchEdit(self);
+            } else {
+              rollbackBatchEdit(self);
+            }
+            return false;
+          },
+          "excType"_a = nb::none(), "excValue"_a = nb::none(),
+          "traceback"_a = nb::none(),
+          "Ends the batch edit, without its removals if the block raised.")
+      .def(
+          "GetMol", [](MolHolder &self) { return new MolHolder(copyOf(self)); },
+          nb::rv_policy::take_ownership, "Returns a copy of the molecule.")
+      .def(
+          "UpdatePropertyCache",
+          [](MolHolder &self, bool strict) {
+            writeMol(self, [strict](RDMol &rdmol) {
+              rdmol.updatePropertyCache(strict);
+            });
+          },
+          "strict"_a = true,
+          "Computes the atoms' valences and implicit hydrogens. With strict, "
+          "a valence that is not allowed raises AtomValenceException.")
+      .def(
+          "NeedsUpdatePropertyCache",
+          [](MolHolder &self) {
+            return readMol(self, [](const RDMol &rdmol) {
+              return rdmol.needsUpdatePropertyCache();
+            });
+          },
+          "Returns whether any atom's valences are yet to be computed.")
+      .def(
+          "ClearPropertyCache",
+          [](MolHolder &self) {
+            writeMol(self, [](RDMol &rdmol) { rdmol.clearPropertyCache(); });
+          },
+          "Clears the atoms' computed valences and implicit hydrogens.");
+}
+
 }  // namespace
 }  // namespace RDKit::v2::python
 
@@ -158,6 +278,7 @@ NB_MODULE(rdchem, m) {
   nb::module_::import_("rdkit.Chem.rdchem");
   auto mol = RDKit::v2::python::defineMol(m);
   RDKit::v2::python::defineAtomsAndBonds(m, mol);
+  RDKit::v2::python::defineEditing(mol);
   RDKit::v2::python::defineArrays(mol);
   RDKit::v2::python::defineProperties(mol);
 }

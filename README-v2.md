@@ -78,9 +78,10 @@ Compared with v1's `rdkit.Chem`:
 - **Properties** have v1's methods, conversions, and errors. `_StereochemDone` and `__computedProps` are not among them, since v2 keeps what they hold outside its properties.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them.
 - **Inputs stay unchanged.** Where v1 stores results on a molecule it only reads, v2 leaves the molecule as it is. The SMILES writers' output order comes from `MolToSmilesWithOrder` and its fragment versions.
-- **Arrays.** A `v2.Mol` returns its adjacency lists and conformer positions as read-only numpy views, and per-atom and per-bond fields as arrays.
-- **Editing, once bound,** will follow two rules. Removing an atom or bond makes the handles made before it raise when used, since the remaining indices shift. Adjacency lists will be returned as copies rather than views, since an edit can move the arrays behind a view.
-- **Not bound yet:** conformer objects, stereo and substance groups, editing, pickling, and everything outside the ported functions. Use `ToV1()` for these.
+- **Arrays.** A `v2.Mol` returns its adjacency lists, conformer positions, and per-atom and per-bond fields as new numpy arrays, which later edits to the molecule leave as they are.
+- **Editing.** `v2.Mol` has `RWMol`'s methods for adding and removing atoms and bonds, and `v2.Atom(6)` makes an atom to add. Removing an atom or bond shifts the indices of others, so an atom obtained before an atom was removed, or a bond obtained before either was, raises `RuntimeError` when used. A batch edit removes atoms and bonds when it ends.
+- **Field values are checked.** Setting a charge, isotope, or other field to a number it cannot hold raises `TypeError`, where v1 stores a different number.
+- **Not bound yet:** `ReplaceAtom`, `ReplaceBond`, `InsertMol`, conformer objects, stereo and substance groups, pickling, and everything outside the ported functions. Use `ToV1()` for these.
 
 ## Branch-only files
 

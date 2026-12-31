@@ -64,7 +64,7 @@ v1 gives an atom two hydrogen counts, explicit (stored) and implicit (computed),
 
 ## Arrays
 
-A loop over atoms or bonds that reads one field becomes one call that returns a numpy array. `GetConformerPositions(confId)` is a read-only view of the molecule's own positions; `np.array(positions)` gives a copy to change.
+A loop over atoms or bonds that reads one field becomes one call that returns a numpy array. Each call copies, so keep the array rather than calling again in a loop, and changing it leaves the molecule as it is.
 
 ```pycon
 >>> import numpy as np
@@ -79,6 +79,36 @@ array([2. , 1.4, 0. ])
 array([6, 6, 8], dtype=uint8)
 >>> mol.GetBondAtomIndices().tolist()
 [[0, 1], [1, 2]]
+```
+
+## Editing
+
+`v2.Mol` stands in for both `Chem.Mol` and `Chem.RWMol`, and `v2.Atom` for `Chem.Atom`:
+
+```pycon
+>>> mol = v2.MolFromSmiles("CCO")
+>>> mol.AddBond(1, mol.AddAtom(v2.Atom("N")), Chem.BondType.SINGLE)
+3
+>>> v2.SanitizeMol(mol)
+SanitizeFlags.SANITIZE_NONE
+>>> v2.MolToSmiles(mol)
+'CC(N)O'
+```
+
+An atom or bond obtained before a removal raises when used after it, since its index may have changed. Remove in a batch edit to keep using them until it ends:
+
+```pycon
+>>> atom = mol.GetAtomWithIdx(3)
+>>> with mol:
+...     for neighbor in mol.GetAtomWithIdx(1).GetNeighbors():
+...         if neighbor.GetAtomicNum() != 6:
+...             mol.RemoveAtom(neighbor.GetIdx())
+>>> v2.MolToSmiles(mol)
+'CC'
+>>> atom.GetSymbol()
+Traceback (most recent call last):
+    ...
+RuntimeError: Atoms or bonds have been removed from the molecule since this atom or bond was obtained from it, so its index may have changed. Get it from the molecule again.
 ```
 
 ## SMILES and canonical ranking

@@ -299,6 +299,24 @@ RDProperties::OwnedRDValue RDProperties::PropArray::toRDValue(
       d_values);
 }
 
+void RDProperties::PropArray::copyElement(uint32_t index,
+                                          const PropArray &source,
+                                          uint32_t sourceIndex) {
+  PRECONDITION(source.isSet(sourceIndex), "element is not set");
+  const bool computed = source.isComputed(sourceIndex);
+  std::visit(
+      [this, index, sourceIndex](const auto &values) {
+        using Stored = typename std::decay_t<decltype(values)>::value_type;
+        if constexpr (std::is_same_v<Stored, OwnedRDValue>) {
+          setValue(index, values[sourceIndex].get());
+        } else {
+          setValue(index, static_cast<Stored>(values[sourceIndex]));
+        }
+      },
+      source.d_values);
+  setComputed(index, computed);
+}
+
 void RDProperties::PropArray::appendElement() {
   std::visit([](auto &values) { values.emplace_back(); }, d_values);
   d_states.push_back(State::UNSET);
@@ -1377,6 +1395,21 @@ void RDMol::checkElementIndex(RDProperties::Scope scope, uint32_t index) const {
   }
 }
 
+void RDMol::copyElementProps(RDProperties::Scope scope, uint32_t index,
+                             const RDMol &other, uint32_t otherIndex) {
+  // Adds no property when other is this molecule, so the loop stays valid.
+  for (const RDProperties::Property &source : other.properties) {
+    if (source.d_scope != scope || !source.d_arrayData.isSet(otherIndex)) {
+      continue;
+    }
+    RDProperties::Property *prop = findProp(source.d_name, scope);
+    if (prop == nullptr) {
+      prop = &addEmptyProp(source.d_name, scope, source.d_arrayData.family());
+    }
+    prop->d_arrayData.copyElement(index, source.d_arrayData, otherIndex);
+  }
+}
+
 RDProperties::Property &RDMol::addEmptyProp(std::string_view name,
                                             RDProperties::Scope scope,
                                             RDProperties::PropertyType family) {
@@ -1505,6 +1538,29 @@ AtomData &RDMol::addAtom() {
   }
 
   return newAtom;
+}
+
+atomindex_t RDMol::addAtom(const RDMol &other, atomindex_t atomIndex) {
+  // Copied first, since adding the atom can move other's storage if other is
+  // this molecule.
+  const AtomData data = other.getAtom(atomIndex);
+  std::unique_ptr<QUERYATOM_QUERY> query;
+  if (const auto *otherQuery = other.getAtomQuery(atomIndex)) {
+    query.reset(otherQuery->copy());
+  }
+  std::unique_ptr<AtomMonomerInfo> info;
+  if (const auto *otherInfo = other.getAtomMonomerInfo(atomIndex)) {
+    info.reset(otherInfo->copy());
+  }
+
+  addAtom() = data;
+  const atomindex_t newIndex = getNumAtoms() - 1;
+  copyElementProps(RDProperties::Scope::ATOM, newIndex, other, atomIndex);
+  if (query) {
+    setAtomQuery(newIndex, std::move(query));
+  }
+  setAtomMonomerInfo(newIndex, std::move(info));
+  return newIndex;
 }
 
 BondData &RDMol::addBond(uint32_t beginAtomIdx, uint32_t endAtomIdx,

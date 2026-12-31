@@ -19,6 +19,7 @@
 #include <GraphMol/V2/RDMol.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <functional>
 #include <mutex>
 #include <shared_mutex>
@@ -26,6 +27,12 @@
 #include <vector>
 
 namespace RDKit::v2::python {
+
+//! How many times atoms and bonds have been removed from a molecule.
+struct Removals {
+  std::uint64_t atoms = 0;
+  std::uint64_t bonds = 0;
+};
 
 //! An RDMol shared with Python, with a lock that keeps writers from racing
 //! readers once bindings release the GIL.
@@ -42,7 +49,30 @@ struct MolHolder {
   MolHolder &operator=(const MolHolder &) = delete;
 
   RDMol mol;
+  //! Counted by writeMol, and guarded by the lock as the molecule is.
+  Removals removals;
   std::shared_mutex lock;
+};
+
+//! Counts a removal if the molecule has fewer atoms or bonds when this is
+//! destroyed than when it was made.
+class RemovalCounter {
+ public:
+  explicit RemovalCounter(MolHolder &holder)
+      : d_holder(holder),
+        d_numAtoms(holder.mol.getNumAtoms()),
+        d_numBonds(holder.mol.getNumBonds()) {}
+  RemovalCounter(const RemovalCounter &) = delete;
+  RemovalCounter &operator=(const RemovalCounter &) = delete;
+  ~RemovalCounter() {
+    d_holder.removals.atoms += d_holder.mol.getNumAtoms() < d_numAtoms;
+    d_holder.removals.bonds += d_holder.mol.getNumBonds() < d_numBonds;
+  }
+
+ private:
+  MolHolder &d_holder;
+  const std::uint32_t d_numAtoms;
+  const std::uint32_t d_numBonds;
 };
 
 //! Returns the Python v2.Mol that holds \c holder. Needs the GIL.
@@ -101,16 +131,19 @@ auto readMols(const std::vector<MolHolder *> &holders, F &&f) {
 //! Calls \c f with the molecule under the exclusive lock and returns its
 //! result.
 /*!
-  \c releaseGil works as for readMol. \c f must not touch Python objects.
+  \c releaseGil works as for readMol. \c f must not touch Python objects, nor
+  remove atoms or bonds and add as many, which would not count as a removal.
 */
 template <class F>
 auto writeMol(MolHolder &holder, F &&f, bool releaseGil = true) {
   if (!releaseGil && holder.lock.try_lock()) {
     std::unique_lock guard(holder.lock, std::adopt_lock);
+    RemovalCounter counter(holder);
     return f(holder.mol);
   }
   nanobind::gil_scoped_release release;
   std::unique_lock guard(holder.lock);
+  RemovalCounter counter(holder);
   return f(holder.mol);
 }
 

@@ -45,7 +45,8 @@ Removed:
 ## Additions
 
 - `getConformerId`, `getAtomBookmarks`, and `getBondBookmarks`, for the conversions (`ca4e1efce`).
-- `getConformerAtomCapacity`, for the Python bindings' conformer views (`37ff1e85c`).
+- `getConformerAtomCapacity`, for the Python bindings' conformer arrays (`37ff1e85c`).
+- `addAtom(other, atomIndex)`, which copies an atom with its properties, query, and monomer information, for the Python bindings' `AddAtom` ([#158](https://github.com/skearnes/rdkit/pull/158)).
 - `v2::QueryOps::isMetal`, `hasComplexBondTypeQuery`, `hasBondTypeQuery`, and `isComplexQuery` for atom and bond queries (`87e582f40`, `057c89df6`, `a7b178274`).
 
 ## Fixes
