@@ -75,11 +75,12 @@ Compared with v1's `rdkit.Chem`:
 - **One hydrogen count.** `GetNumImplicitHs()` counts every hydrogen outside the graph, and `GetNumExplicitHs` and `GetNoImplicit` are gone.
 - **Atoms and bonds are handles.** A `v2.Atom` or `v2.Bond` holds its molecule and an index, so it keeps the molecule alive, and two handles to the same atom or bond compare equal. `IsInRing` raises until the rings are found, where v1 finds them, and `GetRingInfo()` returns a copy that later ring finding leaves as it was.
 - **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types.
+- **Properties** have v1's methods, conversions, and errors. `_StereochemDone` and `__computedProps` are not among them, since v2 keeps what they hold outside its properties.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them.
 - **Inputs stay unchanged.** Where v1 stores results on a molecule it only reads, v2 leaves the molecule as it is. The SMILES writers' output order comes from `MolToSmilesWithOrder` and its fragment versions.
 - **Arrays.** A `v2.Mol` returns its adjacency lists and conformer positions as read-only numpy views, and per-atom and per-bond fields as arrays.
 - **Editing, once bound,** will follow two rules. Removing an atom or bond makes the handles made before it raise when used, since the remaining indices shift. Adjacency lists will be returned as copies rather than views, since an edit can move the arrays behind a view.
-- **Not bound yet:** properties, conformer objects, stereo and substance groups, editing, pickling, and everything outside the ported functions. Use `ToV1()` for these.
+- **Not bound yet:** conformer objects, stereo and substance groups, editing, pickling, and everything outside the ported functions. Use `ToV1()` for these.
 
 ## Branch-only files
 

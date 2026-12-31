@@ -9,15 +9,20 @@
 //
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/string.h>
 
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <GraphMol/ROMol.h>
 #include <GraphMol/RWMol.h>
+#include <RDGeneral/types.h>
+
+#include <string>
 
 #include "Arrays.h"
 #include "AtomBond.h"
 #include "MolHolder.h"
+#include "Properties.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -109,7 +114,37 @@ nb::class_<MolHolder> defineMol(nb::module_ &m) {
                 self, [](const RDMol &mol) { return mol.getNumConformers(); },
                 false);
           },
-          "Returns the number of conformers.");
+          "Returns the number of conformers.")
+      .def(
+          "SetName",
+          [](MolHolder &self, const std::string &name) {
+            setProperty(self, std::string(common_properties::_Name), name,
+                        false);
+          },
+          "name"_a, "Sets the molecule's name, its _Name property.")
+      .def(
+          "GetName",
+          [](MolHolder &self) {
+            return readMol(
+                self,
+                [](const RDMol &mol) {
+                  std::string name;
+                  mol.getMolPropIfPresent(common_properties::_Name, name);
+                  return name;
+                },
+                false);
+          },
+          "Returns the molecule's name, or an empty string without one.")
+      .def(
+          "ClearComputedProps",
+          [](MolHolder &self, bool includeRings) {
+            writeMol(self, [includeRings](RDMol &mol) {
+              mol.clearComputedProps(includeRings);
+            });
+          },
+          "includeRings"_a = true,
+          "Removes the computed properties, and the rings found if "
+          "includeRings is True.");
 }
 
 }  // namespace
@@ -124,4 +159,5 @@ NB_MODULE(rdchem, m) {
   auto mol = RDKit::v2::python::defineMol(m);
   RDKit::v2::python::defineAtomsAndBonds(m, mol);
   RDKit::v2::python::defineArrays(mol);
+  RDKit::v2::python::defineProperties(mol);
 }
