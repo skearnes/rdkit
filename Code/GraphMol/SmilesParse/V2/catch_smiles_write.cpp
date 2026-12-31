@@ -192,10 +192,11 @@ TEST_CASE("MolToSmiles matches v1") {
       roots.push_back(0);
       roots.push_back(static_cast<int>(input.getNumAtoms()) - 1);
     }
+    CAPTURE(MolToCXSmiles(input));
     for (auto mask : masksFor(molIdx)) {
       for (auto rootedAtAtom : roots) {
         const auto params = paramsFor(mask, rootedAtAtom);
-        CAPTURE(MolToCXSmiles(input), mask, rootedAtAtom);
+        CAPTURE(mask, rootedAtAtom);
         RWMol mol(input);
         getRandomGenerator(42);
         const auto expected = resultOrError(
@@ -234,6 +235,7 @@ TEST_CASE("MolFragmentToSmiles matches v1") {
         evenBonds.push_back(bond->getIdx());
       }
     }
+    CAPTURE(MolToCXSmiles(input));
     // every atom, the even atoms, and all but the first atom
     for (unsigned int subset = 0; subset < 3; ++subset) {
       std::vector<int> atoms;
@@ -246,7 +248,7 @@ TEST_CASE("MolFragmentToSmiles matches v1") {
         continue;
       }
       for (unsigned int variant = 0; variant < 16; ++variant) {
-        CAPTURE(MolToCXSmiles(input), subset, variant);
+        CAPTURE(subset, variant);
         const auto params =
             paramsFor((variant & 4 ? 1 : 0) | (variant & 8 ? 4 | 2 : 0), -1);
         const auto *bonds = (variant & 1) ? &evenBonds : nullptr;
@@ -284,6 +286,7 @@ TEST_CASE("The SMILES writers take v1's free arguments") {
     for (unsigned int idx = 0; idx < input.getNumAtoms(); idx += 2) {
       evenAtoms.push_back(idx);
     }
+    CAPTURE(MolToCXSmiles(input));
     for (unsigned int mask = 0; mask < 128; ++mask) {
       const bool isomeric = !(mask & 1);
       const bool kekule = mask & 2;
@@ -292,7 +295,7 @@ TEST_CASE("The SMILES writers take v1's free arguments") {
       const bool allBonds = mask & 16;
       const bool allHs = mask & 32;
       const bool ignoreMaps = mask & 64;
-      CAPTURE(MolToCXSmiles(input), mask);
+      CAPTURE(mask);
       CHECK(resultOrError([&] {
               return v2::MolToSmiles(rdmol, isomeric, kekule, root, canonical,
                                      allBonds, allHs, false, ignoreMaps);

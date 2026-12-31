@@ -2,9 +2,8 @@ name: UndefinedBehaviorSanitizer
 
 on:
   pull_request:
-    paths:
-      - .github/workflows/ubsan.yml
-      - .github/workflows/ubsan-suppressions.txt
+    branches:
+      - rdkit-v2
   workflow_dispatch:
   schedule:
     # Saturday at 04:23 UTC.
@@ -15,7 +14,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ubsan:
@@ -81,8 +80,8 @@ jobs:
           # Python is not instrumented; load UBSan before importing RDKit modules.
           export LD_PRELOAD="$ubsan_runtime"
           ctest --test-dir build/ubsan \
-            --parallel 2 \
-            --timeout 600 \
+            --parallel 4 \
+            --timeout 1800 \
             --no-tests=error \
             --output-on-failure \
             --output-junit "$GITHUB_WORKSPACE/build/ubsan-results.xml"

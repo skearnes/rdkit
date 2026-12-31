@@ -111,6 +111,10 @@ void getDistanceMat(const Mol &mol, bool useBO, bool useAtomWts, double *dMat,
                     int *pathMat) {
   const MolHandle molecule(mol);
   int nAts = molecule.getNumAtoms();
+  if (!nAts) {
+    // an empty matrix can be a null pointer, which memset must not be given
+    return;
+  }
   int i, j;
   // initialize off diagonals to LOCAL_INF and diagonals to 0
   for (i = 0; i < nAts * nAts; i++) {
