@@ -46,5 +46,8 @@ if(RDK_BUILD_CPP_TESTS)
   set_tests_properties(molLockCatch PROPERTIES TIMEOUT 300)
 endif()
 
+rdkit_catch_test(rdmolQueriesCatch catch_rdmol_queries.cpp
+        LINK_LIBRARIES SmilesParse GraphMolV2 v2CatchThreadsTag)
+
 rdkit_catch_test(rdmolStereoCatch catch_rdmol_stereo.cpp
         LINK_LIBRARIES FileParsers SmilesParse GraphMolV2 v2CatchThreadsTag)

@@ -127,7 +127,7 @@ jobs:
         id: build
         run: |
           read -ra v1_tests <<< "$V1_TESTS"
-          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch rdmolCanonCatch rdmolStereoCatch molLockCatch subgraphsV2Catch fingerprintsV2Catch cipLabelerV2Catch v2SmilesWriteCatch v2CXSmilesWriteCatch v2MolFileWriteCatch "${v1_tests[@]}"
+          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch rdmolCanonCatch rdmolStereoCatch rdmolQueriesCatch molLockCatch subgraphsV2Catch fingerprintsV2Catch cipLabelerV2Catch v2SmilesWriteCatch v2CXSmilesWriteCatch v2MolFileWriteCatch "${v1_tests[@]}"
       # Keep only the entries this build used, so the cache does not grow
       # with every change. A failed build still stores what it compiled.
       - name: Trim ccache
@@ -147,7 +147,7 @@ jobs:
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|rdmolStereoCatch|molLockCatch|subgraphsV2Catch|fingerprintsV2Catch|cipLabelerV2Catch|v2SmilesWriteCatch-shard-[0-9]+/[0-9]+|v2CXSmilesWriteCatch-shard-[0-9]+/[0-9]+|v2MolFileWriteCatch|${V1_TESTS// /|})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|rdmolStereoCatch|rdmolQueriesCatch|molLockCatch|subgraphsV2Catch|fingerprintsV2Catch|cipLabelerV2Catch|v2SmilesWriteCatch-shard-[0-9]+/[0-9]+|v2CXSmilesWriteCatch-shard-[0-9]+/[0-9]+|v2MolFileWriteCatch|${V1_TESTS// /|})$"
 
   # Runs the v2 test cases that start threads under ThreadSanitizer, which
   # reports any write that races with their reads. A case that stays on one
