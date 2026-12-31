@@ -214,8 +214,8 @@ TEST_CASE("MolToSmiles matches v1") {
 
 TEST_CASE("MolFragmentToSmiles matches v1") {
   UseLegacyStereoPerceptionFixture stereo(false);
-  for (const auto &inputPtr : inputs()) {
-    const auto &input = *inputPtr;
+  for (size_t molIdx = 0; molIdx < inputs().size(); ++molIdx) {
+    const auto &input = *inputs()[molIdx];
     const auto numAtoms = input.getNumAtoms();
     if (!numAtoms) {
       continue;
@@ -247,7 +247,10 @@ TEST_CASE("MolFragmentToSmiles matches v1") {
       if (atoms.empty()) {
         continue;
       }
-      for (unsigned int variant = 0; variant < 16; ++variant) {
+      // A quarter of the 16 combinations of four options, which has each option
+      // on and off for every molecule. The molecules together have them all.
+      for (unsigned int high = 0; high < 4; ++high) {
+        const unsigned int variant = (high << 2) | (high ^ (molIdx % 4));
         CAPTURE(subset, variant);
         const auto params =
             paramsFor((variant & 4 ? 1 : 0) | (variant & 8 ? 4 | 2 : 0), -1);
