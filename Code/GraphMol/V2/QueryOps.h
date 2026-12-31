@@ -176,16 +176,16 @@ namespace detail {
   \throws ValueErrorException if the query has a class or a function that is not
   one of RDKit's.
 */
-std::unique_ptr<RDMol::QUERYATOM_QUERY> convertQuery(
+RDKIT_GRAPHMOLV2_EXPORT std::unique_ptr<RDMol::QUERYATOM_QUERY> convertQuery(
     const Atom::QUERYATOM_QUERY &query);
 //! \overload
-std::unique_ptr<RDMol::QUERYBOND_QUERY> convertQuery(
+RDKIT_GRAPHMOLV2_EXPORT std::unique_ptr<RDMol::QUERYBOND_QUERY> convertQuery(
     const Bond::QUERYBOND_QUERY &query);
 //! \overload
-std::unique_ptr<Atom::QUERYATOM_QUERY> convertQuery(
+RDKIT_GRAPHMOLV2_EXPORT std::unique_ptr<Atom::QUERYATOM_QUERY> convertQuery(
     const RDMol::QUERYATOM_QUERY &query);
 //! \overload
-std::unique_ptr<Bond::QUERYBOND_QUERY> convertQuery(
+RDKIT_GRAPHMOLV2_EXPORT std::unique_ptr<Bond::QUERYBOND_QUERY> convertQuery(
     const RDMol::QUERYBOND_QUERY &query);
 }  // namespace detail
 
