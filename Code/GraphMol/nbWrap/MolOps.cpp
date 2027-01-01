@@ -1233,8 +1233,9 @@ struct molops_wrapper {
   \n\
     - mol: the molecule to be modified\n\
 \n";
-    m.def("SetBondStereoFromDirections", MolOps::setBondStereoFromDirections,
-          "mol"_a, docString.c_str());
+    m.def("SetBondStereoFromDirections",
+          (void (*)(ROMol &))&MolOps::setBondStereoFromDirections, "mol"_a,
+          docString.c_str());
 
     // ------------------------------------------------------------------------
     docString =
@@ -1337,7 +1338,8 @@ struct molops_wrapper {
 \n\
   RETURNS: Nothing\n\
 \n";
-    m.def("FastFindRings", MolOps::fastFindRings, docString.c_str(), "mol"_a);
+    m.def("FastFindRings", (void (*)(const ROMol &))&MolOps::fastFindRings,
+          docString.c_str(), "mol"_a);
 
     docString =
         "Generate Unique Ring Families.\n\
@@ -1350,9 +1352,10 @@ struct molops_wrapper {
 \n\
   RETURNS: Nothing\n\
 \n";
-    m.def("FindRingFamilies", MolOps::findRingFamilies, "mol"_a,
-          "includeDativeBonds"_a = false, "includeHydrogenBonds"_a = false,
-          docString.c_str());
+    m.def("FindRingFamilies",
+          (void (*)(const ROMol &, bool, bool))&MolOps::findRingFamilies,
+          "mol"_a, "includeDativeBonds"_a = false,
+          "includeHydrogenBonds"_a = false, docString.c_str());
 
     // ------------------------------------------------------------------------
     docString = R"DOC(Parameters controlling H addition.)DOC";
@@ -2288,8 +2291,9 @@ RETURNS:
     - flagPossibleStereoCenters (optional)   set the _ChiralityPossible property on
       atoms that are possible stereocenters
 )DOC";
-    m.def("AssignStereochemistry", MolOps::assignStereochemistry, "mol"_a,
-          "cleanIt"_a = false, "force"_a = false,
+    m.def("AssignStereochemistry",
+          (void (*)(ROMol &, bool, bool, bool))&MolOps::assignStereochemistry,
+          "mol"_a, "cleanIt"_a = false, "force"_a = false,
           "flagPossibleStereoCenters"_a = false, docString.c_str());
 
     m.def("ComputeAtomCIPRanks", computeAtomCIPRanksHelper, "mol"_a,
@@ -3319,9 +3323,11 @@ enantiomer" or "OR enantiomer". CIP labels, if present, are removed.
     m.def("NeedsHs", MolOps::needsHs, "mol"_a,
           "returns whether or not the molecule needs to have Hs added");
     m.def(
-        "CountAtomElec", MolOps::countAtomElec, "atom"_a,
+        "CountAtomElec", (int (*)(const Atom *))&MolOps::countAtomElec,
+        "atom"_a,
         "returns the number of electrons available on an atom to donate for aromaticity");
-    m.def("AtomHasConjugatedBond", MolOps::atomHasConjugatedBond, "atom"_a,
+    m.def("AtomHasConjugatedBond",
+          (bool (*)(const Atom *))&MolOps::atomHasConjugatedBond, "atom"_a,
           "returns whether or not the atom is involved in a conjugated bond");
 
     nb::enum_<RDKit::SubsetMethod>(m, "SubsetMethod")

@@ -1250,8 +1250,8 @@ struct molops_wrapper {
     - mol: the molecule to be modified\n\
 \n";
     python::def("SetBondStereoFromDirections",
-                MolOps::setBondStereoFromDirections, (python::arg("mol")),
-                docString.c_str());
+                (void (*)(ROMol &))&MolOps::setBondStereoFromDirections,
+                (python::arg("mol")), docString.c_str());
 
     // ------------------------------------------------------------------------
     docString =
@@ -1363,8 +1363,9 @@ struct molops_wrapper {
 \n\
   RETURNS: Nothing\n\
 \n";
-    python::def("FastFindRings", MolOps::fastFindRings, docString.c_str(),
-                python::args("mol"));
+    python::def("FastFindRings",
+                (void (*)(const ROMol &))&MolOps::fastFindRings,
+                docString.c_str(), python::args("mol"));
 
     docString =
         "Generate Unique Ring Families.\n\
@@ -1377,7 +1378,8 @@ struct molops_wrapper {
 \n\
   RETURNS: Nothing\n\
 \n";
-    python::def("FindRingFamilies", MolOps::findRingFamilies,
+    python::def("FindRingFamilies",
+                (void (*)(const ROMol &, bool, bool))&MolOps::findRingFamilies,
                 (python::args("mol"), python::arg("includeDativeBonds") = false,
                  python::arg("includeHydrogenBonds") = false),
                 docString.c_str());
@@ -2367,11 +2369,13 @@ RETURNS:
     - flagPossibleStereoCenters (optional)   set the _ChiralityPossible property on
       atoms that are possible stereocenters
 )DOC";
-    python::def("AssignStereochemistry", MolOps::assignStereochemistry,
-                (python::arg("mol"), python::arg("cleanIt") = false,
-                 python::arg("force") = false,
-                 python::arg("flagPossibleStereoCenters") = false),
-                docString.c_str());
+    python::def(
+        "AssignStereochemistry",
+        (void (*)(ROMol &, bool, bool, bool))&MolOps::assignStereochemistry,
+        (python::arg("mol"), python::arg("cleanIt") = false,
+         python::arg("force") = false,
+         python::arg("flagPossibleStereoCenters") = false),
+        docString.c_str());
 
     python::def("ComputeAtomCIPRanks", computeAtomCIPRanksHelper,
                 (python::arg("mol")),
@@ -3509,10 +3513,12 @@ enantiomer" or "OR enantiomer". CIP labels, if present, are removed.
     python::def("NeedsHs", MolOps::needsHs, (python::arg("mol")),
                 "returns whether or not the molecule needs to have Hs added");
     python::def(
-        "CountAtomElec", MolOps::countAtomElec, (python::arg("atom")),
+        "CountAtomElec", (int (*)(const Atom *))&MolOps::countAtomElec,
+        (python::arg("atom")),
         "returns the number of electrons available on an atom to donate for aromaticity");
     python::def(
-        "AtomHasConjugatedBond", MolOps::atomHasConjugatedBond,
+        "AtomHasConjugatedBond",
+        (bool (*)(const Atom *))&MolOps::atomHasConjugatedBond,
         (python::arg("atom")),
         "returns whether or not the atom is involved in a conjugated bond");
 
