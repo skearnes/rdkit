@@ -23,7 +23,6 @@
 #include <GraphMol/PeriodicTable.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/MolHandles.h>
-#include <GraphMol/V2/Canon.h>
 #include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/Rings.h>
@@ -52,38 +51,37 @@
 
 namespace RDKit {
 namespace v2::detail {
-//! A conformer's positions and whether it is 3D. Null positions name none.
-struct ConformerView {
-  const double *positions = nullptr;
-  bool is3D = false;
+//! A conformer of an RDMol, or none. It reads like v1's Conformer pointer.
+class ConformerView {
+ public:
+  ConformerView(std::nullptr_t = nullptr) {}
+  ConformerView(const double *positions, bool is3D)
+      : d_positions(positions), d_is3D(is3D) {}
+
+  explicit operator bool() const { return d_positions != nullptr; }
+  bool operator==(std::nullptr_t) const { return d_positions == nullptr; }
+  const ConformerView *operator->() const { return this; }
+
+  bool is3D() const { return d_is3D; }
+  RDGeom::Point3D getAtomPos(unsigned int atomIdx) const {
+    const double *pos = d_positions + std::size_t(3) * atomIdx;
+    return {pos[0], pos[1], pos[2]};
+  }
+
+ private:
+  const double *d_positions = nullptr;
+  bool d_is3D = false;
 };
 
 //! The molecule's first conformer, or none if it has no conformers.
 inline ConformerView firstConformer(const RDMol &mol) {
   if (!mol.getNumConformers()) {
-    return {};
+    return nullptr;
   }
   const auto id = mol.getConformerId(0);
   return {mol.getConformerPositions(static_cast<int32_t>(id)),
           mol.is3DConformer(id)};
 }
-
-//! The body of Chirality::pickBondsToWedge: the bonds to wedge, by bond
-//! index, with what each wedge marks. It finds rings, and sets the direction
-//! of each bond it wedges for an atropisomer, starting the bond at the atom the
-//! wedge starts from. V2/WedgeBonds.cpp builds it.
-RDKIT_GRAPHMOL_EXPORT
-std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
-pickBondsToWedge(RDMol &mol, ConformerView conf);
-
-//! The body of Atropisomers::wedgeBondsFromAtropisomers: for each atropisomer
-//! bond, wedges a neighboring bond where it finds a good one, setting its
-//! direction, and adds it to \c wedgeBonds. It finds rings. V2/WedgeBonds.cpp
-//! builds it.
-RDKIT_GRAPHMOL_EXPORT void wedgeBondsFromAtropisomers(
-    RDMol &mol, ConformerView conf,
-    std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
-        &wedgeBonds);
 
 //! The body of collectJRConstraints. JointRing.cpp builds it.
 RDKIT_GRAPHMOL_EXPORT std::vector<JointRingConstraint> collectJRConstraints(
@@ -91,7 +89,7 @@ RDKIT_GRAPHMOL_EXPORT std::vector<JointRingConstraint> collectJRConstraints(
 
 //! Whether the atom is a bridgehead, as queryIsAtomBridgehead decides, in
 //! \c rings, which must hold the symmetrized SSSR. Defined in
-//! V2/Chirality.cpp, which builds the shared bridgehead finder.
+//! Bridgeheads.cpp.
 bool isAtomBridgehead(const RDMol &mol, const RingInfo &rings,
                       atomindex_t atomIdx);
 
@@ -131,8 +129,6 @@ class MolHandle<Mol> {
   using ConformerRef = v2::detail::ConformerView;
   //! Stereo groups that newStereoGroups starts and setStereoGroups installs.
   using StereoGroups = std::unique_ptr<v2::StereoGroups>;
-  //! The canonical traversal's stack.
-  using MolStack = std::vector<v2::detail::MolStackElem>;
 
   static constexpr bool hasLegacyModes = false;
   //! v1's legacy switches, which are always off for v2.
@@ -232,6 +228,13 @@ class MolHandle<Mol> {
     const auto *groups = constMol().getStereoGroups();
     return groups ? groups->getNumGroups() : 0;
   }
+  //! The molecule's stereo groups, as handles.
+  auto getStereoGroups() const {
+    return std::views::iota(0u, numStereoGroups()) |
+           std::views::transform([handle = *this](unsigned int groupIdx) {
+             return StereoGroupHandle<Mol>(handle, groupIdx);
+           });
+  }
   StereoGroupType stereoGroupType(unsigned int groupIdx) const {
     return constMol().getStereoGroups()->getGroupType(groupIdx);
   }
@@ -308,12 +311,6 @@ class MolHandle<Mol> {
   {
     v2::MolOps::assignStereochemistry(mol(), cleanIt);
   }
-  void canonicalizeEnhancedStereo(
-      const std::vector<unsigned int> *atomRanks) const
-    requires(!std::is_const_v<Mol>)
-  {
-    v2::Canon::canonicalizeEnhancedStereo(mol(), atomRanks);
-  }
   //! v2's Chirality::findPotentialStereo, which reads the molecule's own
   //! rings.
   std::vector<Chirality::StereoInfo> findPotentialStereo(
@@ -342,27 +339,12 @@ class MolHandle<Mol> {
     return {positions, m.is3DConformer(id)};
   }
   static bool hasConformer(ConformerRef conf) {
-    return conf.positions != nullptr;
+    return static_cast<bool>(conf);
   }
-  static bool conformerIs3D(ConformerRef conf) { return conf.is3D; }
+  static bool conformerIs3D(ConformerRef conf) { return conf.is3D(); }
   static RDGeom::Point3D conformerAtomPos(ConformerRef conf,
                                           atomindex_t atomIdx) {
-    const double *pos = conf.positions + std::size_t(3) * atomIdx;
-    return {pos[0], pos[1], pos[2]};
-  }
-  void wedgeBondsFromAtropisomers(
-      ConformerRef conf,
-      std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> &wedgeBonds)
-      const
-    requires(!std::is_const_v<Mol>)
-  {
-    v2::detail::wedgeBondsFromAtropisomers(mol(), conf, wedgeBonds);
-  }
-  std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> pickBondsToWedge(
-      ConformerRef conf) const
-    requires(!std::is_const_v<Mol>)
-  {
-    return v2::detail::pickBondsToWedge(mol(), conf);
+    return conf.getAtomPos(atomIdx);
   }
 
   // Substance groups.
@@ -506,22 +488,6 @@ class MolHandle<Mol> {
   }
 
   // Entry points.
-  //! v2's Canon::canonicalizeFragment over the atoms in \c atomsInPlay.
-  void canonicalizeFragment(int atomIdx,
-                            std::vector<RDKit::Canon::AtomColors> &colors,
-                            const std::vector<unsigned int> &ranks,
-                            MolStack &molStack,
-                            const boost::dynamic_bitset<> *atomsInPlay,
-                            const boost::dynamic_bitset<> *bondsInPlay,
-                            const std::vector<std::string> *bondSymbols,
-                            bool doIsomericSmiles, bool doRandom,
-                            bool doChiralInversions) const
-    requires(!std::is_const_v<Mol>)
-  {
-    v2::Canon::canonicalizeFragment(
-        mol(), atomIdx, colors, ranks, molStack, atomsInPlay, bondsInPlay,
-        bondSymbols, doIsomericSmiles, doRandom, doChiralInversions);
-  }
   void kekulizeForWriting() const
     requires(!std::is_const_v<Mol>)
   {
@@ -1173,6 +1139,16 @@ class BondHandle<Mol>
     requires(!std::is_const_v<Mol>)
   {
     mol().getBond(descriptor()).setStereo(stereo);
+  }
+  //! Swaps an atropisomer's two configurations.
+  void invertChirality() const
+    requires(!std::is_const_v<Mol>)
+  {
+    if (getStereo() == Bond::STEREOATROPCW) {
+      setStereo(Bond::STEREOATROPCCW);
+    } else if (getStereo() == Bond::STEREOATROPCCW) {
+      setStereo(Bond::STEREOATROPCW);
+    }
   }
   void setStereoAtom(int slot, unsigned int atomIdx) const
     requires(!std::is_const_v<Mol>)

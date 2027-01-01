@@ -25,8 +25,8 @@
 #include <GraphMol/Bond.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/SanitException.h>
-#include <GraphMol/Shared/Atropisomers.h>
-#include <GraphMol/Shared/Chirality.h>
+#include <GraphMol/Atropisomers.h>
+#include <GraphMol/Chirality.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
@@ -172,28 +172,28 @@ class CIPMol {
 
   //! The double bond's stereo atoms, as Chirality::findStereoAtoms finds them.
   INT_VECT findStereoAtoms(BondRef<Mol> bond) const {
-    return StereoAtoms::findStereoAtoms(d_mol, bond);
+    return Chirality::findStereoAtoms(BondHandle<Mol>(d_mol, bond));
   }
 
   //! The neighbor of each end of the atropisomer bond that anchors its
   //! configuration, or false if an end has no other neighbor.
   bool atropisomerAnchors(BondRef<Mol> bond, AtomRef<Mol> &anchor1,
                           AtomRef<Mol> &anchor2) const {
-    std::pair<AtomRef<Mol>, std::vector<BondRef<Mol>>> atomAndBondVecs[2];
-    if (!AtropisomerBonds::getAtropisomerAtomsAndBonds(d_mol, bond,
-                                                       atomAndBondVecs) ||
+    Atropisomers::AtropAtomAndBondHandles<Mol> atomAndBondVecs[2];
+    if (!Atropisomers::getAtropisomerAtomsAndBonds(
+            BondHandle<Mol>(d_mol, bond), atomAndBondVecs, molecule()) ||
         atomAndBondVecs[0].second.empty() ||
         atomAndBondVecs[1].second.empty()) {
       return false;
     }
-    anchor1 =
-        BondHandle<Mol>(d_mol, atomAndBondVecs[0].second[0])
-            .getOtherAtom(AtomHandle<Mol>(d_mol, atomAndBondVecs[0].first))
-            .descriptor();
-    anchor2 =
-        BondHandle<Mol>(d_mol, atomAndBondVecs[1].second[0])
-            .getOtherAtom(AtomHandle<Mol>(d_mol, atomAndBondVecs[1].first))
-            .descriptor();
+    anchor1 = atomAndBondVecs[0]
+                  .second[0]
+                  .getOtherAtom(atomAndBondVecs[0].first)
+                  .descriptor();
+    anchor2 = atomAndBondVecs[1]
+                  .second[0]
+                  .getOtherAtom(atomAndBondVecs[1].first)
+                  .descriptor();
     return true;
   }
 

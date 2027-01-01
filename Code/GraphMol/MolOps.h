@@ -1369,6 +1369,9 @@ RDKIT_GRAPHMOL_EXPORT void clearAllBondDirFlags(ROMol &mol);
 //! on wiggly bonds
 RDKIT_GRAPHMOL_EXPORT void clearDirFlags(ROMol &mol,
                                          bool onlyWedgeFlags = false);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void clearDirFlags(v2::RDMol &mol,
+                                         bool onlyWedgeFlags = false);
 
 //! Assign CIS/TRANS bond stereochemistry tags based on neighboring
 //! directions

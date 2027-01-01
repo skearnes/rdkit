@@ -49,7 +49,9 @@ jobs:
       # only while nothing behind them writes, so the core v2 files hold no
       # mutable members and cast no const away.
       # RDMolConversion.cpp reads ROMol's bookmarks, which have no const
-      # accessor, through a const_cast.
+      # accessor, through a const_cast. v1's own entry points that take a
+      # const ROMol and write to it cast to ROMol &, which cannot reach an
+      # RDMol.
       - name: Check for writes behind const
         run: |
           # A wildcard in a pathspec also matches /, so these cover the V2/
@@ -61,7 +63,8 @@ jobs:
               'Code/GraphMol/*Shared/*.h'
             git grep -lE '#include .*V2/MolAccess\.h' -- 'Code/GraphMol/*.cpp'
           } | sort -u | grep -vE '/catch_|/RDMolConversion\.cpp$')
-          if grep -nwE 'mutable|const_cast' $files; then
+          if grep -nwE 'mutable|const_cast' $files |
+            grep -v 'const_cast<ROMol &>'; then
             echo "::error::mutable or const_cast in a core v2 file"
             exit 1
           fi
