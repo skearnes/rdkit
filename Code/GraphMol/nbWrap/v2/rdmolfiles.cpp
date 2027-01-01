@@ -14,14 +14,13 @@
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
-#include <GraphMol/V2/RDMol.h>
-#include <GraphMol/V2/RDMolConversion.h>
-#include <GraphMol/V2/new_canon.h>
-#include <GraphMol/FileParsers/V2/MolFileWrite.h>
+#include <GraphMol/RDMol.h>
+#include <GraphMol/RDMolConversion.h>
+#include <GraphMol/new_canon.h>
+#include <GraphMol/FileParsers/FileWriters.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
-#include <GraphMol/SmilesParse/V2/SmilesParse.h>
-#include <GraphMol/SmilesParse/V2/SmilesWrite.h>
+#include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <RDGeneral/Exceptions.h>
 
 #include <boost/dynamic_bitset.hpp>
@@ -40,7 +39,7 @@
 namespace nb = nanobind;
 using namespace nb::literals;
 
-namespace RDKit::v2::python {
+namespace RDKit::python {
 namespace {
 
 using Replacements = std::map<std::string, std::string>;
@@ -54,12 +53,12 @@ using Replacements = std::map<std::string, std::string>;
   ValueErrorException for a CXSMILES error.
 */
 MolHolder *molFromSmiles(const std::string &smiles,
-                         const SmilesParse::SmilesParserParams &params) {
+                         const v2::SmilesParse::SmilesParserParams &params) {
   nb::gil_scoped_release release;
   std::unique_ptr<RWMol> mol;
   try {
-    mol = SmilesParse::detail::MolFromSmilesWithoutStereoPerception(smiles,
-                                                                    params);
+    mol = v2::SmilesParse::detail::MolFromSmilesWithoutStereoPerception(smiles,
+                                                                        params);
   } catch (...) {
     return nullptr;
   }
@@ -67,13 +66,13 @@ MolHolder *molFromSmiles(const std::string &smiles,
     return nullptr;
   }
   return new MolHolder(
-      SmilesParse::detail::rdmolFromParsedSmiles(*mol, params));
+      v2::SmilesParse::detail::rdmolFromParsedSmiles(*mol, params));
 }
 
 //! v1's Python SmilesParserParams as the parameters MolFromSmiles takes.
-SmilesParse::SmilesParserParams fromV1(
+v2::SmilesParse::SmilesParserParams fromV1(
     const RDKit::v1::SmilesParserParams &v1Params) {
-  SmilesParse::SmilesParserParams params;
+  v2::SmilesParse::SmilesParserParams params;
   params.debugParse = v1Params.debugParse;
   params.sanitize = v1Params.sanitize;
   if (v1Params.replacements) {
@@ -108,7 +107,7 @@ void defineSmiles(nb::module_ &m) {
       [](const std::string &smiles, bool sanitize,
          const Replacements &replacements) {
         // As for v1, sanitize also decides whether hydrogens are removed.
-        SmilesParse::SmilesParserParams params;
+        v2::SmilesParse::SmilesParserParams params;
         params.sanitize = sanitize;
         params.removeHs = sanitize;
         params.replacements = replacements;
@@ -262,7 +261,7 @@ SmilesWithOrder withOrder(std::string smiles, SmilesOutputOrder &order) {
 // another Python thread cannot change it while they write.
 std::string molToSmiles(MolHolder &holder, SmilesWriteParams params) {
   return writeSmiles(holder, params.doRandom, [&](const RDMol &mol) {
-    return v2::MolToSmiles(mol, params);
+    return MolToSmiles(mol, params);
   });
 }
 
@@ -270,7 +269,7 @@ SmilesWithOrder molToSmilesWithOrder(MolHolder &holder,
                                      SmilesWriteParams params) {
   SmilesOutputOrder order;
   auto smiles = writeSmiles(holder, params.doRandom, [&](const RDMol &mol) {
-    return v2::MolToSmiles(mol, params, &order);
+    return MolToSmiles(mol, params, &order);
   });
   return withOrder(std::move(smiles), order);
 }
@@ -279,7 +278,7 @@ std::string molToCXSmiles(MolHolder &holder, SmilesWriteParams params,
                           std::uint32_t flags,
                           RestoreBondDirOption restoreBondDirs) {
   return writeSmiles(holder, params.doRandom, [&](const RDMol &mol) {
-    return v2::MolToCXSmiles(mol, params, flags, restoreBondDirs);
+    return MolToCXSmiles(mol, params, flags, restoreBondDirs);
   });
 }
 
@@ -421,7 +420,7 @@ void defineMolWriter(nb::module_ &m, const char *name, const char *doc) {
       [](MolHolder &holder, bool isomericSmiles, bool kekuleSmiles,
          int rootedAtAtom, bool canonical, bool allBondsExplicit,
          bool allHsExplicit, bool doRandom, bool ignoreAtomMapNumbers) {
-        return writer(holder, v2::detail::smilesWriteParams(
+        return writer(holder, RDKit::detail::smilesWriteParams(
                                   isomericSmiles, kekuleSmiles, rootedAtAtom,
                                   canonical, allBondsExplicit, allHsExplicit,
                                   doRandom, ignoreAtomMapNumbers));
@@ -447,7 +446,7 @@ void defineFragmentWriter(nb::module_ &m, const char *name, const char *doc) {
          int rootedAtAtom, bool canonical, bool allBondsExplicit,
          bool allHsExplicit) {
         return writer(holder,
-                      v2::detail::smilesWriteParams(
+                      RDKit::detail::smilesWriteParams(
                           isomericSmiles, kekuleSmiles, rootedAtAtom, canonical,
                           allBondsExplicit, allHsExplicit, false, false),
                       atomsToUse, bondsToUse, atomSymbols, bondSymbols);
@@ -463,9 +462,9 @@ void defineWriters(nb::module_ &m) {
   defineMolWriter<molToSmiles>(m, "MolToSmiles", molToSmilesDoc);
   defineMolWriter<molToSmilesWithOrder>(m, "MolToSmilesWithOrder",
                                         molToSmilesWithOrderDoc);
-  defineFragmentWriter<molFragmentToSmiles<v2::MolFragmentToSmiles>>(
+  defineFragmentWriter<molFragmentToSmiles<MolFragmentToSmiles>>(
       m, "MolFragmentToSmiles", molFragmentToSmilesDoc);
-  defineFragmentWriter<molFragmentToSmilesWithOrder<v2::MolFragmentToSmiles>>(
+  defineFragmentWriter<molFragmentToSmilesWithOrder<MolFragmentToSmiles>>(
       m, "MolFragmentToSmilesWithOrder", molFragmentToSmilesWithOrderDoc);
   m.def("MolToCXSmiles", molToCXSmiles, "mol"_a, "params"_a,
         "flags"_a = SmilesWrite::CXSmilesFields::CX_ALL,
@@ -478,7 +477,7 @@ void defineWriters(nb::module_ &m) {
          bool allHsExplicit, bool doRandom) {
         return molToCXSmiles(
             holder,
-            v2::detail::smilesWriteParams(
+            RDKit::detail::smilesWriteParams(
                 isomericSmiles, kekuleSmiles, rootedAtAtom, canonical,
                 allBondsExplicit, allHsExplicit, doRandom, false),
             SmilesWrite::CXSmilesFields::CX_ALL,
@@ -487,9 +486,9 @@ void defineWriters(nb::module_ &m) {
       "mol"_a, "isomericSmiles"_a = true, "kekuleSmiles"_a = false,
       "rootedAtAtom"_a = -1, "canonical"_a = true, "allBondsExplicit"_a = false,
       "allHsExplicit"_a = false, "doRandom"_a = false, molToCXSmilesDoc);
-  defineFragmentWriter<molFragmentToSmiles<v2::MolFragmentToCXSmiles>>(
+  defineFragmentWriter<molFragmentToSmiles<MolFragmentToCXSmiles>>(
       m, "MolFragmentToCXSmiles", molFragmentToCXSmilesDoc);
-  defineFragmentWriter<molFragmentToSmilesWithOrder<v2::MolFragmentToCXSmiles>>(
+  defineFragmentWriter<molFragmentToSmilesWithOrder<MolFragmentToCXSmiles>>(
       m, "MolFragmentToCXSmilesWithOrder", molFragmentToCXSmilesWithOrderDoc);
 }
 
@@ -548,55 +547,55 @@ const char *molToV3KMolFileDoc =
 Takes the arguments MolToMolFile does, but forceV3000.)DOC";
 
 void defineMolBlockWriters(nb::module_ &m) {
-  m.def("MolToMolBlock", molBlock<v2::MolToMolBlock>, "mol"_a, "params"_a,
+  m.def("MolToMolBlock", molBlock<MolToMolBlock>, "mol"_a, "params"_a,
         "confId"_a = -1, molToMolBlockDoc);
   m.def(
       "MolToMolBlock",
       [](MolHolder &holder, bool includeStereo, int confId, bool kekulize,
          bool forceV3000) {
         const MolWriterParams params{includeStereo, kekulize, forceV3000};
-        return molBlock<v2::MolToMolBlock>(holder, &params, confId);
+        return molBlock<MolToMolBlock>(holder, &params, confId);
       },
       "mol"_a, "includeStereo"_a = true, "confId"_a = -1, "kekulize"_a = true,
       "forceV3000"_a = false, molToMolBlockDoc);
-  m.def("MolToV2KMolBlock", molBlock<v2::MolToV2KMolBlock>, "mol"_a,
+  m.def("MolToV2KMolBlock", molBlock<MolToV2KMolBlock>, "mol"_a,
         "params"_a.none() = nb::none(), "confId"_a = -1, molToV2KMolBlockDoc);
-  m.def("MolToV3KMolBlock", molBlock<v2::MolToV3KMolBlock>, "mol"_a, "params"_a,
+  m.def("MolToV3KMolBlock", molBlock<MolToV3KMolBlock>, "mol"_a, "params"_a,
         "confId"_a = -1, molToV3KMolBlockDoc);
   m.def(
       "MolToV3KMolBlock",
       [](MolHolder &holder, bool includeStereo, int confId, bool kekulize) {
         const MolWriterParams params{includeStereo, kekulize, true};
-        return molBlock<v2::MolToV3KMolBlock>(holder, &params, confId);
+        return molBlock<MolToV3KMolBlock>(holder, &params, confId);
       },
       "mol"_a, "includeStereo"_a = true, "confId"_a = -1, "kekulize"_a = true,
       molToV3KMolBlockDoc);
-  m.def("MolToMolFile", molFile<v2::MolToMolFile>, "mol"_a, "filename"_a,
+  m.def("MolToMolFile", molFile<MolToMolFile>, "mol"_a, "filename"_a,
         "params"_a, "confId"_a = -1, molToMolFileDoc);
   m.def(
       "MolToMolFile",
       [](MolHolder &holder, const std::string &filename, bool includeStereo,
          int confId, bool kekulize, bool forceV3000) {
         const MolWriterParams params{includeStereo, kekulize, forceV3000};
-        molFile<v2::MolToMolFile>(holder, filename, &params, confId);
+        molFile<MolToMolFile>(holder, filename, &params, confId);
       },
       "mol"_a, "filename"_a, "includeStereo"_a = true, "confId"_a = -1,
       "kekulize"_a = true, "forceV3000"_a = false, molToMolFileDoc);
-  m.def("MolToV3KMolFile", molFile<v2::MolToV3KMolFile>, "mol"_a, "filename"_a,
+  m.def("MolToV3KMolFile", molFile<MolToV3KMolFile>, "mol"_a, "filename"_a,
         "params"_a, "confId"_a = -1, molToV3KMolFileDoc);
   m.def(
       "MolToV3KMolFile",
       [](MolHolder &holder, const std::string &filename, bool includeStereo,
          int confId, bool kekulize) {
         const MolWriterParams params{includeStereo, kekulize, true};
-        molFile<v2::MolToV3KMolFile>(holder, filename, &params, confId);
+        molFile<MolToV3KMolFile>(holder, filename, &params, confId);
       },
       "mol"_a, "filename"_a, "includeStereo"_a = true, "confId"_a = -1,
       "kekulize"_a = true, molToV3KMolFileDoc);
 }
 
 }  // namespace
-}  // namespace RDKit::v2::python
+}  // namespace RDKit::python
 
 NB_MODULE(rdmolfiles, m) {
   m.doc() =
@@ -606,8 +605,8 @@ NB_MODULE(rdmolfiles, m) {
   // MolWriterParams.
   nb::module_::import_("rdkit.Chem.v2.rdchem");
   nb::module_::import_("rdkit.Chem.rdmolfiles");
-  RDKit::v2::python::defineSmiles(m);
-  RDKit::v2::python::defineRanking(m);
-  RDKit::v2::python::defineWriters(m);
-  RDKit::v2::python::defineMolBlockWriters(m);
+  RDKit::python::defineSmiles(m);
+  RDKit::python::defineRanking(m);
+  RDKit::python::defineWriters(m);
+  RDKit::python::defineMolBlockWriters(m);
 }

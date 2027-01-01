@@ -12,7 +12,7 @@
 #include <nanobind/ndarray.h>
 #include <nanobind/stl/tuple.h>
 
-#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/RDMol.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -29,7 +29,7 @@ using namespace nb::literals;
 // Every array is a copy, since adding or removing an atom or bond can move the
 // molecule's storage.
 
-namespace RDKit::v2::python {
+namespace RDKit::python {
 namespace {
 
 using IndexArray = Array<uint32_t, 1>;
@@ -169,4 +169,4 @@ void defineArrays(nb::class_<MolHolder> &mol) {
            "Chem.BondType.");
 }
 
-}  // namespace RDKit::v2::python
+}  // namespace RDKit::python

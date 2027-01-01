@@ -10,8 +10,8 @@
 
 #include <nanobind/nanobind.h>
 
-#include <GraphMol/CIPLabeler/V2/CIPLabeler.h>
-#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/CIPLabeler/CIPLabeler.h>
+#include <GraphMol/RDMol.h>
 
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/dynamic_bitset.hpp>
@@ -27,7 +27,7 @@
 namespace nb = nanobind;
 using namespace nb::literals;
 
-namespace RDKit::v2::python {
+namespace RDKit::python {
 namespace {
 
 using Selection = std::optional<std::vector<std::size_t>>;
@@ -87,7 +87,7 @@ void assignCIPLabels(MolHolder &holder, nb::handle atomsToLabel,
 }
 
 }  // namespace
-}  // namespace RDKit::v2::python
+}  // namespace RDKit::python
 
 NB_MODULE(rdCIPLabeler, m) {
   m.doc() =
@@ -99,7 +99,7 @@ NB_MODULE(rdCIPLabeler, m) {
       nb::module_::import_("rdkit.Chem.rdCIPLabeler")
           .attr("MaxIterationsExceeded");
 
-  m.def("AssignCIPLabels", &RDKit::v2::python::assignCIPLabels, "mol"_a,
+  m.def("AssignCIPLabels", &RDKit::python::assignCIPLabels, "mol"_a,
         "atomsToLabel"_a = nb::none(), "bondsToLabel"_a = nb::none(),
         "maxRecursiveIterations"_a = 0u,
         "Assigns CIP labels to the molecule's stereocenters and stereo "

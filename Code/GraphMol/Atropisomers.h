@@ -19,12 +19,10 @@
 #include <stdexcept>
 
 namespace RDKit {
-namespace v2 {
 class RDMol;
 namespace detail {
 class ConformerView;
 }
-}  // namespace v2
 namespace Atropisomers {
 using AtropAtomAndBondVec = std::pair<Atom *, std::vector<Bond *>>;
 //! AtropAtomAndBondVec for either molecule type
@@ -35,8 +33,7 @@ RDKIT_GRAPHMOL_EXPORT void detectAtropisomerChirality(ROMol &mol,
                                                       const Conformer *conf);
 //! \overload
 RDKIT_GRAPHMOL_EXPORT void detectAtropisomerChirality(
-    v2::RDMol &mol, v2::detail::ConformerView conf,
-    bool replaceExistingTags = true);
+    RDMol &mol, detail::ConformerView conf, bool replaceExistingTags = true);
 RDKIT_GRAPHMOL_EXPORT void detectAtropisomerChirality(ROMol &mol,
                                                       const Conformer *conf,
                                                       bool replaceExistingTags);
@@ -46,7 +43,7 @@ RDKIT_GRAPHMOL_EXPORT void wedgeBondsFromAtropisomers(
         &wedgeBonds);
 //! \overload
 RDKIT_GRAPHMOL_EXPORT void wedgeBondsFromAtropisomers(
-    v2::RDMol &mol, v2::detail::ConformerView conf,
+    RDMol &mol, detail::ConformerView conf,
     std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
         &wedgeBonds);
 
@@ -75,7 +72,7 @@ void getAllAtomIdsForStereoGroup(
 
 RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomerStereoGroups(ROMol &mol);
 //! \overload
-RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomerStereoGroups(v2::RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomerStereoGroups(RDMol &mol);
 }  // namespace Atropisomers
 }  // namespace RDKit
 #endif

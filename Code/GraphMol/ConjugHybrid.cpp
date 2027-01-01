@@ -16,7 +16,7 @@
 #include "PeriodicTable.h"
 #include "AtomIterators.h"
 #include "BondIterators.h"
-#include "V2/MolAccess.h"
+#include "RDMolAccess.h"
 
 #include <span>
 
@@ -277,12 +277,12 @@ bool atomHasConjugatedBond(const Atom *at) {
   PRECONDITION(at, "bad atom");
   return atomHasConjugatedBond(AtomHandle<const ROMol>(at->getOwningMol(), at));
 }
-bool atomHasConjugatedBond(const v2::RDMol &mol, unsigned int atomIdx) {
+bool atomHasConjugatedBond(const RDMol &mol, unsigned int atomIdx) {
   return atomHasConjugatedBond(MolHandle(mol).getAtomWithIdx(atomIdx));
 }
 void setConjugation(ROMol &mol) { setConjugation(MolHandle(mol)); }
-void setConjugation(v2::RDMol &mol) { setConjugation(MolHandle(mol)); }
+void setConjugation(RDMol &mol) { setConjugation(MolHandle(mol)); }
 void setHybridization(ROMol &mol) { setHybridization(MolHandle(mol)); }
-void setHybridization(v2::RDMol &mol) { setHybridization(MolHandle(mol)); }
+void setHybridization(RDMol &mol) { setHybridization(MolHandle(mol)); }
 }  // end of namespace MolOps
 }  // end of namespace RDKit

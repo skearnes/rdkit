@@ -29,7 +29,10 @@
 #include <boost/lexical_cast.hpp>
 #include <RDGeneral/BoostEndInclude.h>
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/MolOps.h>
 #include <GraphMol/QueryOps.h>
+#include <GraphMol/RDMol.h>
+#include <GraphMol/RDMolConversion.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/FileParsers/MolFileStereochem.h>
 #include <GraphMol/CIPLabeler/CIPLabeler.h>
@@ -571,6 +574,33 @@ std::unique_ptr<RWMol> MolFromSmarts(const std::string &smarts,
   }
   return res;
 };
+std::unique_ptr<RDMol> RDMolFromSmiles(const std::string &smi,
+                                       const SmilesParserParams &params) {
+  const auto mol = detail::MolFromSmilesWithoutStereoPerception(smi, params);
+  if (!mol) {
+    return nullptr;
+  }
+  return std::make_unique<RDMol>(detail::rdmolFromParsedSmiles(*mol, params));
+}
+
+std::unique_ptr<RDMol> RDMolFromSmarts(const std::string &sma,
+                                       const SmartsParserParams &params) {
+  const auto mol = MolFromSmarts(sma, params);
+  return mol ? std::make_unique<RDMol>(toRDMol(*mol)) : nullptr;
+}
+
+namespace detail {
+RDMol rdmolFromParsedSmiles(const RWMol &mol,
+                            const SmilesParserParams &params) {
+  RDMol result = toRDMol(mol);
+  // MolFromSmiles perceives stereo after sanitizing or removing hydrogens.
+  if (params.sanitize || params.removeHs) {
+    MolOps::assignStereochemistry(result, true, true, true);
+  }
+  return result;
+}
+}  // namespace detail
+
 }  // namespace SmilesParse
 }  // namespace v2
 }  // namespace RDKit

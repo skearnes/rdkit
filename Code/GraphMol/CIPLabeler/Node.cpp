@@ -9,7 +9,7 @@
 //  of the RDKit source tree.
 //
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <vector>
 
@@ -217,7 +217,7 @@ std::vector<Edge<Mol> *> Node<Mol>::getNonTerminalOutEdges() {
 }
 
 template class Node<ROMol>;
-template class Node<v2::RDMol>;
+template class Node<RDMol>;
 
 }  // namespace CIPLabeler
 }  // namespace RDKit

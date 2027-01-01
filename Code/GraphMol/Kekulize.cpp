@@ -10,7 +10,7 @@
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/QueryOps.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/new_canon.h>
 #include <GraphMol/Rings.h>
 #include <GraphMol/SanitException.h>
@@ -765,7 +765,7 @@ void KekulizeFragment(RWMol &mol, const boost::dynamic_bitset<> &atomsToUse,
   KekulizeFragment(MolHandle(mol), atomsToUse, std::move(bondsToUse),
                    markAtomsBonds, canonical, maxBackTracks);
 }
-void KekulizeFragment(v2::RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
+void KekulizeFragment(RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
                       boost::dynamic_bitset<> bondsToUse, bool markAtomsBonds,
                       bool canonical, unsigned int maxBackTracks) {
   KekulizeFragment(MolHandle(mol), atomsToUse, std::move(bondsToUse),
@@ -827,11 +827,11 @@ bool KekulizeIfPossible(RWMol &mol, bool markAtomsBonds, bool canonical,
   return KekulizeIfPossible(MolHandle(mol), markAtomsBonds, canonical,
                             maxBackTracks);
 }
-void Kekulize(v2::RDMol &mol, bool markAtomsBonds, bool canonical,
+void Kekulize(RDMol &mol, bool markAtomsBonds, bool canonical,
               unsigned int maxBackTracks) {
   Kekulize(MolHandle(mol), markAtomsBonds, canonical, maxBackTracks);
 }
-bool KekulizeIfPossible(v2::RDMol &mol, bool markAtomsBonds, bool canonical,
+bool KekulizeIfPossible(RDMol &mol, bool markAtomsBonds, bool canonical,
                         unsigned int maxBackTracks) {
   return KekulizeIfPossible(MolHandle(mol), markAtomsBonds, canonical,
                             maxBackTracks);

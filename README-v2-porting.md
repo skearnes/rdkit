@@ -146,7 +146,7 @@ The SMILES and CXSMILES writers and the canonical ranking functions take v1's ar
 >>> v2.MolToMolBlock(v2.Mol(ethanol))
 Traceback (most recent call last):
     ...
-rdkit.rdBase.ValueErrorException: v2's mol block writer cannot compute coordinates: the molecule needs a conformer, or includeStereo false
+rdkit.rdBase.ValueErrorException: RDMol's mol block writer cannot compute coordinates: the molecule needs a conformer, or includeStereo false
 >>> rdDepictor.Compute2DCoords(ethanol)
 0
 >>> v2.MolToMolBlock(v2.Mol(ethanol), forceV3000=True) == Chem.MolToMolBlock(ethanol, forceV3000=True)
@@ -189,7 +189,7 @@ The chirality options read the CIP labels of stereo centers and double bonds. Wh
 >>> chiral.GetFingerprint(alanine)
 Traceback (most recent call last):
     ...
-rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels: assign them first with v2's CIPLabeler
+rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels: assign them first with CIPLabeler
 >>> v2CIPLabeler.AssignCIPLabels(alanine)
 >>> fp = chiral.GetFingerprint(alanine)
 ```

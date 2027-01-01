@@ -16,7 +16,7 @@
 #include <GraphMol/new_canon.h>
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
@@ -994,8 +994,8 @@ bool isWigglyBond(const Bond *bond, const Atom *atom) {
                                                    AtomHandle<Mol>);
 INSTANTIATE(ROMol)
 INSTANTIATE(const ROMol)
-INSTANTIATE(v2::RDMol)
-INSTANTIATE(const v2::RDMol)
+INSTANTIATE(RDMol)
+INSTANTIATE(const RDMol)
 #undef INSTANTIATE
 }  // namespace detail
 
@@ -1710,7 +1710,7 @@ template void findChiralAtomSpecialCases(MolHandle<ROMol>,
                                          boost::dynamic_bitset<> &,
                                          const std::vector<unsigned int> &,
                                          bool);
-template void findChiralAtomSpecialCases(MolHandle<v2::RDMol>,
+template void findChiralAtomSpecialCases(MolHandle<RDMol>,
                                          boost::dynamic_bitset<> &,
                                          const std::vector<unsigned int> &,
                                          bool);
@@ -2292,7 +2292,7 @@ void cleanupStereoGroups(MolHandle<Mol> mol) {
   mol.setStereoGroups(std::move(newsgs));
 }
 void cleanupStereoGroups(ROMol &mol) { cleanupStereoGroups(MolHandle(mol)); }
-void cleanupStereoGroups(v2::RDMol &mol) {
+void cleanupStereoGroups(RDMol &mol) {
   if (mol.getStereoGroups()) {
     cleanupStereoGroups(MolHandle(mol));
   }
@@ -2962,8 +2962,8 @@ void GetMolFileBondStereoInfo(
       MolHandle<Mol>::ConformerRef, Bond::BondDir &, bool &);
 INSTANTIATE(ROMol)
 INSTANTIATE(const ROMol)
-INSTANTIATE(v2::RDMol)
-INSTANTIATE(const v2::RDMol)
+INSTANTIATE(RDMol)
+INSTANTIATE(const RDMol)
 #undef INSTANTIATE
 
 void removeNonExplicit3DChirality(ROMol &mol) {
@@ -3104,7 +3104,7 @@ void assignStereochemistry(ROMol &mol, bool cleanIt, bool force,
   }
   mol.setProp(common_properties::_StereochemDone, 1, true);
 }
-void assignStereochemistry(v2::RDMol &mol, bool cleanIt, bool force,
+void assignStereochemistry(RDMol &mol, bool cleanIt, bool force,
                            bool flagPossibleStereoCenters) {
   if (!force && mol.getIsStereochemDone()) {
     return;
@@ -3330,7 +3330,7 @@ void cleanupChirality(MolHandle<Mol> mol) {
   }
 }
 void cleanupChirality(RWMol &mol) { cleanupChirality(MolHandle<ROMol>(mol)); }
-void cleanupChirality(v2::RDMol &mol) { cleanupChirality(MolHandle(mol)); }
+void cleanupChirality(RDMol &mol) { cleanupChirality(MolHandle(mol)); }
 
 #define VOLTEST(X, Y, Z) (v[X].dotProduct(v[Y].crossProduct(v[Z])) >= 0.0)
 
@@ -3918,7 +3918,7 @@ void clearDirFlags(MolHandle<Mol> mol, bool onlyWedgeTypeBondDirs) {
 void clearDirFlags(ROMol &mol, bool onlyWedgeTypeBondDirs) {
   clearDirFlags(MolHandle(mol), onlyWedgeTypeBondDirs);
 }
-void clearDirFlags(v2::RDMol &mol, bool onlyWedgeTypeBondDirs) {
+void clearDirFlags(RDMol &mol, bool onlyWedgeTypeBondDirs) {
   clearDirFlags(MolHandle(mol), onlyWedgeTypeBondDirs);
 }
 
@@ -3968,7 +3968,7 @@ void setBondStereoFromDirections(MolHandle<Mol> mol) {
 void setBondStereoFromDirections(ROMol &mol) {
   setBondStereoFromDirections(MolHandle(mol));
 }
-void setBondStereoFromDirections(v2::RDMol &mol) {
+void setBondStereoFromDirections(RDMol &mol) {
   setBondStereoFromDirections(MolHandle(mol));
 }
 

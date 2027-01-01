@@ -13,13 +13,13 @@
 
   The functions take the type that releases the GIL while it exists as
   \c GilRelease, so that this file needs no Python and
-  V2/catch_mol_lock.cpp can test it under ThreadSanitizer. Bindings call the
+  catch_mol_lock.cpp can test it under ThreadSanitizer. Bindings call the
   functions of the same names in MolHolder.h.
 */
 #ifndef RD_V2_PYTHON_MOLLOCK_H
 #define RD_V2_PYTHON_MOLLOCK_H
 
-#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/RDMol.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -29,7 +29,7 @@
 #include <utility>
 #include <vector>
 
-namespace RDKit::v2::python {
+namespace RDKit::python {
 
 //! How many times atoms and bonds have been removed from a molecule.
 struct Removals {
@@ -181,6 +181,6 @@ auto writeMolFrom(MolHolder &target, MolHolder &source, F &&f,
 
 }  // namespace detail
 
-}  // namespace RDKit::v2::python
+}  // namespace RDKit::python
 
 #endif

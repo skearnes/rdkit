@@ -13,7 +13,7 @@
 #include <GraphMol/BondIterators.h>
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/MolOps.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <memory>
 #include <boost/shared_array.hpp>
 #include <algorithm>
@@ -468,7 +468,7 @@ double *get3DDistanceMat(const ROMol &mol, int confId, bool useAtomWts,
   return dMat;
 }
 
-std::vector<double> getDistanceMat(const v2::RDMol &mol, bool useBO,
+std::vector<double> getDistanceMat(const RDMol &mol, bool useBO,
                                    bool useAtomWts) {
   const std::size_t numAtoms = mol.getNumAtoms();
   std::vector<double> distances(numAtoms * numAtoms);
@@ -479,7 +479,7 @@ std::vector<double> getDistanceMat(const v2::RDMol &mol, bool useBO,
   return distances;
 }
 
-std::vector<double> get3DDistanceMat(const v2::RDMol &mol, int confId,
+std::vector<double> get3DDistanceMat(const RDMol &mol, int confId,
                                      bool useAtomWts) {
   const double *positions = mol.getConformerPositions(confId);
   const std::size_t numAtoms = mol.getNumAtoms();

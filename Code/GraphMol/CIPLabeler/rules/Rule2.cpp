@@ -10,7 +10,7 @@
 //
 
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <GraphMol/PeriodicTable.h>
 
@@ -53,7 +53,7 @@ int Rule2<Mol>::compare(const Edge *a, const Edge *b) const {
 }
 
 template class Rule2<ROMol>;
-template class Rule2<v2::RDMol>;
+template class Rule2<RDMol>;
 
 }  // namespace CIPLabeler
 }  // namespace RDKit

@@ -9,7 +9,7 @@
 //
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/new_canon.h>
 #include <RDGeneral/types.h>
 #include <algorithm>
@@ -476,8 +476,8 @@ bool isBondPotentialStereoBond(const Bond *bond) {
       BondHandle<Mol>);
 INSTANTIATE(ROMol)
 INSTANTIATE(const ROMol)
-INSTANTIATE(v2::RDMol)
-INSTANTIATE(const v2::RDMol)
+INSTANTIATE(RDMol)
+INSTANTIATE(const RDMol)
 #undef INSTANTIATE
 }  // namespace detail
 
@@ -1366,7 +1366,7 @@ std::vector<StereoInfo> findPotentialStereo(const ROMol &mol) {
   return findPotentialStereo(const_cast<ROMol &>(mol), cleanIt);
 }
 
-std::vector<StereoInfo> findPotentialStereo(v2::RDMol &mol, bool cleanIt,
+std::vector<StereoInfo> findPotentialStereo(RDMol &mol, bool cleanIt,
                                             bool flagPossible) {
   if (!mol.getRingInfo().isSymmSssr()) {
     MolOps::symmetrizeSSSR(mol);
@@ -1376,7 +1376,7 @@ std::vector<StereoInfo> findPotentialStereo(v2::RDMol &mol, bool cleanIt,
   }
   return runCleanup(MolHandle(mol), flagPossible, cleanIt);
 }
-std::vector<StereoInfo> findPotentialStereo(const v2::RDMol &mol, bool cleanIt,
+std::vector<StereoInfo> findPotentialStereo(const RDMol &mol, bool cleanIt,
                                             bool flagPossible) {
   if (cleanIt) {
     throw ValueErrorException(
@@ -1389,7 +1389,7 @@ std::vector<StereoInfo> findPotentialStereo(const v2::RDMol &mol, bool cleanIt,
         "call updatePropertyCache first");
   }
   // the search records ranks and ring stereo on the molecule
-  v2::RDMol copy(mol);
+  RDMol copy(mol);
   return findPotentialStereo(copy, cleanIt, flagPossible);
 }
 

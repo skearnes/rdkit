@@ -43,7 +43,9 @@ if(RDK_BUILD_CPP_TESTS)
     set_target_properties(testCIPLabeler PROPERTIES CXX_VISIBILITY_PRESET hidden)
 endif()
 
-add_subdirectory(V2)
+rdkit_catch_test(rdmolCIPLabelerCatch catch_rdmol_cip_labeler.cpp
+                 LINK_LIBRARIES CIPLabeler FileParsers SmilesParse GraphMol
+                 threadsTagCatch)
 
 if(RDK_BUILD_BOOST_PYTHON_WRAPPERS)
 add_subdirectory(Wrap)

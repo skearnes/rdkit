@@ -11,7 +11,7 @@ flowchart LR
   v1user["MolOps::f(ROMol)"] --> body["f(MolHandle&lt;Mol&gt;)<br/>Code/GraphMol/F.cpp"]
   v2user["MolOps::f(RDMol)"] --> body
   body -->|"Mol = ROMol"| v1acc["handles for ROMol<br/>MolAccess.h"]
-  body -->|"Mol = RDMol"| v2acc["handles for RDMol<br/>V2/MolAccess.h"]
+  body -->|"Mol = RDMol"| v2acc["handles for RDMol<br/>RDMolAccess.h"]
 ```
 
 The functions that read the value a query tests, such as `queryAtomAromatic`, are templates in `QueryOps.h`, in the namespace `QueryFunctions`. The functions that take `Atom` and `Bond` pointers forward to them under the same names: code passes those by address, which an overload for `RDMol` would make ambiguous.
@@ -30,8 +30,7 @@ The functions that read the value a query tests, such as `queryAtomAromatic`, ar
 - **Members that v1 lacks** have names that say what they do, such as `stereoAtomSlot()`. `propString(key)` stands for v1's `getProp<std::string>(key)`, which a template would have to call as `atom->template getProp<std::string>(key)`. The concepts in `MolHandles.h` list the members, with those that exist only for v1's model in `V1ModelAtomHandleApi` and `V1ModelMolHandleApi`, and a `static_assert` checks each type's specializations against them.
 - **Descriptors.** A handle holds the molecule and a descriptor: an `Atom*` or `Bond*` for `ROMol`, an index for `RDMol`. `ROMol` finds a bond by index in linear time, so bodies walk `mol.atomBonds(atom)` rather than indices.
 - **v1's enums**, such as `Bond::BondType`, for both types.
-- **The handles are v2's public atom API too.** `v2::AtomHandle` and `v2::BondHandle` name `RDMol`'s specializations, so a member added for a body becomes available to v2's callers.
-- **v2's names.** `V2/MolOps.h` and the other `V2/` headers bring the `RDMol` overloads into `RDKit::v2` with `using` declarations.
+- **The handles are v2's public atom API too.** `RDMol::AtomHandle` and `RDMol::BondHandle` name `RDMol`'s specializations, so a member added for a body becomes available to v2's callers.
 
 ## Example
 
@@ -60,9 +59,8 @@ unsigned int numPiElectrons(Shared::AtomHandle<Mol> atom) {
       if (bond->getValenceContrib(atom) != 0.0) {
   ...
 }
-unsigned int v2::numPiElectrons(const RDMol &mol, atomindex_t atomIndex) {
-  return RDKit::numPiElectrons(
-      Shared::MolHandle(mol).getAtomWithIdx(atomIndex));
+unsigned int numPiElectrons(const RDMol &mol, atomindex_t atomIndex) {
+  return numPiElectrons(Shared::MolHandle(mol).getAtomWithIdx(atomIndex));
 }
 ```
 
@@ -76,7 +74,7 @@ From lightest to heaviest:
 2. **A trait** tested with `if constexpr`. v2 has no legacy modes, so `MolHandle<Mol>::hasLegacyModes` is `true` for `ROMol` and `false` for `RDMol`, and `RDMol`'s entry point raises when asked for a legacy algorithm. Static members such as `useLegacyRingFinding()` read v1's switch for `ROMol` and are `false` for `RDMol`.
 3. **Work in the entry point** before or after the body, such as the fingerprint generator's `assignStereo`, which labels an `RDMol`'s copy.
 4. **A class template** that the body calls and the file specializes for `RDMol`, such as `HydrogenCounts` for `removeHs`, or a pair of overloads, such as `ensureCIPLabels`, where v1 assigns missing CIP labels to its `const` input and v2 raises.
-5. **Separate code under `V2/`** that calls shared pieces, such as `V2/QueryOps.h`'s query classes.
+5. **Separate code in a file named after `RDMol`** that calls shared pieces, such as `RDMolQueries.h`'s query classes.
 
 Sharing pays while the types differ at a few call sites of a long body. It stops paying where each type would keep more of its own code than it shares, which is level 5.
 
@@ -103,4 +101,4 @@ Sharing pays while the types differ at a few call sites of a long body. It stops
 - **Once v1's functions take `RDMol` and `ROMol` is retired**, the bodies need only `RDMol` and can be rewritten for flat arrays (README-v2.md's "Temporary code"). Retiring it removes the members in `V1ModelAtomHandleApi` and `V1ModelMolHandleApi`, and the body code that calls them.
 - **If upstream won't take templates in v1's files**, the fallback is a v2 copy of each body, with a CI check that flags upstream changes to the v1 files that have copies.
 - **If upstream wants legacy modes in v2**, `hasLegacyModes` becomes `true` for `RDMol` and its switch members read v1's switches, and the shared bodies build v1's legacy paths for v2 as they are.
-- **If an algorithm's speed matters more for v2 than for v1**, it can move to a v2-only implementation under `V2/`, with the v1-versus-v2 comparisons kept as the guard.
+- **If an algorithm's speed matters more for v2 than for v1**, it can move to an implementation of `RDMol`'s own, with the v1-versus-v2 comparisons kept as the guard.

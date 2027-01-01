@@ -15,12 +15,12 @@
 #include <DataStructs/ExplicitBitVect.h>
 #include <DataStructs/SparseBitVect.h>
 #include <DataStructs/SparseIntVect.h>
-#include <GraphMol/Fingerprints/V2/AtomPairGenerator.h>
-#include <GraphMol/Fingerprints/V2/FingerprintGenerator.h>
-#include <GraphMol/Fingerprints/V2/MorganGenerator.h>
-#include <GraphMol/Fingerprints/V2/RDKitFPGenerator.h>
-#include <GraphMol/Fingerprints/V2/TopologicalTorsionGenerator.h>
-#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/Fingerprints/AtomPairGenerator.h>
+#include <GraphMol/Fingerprints/FingerprintGenerator.h>
+#include <GraphMol/Fingerprints/MorganGenerator.h>
+#include <GraphMol/Fingerprints/RDKitFPGenerator.h>
+#include <GraphMol/Fingerprints/TopologicalTorsionGenerator.h>
+#include <GraphMol/RDMol.h>
 #include <RDGeneral/Exceptions.h>
 
 #include <cstddef>
@@ -36,7 +36,7 @@
 namespace nb = nanobind;
 using namespace nb::literals;
 
-namespace RDKit::v2::python {
+namespace RDKit::python {
 namespace {
 
 //! The C++ type behind v2's Python generator classes. nanobind gives each C++
@@ -441,10 +441,11 @@ void defineMorgan(nb::module_ &m) {
             radius, countSimulation, includeChirality, onlyNonzeroInvariants,
             toCountBounds(countBounds), fpSize, includeRedundantEnvironments,
             useBondTypes);
-        return Generator64{MorganFingerprint::getMorganGenerator<std::uint64_t>(
-            arguments,
-            atomInvariantsGenerator ? atomInvariantsGenerator : &ringAtoms,
-            bondInvariantsGenerator)};
+        return Generator64{
+            MorganFingerprint::makeMorganGenerator<std::uint64_t>(
+                arguments,
+                atomInvariantsGenerator ? atomInvariantsGenerator : &ringAtoms,
+                bondInvariantsGenerator)};
       },
       "radius"_a = 3, "countSimulation"_a = false,
       "includeChirality"_a = false, "useBondTypes"_a = true,
@@ -528,7 +529,7 @@ void defineRDKitFP(nb::module_ &m) {
             minPath, maxPath, useHs, branchedPaths, useBondOrder,
             countSimulation, toCountBounds(countBounds), fpSize,
             numBitsPerFeature);
-        return Generator64{RDKitFP::getRDKitFPGenerator<std::uint64_t>(
+        return Generator64{RDKitFP::makeRDKitFPGenerator<std::uint64_t>(
             arguments, atomInvariantsGenerator)};
       },
       "minPath"_a = 1, "maxPath"_a = 7, "useHs"_a = true,
@@ -576,7 +577,7 @@ void defineAtomPair(nb::module_ &m) {
         const AtomPair::AtomPairArguments arguments(
             countSimulation, includeChirality, use2D, minDistance, maxDistance,
             toCountBounds(countBounds), fpSize);
-        return Generator64{AtomPair::getAtomPairGenerator<std::uint64_t>(
+        return Generator64{AtomPair::makeAtomPairGenerator<std::uint64_t>(
             arguments, atomInvariantsGenerator)};
       },
       "minDistance"_a = 1, "maxDistance"_a = RDKit::AtomPairs::maxPathLen - 1,
@@ -626,7 +627,7 @@ void defineTopologicalTorsion(nb::module_ &m) {
             includeChirality, torsionAtomCount, countSimulation,
             toCountBounds(countBounds), fpSize);
         return Generator64{
-            TopologicalTorsion::getTopologicalTorsionGenerator<std::uint64_t>(
+            TopologicalTorsion::makeTopologicalTorsionGenerator<std::uint64_t>(
                 arguments, atomInvariantsGenerator)};
       },
       "includeChirality"_a = false, "torsionAtomCount"_a = 4,
@@ -699,7 +700,7 @@ void defineDefaultFingerprints(nb::module_ &m) {
 }
 
 }  // namespace
-}  // namespace RDKit::v2::python
+}  // namespace RDKit::python
 
 NB_MODULE(rdFingerprintGenerator, m) {
   m.doc() =
@@ -719,14 +720,12 @@ NB_MODULE(rdFingerprintGenerator, m) {
   const auto v1 = nb::module_::import_("rdkit.Chem.rdFingerprintGenerator");
   m.attr("AtomInvariantsGenerator") = v1.attr("AtomInvariantsGenerator");
   m.attr("BondInvariantsGenerator") = v1.attr("BondInvariantsGenerator");
-  RDKit::v2::python::defineGenerator<std::uint32_t>(m,
-                                                    "FingerprintGenerator32");
-  RDKit::v2::python::defineGenerator<std::uint64_t>(m,
-                                                    "FingerprintGenerator64");
-  RDKit::v2::python::defineMorgan(m);
-  RDKit::v2::python::defineRDKitFP(m);
-  RDKit::v2::python::defineAtomPair(m);
-  RDKit::v2::python::defineTopologicalTorsion(m);
-  RDKit::v2::python::defineDefaultFingerprints(m);
-  RDKit::v2::python::defineJSON(m);
+  RDKit::python::defineGenerator<std::uint32_t>(m, "FingerprintGenerator32");
+  RDKit::python::defineGenerator<std::uint64_t>(m, "FingerprintGenerator64");
+  RDKit::python::defineMorgan(m);
+  RDKit::python::defineRDKitFP(m);
+  RDKit::python::defineAtomPair(m);
+  RDKit::python::defineTopologicalTorsion(m);
+  RDKit::python::defineDefaultFingerprints(m);
+  RDKit::python::defineJSON(m);
 }

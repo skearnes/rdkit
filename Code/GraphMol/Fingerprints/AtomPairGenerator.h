@@ -39,7 +39,7 @@ class RDKIT_FINGERPRINTS_EXPORT AtomPairAtomInvGenerator
   std::vector<std::uint32_t> *getAtomInvariants(
       const ROMol &mol) const override;
   std::unique_ptr<std::vector<std::uint32_t>> getAtomInvariants(
-      const v2::RDMol &mol) const override;
+      const RDMol &mol) const override;
 
   std::string infoString() const override;
   void toJSON(boost::property_tree::ptree &pt) const override;
@@ -140,7 +140,7 @@ class RDKIT_FINGERPRINTS_EXPORT AtomPairEnvGenerator
       const std::vector<std::uint32_t> *bondInvariants,
       const bool hashResults = false) const override;
   std::vector<std::unique_ptr<AtomEnvironment<OutputType>>> getEnvironments(
-      const v2::RDMol &mol, FingerprintArguments *arguments,
+      const RDMol &mol, FingerprintArguments *arguments,
       const std::vector<std::uint32_t> *fromAtoms,
       const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
       const AdditionalOutput *additionalOutput,
@@ -202,6 +202,56 @@ FingerprintGenerator<OutputType> *getAtomPairGenerator(
     const AtomPairArguments &args,
     AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
     const bool ownsAtomInvGen = false);
+
+//! Returns an atom-pair fingerprint generator, as getAtomPairGenerator
+//! does.
+/*!
+  The generator keeps a copy of the atom invariants generator it is given,
+  and uses an AtomPairAtomInvGenerator with the arguments'
+  \c includeChirality if it is not. Its additional output fills
+  \c atomToBits, \c atomCounts, \c bitInfoMap, and \c atomsPerBit. 3D
+  distances raise ConformerException for a molecule without the conformer.
+
+  \tparam OutputType std::uint32_t or std::uint64_t, the type of the bit IDs
+*/
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>> makeAtomPairGenerator(
+    const AtomPairArguments &args,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr) {
+  return std::unique_ptr<FingerprintGenerator<OutputType>>(
+      getAtomPairGenerator<OutputType>(
+          args,
+          atomInvariantsGenerator ? atomInvariantsGenerator->clone() : nullptr,
+          true));
+}
+
+//! \overload
+/*!
+  \param minDistance the shortest distance between the atoms of a pair
+  \param maxDistance the longest distance between the atoms of a pair
+  \param includeChirality whether bit IDs include chirality
+  \param use2D whether distances are topological, rather than from a
+      conformer
+  \param atomInvariantsGenerator if given, computes the atom invariants
+  \param useCountSimulation whether the bit fingerprints simulate counts
+  \param fpSize the size of the bit and count fingerprints
+  \param countBounds the counts at which simulated counts set each bit
+*/
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>> makeAtomPairGenerator(
+    unsigned int minDistance = 1,
+    unsigned int maxDistance = AtomPairs::maxPathLen - 1,
+    bool includeChirality = false, bool use2D = true,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
+    bool useCountSimulation = true, std::uint32_t fpSize = 2048,
+    std::vector<std::uint32_t> countBounds = {1, 2, 4, 8}) {
+  return std::unique_ptr<FingerprintGenerator<OutputType>>(
+      getAtomPairGenerator<OutputType>(
+          minDistance, maxDistance, includeChirality, use2D,
+          atomInvariantsGenerator ? atomInvariantsGenerator->clone() : nullptr,
+          useCountSimulation, fpSize, std::move(countBounds), true));
+}
+
 }  // namespace AtomPair
 }  // namespace RDKit
 

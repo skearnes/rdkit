@@ -10,8 +10,10 @@
 
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
-#include <GraphMol/V2/MolOps.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/Atropisomers.h>
+#include <GraphMol/Chirality.h>
+#include <GraphMol/MolOps.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/AtomPairGenerator.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
@@ -57,7 +59,7 @@ std::vector<std::uint32_t> *AtomPairAtomInvGenerator::getAtomInvariants(
       .release();
 }
 std::unique_ptr<std::vector<std::uint32_t>>
-AtomPairAtomInvGenerator::getAtomInvariants(const v2::RDMol &mol) const {
+AtomPairAtomInvGenerator::getAtomInvariants(const RDMol &mol) const {
   return makeAtomInvariants(MolHandle(mol), df_includeChirality,
                             df_topologicalTorsionCorrection);
 }
@@ -224,8 +226,8 @@ std::vector<Environment> makeEnvironments(
     }
   } else {
     ownDistanceMatrix = atomPairArguments->df_use2D
-                            ? v2::MolOps::getDistanceMat(mol.mol())
-                            : v2::MolOps::get3DDistanceMat(mol.mol(), confId);
+                            ? MolOps::getDistanceMat(mol.mol())
+                            : MolOps::get3DDistanceMat(mol.mol(), confId);
     distanceMatrix = ownDistanceMatrix.data();
   }
 
@@ -280,7 +282,7 @@ AtomPairEnvGenerator<OutputType>::getEnvironments(
 template <typename OutputType>
 std::vector<std::unique_ptr<AtomEnvironment<OutputType>>>
 AtomPairEnvGenerator<OutputType>::getEnvironments(
-    const v2::RDMol &mol, FingerprintArguments *arguments,
+    const RDMol &mol, FingerprintArguments *arguments,
     const std::vector<std::uint32_t> *fromAtoms,
     const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
     const AdditionalOutput *additionalOutput,

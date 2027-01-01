@@ -12,7 +12,7 @@
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
 #include <GraphMol/Fingerprints/AtomPairGenerator.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/property_tree/ptree.hpp>
@@ -220,7 +220,7 @@ TopologicalTorsionEnvGenerator<OutputType>::getEnvironments(
 template <typename OutputType>
 std::vector<std::unique_ptr<AtomEnvironment<OutputType>>>
 TopologicalTorsionEnvGenerator<OutputType>::getEnvironments(
-    const v2::RDMol &mol, FingerprintArguments *arguments,
+    const RDMol &mol, FingerprintArguments *arguments,
     const std::vector<std::uint32_t> *fromAtoms,
     const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
     const AdditionalOutput *additionalOutput,

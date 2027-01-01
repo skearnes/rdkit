@@ -18,8 +18,8 @@
 #include "MolAccess.h"
 #include "MonomerInfo.h"
 #include "Chirality.h"
-#include "V2/HydrogenCounts.h"
-#include "V2/MolAccess.h"
+#include "RDMolHydrogenCounts.h"
+#include "RDMolAccess.h"
 #include <Geometry/Transform3D.h>
 #include <Geometry/point.h>
 #include <RDGeneral/Exceptions.h>
@@ -192,8 +192,8 @@ class HydrogenCounts {
 };
 
 template <>
-class HydrogenCounts<v2::RDMol> : public v2::detail::HydrogenCounts {
-  using v2::detail::HydrogenCounts::HydrogenCounts;
+class HydrogenCounts<RDMol> : public detail::RDMolHydrogenCounts {
+  using detail::RDMolHydrogenCounts::RDMolHydrogenCounts;
 };
 
 template <class Mol>
@@ -1396,8 +1396,8 @@ void removeHs(RWMol &mol, const RemoveHsParameters &ps, bool sanitize) {
   HydrogenCounts<RWMol> counts(mol);
   removeHs(MolHandle(mol), ps, sanitize, counts);
 }
-void removeHs(v2::RDMol &mol, const RemoveHsParameters &ps, bool sanitize) {
-  HydrogenCounts<v2::RDMol> counts(mol);
+void removeHs(RDMol &mol, const RemoveHsParameters &ps, bool sanitize) {
+  HydrogenCounts<RDMol> counts(mol);
   removeHs(MolHandle(mol), ps, sanitize, counts);
 }
 ROMol *removeHs(const ROMol &mol, const RemoveHsParameters &ps, bool sanitize) {
@@ -1455,7 +1455,7 @@ void removeAllHs(MolHandle<Mol> mol, bool sanitize) {
 void removeAllHs(RWMol &mol, bool sanitize) {
   removeAllHs(MolHandle(mol), sanitize);
 }
-void removeAllHs(v2::RDMol &mol, bool sanitize) {
+void removeAllHs(RDMol &mol, bool sanitize) {
   removeAllHs(MolHandle(mol), sanitize);
 }
 ROMol *removeAllHs(const ROMol &mol, bool sanitize) {

@@ -86,7 +86,7 @@ class RDKIT_FINGERPRINTS_EXPORT TopologicalTorsionEnvGenerator
       const std::vector<std::uint32_t> *bondInvariants,
       const bool hashResults = false) const override;
   std::vector<std::unique_ptr<AtomEnvironment<OutputType>>> getEnvironments(
-      const v2::RDMol &mol, FingerprintArguments *arguments,
+      const RDMol &mol, FingerprintArguments *arguments,
       const std::vector<std::uint32_t> *fromAtoms,
       const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
       const AdditionalOutput *additionalOutput,
@@ -142,6 +142,54 @@ FingerprintGenerator<OutputType> *getTopologicalTorsionGenerator(
     const TopologicalTorsionArguments &args,
     AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
     const bool ownsAtomInvGen = false);
+
+//! Returns a topological torsion fingerprint generator, as
+//! getTopologicalTorsionGenerator does.
+/*!
+  The generator keeps a copy of the atom invariants generator it is given,
+  and uses an AtomPair::AtomPairAtomInvGenerator with the arguments'
+  \c includeChirality and the torsion correction if it is not. Its
+  additional output fills \c atomToBits, \c atomCounts, \c bitPaths, and
+  \c atomsPerBit.
+
+  \tparam OutputType std::uint64_t, the type of the bit IDs, which a torsion
+      of four atoms' codes overflows in 32 bits
+*/
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>>
+makeTopologicalTorsionGenerator(
+    const TopologicalTorsionArguments &args,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr) {
+  return std::unique_ptr<FingerprintGenerator<OutputType>>(
+      getTopologicalTorsionGenerator<OutputType>(
+          args,
+          atomInvariantsGenerator ? atomInvariantsGenerator->clone() : nullptr,
+          true));
+}
+
+//! \overload
+/*!
+  \param includeChirality whether bit IDs include chirality
+  \param torsionAtomCount the number of atoms in a torsion
+  \param atomInvariantsGenerator if given, computes the atom invariants
+  \param countSimulation whether the bit fingerprints simulate counts
+  \param fpSize the size of the bit and count fingerprints
+  \param countBounds the counts at which simulated counts set each bit
+*/
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>>
+makeTopologicalTorsionGenerator(
+    bool includeChirality = false, std::uint32_t torsionAtomCount = 4,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
+    bool countSimulation = true, std::uint32_t fpSize = 2048,
+    std::vector<std::uint32_t> countBounds = {1, 2, 4, 8}) {
+  return std::unique_ptr<FingerprintGenerator<OutputType>>(
+      getTopologicalTorsionGenerator<OutputType>(
+          includeChirality, torsionAtomCount,
+          atomInvariantsGenerator ? atomInvariantsGenerator->clone() : nullptr,
+          countSimulation, fpSize, std::move(countBounds), true));
+}
+
 }  // namespace TopologicalTorsion
 }  // namespace RDKit
 

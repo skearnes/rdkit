@@ -9,7 +9,7 @@
 //  of the RDKit source tree.
 //
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <GraphMol/Chirality.h>
 #include <RDGeneral/types.h>
@@ -211,7 +211,7 @@ Descriptor Sp2Bond<Mol>::label(Node *root1, Digraph &digraph,
 }
 
 template class Sp2Bond<ROMol>;
-template class Sp2Bond<v2::RDMol>;
+template class Sp2Bond<RDMol>;
 
 }  // namespace CIPLabeler
 }  // namespace RDKit

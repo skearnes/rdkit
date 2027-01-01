@@ -9,8 +9,10 @@
 //
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
-#include <GraphMol/V2/MolOps.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/Atropisomers.h>
+#include <GraphMol/Chirality.h>
+#include <GraphMol/MolOps.h>
 #include "Subgraphs.h"
 #include "SubgraphUtils.h"
 
@@ -431,9 +433,9 @@ PATH_LIST findAllSubgraphsOfLengthN(const ROMol &mol, unsigned int targetLen,
       MolHandle(mol), targetLen, useHs, rootedAtAtom, ignoreAtoms);
 }
 PATH_LIST findAllSubgraphsOfLengthN(
-    const v2::RDMol &mol, unsigned int targetLen, bool useHs, int rootedAtAtom,
+    const RDMol &mol, unsigned int targetLen, bool useHs, int rootedAtAtom,
     const boost::dynamic_bitset<> *ignoreAtoms) {
-  return findAllSubgraphsOfLengthN<const v2::RDMol>(
+  return findAllSubgraphsOfLengthN<const RDMol>(
       MolHandle(mol), targetLen, useHs, rootedAtAtom, ignoreAtoms);
 }
 INT_PATH_LIST_MAP findAllSubgraphsOfLengthsMtoN(
@@ -443,9 +445,9 @@ INT_PATH_LIST_MAP findAllSubgraphsOfLengthsMtoN(
       MolHandle(mol), lowerLen, upperLen, useHs, rootedAtAtom, ignoreAtoms);
 }
 INT_PATH_LIST_MAP findAllSubgraphsOfLengthsMtoN(
-    const v2::RDMol &mol, unsigned int lowerLen, unsigned int upperLen,
-    bool useHs, int rootedAtAtom, const boost::dynamic_bitset<> *ignoreAtoms) {
-  return findAllSubgraphsOfLengthsMtoN<const v2::RDMol>(
+    const RDMol &mol, unsigned int lowerLen, unsigned int upperLen, bool useHs,
+    int rootedAtAtom, const boost::dynamic_bitset<> *ignoreAtoms) {
+  return findAllSubgraphsOfLengthsMtoN<const RDMol>(
       MolHandle(mol), lowerLen, upperLen, useHs, rootedAtAtom, ignoreAtoms);
 }
 
@@ -615,10 +617,10 @@ INT_PATH_LIST_MAP findAllPathsOfLengthsMtoN(
       onlyShortestPaths, ignoreAtoms);
 }
 INT_PATH_LIST_MAP findAllPathsOfLengthsMtoN(
-    const v2::RDMol &mol, unsigned int lowerLen, unsigned int upperLen,
+    const RDMol &mol, unsigned int lowerLen, unsigned int upperLen,
     bool useBonds, bool useHs, int rootedAtAtom, bool onlyShortestPaths,
     const boost::dynamic_bitset<> *ignoreAtoms) {
-  return findAllPathsOfLengthsMtoN<const v2::RDMol>(
+  return findAllPathsOfLengthsMtoN<const RDMol>(
       MolHandle(mol), lowerLen, upperLen, useBonds, useHs, rootedAtAtom,
       onlyShortestPaths, ignoreAtoms);
 }
@@ -631,9 +633,8 @@ findAllPathsOfLengthN(const ROMol &mol, unsigned int targetLen, bool useBonds,
                                    ignoreAtoms)[targetLen];
 }
 PATH_LIST
-findAllPathsOfLengthN(const v2::RDMol &mol, unsigned int targetLen,
-                      bool useBonds, bool useHs, int rootedAtAtom,
-                      bool onlyShortestPaths,
+findAllPathsOfLengthN(const RDMol &mol, unsigned int targetLen, bool useBonds,
+                      bool useHs, int rootedAtAtom, bool onlyShortestPaths,
                       const boost::dynamic_bitset<> *ignoreAtoms) {
   return findAllPathsOfLengthsMtoN(mol, targetLen, targetLen, useBonds, useHs,
                                    rootedAtAtom, onlyShortestPaths,

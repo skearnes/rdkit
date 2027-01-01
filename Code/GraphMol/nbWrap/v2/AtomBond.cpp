@@ -14,10 +14,10 @@
 
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
-#include <GraphMol/V2/GraphMolEnums.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolEnums.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/PeriodicTable.h>
-#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/RDMol.h>
 #include <GraphMol/RingInfo.h>
 
 #include <cstddef>
@@ -39,7 +39,7 @@
 namespace nb = nanobind;
 using namespace nb::literals;
 
-namespace RDKit::v2::python {
+namespace RDKit::python {
 namespace {
 
 using AtomEnums::NeighborType;
@@ -604,4 +604,4 @@ void defineAtomsAndBonds(nb::module_ &m, nb::class_<MolHolder> &mol) {
   defineMolMethods(mol);
 }
 
-}  // namespace RDKit::v2::python
+}  // namespace RDKit::python

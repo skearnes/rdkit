@@ -17,7 +17,7 @@
 #include "GraphMol/Chirality.h"
 #include "GraphMol/RDKitBase.h"
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <RDGeneral/ControlCHandler.h>
 #include <RDGeneral/Exceptions.h>
 
@@ -408,7 +408,7 @@ void assignCIPLabels(ROMol &mol, const boost::dynamic_bitset<> &atoms,
                      unsigned int maxRecursiveIterations) {
   assignCIPLabels(MolHandle(mol), atoms, bonds, maxRecursiveIterations);
 }
-void assignCIPLabels(v2::RDMol &mol, const boost::dynamic_bitset<> &atoms,
+void assignCIPLabels(RDMol &mol, const boost::dynamic_bitset<> &atoms,
                      const boost::dynamic_bitset<> &bonds,
                      unsigned int maxRecursiveIterations) {
   assignCIPLabels(MolHandle(mol), atoms, bonds, maxRecursiveIterations);
@@ -417,7 +417,7 @@ void assignCIPLabels(v2::RDMol &mol, const boost::dynamic_bitset<> &atoms,
 void assignCIPLabels(ROMol &mol, unsigned int maxRecursiveIterations) {
   assignCIPLabels(MolHandle(mol), maxRecursiveIterations);
 }
-void assignCIPLabels(v2::RDMol &mol, unsigned int maxRecursiveIterations) {
+void assignCIPLabels(RDMol &mol, unsigned int maxRecursiveIterations) {
   assignCIPLabels(MolHandle(mol), maxRecursiveIterations);
 }
 

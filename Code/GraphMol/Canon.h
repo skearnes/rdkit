@@ -17,14 +17,10 @@ namespace RDKit {
 class ROMol;
 class Atom;
 class Bond;
-namespace v2 {
 class RDMol;
-namespace detail {
-class MolStackElem;
-}
-}  // namespace v2
 
 namespace Canon {
+class RDMolStackElem;
 constexpr int MAX_NATOMS = 5000;  //!< used in the canonical traversal code
 constexpr int MAX_CYCLES = 1024;  //!< used in the canonical traversal code
 constexpr int MAX_BONDTYPE = 32;  //!< used in the canonical traversal code
@@ -131,9 +127,9 @@ RDKIT_GRAPHMOL_EXPORT void canonicalizeFragment(
     bool doChiralInversions = true);
 //! \overload
 RDKIT_GRAPHMOL_EXPORT void canonicalizeFragment(
-    v2::RDMol &mol, int atomIdx, std::vector<AtomColors> &colors,
+    RDMol &mol, int atomIdx, std::vector<AtomColors> &colors,
     const std::vector<unsigned int> &ranks,
-    std::vector<v2::detail::MolStackElem> &molStack,
+    std::vector<Canon::RDMolStackElem> &molStack,
     const boost::dynamic_bitset<> *atomsInPlay,
     const boost::dynamic_bitset<> *bondsInPlay,
     const std::vector<std::string> *bondSymbols = nullptr,
@@ -159,7 +155,7 @@ RDKIT_GRAPHMOL_EXPORT void canonicalizeEnhancedStereo(
     ROMol &mol, const std::vector<unsigned int> *atomRanks = nullptr);
 //! \overload
 RDKIT_GRAPHMOL_EXPORT void canonicalizeEnhancedStereo(
-    v2::RDMol &mol, const std::vector<unsigned int> *atomRanks = nullptr);
+    RDMol &mol, const std::vector<unsigned int> *atomRanks = nullptr);
 
 }  // end of namespace Canon
 }  // end of namespace RDKit

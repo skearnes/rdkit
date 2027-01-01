@@ -16,7 +16,7 @@
 #include <GraphMol/CIPLabeler/CIPLabeler.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/ROMol.h>
-#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/RDMol.h>
 #include <RDGeneral/Exceptions.h>
 
 namespace RDKit::detail {
@@ -26,7 +26,7 @@ namespace RDKit::detail {
 inline bool usesCIPLabeler(const ROMol &) {
   return !Chirality::getUseLegacyStereoPerception();
 }
-inline bool usesCIPLabeler(const v2::RDMol &) { return true; }
+inline bool usesCIPLabeler(const RDMol &) { return true; }
 
 //! Labels an ROMol that CIPLabeler has not labeled.
 inline void ensureCIPLabels(const ROMol &mol) {
@@ -36,11 +36,11 @@ inline void ensureCIPLabels(const ROMol &mol) {
 }
 //! Raises ValueErrorException for an RDMol without labels, which its caller
 //! assigns, since the fingerprints leave the molecule as it is.
-inline void ensureCIPLabels(const v2::RDMol &mol) {
+inline void ensureCIPLabels(const RDMol &mol) {
   if (!mol.hasProp(common_properties::_CIPComputed)) {
     throw ValueErrorException(
         "the chirality options need CIPLabeler's labels: assign them first "
-        "with v2's CIPLabeler");
+        "with CIPLabeler");
   }
 }
 

@@ -10,7 +10,7 @@
 //
 
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <list>
 #include <sstream>
@@ -240,7 +240,7 @@ void Digraph<Mol>::expand(Node *beg) {
 }
 
 template class Digraph<ROMol>;
-template class Digraph<v2::RDMol>;
+template class Digraph<RDMol>;
 
 }  // namespace CIPLabeler
 }  // namespace RDKit

@@ -40,7 +40,7 @@
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/ROMol.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/new_canon.h>
 #include <GraphMol/FileParsers/MolSGroupParsing.h>
 #include "Subset.h"
@@ -342,7 +342,7 @@ void cleanUp(MolHandle<Mol> mol) {
   }
 }
 void cleanUp(RWMol &mol) { cleanUp(MolHandle(mol)); }
-void cleanUp(v2::RDMol &mol) { cleanUp(MolHandle(mol)); }
+void cleanUp(RDMol &mol) { cleanUp(MolHandle(mol)); }
 
 template <class Mol>
 void cleanUpOrganometallics(MolHandle<Mol> mol) {
@@ -390,7 +390,7 @@ void cleanUpOrganometallics(MolHandle<Mol> mol) {
 void cleanUpOrganometallics(RWMol &mol) {
   cleanUpOrganometallics(MolHandle(mol));
 }
-void cleanUpOrganometallics(v2::RDMol &mol) {
+void cleanUpOrganometallics(RDMol &mol) {
   cleanUpOrganometallics(MolHandle(mol));
 }
 
@@ -465,7 +465,7 @@ bool includeAromaticAtoms(MolHandle<Mol> mol,
 }  // namespace
 
 void adjustHs(RWMol &mol) { adjustHs(MolHandle(mol), nullptr); }
-void adjustHs(v2::RDMol &mol) { adjustHs(MolHandle(mol), nullptr); }
+void adjustHs(RDMol &mol) { adjustHs(MolHandle(mol), nullptr); }
 
 template <class Mol>
 void assignRadicals(MolHandle<Mol> mol) {
@@ -537,7 +537,7 @@ void assignRadicals(MolHandle<Mol> mol) {
   }
 }
 void assignRadicals(RWMol &mol) { assignRadicals(MolHandle(mol)); }
-void assignRadicals(v2::RDMol &mol) { assignRadicals(MolHandle(mol)); }
+void assignRadicals(RDMol &mol) { assignRadicals(MolHandle(mol)); }
 
 template <class Mol>
 void MolOps::Hybridizations::compute(MolHandle<Mol> mol) {
@@ -572,7 +572,7 @@ void MolOps::Hybridizations::compute(MolHandle<Mol> mol) {
 MolOps::Hybridizations::Hybridizations(const ROMol &mol) {
   compute(MolHandle(mol));
 }
-MolOps::Hybridizations::Hybridizations(const v2::RDMol &mol) {
+MolOps::Hybridizations::Hybridizations(const RDMol &mol) {
   compute(MolHandle(mol));
 }
 
@@ -581,7 +581,7 @@ void cleanupAtropisomers(RWMol &mol) {
 
   MolOps::cleanupAtropisomers(mol, hybs);
 }
-void cleanupAtropisomers(v2::RDMol &mol) {
+void cleanupAtropisomers(RDMol &mol) {
   auto hybs = MolOps::Hybridizations(mol);
 
   MolOps::cleanupAtropisomers(mol, hybs);
@@ -634,7 +634,7 @@ void cleanupAtropisomers(MolHandle<Mol> mol, MolOps::Hybridizations &hybs) {
 void cleanupAtropisomers(RWMol &mol, MolOps::Hybridizations &hybs) {
   cleanupAtropisomers(MolHandle(mol), hybs);
 }
-void cleanupAtropisomers(v2::RDMol &mol, MolOps::Hybridizations &hybs) {
+void cleanupAtropisomers(RDMol &mol, MolOps::Hybridizations &hybs) {
   cleanupAtropisomers(MolHandle(mol), hybs);
 }
 
@@ -661,7 +661,7 @@ void sanitizeMol(RWMol &mol) {
   unsigned int failedOp = 0;
   sanitizeMol(mol, failedOp, SANITIZE_ALL);
 }
-void sanitizeMol(v2::RDMol &mol) {
+void sanitizeMol(RDMol &mol) {
   unsigned int failedOp = 0;
   sanitizeMol(mol, failedOp, SANITIZE_ALL);
 }
@@ -789,7 +789,7 @@ void sanitizeMol(RWMol &mol, unsigned int &operationThatFailed,
                  unsigned int sanitizeOps) {
   sanitizeMol(MolHandle(mol), operationThatFailed, sanitizeOps);
 }
-void sanitizeMol(v2::RDMol &mol, unsigned int &operationThatFailed,
+void sanitizeMol(RDMol &mol, unsigned int &operationThatFailed,
                  unsigned int sanitizeOps) {
   sanitizeMol(MolHandle(mol), operationThatFailed, sanitizeOps);
 }
@@ -992,11 +992,11 @@ unsigned int getMolFrags(const ROMol &mol, INT_VECT &mapping) {
                : 0;
 };
 
-unsigned int getMolFrags(const v2::RDMol &mol, INT_VECT &mapping) {
+unsigned int getMolFrags(const RDMol &mol, INT_VECT &mapping) {
   const MolHandle molHandle(mol);
   mapping.assign(mol.getNumAtoms(), -1);
   int numFrags = 0;
-  std::vector<AtomHandle<const v2::RDMol>> stack;
+  std::vector<AtomHandle<const RDMol>> stack;
   for (const auto start : molHandle.atoms()) {
     if (mapping[start->getIdx()] >= 0) {
       continue;
@@ -1042,7 +1042,7 @@ unsigned int getMolFrags(MolHandle<Mol> mol, VECT_INT_VECT &frags) {
 unsigned int getMolFrags(const ROMol &mol, VECT_INT_VECT &frags) {
   return getMolFrags(MolHandle(mol), frags);
 }
-unsigned int getMolFrags(const v2::RDMol &mol, VECT_INT_VECT &frags) {
+unsigned int getMolFrags(const RDMol &mol, VECT_INT_VECT &frags) {
   return getMolFrags(MolHandle(mol), frags);
 }
 

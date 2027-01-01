@@ -12,7 +12,7 @@
 #include "RDGeneral/types.h"
 #include "ROMol.h"
 #include "MolAccess.h"
-#include "V2/MolAccess.h"
+#include "RDMolAccess.h"
 
 namespace RDKit {
 template <class Mol>
@@ -47,7 +47,7 @@ static std::vector<JointRingConstraint> collectJRConstraints(
 std::vector<JointRingConstraint> collectJRConstraints(const ROMol &mol) {
   return collectJRConstraints(Shared::MolHandle(mol));
 }
-std::vector<JointRingConstraint> v2::detail::collectJRConstraints(
+std::vector<JointRingConstraint> detail::collectJRConstraints(
     const RDMol &mol) {
   return RDKit::collectJRConstraints(Shared::MolHandle(mol));
 }

@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # Const RDMol methods stay safe to call from several threads at once
-      # only while nothing behind them writes, so the core v2 files hold no
+      # only while nothing behind them writes, so RDMol's files hold no
       # mutable members and cast no const away.
       # RDMolConversion.cpp reads ROMol's bookmarks, which have no const
       # accessor, through a const_cast. v1's own entry points that take a
@@ -54,18 +54,17 @@ jobs:
       # RDMol.
       - name: Check for writes behind const
         run: |
-          # A wildcard in a pathspec also matches /, so these cover the V2/
-          # directories beside every v1 directory.
-          # A v1 file that builds its bodies for RDMol includes
-          # V2/MolAccess.h.
+          # A wildcard in a pathspec also matches /, so these cover every
+          # directory under GraphMol. A file that builds its bodies for RDMol
+          # includes RDMolAccess.h.
           files=$({
-            git ls-files 'Code/GraphMol/*V2/*.h' 'Code/GraphMol/*V2/*.cpp' \
+            git ls-files 'Code/GraphMol/*RDMol*.h' 'Code/GraphMol/*RDMol*.cpp' \
               'Code/GraphMol/MolHandles.h'
-            git grep -lE '#include .*V2/MolAccess\.h' -- 'Code/GraphMol/*.cpp'
+            git grep -lE '#include .*RDMolAccess\.h' -- 'Code/GraphMol/*.cpp'
           } | sort -u | grep -vE '/catch_|/RDMolConversion\.cpp$')
           if grep -nwE 'mutable|const_cast' $files |
             grep -v 'const_cast<ROMol &>'; then
-            echo "::error::mutable or const_cast in a core v2 file"
+            echo "::error::mutable or const_cast in a file that RDMol runs"
             exit 1
           fi
       # Runners hosted on AWS list an EC2 package mirror first, and it can
@@ -113,7 +112,7 @@ jobs:
         id: build
         run: |
           read -ra v1_tests <<< "$V1_TESTS"
-          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch rdmolCanonCatch rdmolStereoCatch rdmolQueriesCatch molLockCatch subgraphsV2Catch fingerprintsV2Catch cipLabelerV2Catch v2SmilesWriteCatch v2CXSmilesWriteCatch v2MolFileWriteCatch "${v1_tests[@]}"
+          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch rdmolCanonCatch rdmolStereoCatch rdmolQueriesCatch molLockCatch rdmolSubgraphsCatch rdmolFingerprintsCatch rdmolCIPLabelerCatch rdmolSmilesWriteCatch rdmolCXSmilesWriteCatch rdmolMolFileWriteCatch "${v1_tests[@]}"
       # Keep only the entries this build used, so the cache does not grow
       # with every change. A failed build still stores what it compiled.
       - name: Trim ccache
@@ -127,19 +126,19 @@ jobs:
           key: ccache-rdkit-v2-release-${{ github.sha }}
       - name: Show ccache stats
         run: ccache -s
-      # rdmolOpsCatch, v2SmilesWriteCatch, and v2CXSmilesWriteCatch run as
+      # rdmolOpsCatch, rdmolSmilesWriteCatch, and rdmolCXSmilesWriteCatch run as
       # Catch2 shards, named like rdmolOpsCatch-shard-3/7, that ctest runs
       # side by side with the other tests.
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|rdmolStereoCatch|rdmolQueriesCatch|molLockCatch|subgraphsV2Catch|fingerprintsV2Catch|cipLabelerV2Catch|v2SmilesWriteCatch-shard-[0-9]+/[0-9]+|v2CXSmilesWriteCatch-shard-[0-9]+/[0-9]+|v2MolFileWriteCatch|${V1_TESTS// /|})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|rdmolStereoCatch|rdmolQueriesCatch|molLockCatch|rdmolSubgraphsCatch|rdmolFingerprintsCatch|rdmolCIPLabelerCatch|rdmolSmilesWriteCatch-shard-[0-9]+/[0-9]+|rdmolCXSmilesWriteCatch-shard-[0-9]+/[0-9]+|rdmolMolFileWriteCatch|${V1_TESTS// /|})$"
 
   # Runs the v2 test cases that start threads under ThreadSanitizer, which
   # reports any write that races with their reads. A case that stays on one
   # thread has no race to report, so it runs only in the rdmol job, whose v2
   # suites fail a case that starts a thread without the [threads] tag
-  # (Code/GraphMol/V2/catch_threads_tag.cpp).
+  # (Code/GraphMol/catch_threads_tag.cpp).
   rdmol-tsan:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -152,16 +151,16 @@ jobs:
       # The v2 suites with cases tagged [threads], the only cases this job
       # runs.
       THREADED_TESTS: >-
-        rdmolConversionCatch subgraphsV2Catch fingerprintsV2Catch
-        cipLabelerV2Catch rdmolCanonCatch rdmolStereoCatch v2SmilesWriteCatch
-        v2MolFileWriteCatch molLockCatch
+        rdmolConversionCatch rdmolSubgraphsCatch rdmolFingerprintsCatch
+        rdmolCIPLabelerCatch rdmolCanonCatch rdmolStereoCatch rdmolSmilesWriteCatch
+        rdmolMolFileWriteCatch molLockCatch
     steps:
       - uses: actions/checkout@v7
       - name: Check that THREADED_TESTS lists every suite with [threads] cases
         run: |
           missing=""
           for file in $(git grep -lE '"(\[[^]"]*\])*\[threads\]' -- \
-              'Code/*V2/catch_*.cpp'); do
+              'Code/*catch_*.cpp'); do
             suite=$(sed -nE "s/^rdkit_catch_test\(([A-Za-z0-9_]+) +$(basename "$file")([ )].*)?$/\1/p" \
               "$(dirname "$file")/CMakeLists.txt")
             if [[ -z "$suite" || " $THREADED_TESTS " != *" $suite "* ]]; then
@@ -236,7 +235,7 @@ jobs:
       # ctest cannot pass Catch2 a test spec, so each suite runs directly, from
       # the directory ctest would run it in, with only its [threads] cases, and
       # Catch2 fails a suite that has none. A sharded suite's binary comes from
-      # its shards' entries, named like v2SmilesWriteCatch-shard-2/3, and runs
+      # its shards' entries, named like rdmolSmilesWriteCatch-shard-2/3, and runs
       # unsharded.
       - name: Test
         env:

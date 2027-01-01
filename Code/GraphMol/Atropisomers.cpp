@@ -14,7 +14,7 @@
 #include <GraphMol/FileParsers/MolFileStereochem.h>
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <Geometry/point.h>
 #include <boost/dynamic_bitset.hpp>
 #include <algorithm>
@@ -92,11 +92,10 @@ template RDKIT_GRAPHMOL_EXPORT bool getAtropisomerAtomsAndBonds(
     BondHandle<const ROMol>, AtropAtomAndBondHandles<const ROMol>[2],
     MolHandle<const ROMol>);
 template RDKIT_GRAPHMOL_EXPORT bool getAtropisomerAtomsAndBonds(
-    BondHandle<v2::RDMol>, AtropAtomAndBondHandles<v2::RDMol>[2],
-    MolHandle<v2::RDMol>);
+    BondHandle<RDMol>, AtropAtomAndBondHandles<RDMol>[2], MolHandle<RDMol>);
 template RDKIT_GRAPHMOL_EXPORT bool getAtropisomerAtomsAndBonds(
-    BondHandle<const v2::RDMol>, AtropAtomAndBondHandles<const v2::RDMol>[2],
-    MolHandle<const v2::RDMol>);
+    BondHandle<const RDMol>, AtropAtomAndBondHandles<const RDMol>[2],
+    MolHandle<const RDMol>);
 
 template <class Mol>
 bool getBondFrameOfReference(BondHandle<Mol> bond,
@@ -559,7 +558,7 @@ void cleanupAtropisomerStereoGroups(MolHandle<Mol> mol) {
 void cleanupAtropisomerStereoGroups(ROMol &mol) {
   cleanupAtropisomerStereoGroups(MolHandle(mol));
 }
-void cleanupAtropisomerStereoGroups(v2::RDMol &mol) {
+void cleanupAtropisomerStereoGroups(RDMol &mol) {
   if (mol.getStereoGroups()) {
     cleanupAtropisomerStereoGroups(MolHandle(mol));
   }
@@ -679,7 +678,7 @@ void detectAtropisomerChirality(ROMol &mol, const Conformer *conf,
                "conformer does not belong to molecule");
   detectAtropisomerChirality(MolHandle(mol), conf, replaceExistingTags);
 }
-void detectAtropisomerChirality(v2::RDMol &mol, v2::detail::ConformerView conf,
+void detectAtropisomerChirality(RDMol &mol, detail::ConformerView conf,
                                 const bool replaceExistingTags) {
   detectAtropisomerChirality(MolHandle(mol), conf, replaceExistingTags);
 }
@@ -737,7 +736,7 @@ template RDKIT_GRAPHMOL_EXPORT void getAllAtomIdsForStereoGroup(
     std::vector<unsigned int> &,
     const std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>> &);
 template RDKIT_GRAPHMOL_EXPORT void getAllAtomIdsForStereoGroup(
-    MolHandle<const v2::RDMol>, Shared::StereoGroupHandle<const v2::RDMol>,
+    MolHandle<const RDMol>, Shared::StereoGroupHandle<const RDMol>,
     std::vector<unsigned int> &,
     const std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>> &);
 
@@ -1353,7 +1352,7 @@ void wedgeBondsFromAtropisomers(
                              wedgeBonds);
 }
 void wedgeBondsFromAtropisomers(
-    v2::RDMol &mol, v2::detail::ConformerView conf,
+    RDMol &mol, detail::ConformerView conf,
     std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
         &wedgeBonds) {
   wedgeBondsFromAtropisomers(MolHandle(mol), conf, wedgeBonds);

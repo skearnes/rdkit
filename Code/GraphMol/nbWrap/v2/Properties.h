@@ -23,7 +23,7 @@
 #include <nanobind/stl/vector.h>
 
 #include <DataStructs/ExplicitBitVect.h>
-#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/RDMol.h>
 #include <RDGeneral/Dict.h>
 
 #include <cstdint>
@@ -35,7 +35,7 @@
 #include "Handles.h"
 #include "MolHolder.h"
 
-namespace RDKit::v2::python {
+namespace RDKit::python {
 
 //! Copies of some of the properties of a molecule, an atom, or a bond, with
 //! the members of RDProps that props.hpp calls.
@@ -300,6 +300,6 @@ inline void defineBitVectProperties(nanobind::class_<AtomHandle> &cls) {
           "is not set.");
 }
 
-}  // namespace RDKit::v2::python
+}  // namespace RDKit::python
 
 #endif

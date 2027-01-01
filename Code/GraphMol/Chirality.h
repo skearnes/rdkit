@@ -23,12 +23,10 @@
 #include <span>
 
 namespace RDKit {
-namespace v2 {
 class RDMol;
 namespace detail {
 class ConformerView;
 }
-}  // namespace v2
 namespace Shared {
 template <class Mol>
 class AtomHandle;
@@ -187,7 +185,7 @@ RDKIT_GRAPHMOL_EXPORT std::vector<StereoInfo> findPotentialStereo(
 //! \overload
 /// Does not store the result as a property
 RDKIT_GRAPHMOL_EXPORT std::vector<StereoInfo> findPotentialStereo(
-    v2::RDMol &mol, bool cleanIt, bool flagPossible = true);
+    RDMol &mol, bool cleanIt, bool flagPossible = true);
 //! overload
 RDKIT_GRAPHMOL_EXPORT std::vector<StereoInfo> findPotentialStereo(
     const ROMol &mol);
@@ -200,12 +198,12 @@ RDKIT_GRAPHMOL_EXPORT std::vector<StereoInfo> findPotentialStereo(
   and otherwise found for the call.
 */
 RDKIT_GRAPHMOL_EXPORT std::vector<StereoInfo> findPotentialStereo(
-    const v2::RDMol &mol, bool cleanIt = false, bool flagPossible = true);
+    const RDMol &mol, bool cleanIt = false, bool flagPossible = true);
 
 //! removes atoms without specified chirality from stereo groups
 RDKIT_GRAPHMOL_EXPORT void cleanupStereoGroups(ROMol &mol);
 //! \overload
-RDKIT_GRAPHMOL_EXPORT void cleanupStereoGroups(v2::RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void cleanupStereoGroups(RDMol &mol);
 
 //! calls the approximate legacy code for assigning CIP labels
 RDKIT_GRAPHMOL_EXPORT void assignLegacyCIPLabels(
@@ -450,8 +448,8 @@ std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> pickBondsToWedge(
 //! atropisomer, starting the bond at the atom the wedge starts from.
 RDKIT_GRAPHMOL_EXPORT
 std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> pickBondsToWedge(
-    v2::RDMol &mol, const BondWedgingParameters *params,
-    v2::detail::ConformerView conf);
+    RDMol &mol, const BondWedgingParameters *params,
+    RDKit::detail::ConformerView conf);
 
 RDKIT_GRAPHMOL_EXPORT void wedgeMolBonds(
     ROMol &mol, const Conformer *conf = nullptr,
@@ -476,7 +474,7 @@ RDKIT_GRAPHMOL_EXPORT void reapplyMolBlockWedging(ROMol &mol,
                                                   bool allBondTypes = true,
                                                   bool verify = false);
 //! \overload
-RDKIT_GRAPHMOL_EXPORT void reapplyMolBlockWedging(v2::RDMol &mol,
+RDKIT_GRAPHMOL_EXPORT void reapplyMolBlockWedging(RDMol &mol,
                                                   bool allBondTypes = true,
                                                   bool verify = false);
 

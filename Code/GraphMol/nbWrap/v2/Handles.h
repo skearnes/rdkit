@@ -17,14 +17,14 @@
 
 #include <nanobind/nanobind.h>
 
-#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/RDMol.h>
 
 #include <cstdint>
 #include <stdexcept>
 
 #include "MolHolder.h"
 
-namespace RDKit::v2::python {
+namespace RDKit::python {
 
 //! An atom of a v2.Mol: the Python molecule, which it keeps alive, and the
 //! atom's index. It holds no pointer into the molecule's arrays.
@@ -112,6 +112,6 @@ auto writeFromHandle(MolHolder &target, Handle &handle, F &&f) {
       false);
 }
 
-}  // namespace RDKit::v2::python
+}  // namespace RDKit::python
 
 #endif

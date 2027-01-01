@@ -39,7 +39,7 @@ class RDKIT_FINGERPRINTS_EXPORT MorganAtomInvGenerator
   std::vector<std::uint32_t> *getAtomInvariants(
       const ROMol &mol) const override;
   std::unique_ptr<std::vector<std::uint32_t>> getAtomInvariants(
-      const v2::RDMol &mol) const override;
+      const RDMol &mol) const override;
 
   std::string infoString() const override;
   void toJSON(boost::property_tree::ptree &pt) const override;
@@ -75,7 +75,7 @@ class RDKIT_FINGERPRINTS_EXPORT MorganFeatureAtomInvGenerator
   std::vector<std::uint32_t> *getAtomInvariants(
       const ROMol &mol) const override;
   std::unique_ptr<std::vector<std::uint32_t>> getAtomInvariants(
-      const v2::RDMol &mol) const override;
+      const RDMol &mol) const override;
 
   std::string infoString() const override;
   void toJSON(boost::property_tree::ptree &pt) const override;
@@ -107,7 +107,7 @@ class RDKIT_FINGERPRINTS_EXPORT MorganBondInvGenerator
   std::vector<std::uint32_t> *getBondInvariants(
       const ROMol &mol) const override;
   std::unique_ptr<std::vector<std::uint32_t>> getBondInvariants(
-      const v2::RDMol &mol) const override;
+      const RDMol &mol) const override;
 
   std::string infoString() const override;
   void toJSON(boost::property_tree::ptree &pt) const override;
@@ -224,7 +224,7 @@ class RDKIT_FINGERPRINTS_EXPORT MorganEnvGenerator
       const std::vector<std::uint32_t> *bondInvariants,
       const bool hashResults = false) const override;
   std::vector<std::unique_ptr<AtomEnvironment<OutputType>>> getEnvironments(
-      const v2::RDMol &mol, FingerprintArguments *arguments,
+      const RDMol &mol, FingerprintArguments *arguments,
       const std::vector<std::uint32_t> *fromAtoms,
       const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
       const AdditionalOutput *additionalOutput,
@@ -365,6 +365,83 @@ FingerprintGenerator<OutputType> *getMorganGenerator(
       bondInvariantsGenerator, fpSize, countBounds, ownsAtomInvGen,
       ownsBondInvGen);
 };
+
+//! Returns a Morgan fingerprint generator, as getMorganGenerator does.
+/*!
+  The generator keeps a copy of each invariant generator it is given, and
+  uses MorganAtomInvGenerator and MorganBondInvGenerator for those it is not.
+  \c includeChirality reads the atoms' CIP labels as FingerprintGenerator
+  describes. Its additional output fills
+  \c atomToBits, \c atomCounts, \c bitInfoMap, and \c atomsPerBit.
+
+  \tparam OutputType std::uint32_t or std::uint64_t, the type of the bit IDs
+*/
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>> makeMorganGenerator(
+    const MorganArguments &args,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
+    const BondInvariantsGenerator *bondInvariantsGenerator = nullptr) {
+  return std::unique_ptr<FingerprintGenerator<OutputType>>(
+      getMorganGenerator<OutputType>(
+          args,
+          atomInvariantsGenerator ? atomInvariantsGenerator->clone() : nullptr,
+          bondInvariantsGenerator ? bondInvariantsGenerator->clone() : nullptr,
+          true, true));
+}
+
+//! \overload
+/*!
+  \param radius the number of times environments grow
+  \param countSimulation whether the bit fingerprints simulate counts
+  \param includeChirality whether bit IDs include chirality
+  \param useBondTypes whether the default bond invariants are bond types
+  \param onlyNonzeroInvariants whether only atoms with nonzero invariants set
+      bits
+  \param includeRedundantEnvironments whether environments that cover the
+      same bonds as an earlier one set bits
+  \param atomInvariantsGenerator if given, computes the atom invariants
+  \param bondInvariantsGenerator if given, computes the bond invariants
+  \param fpSize the size of the bit and count fingerprints
+  \param countBounds the counts at which simulated counts set each bit
+*/
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>> makeMorganGenerator(
+    unsigned int radius, bool countSimulation, bool includeChirality,
+    bool useBondTypes, bool onlyNonzeroInvariants,
+    bool includeRedundantEnvironments,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
+    const BondInvariantsGenerator *bondInvariantsGenerator = nullptr,
+    std::uint32_t fpSize = 2048,
+    std::vector<std::uint32_t> countBounds = {1, 2, 4, 8}) {
+  return std::unique_ptr<FingerprintGenerator<OutputType>>(
+      getMorganGenerator<OutputType>(
+          radius, countSimulation, includeChirality, useBondTypes,
+          onlyNonzeroInvariants, includeRedundantEnvironments,
+          atomInvariantsGenerator ? atomInvariantsGenerator->clone() : nullptr,
+          bondInvariantsGenerator ? bondInvariantsGenerator->clone() : nullptr,
+          fpSize, std::move(countBounds), true, true));
+}
+
+//! \overload
+/*!
+  As in getMorganGenerator, this overload has no \c
+  includeRedundantEnvironments, so an invariants generator in sixth place is the
+  atom invariants generator.
+*/
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>> makeMorganGenerator(
+    unsigned int radius, bool countSimulation = false,
+    bool includeChirality = false, bool useBondTypes = true,
+    bool onlyNonzeroInvariants = false,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
+    const BondInvariantsGenerator *bondInvariantsGenerator = nullptr,
+    std::uint32_t fpSize = 2048,
+    std::vector<std::uint32_t> countBounds = {1, 2, 4, 8}) {
+  return makeMorganGenerator<OutputType>(
+      radius, countSimulation, includeChirality, useBondTypes,
+      onlyNonzeroInvariants, false, atomInvariantsGenerator,
+      bondInvariantsGenerator, fpSize, std::move(countBounds));
+}
 
 }  // namespace MorganFingerprint
 }  // namespace RDKit

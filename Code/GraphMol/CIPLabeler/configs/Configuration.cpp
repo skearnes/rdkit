@@ -10,7 +10,7 @@
 //
 
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include "Configuration.h"
 
@@ -125,7 +125,7 @@ Descriptor Configuration<Mol>::label(Node *node, Digraph &digraph,
 }
 
 template class Configuration<ROMol>;
-template class Configuration<v2::RDMol>;
+template class Configuration<RDMol>;
 
 }  // namespace CIPLabeler
 }  // namespace RDKit

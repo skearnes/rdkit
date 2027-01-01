@@ -23,9 +23,7 @@ namespace RDKit {
 class ROMol;
 class Atom;
 class Bond;
-namespace v2 {
 class RDMol;
-}
 
 namespace GenericGroups {
 // We'd like to be able to correctly interpret what's written by Marvin and
@@ -626,7 +624,7 @@ RDKIT_GENERICGROUPS_EXPORT void convertGenericQueriesToSubstanceGroups(
     ROMol &mol);
 //! \overload
 RDKIT_GENERICGROUPS_EXPORT void convertGenericQueriesToSubstanceGroups(
-    v2::RDMol &mol);
+    RDMol &mol);
 }  // namespace GenericGroups
 }  // namespace RDKit
 

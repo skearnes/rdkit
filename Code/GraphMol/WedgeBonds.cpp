@@ -10,7 +10,7 @@
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/Rings.h>
 #include <RDGeneral/types.h>
 #include <sstream>
@@ -444,8 +444,8 @@ Bond::BondDir determineBondWedgeState(
       MolHandle<Mol>::ConformerRef);
 INSTANTIATE(ROMol)
 INSTANTIATE(const ROMol)
-INSTANTIATE(v2::RDMol)
-INSTANTIATE(const v2::RDMol)
+INSTANTIATE(RDMol)
+INSTANTIATE(const RDMol)
 #undef INSTANTIATE
 
 // Logic for two wedges at one atom (based on IUPAC stuff)
@@ -672,8 +672,8 @@ std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> pickBondsToWedge(
   return pickBondsToWedge(MolHandle(mol), params, conf);
 }
 std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> pickBondsToWedge(
-    v2::RDMol &mol, const BondWedgingParameters *params,
-    v2::detail::ConformerView conf) {
+    RDMol &mol, const BondWedgingParameters *params,
+    RDKit::detail::ConformerView conf) {
   return pickBondsToWedge(MolHandle(mol), params, conf);
 }
 
@@ -917,7 +917,7 @@ void reapplyMolBlockWedging(MolHandle<Mol> mol, bool allBondTypes,
 void reapplyMolBlockWedging(ROMol &mol, bool allBondTypes, bool verify) {
   reapplyMolBlockWedging(MolHandle(mol), allBondTypes, verify);
 }
-void reapplyMolBlockWedging(v2::RDMol &mol, bool allBondTypes, bool verify) {
+void reapplyMolBlockWedging(RDMol &mol, bool allBondTypes, bool verify) {
   reapplyMolBlockWedging(MolHandle(mol), allBondTypes, verify);
 }
 

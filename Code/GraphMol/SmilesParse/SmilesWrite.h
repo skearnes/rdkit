@@ -24,9 +24,7 @@ namespace RDKit {
 class Atom;
 class Bond;
 class ROMol;
-namespace v2 {
 class RDMol;
-}
 
 typedef std::vector<boost::shared_ptr<ROMol>> MOL_SPTR_VECT;
 
@@ -97,7 +95,7 @@ RDKIT_SMILESPARSE_EXPORT std::string getCXExtensions(
 //! \overload
 //! Picking the bonds to wedge finds rings and can set bond directions.
 RDKIT_SMILESPARSE_EXPORT std::string getCXExtensions(
-    v2::RDMol &mol, const SmilesOutputOrder &order,
+    RDMol &mol, const SmilesOutputOrder &order,
     std::uint32_t flags = CXSmilesFields::CX_ALL);
 
 //! \brief returns the cxsmiles data for a vector of molecules
@@ -188,7 +186,7 @@ RDKIT_SMILESPARSE_EXPORT std::string MolToSmiles(
   \throws ValueErrorException if the molecule has query atoms or bonds.
 */
 RDKIT_SMILESPARSE_EXPORT std::string MolToSmiles(
-    const v2::RDMol &mol, const SmilesWriteParams &params,
+    const RDMol &mol, const SmilesWriteParams &params,
     SmilesOutputOrder *order = nullptr);
 
 //! \brief returns SMILES for a molecule, canonical by default
@@ -253,7 +251,7 @@ RDKIT_SMILESPARSE_EXPORT std::vector<std::string> MolToRandomSmilesVect(
 //! params.doRandom. Throws ValueErrorException if the molecule has query atoms
 //! or bonds.
 RDKIT_SMILESPARSE_EXPORT std::vector<std::string> MolToRandomSmilesVect(
-    const v2::RDMol &mol, unsigned int numSmiles, unsigned int randomSeed = 0,
+    const RDMol &mol, unsigned int numSmiles, unsigned int randomSeed = 0,
     bool doIsomericSmiles = true, bool doKekule = false,
     bool allBondsExplicit = false, bool allHsExplicit = false);
 
@@ -272,7 +270,7 @@ RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToSmiles(
   \throws Invar::Invariant if an atom or bond index is out of range.
 */
 RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToSmiles(
-    const v2::RDMol &mol, const SmilesWriteParams &params,
+    const RDMol &mol, const SmilesWriteParams &params,
     const std::vector<int> &atomsToUse,
     const std::vector<int> *bondsToUse = nullptr,
     const std::vector<std::string> *atomSymbols = nullptr,
@@ -338,7 +336,7 @@ RDKIT_SMILESPARSE_EXPORT std::string MolToCXSmiles(
 //! Writes from a copy, as MolToSmiles does, with the same limit on threads.
 //! Throws ValueErrorException if the molecule has query atoms or bonds.
 RDKIT_SMILESPARSE_EXPORT std::string MolToCXSmiles(
-    const v2::RDMol &mol, const SmilesWriteParams &ps,
+    const RDMol &mol, const SmilesWriteParams &ps,
     std::uint32_t flags = SmilesWrite::CXSmilesFields::CX_ALL,
     RestoreBondDirOption restoreBondDirs =
         RestoreBondDirOption::RestoreBondDirOptionClear);
@@ -391,7 +389,7 @@ RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToCXSmiles(
   \throws Invar::Invariant if an atom or bond index is out of range.
 */
 RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToCXSmiles(
-    const v2::RDMol &mol, const SmilesWriteParams &params,
+    const RDMol &mol, const SmilesWriteParams &params,
     const std::vector<int> &atomsToUse,
     const std::vector<int> *bondsToUse = nullptr,
     const std::vector<std::string> *atomSymbols = nullptr,
@@ -439,6 +437,91 @@ inline std::string MolFragmentToCXSmiles(
   return MolFragmentToCXSmiles(mol, ps, atomsToUse, bondsToUse, atomSymbols,
                                bondSymbols);
 }
+
+//! \name Free arguments for an RDMol
+//! @{
+namespace detail {
+//! SmilesWriteParams with the fields that ROMol's free arguments set.
+inline SmilesWriteParams smilesWriteParams(bool doIsomericSmiles, bool doKekule,
+                                           int rootedAtAtom, bool canonical,
+                                           bool allBondsExplicit,
+                                           bool allHsExplicit, bool doRandom,
+                                           bool ignoreAtomMapNumbers) {
+  SmilesWriteParams params;
+  params.doIsomericSmiles = doIsomericSmiles;
+  params.doKekule = doKekule;
+  params.rootedAtAtom = rootedAtAtom;
+  params.canonical = canonical;
+  params.allBondsExplicit = allBondsExplicit;
+  params.allHsExplicit = allHsExplicit;
+  params.doRandom = doRandom;
+  params.ignoreAtomMapNumbers = ignoreAtomMapNumbers;
+  return params;
+}
+}  // namespace detail
+
+//! Takes ROMol's free arguments, the SmilesWriteParams fields they set.
+inline std::string MolToSmiles(const RDMol &mol, bool doIsomericSmiles = true,
+                               bool doKekule = false, int rootedAtAtom = -1,
+                               bool canonical = true,
+                               bool allBondsExplicit = false,
+                               bool allHsExplicit = false,
+                               bool doRandom = false,
+                               bool ignoreAtomMapNumbers = false) {
+  return MolToSmiles(
+      mol, detail::smilesWriteParams(doIsomericSmiles, doKekule, rootedAtAtom,
+                                     canonical, allBondsExplicit, allHsExplicit,
+                                     doRandom, ignoreAtomMapNumbers));
+}
+
+//! Takes ROMol's free arguments, the SmilesWriteParams fields they set.
+inline std::string MolFragmentToSmiles(
+    const RDMol &mol, const std::vector<int> &atomsToUse,
+    const std::vector<int> *bondsToUse = nullptr,
+    const std::vector<std::string> *atomSymbols = nullptr,
+    const std::vector<std::string> *bondSymbols = nullptr,
+    bool doIsomericSmiles = true, bool doKekule = false, int rootedAtAtom = -1,
+    bool canonical = true, bool allBondsExplicit = false,
+    bool allHsExplicit = false) {
+  return MolFragmentToSmiles(
+      mol,
+      detail::smilesWriteParams(doIsomericSmiles, doKekule, rootedAtAtom,
+                                canonical, allBondsExplicit, allHsExplicit,
+                                false, false),
+      atomsToUse, bondsToUse, atomSymbols, bondSymbols);
+}
+
+//! Takes ROMol's free arguments, the SmilesWriteParams fields they set, and
+//! writes every CXSMILES extension.
+inline std::string MolToCXSmiles(const RDMol &mol, bool doIsomericSmiles = true,
+                                 bool doKekule = false, int rootedAtAtom = -1,
+                                 bool canonical = true,
+                                 bool allBondsExplicit = false,
+                                 bool allHsExplicit = false,
+                                 bool doRandom = false) {
+  return MolToCXSmiles(
+      mol, detail::smilesWriteParams(doIsomericSmiles, doKekule, rootedAtAtom,
+                                     canonical, allBondsExplicit, allHsExplicit,
+                                     doRandom, false));
+}
+
+//! Takes ROMol's free arguments, the SmilesWriteParams fields they set.
+inline std::string MolFragmentToCXSmiles(
+    const RDMol &mol, const std::vector<int> &atomsToUse,
+    const std::vector<int> *bondsToUse = nullptr,
+    const std::vector<std::string> *atomSymbols = nullptr,
+    const std::vector<std::string> *bondSymbols = nullptr,
+    bool doIsomericSmiles = true, bool doKekule = false, int rootedAtAtom = -1,
+    bool canonical = true, bool allBondsExplicit = false,
+    bool allHsExplicit = false) {
+  return MolFragmentToCXSmiles(
+      mol,
+      detail::smilesWriteParams(doIsomericSmiles, doKekule, rootedAtAtom,
+                                canonical, allBondsExplicit, allHsExplicit,
+                                false, false),
+      atomsToUse, bondsToUse, atomSymbols, bondSymbols);
+}
+//! @}
 
 }  // namespace RDKit
 #endif
