@@ -3215,8 +3215,9 @@ A note on the flags controlling which atoms/bonds are modified:
           GenericGroups::setGenericQueriesFromProperties, "mol"_a,
           "useAtomLabels"_a = true, "useSGroups"_a = true, "documentation");
     m.def("ConvertGenericQueriesToSubstanceGroups",
-          GenericGroups::convertGenericQueriesToSubstanceGroups, "mol"_a,
-          "documentation");
+          (void (*)(
+              ROMol &))&GenericGroups::convertGenericQueriesToSubstanceGroups,
+          "mol"_a, "documentation");
     m.def(
         "SetAllowNontetrahedralChirality",
         Chirality::setAllowNontetrahedralChirality, "val"_a,
