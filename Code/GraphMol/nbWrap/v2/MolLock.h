@@ -98,16 +98,18 @@ auto readMol(MolHolder &holder, F &&f, bool releaseGil = true) {
   return f(std::as_const(holder.mol));
 }
 
-//! Calls \c f with the molecules under their shared locks, with the GIL
-//! released, and returns its result.
+//! Calls \c f with the molecules under their shared locks and returns its
+//! result.
 /*!
   \c f receives a pointer to each holder's molecule, or null for a null
   holder. The locks are taken once each, in address order, so that two calls
   over the same molecules cannot each hold a lock the other waits on while a
-  writer waits too. \c f must not touch Python objects.
+  writer waits too. \c releaseGil works as for readMol. \c f must not touch
+  Python objects.
 */
 template <class GilRelease, class F>
-auto readMols(const std::vector<MolHolder *> &holders, F &&f) {
+auto readMols(const std::vector<MolHolder *> &holders, F &&f,
+              bool releaseGil = true) {
   std::vector<MolHolder *> ordered;
   std::vector<const RDMol *> mols;
   mols.reserve(holders.size());
@@ -119,6 +121,17 @@ auto readMols(const std::vector<MolHolder *> &holders, F &&f) {
   }
   std::sort(ordered.begin(), ordered.end(), std::less<MolHolder *>());
   ordered.erase(std::unique(ordered.begin(), ordered.end()), ordered.end());
+  if (!releaseGil) {
+    std::vector<std::shared_lock<std::shared_mutex>> guards;
+    guards.reserve(ordered.size());
+    if (std::all_of(ordered.begin(), ordered.end(),
+                    [&guards](MolHolder *holder) {
+                      return guards.emplace_back(holder->lock, std::try_to_lock)
+                          .owns_lock();
+                    })) {
+      return f(std::as_const(mols));
+    }
+  }
   const GilRelease release;
   std::vector<std::shared_lock<std::shared_mutex>> guards;
   guards.reserve(ordered.size());

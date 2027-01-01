@@ -13,6 +13,7 @@
 #include <nanobind/stl/vector.h>
 
 #include <GraphMol/Chirality.h>
+#include <GraphMol/GenericGroups/GenericGroups.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/RDMol.h>
 #include <GraphMol/Atropisomers.h>
@@ -289,6 +290,23 @@ void defineStereo(nb::module_ &m) {
       "could be stereo centers but have no stereo specified.");
 }
 
+void defineGenericGroups(nb::module_ &m) {
+  m.def(
+      "SetGenericQueriesFromProperties",
+      [](MolHolder &holder, bool useAtomLabels, bool useSGroups) {
+        writeMol(holder, [useAtomLabels, useSGroups](RDMol &mol) {
+          GenericGroups::setGenericQueriesFromProperties(mol, useAtomLabels,
+                                                         useSGroups);
+        });
+      },
+      "mol"_a, "useAtomLabels"_a = true, "useSGroups"_a = true,
+      "Makes atoms match generic groups, such as ARY for an aryl group, in "
+      "place, as Chem.SetGenericQueriesFromProperties does. The groups come "
+      "from CXSMILES atom labels and from substance groups, both of which "
+      "are removed once read. Searches use them if "
+      "Chem.SubstructMatchParameters has useGenericMatchers set.");
+}
+
 void defineMatrices(nb::module_ &m) {
   m.def(
       "GetDistanceMatrix",
@@ -325,5 +343,6 @@ NB_MODULE(rdmolops, m) {
   RDKit::python::defineRings(m);
   RDKit::python::defineHydrogens(m);
   RDKit::python::defineStereo(m);
+  RDKit::python::defineGenericGroups(m);
   RDKit::python::defineMatrices(m);
 }

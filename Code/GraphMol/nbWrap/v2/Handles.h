@@ -21,6 +21,7 @@
 
 #include <cstdint>
 #include <stdexcept>
+#include <vector>
 
 #include "MolHolder.h"
 
@@ -79,6 +80,23 @@ auto readHandle(Handle &handle, F &&f) {
       [&](const RDMol &mol) {
         checkCurrent(handle, holder);
         return f(mol, handle.index);
+      },
+      false);
+}
+
+//! Calls \c f with the molecule and index of each handle as readMols does,
+//! without releasing the GIL unless it has to wait. Throws if a handle is
+//! stale.
+template <class Handle, class F>
+auto readHandles(Handle &first, Handle &second, F &&f) {
+  auto &firstHolder = holderOf(first);
+  auto &secondHolder = holderOf(second);
+  return readMols(
+      {&firstHolder, &secondHolder},
+      [&](const std::vector<const RDMol *> &mols) {
+        checkCurrent(first, firstHolder);
+        checkCurrent(second, secondHolder);
+        return f(*mols[0], first.index, *mols[1], second.index);
       },
       false);
 }

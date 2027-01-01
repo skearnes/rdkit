@@ -105,18 +105,23 @@ TEMPLATE_TEST_CASE("Using molecules from several threads", "[threads]", NoGil,
           releaseGil);
     }
   };
-  auto readBoth = [&](const std::vector<MolHolder *> &holders) {
+  auto readBoth = [&](const std::vector<MolHolder *> &holders,
+                      bool releaseGil) {
     for (int i = 0; i < numRepeats; ++i) {
       const Hold hold;
       numInconsistent += !python::detail::readMols<Release>(
-          holders, [](const std::vector<const RDMol *> &mols) {
-            const Hold holdForLog;
+          holders,
+          [releaseGil](const std::vector<const RDMol *> &mols) {
+            if (releaseGil) {
+              const Hold holdForLog;
+            }
             bool res = true;
             for (const RDMol *mol : mols) {
               res = res && (mol == nullptr || isConsistent(*mol));
             }
             return res;
-          });
+          },
+          releaseGil);
     }
   };
   auto write = [&](MolHolder &holder, bool releaseGil) {
@@ -158,8 +163,9 @@ TEMPLATE_TEST_CASE("Using molecules from several threads", "[threads]", NoGil,
   runThreads({
       [&] { read(first, true); },
       [&] { read(second, false); },
-      [&] { readBoth({&first, nullptr, &second, &first}); },
-      [&] { readBoth({&second, &first}); },
+      [&] { readBoth({&first, nullptr, &second, &first}, true); },
+      [&] { readBoth({&second, &first}, true); },
+      [&] { readBoth({&second, &first}, false); },
       [&] { write(first, true); },
       [&] { write(first, false); },
       [&] { write(second, false); },

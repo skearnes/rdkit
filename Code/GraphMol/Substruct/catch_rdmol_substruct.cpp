@@ -250,6 +250,20 @@ TEST_CASE("Queries search queries as with ROMol") {
   }
 }
 
+TEST_CASE("Query atoms without computed valences have ROMol's hydrogens") {
+  const auto target = smarts("[#6]~[#7,#8]-[#1]");
+  REQUIRE(target.rdmol.getAtom(0).needsUpdatePropertyCache());
+  for (const auto *query :
+       {"[H0]", "[h0]", "[H1]", "[h]", "[X1]", "[X2]", "[#6H0]~[#7,#8;H1]"}) {
+    checkSearch(target, smarts(query), {});
+  }
+  const auto &atom = *target.romol->getAtomWithIdx(1);
+  using enum AtomEnums::NeighborType;
+  CHECK(target.rdmol.getAtomNumHs(1, IMPLICIT) == atom.getTotalNumHs());
+  CHECK(target.rdmol.getAtomNumHs(1, ALL) == atom.getTotalNumHs(true));
+  CHECK(target.rdmol.getAtomDegree(1, ALL) == atom.getTotalDegree());
+}
+
 TEST_CASE("Enhanced stereo matches ROMol") {
   const std::vector<std::string> forms = {"C[C@H](F)[C@H](O)Cl",
                                           "C[C@@H](F)[C@@H](O)Cl",
