@@ -1650,9 +1650,8 @@ void findChiralAtomSpecialCases(MolHandle<Mol> mol,
       }
     }  // end of BFS
     if (!allowPartialGroups && !completeGroup) {
-      // Inverting only part of a coupled ring system can change its
-      // stereoisomer. Discard provisional partner lists as well as any
-      // previously cached lists.
+      // Inverting only part of a coupled ring system can change its stereoisomer.
+      // Discard provisional partner lists as well as any previously cached lists.
       for (const auto taggedAtom : taggedAtoms) {
         taggedAtom->clearProp(common_properties::_ringStereoAtoms);
         possibleSpecialCases.reset(taggedAtom->getIdx());
