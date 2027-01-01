@@ -16,7 +16,7 @@ rdkit_library(GraphMol
         WedgeBonds.cpp MolProps.cpp Subset.cpp Bridgeheads.cpp
         JointRing.cpp
         RDMol.cpp RDMolSubstanceGroup.cpp RDMolConversion.cpp
-        RDMolQueries.cpp
+        RDMolPickler.cpp RDMolQueries.cpp
         SHARED
         LINK_LIBRARIES RDGeometryLib RDGeneral)
 target_compile_definitions(GraphMol PRIVATE RDKIT_GRAPHMOL_BUILD)
@@ -257,6 +257,9 @@ if(RDK_BUILD_CPP_TESTS)
   # A deadlock shows up as a timeout.
   set_tests_properties(molLockCatch PROPERTIES TIMEOUT 300)
 endif()
+
+rdkit_catch_test(rdmolPicklesCatch catch_rdmol_pickles.cpp
+        LINK_LIBRARIES SmilesParse GraphMol threadsTagCatch)
 
 rdkit_catch_test(rdmolQueriesCatch catch_rdmol_queries.cpp
         LINK_LIBRARIES SmilesParse GraphMol threadsTagCatch)

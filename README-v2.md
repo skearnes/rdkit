@@ -81,7 +81,8 @@ Bugs found in v1 along the way are filed as issues on the fork.
 - **Arrays.** A `ChemV2.Mol` returns its adjacency lists, conformer positions, and per-atom and per-bond fields as new numpy arrays, which later edits to the molecule leave as they are.
 - **Editing.** `ChemV2.Mol` has `RWMol`'s methods for adding, replacing, and removing atoms and bonds, and `ChemV2.Atom(6)` makes an atom to add. Removing an atom or bond shifts the indices of others, so an atom obtained before an atom was removed, or a bond obtained before either was, raises `RuntimeError` when used. A batch edit removes atoms and bonds when it ends.
 - **Field values are checked.** Setting a charge, isotope, or other field to a number it cannot hold raises `TypeError`, where v1 stores a different number.
-- **Not bound yet:** conformer objects, stereo and substance groups, pickling, and everything outside the ported functions. Use `ToV1()` for these.
+- **Pickles are v2's own.** `ToBinary`, `ChemV2.Mol(data)`, and `pickle` work as in v1, but neither version reads the other's pickles. Each raises `RuntimeError` for them.
+- **Not bound yet:** conformer objects, stereo and substance groups, and everything outside the ported functions. Use `ToV1()` for these.
 
 ## Branch-only files
 
