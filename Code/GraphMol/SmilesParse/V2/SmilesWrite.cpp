@@ -12,7 +12,7 @@
 #include <GraphMol/SmilesParse/Shared/CXSmilesWrite.h>
 #include <GraphMol/SmilesParse/Shared/SmilesWrite.h>
 #include <GraphMol/Shared/MolHandles.h>
-#include <GraphMol/Shared/WedgeBonds.h>
+#include <GraphMol/V2/Canon.h>
 #include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/MolOps.h>
 #include <RDGeneral/Exceptions.h>
@@ -41,10 +41,10 @@ void checkNoQueries(const RDMol &mol) {
 //! configuration, which the CXSMILES writer reads.
 void clearBondDirs(RDMol &mol) {
   for (std::uint32_t bondIdx = 0; bondIdx < mol.getNumBonds(); ++bondIdx) {
-    if (!Shared::Wedging::canHaveDirection(mol, bondIdx)) {
+    const Shared::BondHandle<RDMol> bond(mol, bondIdx);
+    if (!Shared::canHaveDirection(bond)) {
       continue;
     }
-    const Shared::BondHandle<RDMol> bond(mol, bondIdx);
     unsigned int cfg = 0;
     if (bond.getPropIfPresent(common_properties::_MolFileBondCfg, cfg) &&
         cfg == 2) {
@@ -133,7 +133,7 @@ std::string MolToCXSmiles(const RDMol &mol, const SmilesWriteParams &params,
   if (restoreBondDirs == RestoreBondDirOptionTrue) {
     const bool allBondTypes = true;
     const bool verify = false;
-    Shared::Wedging::reapplyMolBlockWedging(tmol, allBondTypes, verify);
+    RDKit::Chirality::reapplyMolBlockWedging(tmol, allBondTypes, verify);
   } else if (restoreBondDirs == RestoreBondDirOptionClear) {
     clearBondDirs(tmol);
   }

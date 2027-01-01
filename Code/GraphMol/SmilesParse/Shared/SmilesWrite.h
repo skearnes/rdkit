@@ -27,7 +27,6 @@
 #include <GraphMol/Chirality.h>
 #include <GraphMol/PeriodicTable.h>
 #include <GraphMol/RingInfo.h>
-#include <GraphMol/Shared/Canon.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/SmilesParse/SmilesParseOps.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
@@ -385,8 +384,6 @@ std::string fragmentSmilesConstruct(
     const std::vector<std::string> *atomSymbols = nullptr,
     const std::vector<std::string> *bondSymbols = nullptr) {
   const MolHandle molecule(mol);
-  using Stack = typename MolHandle<Mol>::MolStack;
-  using Ops = CanonTraversal::MolStackOps<typename Stack::value_type>;
   PRECONDITION(!atomsInPlay || atomsInPlay->size() >= molecule.getNumAtoms(),
                "bad atomsInPlay");
   PRECONDITION(!bondsInPlay || bondsInPlay->size() >= molecule.getNumBonds(),
@@ -403,7 +400,12 @@ std::string fragmentSmilesConstruct(
     }
   }
 
-  Stack molStack;
+  // an element's obj holds an ROMol's atom or bond as a pointer and an RDMol's
+  // as a handle
+  constexpr bool isROMol = std::is_same_v<Mol, ROMol>;
+  std::vector<std::conditional_t<isROMol, Canon::MolStackElem,
+                                 v2::detail::MolStackElem>>
+      molStack;
   // try to prevent excessive reallocation
   molStack.reserve(molecule.getNumAtoms() + molecule.getNumBonds());
 
@@ -415,11 +417,11 @@ std::string fragmentSmilesConstruct(
   std::vector<unsigned int> ringClosuresToErase;
 
   if (params.canonical && params.doIsomericSmiles) {
-    molecule.canonicalizeEnhancedStereo(&ranks);
+    Canon::canonicalizeEnhancedStereo(mol, &ranks);
   }
-  molecule.canonicalizeFragment(atomIdx, colors, ranks, molStack, atomsInPlay,
-                                bondsInPlay, bondSymbols,
-                                params.doIsomericSmiles, params.doRandom, true);
+  Canon::canonicalizeFragment(mol, atomIdx, colors, ranks, molStack,
+                              atomsInPlay, bondsInPlay, bondSymbols,
+                              params.doIsomericSmiles, params.doRandom, true);
   std::string res;
   for (auto &mSE : molStack) {
     switch (mSE.type) {
@@ -428,10 +430,13 @@ std::string fragmentSmilesConstruct(
           ringClosureMap.erase(rclosure);
         }
         ringClosuresToErase.clear();
-        const AtomHandle<Mol> atom(mol, Ops::atomOf(mSE));
-        const auto stackAtomIdx = atom.getIdx();
+        const auto stackAtomIdx = mSE.obj.atom->getIdx();
         if (!atomSymbols) {
-          res += getAtomSmiles(mol, atom.descriptor(), params);
+          if constexpr (isROMol) {
+            res += getAtomSmiles(mol, mSE.obj.atom, params);
+          } else {
+            res += getAtomSmiles(mol, mSE.obj.atom.descriptor(), params);
+          }
         } else {
           res += (*atomSymbols)[stackAtomIdx];
         }
@@ -439,11 +444,15 @@ std::string fragmentSmilesConstruct(
         break;
       }
       case Canon::MOL_STACK_BOND: {
-        const BondHandle<Mol> bond(mol, Ops::bondOf(mSE));
-        const auto bondIdx = bond.getIdx();
+        const auto bondIdx = mSE.obj.bond->getIdx();
         if (!bondSymbols) {
-          bond.clearProp(common_properties::_TraversalRingClosureBond);
-          res += getBondSmiles(mol, bond.descriptor(), params, mSE.number);
+          mSE.obj.bond->clearProp(common_properties::_TraversalRingClosureBond);
+          if constexpr (isROMol) {
+            res += getBondSmiles(mol, mSE.obj.bond, params, mSE.number);
+          } else {
+            res += getBondSmiles(mol, mSE.obj.bond.descriptor(), params,
+                                 mSE.number);
+          }
         } else {
           res += (*bondSymbols)[bondIdx];
         }

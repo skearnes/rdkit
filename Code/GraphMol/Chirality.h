@@ -25,7 +25,18 @@
 namespace RDKit {
 namespace v2 {
 class RDMol;
+namespace detail {
+class ConformerView;
 }
+}  // namespace v2
+namespace Shared {
+template <class Mol>
+class AtomHandle;
+template <class Mol>
+class BondHandle;
+template <class Mol>
+class MolHandle;
+}  // namespace Shared
 class Atom;
 class Bond;
 class ROMol;
@@ -229,10 +240,35 @@ RDKIT_GRAPHMOL_EXPORT bool hasUnknownStereoAnnotation(const Bond *bond);
 //! and which hasUnknownStereoAnnotation().
 RDKIT_GRAPHMOL_EXPORT bool isWigglyBond(const Bond *bond, const Atom *atom);
 
+//! \name The functions above for either molecule type
+//! @{
+template <class Mol>
+bool isAtomPotentialTetrahedralCenter(Shared::AtomHandle<Mol> atom);
+template <class Mol>
+bool isAtomPotentialTetrahedralChalcogenCenter(Shared::AtomHandle<Mol> atom);
+template <class Mol>
+bool isBondPotentialStereoBond(Shared::BondHandle<Mol> bond);
+template <class Mol>
+bool bondAffectsAtomChirality(Shared::BondHandle<Mol> bond,
+                              Shared::AtomHandle<Mol> atom);
+template <class Mol>
+unsigned int getAtomNonzeroDegree(Shared::AtomHandle<Mol> atom);
+template <class Mol>
+bool has_protium_neighbor(Shared::MolHandle<Mol> mol,
+                          Shared::AtomHandle<Mol> atom);
+template <class Mol>
+bool hasUnknownStereoAnnotation(Shared::BondHandle<Mol> bond);
+template <class Mol>
+bool isWigglyBond(Shared::BondHandle<Mol> bond, Shared::AtomHandle<Mol> atom);
+//! @}
+
 }  // namespace detail
 /// @endcond
 
 RDKIT_GRAPHMOL_EXPORT INT_VECT findStereoAtoms(const Bond *bond);
+//! \overload
+template <class Mol>
+INT_VECT findStereoAtoms(Shared::BondHandle<Mol> bond);
 
 //! \name Non-tetrahedral stereochemistry
 //! @{
@@ -373,6 +409,13 @@ RDKIT_GRAPHMOL_EXPORT Bond::BondDir determineBondWedgeState(
     const std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
         &wedgeBonds,
     const Conformer *conf);
+//! \overload
+template <class Mol>
+Bond::BondDir determineBondWedgeState(
+    Shared::BondHandle<Mol> bond,
+    const std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
+        &wedgeBonds,
+    typename Shared::MolHandle<Mol>::ConformerRef conf);
 
 RDKIT_GRAPHMOL_EXPORT std::pair<bool, INT_VECT> countChiralNbrs(
     const ROMol &mol, int noNbrs);
@@ -402,6 +445,13 @@ RDKIT_GRAPHMOL_EXPORT
 std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> pickBondsToWedge(
     const ROMol &mol, const BondWedgingParameters *params,
     const Conformer *conf);
+//! \overload
+//! Finds rings, and sets the direction of each bond it wedges for an
+//! atropisomer, starting the bond at the atom the wedge starts from.
+RDKIT_GRAPHMOL_EXPORT
+std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> pickBondsToWedge(
+    v2::RDMol &mol, const BondWedgingParameters *params,
+    v2::detail::ConformerView conf);
 
 RDKIT_GRAPHMOL_EXPORT void wedgeMolBonds(
     ROMol &mol, const Conformer *conf = nullptr,
@@ -423,6 +473,10 @@ RDKIT_GRAPHMOL_EXPORT bool shouldBeACrossedBond(const Bond *bond);
  atropisomeric bonds)
  */
 RDKIT_GRAPHMOL_EXPORT void reapplyMolBlockWedging(ROMol &mol,
+                                                  bool allBondTypes = true,
+                                                  bool verify = false);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void reapplyMolBlockWedging(v2::RDMol &mol,
                                                   bool allBondTypes = true,
                                                   bool verify = false);
 
@@ -458,6 +512,22 @@ RDKIT_GRAPHMOL_EXPORT void GetMolFileBondStereoInfo(
     const std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
         &wedgeBonds,
     const Conformer *conf, Bond::BondDir &dir, bool &reverse);
+//! \overload
+template <class Mol>
+void GetMolFileBondStereoInfo(
+    Shared::BondHandle<Mol> bond,
+    const std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
+        &wedgeBonds,
+    typename Shared::MolHandle<Mol>::ConformerRef conf, int &dirCode,
+    bool &reverse);
+//! \overload
+template <class Mol>
+void GetMolFileBondStereoInfo(
+    Shared::BondHandle<Mol> bond,
+    const std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
+        &wedgeBonds,
+    typename Shared::MolHandle<Mol>::ConformerRef conf, Bond::BondDir &dir,
+    bool &reverse);
 
 //! add R/S, relative stereo, and E/Z annotations to atoms and bonds
 /*!

@@ -106,8 +106,6 @@ class MolHandle<Mol> {
   using ConformerRef = const Conformer *;
   //! Stereo groups that newStereoGroups starts and setStereoGroups installs.
   using StereoGroups = std::vector<StereoGroup>;
-  //! The canonical traversal's stack.
-  using MolStack = Canon::MolStack;
 
   static constexpr bool hasLegacyModes = true;
   //! v1's legacy switches.
@@ -204,6 +202,13 @@ class MolHandle<Mol> {
   unsigned int numStereoGroups() const {
     return constMol().getStereoGroups().size();
   }
+  //! The molecule's stereo groups, as handles.
+  auto getStereoGroups() const {
+    return std::views::iota(0u, numStereoGroups()) |
+           std::views::transform([handle = *this](unsigned int groupIdx) {
+             return StereoGroupHandle<Mol>(handle, groupIdx);
+           });
+  }
   StereoGroupType stereoGroupType(unsigned int groupIdx) const {
     return constMol().getStereoGroups()[groupIdx].getGroupType();
   }
@@ -274,12 +279,6 @@ class MolHandle<Mol> {
   {
     MolOps::assignStereochemistry(mol(), cleanIt);
   }
-  void canonicalizeEnhancedStereo(
-      const std::vector<unsigned int> *atomRanks) const
-    requires(!std::is_const_v<Mol>)
-  {
-    Canon::canonicalizeEnhancedStereo(mol(), atomRanks);
-  }
   //! Chirality::findPotentialStereo, which reads the molecule's own rings.
   std::vector<Chirality::StereoInfo> findPotentialStereo(
       bool cleanIt, bool flagPossible) const
@@ -307,20 +306,6 @@ class MolHandle<Mol> {
   static const RDGeom::Point3D &conformerAtomPos(ConformerRef conf,
                                                  unsigned int atomIdx) {
     return conf->getAtomPos(atomIdx);
-  }
-  void wedgeBondsFromAtropisomers(
-      ConformerRef conf,
-      std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> &wedgeBonds)
-      const
-    requires(!std::is_const_v<Mol>)
-  {
-    Atropisomers::wedgeBondsFromAtropisomers(mol(), conf, wedgeBonds);
-  }
-  std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> pickBondsToWedge(
-      ConformerRef conf) const
-    requires(!std::is_const_v<Mol>)
-  {
-    return Chirality::pickBondsToWedge(mol(), nullptr, conf);
   }
 
   // Substance groups.
@@ -443,21 +428,6 @@ class MolHandle<Mol> {
   }
 
   // Entry points.
-  //! Canon::canonicalizeFragment over the atoms in \c atomsInPlay.
-  void canonicalizeFragment(int atomIdx, std::vector<Canon::AtomColors> &colors,
-                            const std::vector<unsigned int> &ranks,
-                            MolStack &molStack,
-                            const boost::dynamic_bitset<> *atomsInPlay,
-                            const boost::dynamic_bitset<> *bondsInPlay,
-                            const std::vector<std::string> *bondSymbols,
-                            bool doIsomericSmiles, bool doRandom,
-                            bool doChiralInversions) const
-    requires(!std::is_const_v<Mol>)
-  {
-    Canon::canonicalizeFragment(mol(), atomIdx, colors, ranks, molStack,
-                                atomsInPlay, bondsInPlay, bondSymbols,
-                                doIsomericSmiles, doRandom, doChiralInversions);
-  }
   //! Kekulizes a writer's copy, which is an RWMol: the mol block writer's
   //! copy, or a fragment that the SMILES writer copied with getMolFrags.
   void kekulizeForWriting() const
@@ -964,6 +934,12 @@ class BondHandle<Mol>
   {
     descriptor()->setStereo(stereo);
   }
+  //! Swaps an atropisomer's two configurations.
+  void invertChirality() const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->invertChirality();
+  }
   void setStereoAtom(int slot, unsigned int atomIdx) const
     requires(!std::is_const_v<Mol>)
   {
@@ -1020,6 +996,20 @@ static_assert(handlesComplete<ROMol>);
 static_assert(handlesComplete<RWMol>);
 static_assert(EditableMolHandleApi<RWMol>);
 static_assert(!EditableMolHandleApi<ROMol>);
+
+namespace detail {
+//! The handle of a v1 atom, which must belong to a molecule.
+inline AtomHandle<const ROMol> handleOf(const Atom *atom) {
+  PRECONDITION(atom, "bad atom");
+  return {atom->getOwningMol(), atom};
+}
+//! The handle of a v1 bond. A bond that belongs to no molecule raises when
+//! its atoms are read, but has a type, stereo, and properties.
+inline BondHandle<const ROMol> handleOf(const Bond *bond) {
+  PRECONDITION(bond, "bad bond");
+  return {owningMolOrEmpty(bond), bond};
+}
+}  // namespace detail
 }  // namespace Shared
 
 }  // namespace RDKit

@@ -41,7 +41,8 @@
 #include <GraphMol/PeriodicTable.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Shared/MolHandles.h>
-#include <GraphMol/Shared/WedgeBonds.h>
+#include <GraphMol/Atropisomers.h>
+#include <GraphMol/Chirality.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/StereoGroup.h>
 #include <RDGeneral/Exceptions.h>
@@ -64,7 +65,7 @@
 #include <vector>
 
 namespace RDKit::Shared::MolFileWriting {
-using WedgeInfoMap = Wedging::WedgeInfoMap;
+using WedgeInfoMap = std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>>;
 
 enum class MolFileFormat {
   V2000,
@@ -595,15 +596,13 @@ int BondGetMolFileSymbol(const Mol &mol, BondRef bondDescriptor) {
 }
 
 template <class Queries, class Mol, class BondRef, class ConfRef>
-std::string GetMolFileBondLine(const Mol &mol, const RingInfo &rings,
-                               BondRef bondDescriptor,
+std::string GetMolFileBondLine(const Mol &mol, BondRef bondDescriptor,
                                const WedgeInfoMap &wedgeBonds, ConfRef conf,
                                bool wasAromatic) {
   const BondHandle<const Mol> bond(mol, bondDescriptor);
   int dirCode = 0;
   bool reverse = false;
-  Wedging::getMolFileBondStereoInfo(mol, rings, bond.descriptor(), wedgeBonds,
-                                    conf, dirCode, reverse);
+  Chirality::GetMolFileBondStereoInfo(bond, wedgeBonds, conf, dirCode, reverse);
   // do not cross bonds which were aromatic before kekulization
   if (wasAromatic && dirCode == 3) {
     dirCode = 0;
@@ -904,15 +903,13 @@ void moveAdditionalPropertiesToSGroups(Mol &mol) {
 }
 
 template <class Queries, class Mol, class BondRef, class ConfRef>
-std::string GetV3000MolFileBondLine(const Mol &mol, const RingInfo &rings,
-                                    BondRef bondDescriptor,
+std::string GetV3000MolFileBondLine(const Mol &mol, BondRef bondDescriptor,
                                     const WedgeInfoMap &wedgeBonds,
                                     ConfRef conf, bool wasAromatic) {
   const BondHandle<const Mol> bond(mol, bondDescriptor);
   int dirCode = 0;
   bool reverse = false;
-  Wedging::getMolFileBondStereoInfo(mol, rings, bond.descriptor(), wedgeBonds,
-                                    conf, dirCode, reverse);
+  Chirality::GetMolFileBondStereoInfo(bond, wedgeBonds, conf, dirCode, reverse);
   // do not cross bonds which were aromatic before kekulization
   if (wasAromatic && dirCode == 3) {
     dirCode = 0;
@@ -999,9 +996,10 @@ void appendEnhancedStereoGroups(std::string &res, const Mol &mol,
       tmp += " ATOMS=(";
 
       std::vector<unsigned int> atomIds;
-      AtropisomerWedging::getAllAtomIdsForStereoGroup(
-          mol, molecule.stereoGroupAtoms(groupIdx),
-          molecule.stereoGroupBonds(groupIdx), atomIds, wedgeBonds);
+      const MolHandle<const Mol> constMolecule(mol);
+      Atropisomers::getAllAtomIdsForStereoGroup(
+          constMolecule, StereoGroupHandle<const Mol>(constMolecule, groupIdx),
+          atomIds, wedgeBonds);
 
       tmp += std::to_string(atomIds.size());
       for (auto &&atom : atomIds) {
@@ -1053,15 +1051,13 @@ std::string getV3000CTAB(Mol &mol, const boost::dynamic_bitset<> &wasAromatic,
   }
   res += "M  V30 END ATOM\n";
 
-  auto wedgeBonds = molecule.pickBondsToWedge(conf);
+  auto wedgeBonds = Chirality::pickBondsToWedge(mol, nullptr, conf);
   if (nBonds) {
-    const RingInfo &rings = *molecule.getRingInfo();
     res += "M  V30 BEGIN BOND\n";
 
     for (const auto bond : molecule.bonds()) {
-      res += GetV3000MolFileBondLine<Queries>(mol, rings, bond.descriptor(),
-                                              wedgeBonds, conf,
-                                              wasAromatic[bond.getIdx()]);
+      res += GetV3000MolFileBondLine<Queries>(
+          mol, bond.descriptor(), wedgeBonds, conf, wasAromatic[bond.getIdx()]);
       res += "\n";
     }
     res += "M  V30 END BOND\n";
@@ -1241,13 +1237,11 @@ std::string outputMolToMolBlock(Mol &mol, int confId, MolFileFormat whichFormat,
       res += "\n";
     }
 
-    auto wedgeBonds = molecule.pickBondsToWedge(conf);
+    auto wedgeBonds = Chirality::pickBondsToWedge(mol, nullptr, conf);
 
-    const RingInfo &rings = *molecule.getRingInfo();
     for (const auto bond : molecule.bonds()) {
-      res +=
-          GetMolFileBondLine<Queries>(mol, rings, bond.descriptor(), wedgeBonds,
-                                      conf, aromaticBonds[bond.getIdx()]);
+      res += GetMolFileBondLine<Queries>(mol, bond.descriptor(), wedgeBonds,
+                                         conf, aromaticBonds[bond.getIdx()]);
       res += "\n";
     }
 

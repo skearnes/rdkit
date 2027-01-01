@@ -97,6 +97,11 @@ class HandleBase {
     return !static_cast<bool>(static_cast<const Handle &>(*this));
   }
 
+  //! Orders the atoms or bonds of one molecule by descriptor.
+  friend bool operator<(const Handle &a, const Handle &b) {
+    return a.descriptor() < b.descriptor();
+  }
+
   Mol &mol() const { return *d_mol; }
   Descriptor descriptor() const { return d_descriptor; }
 
@@ -138,6 +143,15 @@ bool isBondOrderQuery(const BondHandle<Mol> &bond) {
   return bond.isBondOrderQuery();
 }
 template <class Mol>
+bool canHaveDirection(const BondHandle<Mol> &bond) {
+  const auto bondType = bond.getBondType();
+  return bondType == Bond::SINGLE || bondType == Bond::AROMATIC;
+}
+template <class Mol>
+bool canSetDoubleBondStereo(const BondHandle<Mol> &bond) {
+  return canHaveDirection(bond) || RDKit::isDative(bond.getBondType());
+}
+template <class Mol>
 bool isDative(const BondHandle<Mol> &bond) {
   return RDKit::isDative(bond.getBondType());
 }
@@ -146,6 +160,56 @@ decltype(auto) getSubstanceGroups(const MolHandle<Mol> &mol) {
   return mol.getSubstanceGroups();
 }
 //! @}
+
+//! The descriptors of the atoms or bonds that handles name.
+template <class Handle>
+auto descriptorsOf(const std::vector<Handle> &handles) {
+  std::vector<decltype(handles[0].descriptor())> res;
+  res.reserve(handles.size());
+  for (const auto &handle : handles) {
+    res.push_back(handle.descriptor());
+  }
+  return res;
+}
+
+//! A stereo group of a molecule, with v1's StereoGroup member names.
+template <class Mol>
+class StereoGroupHandle {
+ public:
+  StereoGroupHandle(const MolHandle<Mol> &mol, unsigned int groupIdx)
+      : d_mol(mol), d_groupIdx(groupIdx) {}
+
+  StereoGroupType getGroupType() const {
+    return d_mol.stereoGroupType(d_groupIdx);
+  }
+  unsigned int getReadId() const { return d_mol.stereoGroupReadId(d_groupIdx); }
+  unsigned int getWriteId() const {
+    return d_mol.stereoGroupWriteId(d_groupIdx);
+  }
+  //! The group's atoms, as handles.
+  auto getAtoms() const {
+    return d_mol.stereoGroupAtoms(d_groupIdx) |
+           std::views::transform([m = &d_mol.mol()](auto atom) {
+             return AtomHandle<Mol>(*m, atom);
+           });
+  }
+  //! The group's bonds, as handles.
+  auto getBonds() const {
+    return d_mol.stereoGroupBonds(d_groupIdx) |
+           std::views::transform([m = &d_mol.mol()](auto bond) {
+             return BondHandle<Mol>(*m, bond);
+           });
+  }
+  //! Appends a copy of the group to \c groups, IDs included.
+  template <class StereoGroups>
+  void copyTo(StereoGroups &groups) const {
+    d_mol.copyStereoGroup(d_groupIdx, groups);
+  }
+
+ private:
+  MolHandle<Mol> d_mol;
+  unsigned int d_groupIdx;
+};
 
 //! The atom handle's members for v1's model: an explicit-hydrogen count beside
 //! the computed one, and query atoms. v2's atom handle emulates them, and a
@@ -331,7 +395,6 @@ concept MolHandleApi = requires(
     const boost::dynamic_bitset<> &bits,
     const std::vector<std::string> *symbols, const VECT_INT_VECT &atomRings,
     VECT_INT_VECT &bondRings) {
-  typename MolHandle<Mol>::MolStack;
   { molecule.mol() } -> std::same_as<Mol &>;
   // Atoms and bonds, as handles.
   { molecule.getNumAtoms() } -> std::same_as<unsigned int>;
@@ -416,14 +479,8 @@ concept WritableMolHandleApi =
              StereoGroupType type, std::string_view key,
              const std::string &sgroupType,
              const std::vector<unsigned int> &isotopes,
-             const std::vector<unsigned int> *ranks,
              const boost::dynamic_bitset<> &bits, VECT_INT_VECT &rings,
-             MolOps::SymmetrizeSSSRAlgorithm algorithm,
-             std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>> &wedges,
-             std::vector<Canon::AtomColors> &colors,
-             const std::vector<unsigned int> &rankValues,
-             typename MolHandle<Mol>::MolStack &stack,
-             const std::vector<std::string> *symbols) {
+             MolOps::SymmetrizeSSSRAlgorithm algorithm) {
       // Stereo.
       {
         molecule.addStereoGroup(groups, type, std::move(atoms),
@@ -435,12 +492,7 @@ concept WritableMolHandleApi =
       {
         molecule.findPotentialStereo(true, true)
       } -> std::same_as<std::vector<Chirality::StereoInfo>>;
-      { molecule.canonicalizeEnhancedStereo(ranks) } -> std::same_as<void>;
       { molecule.cleanupAtropisomerStereoGroups() } -> std::same_as<void>;
-      {
-        molecule.wedgeBondsFromAtropisomers(conf, wedges)
-      } -> std::same_as<void>;
-      { molecule.pickBondsToWedge(conf) };
       // Substance groups.
       {
         molecule.addSubstanceGroup(molecule.newSubstanceGroup(sgroupType))
@@ -453,10 +505,6 @@ concept WritableMolHandleApi =
       { molecule.clearProp(key) } -> std::same_as<void>;
       { molecule.updatePropertyCache(true) } -> std::same_as<void>;
       // Entry points.
-      {
-        molecule.canonicalizeFragment(0, colors, rankValues, stack, &bits,
-                                      &bits, symbols, true, true, true)
-      } -> std::same_as<void>;
       { molecule.kekulizeForWriting() } -> std::same_as<void>;
       { molecule.kekulizeFragmentForWriting(bits, bits) } -> std::same_as<void>;
       { molecule.findSSSR() } -> std::same_as<int>;

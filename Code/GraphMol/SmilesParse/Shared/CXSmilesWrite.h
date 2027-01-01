@@ -26,9 +26,8 @@
 #include <GraphMol/MolEnumerator/LinkNode.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/RingInfo.h>
-#include <GraphMol/Shared/Atropisomers.h>
+#include <GraphMol/Atropisomers.h>
 #include <GraphMol/Shared/MolHandles.h>
-#include <GraphMol/Shared/WedgeBonds.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/StereoGroup.h>
 #include <RDGeneral/Exceptions.h>
@@ -67,7 +66,7 @@ inline const std::map<std::string, std::string> sgroupTypemap = {
 // Internal linkage, as for a function local to the file that includes this
 // header, lets the compiler inline each body into its caller.
 namespace {
-using Wedging::WedgeInfoMap;
+using WedgeInfoMap = std::map<int, std::unique_ptr<Chirality::WedgeInfoBase>>;
 using CXFields = SmilesWrite::CXSmilesFields;
 
 inline std::vector<unsigned> getSortedMappedIndexes(
@@ -177,9 +176,10 @@ std::string getEnhancedStereoBlock(const Mol &mol,
   groups.reserve(numGroups);
   for (unsigned int groupIdx = 0; groupIdx < numGroups; ++groupIdx) {
     std::vector<unsigned int> atomIds;
-    AtropisomerWedging::getAllAtomIdsForStereoGroup(
-        mol, molecule.stereoGroupAtoms(groupIdx),
-        molecule.stereoGroupBonds(groupIdx), atomIds, wedgeBonds);
+    const MolHandle<const Mol> constMolecule(mol);
+    Atropisomers::getAllAtomIdsForStereoGroup(
+        constMolecule, StereoGroupHandle<const Mol>(constMolecule, groupIdx),
+        atomIds, wedgeBonds);
     auto newAtomIndexes = getSortedMappedIndexes(atomIds, revOrder);
     if (!newAtomIndexes.empty()) {
       groups.push_back({molecule.stereoGroupType(groupIdx),
@@ -668,7 +668,7 @@ std::string getBondConfigBlock(Mol &mol,
     const auto bond = molecule.getBondWithIdx(idx);
     unsigned int wedgeStartAtomIdx = bond.getBeginAtomIdx();
 
-    if (!Wedging::canHaveDirection(mol, bond.descriptor())) {
+    if (!canHaveDirection(bond)) {
       continue;
     }
     // when figuring out what to output for the bond, favor the wedge state:
@@ -704,9 +704,9 @@ std::string getBondConfigBlock(Mol &mol,
           // if it is for an atropisomer and there are no coords, check to see
           // if the wedge needs to be flipped based on the smiles reordering
           if (!coordsIncluded && isAnAtropisomer) {
-            AtropisomerWedging::AtomAndBonds<Mol> atomAndBondVecs[2];
-            if (!AtropisomerBonds::getAtropisomerAtomsAndBonds(
-                    mol, bondNbr.descriptor(), atomAndBondVecs)) {
+            Atropisomers::AtropAtomAndBondHandles<Mol> atomAndBondVecs[2];
+            if (!Atropisomers::getAtropisomerAtomsAndBonds(
+                    bondNbr, atomAndBondVecs, molecule)) {
               throw ValueErrorException("Internal error - should not occur");
               // should not happen
             } else {
@@ -724,19 +724,16 @@ std::string getBondConfigBlock(Mol &mol,
                    ++bondAtomIndex) {
                 const auto &[endAtom, endBonds] =
                     atomAndBondVecs[bondAtomIndex];
-                if (endAtom == firstAtom.descriptor()) {
+                if (endAtom == firstAtom) {
                   continue;  // swapped atoms on the side where the wedge bond
                              // is does NOT change the wedge bond
                 }
                 if (endBonds.size() == 2) {
-                  const auto endAtomIdx =
-                      AtomHandle<Mol>(mol, endAtom).getIdx();
+                  const auto endAtomIdx = endAtom.getIdx();
                   unsigned int firstOtherAtomIdx =
-                      BondHandle<Mol>(mol, endBonds[0])
-                          .getOtherAtomIdx(endAtomIdx);
+                      endBonds[0].getOtherAtomIdx(endAtomIdx);
                   unsigned int secondOtherAtomIdx =
-                      BondHandle<Mol>(mol, endBonds[1])
-                          .getOtherAtomIdx(endAtomIdx);
+                      endBonds[1].getOtherAtomIdx(endAtomIdx);
 
                   unsigned int firstReorderedAtomIdx =
                       outputPosition(atomOrder, firstOtherAtomIdx);
@@ -792,8 +789,8 @@ std::string getBondConfigBlock(Mol &mol,
       if (bd == Bond::BondDir::NONE && coordsIncluded) {
         Bond::BondDir dir;
         bool reverse;
-        Wedging::getWedgeBondStereoInfo(mol, bond.descriptor(), wedgeBonds,
-                                        conf, dir, reverse);
+        Chirality::GetMolFileBondStereoInfo(bond, wedgeBonds, conf, dir,
+                                            reverse);
         // only a picked wedge or dash is written
         if (dir == Bond::BondDir::BEGINWEDGE ||
             dir == Bond::BondDir::BEGINDASH) {
@@ -1103,7 +1100,7 @@ std::string getCXExtensions(Mol &mol,
 
   WedgeInfoMap wedgeBonds;
   if (flags & CXFields::CX_BOND_CFG) {
-    wedgeBonds = molecule.pickBondsToWedge(conf);
+    wedgeBonds = Chirality::pickBondsToWedge(mol, nullptr, conf);
 
     const auto cfgblock = getBondConfigBlock(mol, atomOrder, bondOrder,
                                              includeCoords, conf, wedgeBonds);
@@ -1116,7 +1113,7 @@ std::string getCXExtensions(Mol &mol,
   // do the CX_BOND_ATROPISOMER only if CX_BOND_CFG s not done.  CX_BOND_CFG
   // includes the atropisomer wedging
   else if (flags & CXFields::CX_BOND_ATROPISOMER) {
-    molecule.wedgeBondsFromAtropisomers(conf, wedgeBonds);
+    Atropisomers::wedgeBondsFromAtropisomers(mol, conf, wedgeBonds);
     const auto cfgblock = getBondConfigBlock(
         mol, atomOrder, bondOrder, includeCoords, conf, wedgeBonds, true);
     appendToCXExtension(cfgblock, res);

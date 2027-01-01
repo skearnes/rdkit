@@ -93,6 +93,7 @@ Sharing pays while the types differ at a few call sites of a long body. It stops
 ## Costs
 
 - **v1's files name `RDMol`**, in the overloads and in the bodies' second build, so v1 doesn't build without v2.
+- **An overload makes the function's bare name ambiguous** where code takes its address, as `m.def("FastFindRings", MolOps::fastFindRings)` does. The Python wrappers cast it to the `ROMol` overload's type, and so must code outside RDKit.
 - **The handles grow with each port**, and a member added for one body must be added for each type.
 - **Templates are harder to read and debug** than plain functions.
 - **A port keeps v1's structure** to keep v1's speed, so a shared body can't be restructured around `RDMol`'s flat arrays.
