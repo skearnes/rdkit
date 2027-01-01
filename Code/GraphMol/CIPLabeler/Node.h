@@ -84,7 +84,8 @@ class Node {
 
   int getDistance() const;
 
-  boost::rational<int> getAtomicNumFraction() const;
+  // The labeler calls the accessors defined here in its inner loops.
+  boost::rational<int> getAtomicNumFraction() const { return d_atomic_num; }
 
   int getAtomicNum() const;
 
@@ -96,7 +97,7 @@ class Node {
 
   bool isSet(uint8_t mask) const;
 
-  bool isDuplicate() const;
+  bool isDuplicate() const { return d_flags & DUPLICATE; }
 
   bool isDuplicateOrH() const;
 

@@ -97,11 +97,6 @@ int Node<Mol>::getDistance() const {
 }
 
 template <class Mol>
-boost::rational<int> Node<Mol>::getAtomicNumFraction() const {
-  return d_atomic_num;
-}
-
-template <class Mol>
 int Node<Mol>::getAtomicNum() const {
   if (dp_atom == nullptr) {
     return 1;
@@ -130,11 +125,6 @@ Descriptor Node<Mol>::getAux() const {
 template <class Mol>
 bool Node<Mol>::isSet(uint8_t mask) const {
   return mask & d_flags;
-}
-
-template <class Mol>
-bool Node<Mol>::isDuplicate() const {
-  return d_flags & DUPLICATE;
 }
 
 template <class Mol>

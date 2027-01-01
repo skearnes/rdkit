@@ -39,16 +39,6 @@ Node<Mol> *Edge<Mol>::getOther(const Node *node) const {
 }
 
 template <class Mol>
-Node<Mol> *Edge<Mol>::getBeg() const {
-  return dp_beg;
-}
-
-template <class Mol>
-Node<Mol> *Edge<Mol>::getEnd() const {
-  return dp_end;
-}
-
-template <class Mol>
 BondHandle<Mol> Edge<Mol>::getBond() const {
   return dp_bond;
 }
@@ -56,16 +46,6 @@ BondHandle<Mol> Edge<Mol>::getBond() const {
 template <class Mol>
 Descriptor Edge<Mol>::getAux() const {
   return d_aux;
-}
-
-template <class Mol>
-bool Edge<Mol>::isBeg(const Node *node) const {
-  return node == dp_beg;
-}
-
-template <class Mol>
-bool Edge<Mol>::isEnd(const Node *node) const {
-  return node == dp_end;
 }
 
 template <class Mol>

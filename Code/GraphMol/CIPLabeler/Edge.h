@@ -35,17 +35,18 @@ class Edge {
 
   Node *getOther(const Node *node) const;
 
-  Node *getBeg() const;
+  // The labeler calls the accessors defined here in its inner loops.
+  Node *getBeg() const { return dp_beg; }
 
-  Node *getEnd() const;
+  Node *getEnd() const { return dp_end; }
 
   BondHandle<Mol> getBond() const;
 
   Descriptor getAux() const;
 
-  bool isBeg(const Node *node) const;
+  bool isBeg(const Node *node) const { return node == dp_beg; }
 
-  bool isEnd(const Node *node) const;
+  bool isEnd(const Node *node) const { return node == dp_end; }
 
   void setAux(Descriptor aux);
 
