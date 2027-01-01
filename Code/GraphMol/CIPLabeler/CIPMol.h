@@ -13,7 +13,7 @@
 #include <memory>
 
 #include <GraphMol/RDKitBase.h>
-#include <GraphMol/Shared/MolHandles.h>
+#include <GraphMol/MolHandles.h>
 
 #include "Descriptor.h"
 #include "Mancude.h"

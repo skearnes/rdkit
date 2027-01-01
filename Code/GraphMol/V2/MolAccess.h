@@ -8,8 +8,8 @@
 //  of the RDKit source tree.
 //
 //! \file V2/MolAccess.h
-//! The handles of v2::RDMol, through which a V2/ file builds an algorithm
-//! body from Shared/. Shared/MolHandles.h describes the members.
+//! The handles of v2::RDMol, through which a file builds a shared
+//! algorithm body for it. MolHandles.h describes the members.
 //!
 //! Include it to use the handles that RDMol::atoms(), bonds(),
 //! atomNeighbors(), and atomBonds() return, whose members have v1's names.
@@ -22,7 +22,7 @@
 #include <GraphMol/JointRing.h>
 #include <GraphMol/PeriodicTable.h>
 #include <GraphMol/RingInfo.h>
-#include <GraphMol/Shared/MolHandles.h>
+#include <GraphMol/MolHandles.h>
 #include <GraphMol/V2/MolOps.h>
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/V2/Rings.h>

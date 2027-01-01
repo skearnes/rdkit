@@ -4,7 +4,7 @@ This document describes how the `rdkit-v2` branch shares each algorithm between 
 
 ## The decision
 
-Each algorithm that both molecule types run has **one body, in v1's own source file**: upstream's function made a template over the molecule type. It reads and edits the molecule, its atoms, and its bonds through handles, `MolHandle<Mol>`, `AtomHandle<Mol>`, and `BondHandle<Mol>` (`Code/GraphMol/Shared/MolHandles.h`), which each molecule type specializes. The file defines an entry point for `ROMol` or `RWMol` and one for `RDMol`, and v1's header declares both as overloads.
+Each algorithm that both molecule types run has **one body, in v1's own source file**: upstream's function made a template over the molecule type. It reads and edits the molecule, its atoms, and its bonds through handles, `MolHandle<Mol>`, `AtomHandle<Mol>`, and `BondHandle<Mol>` (`Code/GraphMol/MolHandles.h`), which each molecule type specializes. The file defines an entry point for `ROMol` or `RWMol` and one for `RDMol`, and v1's header declares both as overloads.
 
 ```mermaid
 flowchart LR
@@ -14,7 +14,7 @@ flowchart LR
   body -->|"Mol = RDMol"| v2acc["handles for RDMol<br/>V2/MolAccess.h"]
 ```
 
-The exception is the functions that read the value a query tests, such as `queryAtomAromatic`: their bodies are in `Code/GraphMol/Shared/QueryFunctions.h`, which `QueryOps.cpp` and `V2/QueryOps.cpp` each build for one type.
+The functions that read the value a query tests, such as `queryAtomAromatic`, are templates in `QueryOps.h`, in the namespace `QueryFunctions`. The functions that take `Atom` and `Bond` pointers forward to them under the same names: code passes those by address, which an overload for `RDMol` would make ambiguous.
 
 ## Why one body
 

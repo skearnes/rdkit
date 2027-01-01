@@ -14,7 +14,7 @@
 
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/Chirality.h>
-#include <GraphMol/Shared/MolHandles.h>
+#include <GraphMol/MolHandles.h>
 #include <string>
 #include <stdexcept>
 

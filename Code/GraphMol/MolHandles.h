@@ -7,7 +7,7 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-//! \file Shared/MolHandles.h
+//! \file MolHandles.h
 //! MolHandle<Mol>, AtomHandle<Mol>, and BondHandle<Mol>: how an algorithm body
 //! reads and edits a molecule of type Mol, so one body builds for ROMol and
 //! for RDMol. An atom or bond handle dereferences to itself, so a body written
@@ -49,6 +49,7 @@
 #include <GraphMol/Canon.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/MolOps.h>
+#include <GraphMol/QueryOps.h>
 #include <GraphMol/StereoGroup.h>
 #include <RDGeneral/types.h>
 
@@ -103,6 +104,8 @@ class HandleBase {
   }
 
   Mol &mol() const { return *d_mol; }
+  //! The molecule, with v1's members.
+  MolHandle<Mol> getOwningMol() const { return MolHandle<Mol>(mol()); }
   Descriptor descriptor() const { return d_descriptor; }
 
   //! A handle dereferences to itself, so a template reads the same as code on
@@ -130,14 +133,8 @@ template <class Mol>
 bool isAtomDummy(const AtomHandle<Mol> &atom) {
   return atom.isAtomDummy();
 }
-template <class Mol>
-bool queryIsAtomInRing(const AtomHandle<Mol> &atom) {
-  return MolHandle(atom.mol()).getRingInfo()->numAtomRings(atom.getIdx()) != 0;
-}
-template <class Mol>
-bool queryIsBondInRing(const BondHandle<Mol> &bond) {
-  return MolHandle(bond.mol()).getRingInfo()->numBondRings(bond.getIdx()) != 0;
-}
+using QueryFunctions::queryIsAtomInRing;
+using QueryFunctions::queryIsBondInRing;
 template <class Mol>
 bool isBondOrderQuery(const BondHandle<Mol> &bond) {
   return bond.isBondOrderQuery();

@@ -11,7 +11,7 @@
 
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/RWMol.h>
-#include <GraphMol/Shared/QueryFunctions.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
@@ -31,7 +31,7 @@ namespace RDKit::v2 {
 AtomRingQuery::AtomRingQuery(int value) {
   setVal(value);
   setDescription("AtomInNRings");
-  setDataFunc(Shared::QueryFunctions::queryIsAtomInNRings<const RDMol>);
+  setDataFunc(QueryFunctions::queryIsAtomInNRings<ConstAtomHandle>);
 }
 
 bool AtomRingQuery::Match(const ConstAtomHandle what) const {
@@ -72,7 +72,7 @@ RDMol::QUERYATOM_QUERY *RecursiveStructureQuery::copy() const {
 namespace detail {
 namespace {
 
-namespace Functions = Shared::QueryFunctions;
+namespace Functions = QueryFunctions;
 
 template <class Target>
 using Query = Queries::Query<int, Target, true>;
@@ -101,7 +101,7 @@ using PropWithValueQueryFor =
     std::conditional_t<isV1<Target>, RDKit::HasPropWithValueQuery<Target, T>,
                        HasPropWithValueQuery<Target, T>>;
 
-int isAtomBridgeheadIn(const ConstAtomHandle &at) {
+int isAtomBridgeheadIn(ConstAtomHandle at) {
   if (at.getDegree() < 3 || Functions::queryAtomRingBondCount(at) < 3) {
     return 0;
   }
@@ -119,7 +119,7 @@ template <class V1, class V2>
 struct DataFunction {
   std::string_view description;
   int (*v1)(V1);
-  int (*v2)(const V2 &);
+  int (*v2)(V2);
 };
 
 constexpr auto atomFunctions = std::to_array<

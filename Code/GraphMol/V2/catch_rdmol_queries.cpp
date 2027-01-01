@@ -20,7 +20,6 @@
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SanitException.h>
-#include <GraphMol/Shared/QueryFunctions.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmartsWrite.h>
 #include <GraphMol/V2/MolAccess.h>
@@ -60,12 +59,10 @@ struct QueryFunction {
 
 #define ATOM_FUNCTION(name)                        \
   {#name, [](const Atom *at) { return name(at); }, \
-   [](const ConstAtomHandle &at) { return Shared::QueryFunctions::name(at); }}
+   [](const ConstAtomHandle &at) { return QueryFunctions::name(at); }}
 #define BOND_FUNCTION(name)                            \
   {#name, [](const Bond *bond) { return name(bond); }, \
-   [](const ConstBondHandle &bond) {                   \
-     return Shared::QueryFunctions::name(bond);        \
-   }}
+   [](const ConstBondHandle &bond) { return QueryFunctions::name(bond); }}
 
 const std::vector<QueryFunction<Atom, ConstAtomHandle>> &atomFunctions() {
   static const std::vector<QueryFunction<Atom, ConstAtomHandle>> res = {
@@ -104,15 +101,14 @@ const std::vector<QueryFunction<Atom, ConstAtomHandle>> &atomFunctions() {
       {"queryAtomIsInRingOfSize",
        [](const Atom *at) { return queryAtomIsInRingOfSize(at, 6); },
        [](const ConstAtomHandle &at) {
-         return Shared::QueryFunctions::queryAtomIsInRingOfSize(at, 6);
+         return QueryFunctions::queryAtomIsInRingOfSize(at, 6);
        }},
       {"queryAtomIsInRingOfSize, range",
        [](const Atom *at) {
          return queryAtomIsInRingOfSize(at, 4, 6, true, false);
        },
        [](const ConstAtomHandle &at) {
-         return Shared::QueryFunctions::queryAtomIsInRingOfSize(at, 4, 6, true,
-                                                                false);
+         return QueryFunctions::queryAtomIsInRingOfSize(at, 4, 6, true, false);
        }},
       {"queryIsAtomBridgehead",
        [](const Atom *at) { return queryIsAtomBridgehead(at); },
@@ -137,9 +133,9 @@ const std::vector<QueryFunction<Bond, ConstBondHandle>> &bondFunctions() {
       BOND_FUNCTION(queryIsBondInRing),
       BOND_FUNCTION(queryBondMinRingSize),
       {"queryBondIsInRingOfSize",
-       [](const Bond *bond) { return queryBondIsInRingOfSize(bond, 6); },
+       [](const Bond *bond) { return queryBondIsInRingOfSize<6>(bond); },
        [](const ConstBondHandle &bond) {
-         return Shared::QueryFunctions::queryBondIsInRingOfSize(bond, 6);
+         return QueryFunctions::queryBondIsInRingOfSize(bond, 6);
        }},
   };
   return res;
@@ -457,11 +453,11 @@ TEST_CASE("The implicit valence query counts one kind of hydrogen") {
   const auto rdmol = toRDMol(*mol);
   const ConstAtomHandle handle(rdmol, 0);
   CHECK(queryAtomImplicitValence(carbon) == 2);
-  CHECK(Shared::QueryFunctions::queryAtomImplicitValence(handle) == 0);
+  CHECK(QueryFunctions::queryAtomImplicitValence(handle) == 0);
   CHECK(queryAtomExplicitValence(carbon) == 1);
-  CHECK(Shared::QueryFunctions::queryAtomExplicitValence(handle) == 1);
+  CHECK(QueryFunctions::queryAtomExplicitValence(handle) == 1);
   CHECK(queryAtomHCount(carbon) == 3);
-  CHECK(Shared::QueryFunctions::queryAtomHCount(handle) == 3);
+  CHECK(QueryFunctions::queryAtomHCount(handle) == 3);
 }
 
 TEST_CASE("Property queries match v1") {

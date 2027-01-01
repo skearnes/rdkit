@@ -38,6 +38,7 @@ rdkit_headers(Atom.h
         details.h
         GraphMol.h
         MolAccess.h
+        MolHandles.h
         MolOps.h
         MolPickler.h
         PeriodicTable.h

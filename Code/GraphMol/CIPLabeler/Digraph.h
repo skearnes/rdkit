@@ -21,7 +21,7 @@
 #include <list>
 #include <vector>
 
-#include <GraphMol/Shared/MolHandles.h>
+#include <GraphMol/MolHandles.h>
 
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/rational.hpp>
