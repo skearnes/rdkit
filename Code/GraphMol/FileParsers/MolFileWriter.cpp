@@ -59,14 +59,14 @@ namespace {
 constexpr double MAX_V2000_COORD = 100000.;
 constexpr double MIN_V2000_COORD = -10000.;
 
-//! An ROMol's atom, or null for an RDMol's. The writers reject an RDMol that
-//! has queries, so code that reads a query never gets null.
+//! The ROMol atom whose query to read. An RDMol's atom never gets here, since
+//! the writers reject an RDMol that has queries.
 template <class Mol>
 const Atom *queryAtom(AtomHandle<Mol> atom) {
   if constexpr (std::is_same_v<std::remove_const_t<Mol>, ROMol>) {
     return atom.descriptor();
   } else {
-    return nullptr;
+    throw ValueErrorException("the writers do not read an RDMol's queries");
   }
 }
 
@@ -76,7 +76,7 @@ const Bond *queryBond(BondHandle<Mol> bond) {
   if constexpr (std::is_same_v<std::remove_const_t<Mol>, ROMol>) {
     return bond.descriptor();
   } else {
-    return nullptr;
+    throw ValueErrorException("the writers do not read an RDMol's queries");
   }
 }
 
