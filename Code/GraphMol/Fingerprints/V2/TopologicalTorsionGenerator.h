@@ -20,57 +20,13 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
 #include <utility>
 #include <vector>
 
 namespace RDKit::v2::TopologicalTorsion {
 using RDKit::TopologicalTorsion::TopologicalTorsionArguments;
-
-//! A torsion's bit ID, with the atom path its additional output reports.
-template <typename OutputType>
-class RDKIT_FINGERPRINTSV2_EXPORT TopologicalTorsionAtomEnv
-    : public AtomEnvironment<OutputType> {
- public:
-  //! \param bitId the environment's bit ID
-  //! \param atomPath the atom indices of the path
-  TopologicalTorsionAtomEnv(OutputType bitId, INT_VECT atomPath)
-      : d_bitId(bitId), d_atomPath(std::move(atomPath)) {}
-
-  OutputType getBitId(FingerprintArguments *arguments,
-                      const std::vector<std::uint32_t> *atomInvariants,
-                      const std::vector<std::uint32_t> *bondInvariants,
-                      AdditionalOutput *additionalOutput,
-                      const bool hashResults = false,
-                      const std::uint64_t fpSize = 0) const override;
-  void updateAdditionalOutput(AdditionalOutput *output,
-                              std::uint64_t bitId) const override;
-
- private:
-  const OutputType d_bitId;
-  const INT_VECT d_atomPath;
-};
-
-//! Finds a molecule's torsions, as v1's TopologicalTorsionEnvGenerator does.
-template <typename OutputType>
-class RDKIT_FINGERPRINTSV2_EXPORT TopologicalTorsionEnvGenerator
-    : public AtomEnvironmentGenerator<OutputType> {
- public:
-  //! Reads \c fromAtoms, \c ignoreAtoms, \c atomInvariants, and
-  //! \c hashResults. Like v1's, it ignores \c confId, \c additionalOutput,
-  //! and \c bondInvariants.
-  std::vector<std::unique_ptr<AtomEnvironment<OutputType>>> getEnvironments(
-      const RDMol &mol, FingerprintArguments *arguments,
-      const std::vector<std::uint32_t> *fromAtoms,
-      const std::vector<std::uint32_t> *ignoreAtoms, int confId,
-      const AdditionalOutput *additionalOutput,
-      const std::vector<std::uint32_t> *atomInvariants,
-      const std::vector<std::uint32_t> *bondInvariants,
-      bool hashResults = false) const override;
-  std::string infoString() const override;
-  OutputType getResultSize() const override;
-  void toJSON(boost::property_tree::ptree &pt) const override;
-};
+using RDKit::TopologicalTorsion::TopologicalTorsionAtomEnv;
+using RDKit::TopologicalTorsion::TopologicalTorsionEnvGenerator;
 
 //! Returns a topological torsion fingerprint generator, as v1's
 //! getTopologicalTorsionGenerator does.
@@ -85,10 +41,16 @@ class RDKIT_FINGERPRINTSV2_EXPORT TopologicalTorsionEnvGenerator
       of four atoms' codes overflows in 32 bits
 */
 template <typename OutputType>
-RDKIT_FINGERPRINTSV2_EXPORT std::unique_ptr<FingerprintGenerator<OutputType>>
+std::unique_ptr<FingerprintGenerator<OutputType>>
 getTopologicalTorsionGenerator(
     const TopologicalTorsionArguments &args,
-    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr);
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr) {
+  return std::unique_ptr<FingerprintGenerator<OutputType>>(
+      RDKit::TopologicalTorsion::getTopologicalTorsionGenerator<OutputType>(
+          args,
+          atomInvariantsGenerator ? atomInvariantsGenerator->clone() : nullptr,
+          true));
+}
 
 //! \overload
 /*!
@@ -100,12 +62,18 @@ getTopologicalTorsionGenerator(
   \param countBounds the counts at which simulated counts set each bit
 */
 template <typename OutputType>
-RDKIT_FINGERPRINTSV2_EXPORT std::unique_ptr<FingerprintGenerator<OutputType>>
+std::unique_ptr<FingerprintGenerator<OutputType>>
 getTopologicalTorsionGenerator(
     bool includeChirality = false, std::uint32_t torsionAtomCount = 4,
     const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
     bool countSimulation = true, std::uint32_t fpSize = 2048,
-    std::vector<std::uint32_t> countBounds = {1, 2, 4, 8});
+    std::vector<std::uint32_t> countBounds = {1, 2, 4, 8}) {
+  return std::unique_ptr<FingerprintGenerator<OutputType>>(
+      RDKit::TopologicalTorsion::getTopologicalTorsionGenerator<OutputType>(
+          includeChirality, torsionAtomCount,
+          atomInvariantsGenerator ? atomInvariantsGenerator->clone() : nullptr,
+          countSimulation, fpSize, std::move(countBounds), true));
+}
 
 }  // namespace RDKit::v2::TopologicalTorsion
 

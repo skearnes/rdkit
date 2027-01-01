@@ -23,6 +23,9 @@
 
 namespace RDKit {
 class ROMol;
+namespace v2 {
+class RDMol;
+}  // namespace v2
 
 struct RDKIT_FINGERPRINTS_EXPORT AdditionalOutput {
   using atomToBitsType = std::vector<std::vector<std::uint64_t>>;
@@ -196,6 +199,17 @@ class RDKIT_FINGERPRINTS_EXPORT AtomEnvironmentGenerator
       const std::vector<std::uint32_t> *atomInvariants = nullptr,
       const std::vector<std::uint32_t> *bondInvariants = nullptr,
       const bool hashResults = false) const = 0;
+  //! \overload
+  //! Raises ValueErrorException unless the generator overrides it.
+  virtual std::vector<std::unique_ptr<AtomEnvironment<OutputType>>>
+  getEnvironments(const v2::RDMol &mol, FingerprintArguments *arguments,
+                  const std::vector<std::uint32_t> *fromAtoms = nullptr,
+                  const std::vector<std::uint32_t> *ignoreAtoms = nullptr,
+                  const int confId = -1,
+                  const AdditionalOutput *additionalOutput = nullptr,
+                  const std::vector<std::uint32_t> *atomInvariants = nullptr,
+                  const std::vector<std::uint32_t> *bondInvariants = nullptr,
+                  const bool hashResults = false) const;
 
   /**
    \brief method that returns information about this /c AtomEnvironmentGenerator
@@ -214,7 +228,7 @@ class RDKIT_FINGERPRINTS_EXPORT AtomEnvironmentGenerator
    */
   virtual OutputType getResultSize() const = 0;
 
-  const FingerprintArguments *dp_fingerprintArguments;
+  const FingerprintArguments *dp_fingerprintArguments = nullptr;
 
   virtual ~AtomEnvironmentGenerator() {}
 };
@@ -236,6 +250,10 @@ class RDKIT_FINGERPRINTS_EXPORT AtomInvariantsGenerator
    */
   virtual std::vector<std::uint32_t> *getAtomInvariants(
       const ROMol &mol) const = 0;
+  //! \overload
+  //! Raises ValueErrorException unless the generator overrides it.
+  virtual std::unique_ptr<std::vector<std::uint32_t>> getAtomInvariants(
+      const v2::RDMol &mol) const;
 
   /**
    \brief method that returns information about this /c AtomInvariantsGenerator
@@ -268,6 +286,10 @@ class RDKIT_FINGERPRINTS_EXPORT BondInvariantsGenerator
    */
   virtual std::vector<std::uint32_t> *getBondInvariants(
       const ROMol &mol) const = 0;
+  //! \overload
+  //! Raises ValueErrorException unless the generator overrides it.
+  virtual std::unique_ptr<std::vector<std::uint32_t>> getBondInvariants(
+      const v2::RDMol &mol) const;
 
   /**
  \brief method that returns information about this /c BondInvariantsGenerator
@@ -315,6 +337,13 @@ struct FingerprintFuncArguments {
   \brief class that generates same fingerprint style for different output
   formats
 
+  The methods that take an RDMol leave it as it is, and may run concurrently on
+  one molecule, each with its own additional output. The chirality options read
+  the labels that CIPLabeler stores, whether or not legacy stereo perception is
+  on. The environments of an RDMol whose stereochemistry is not assigned read a
+  copy with its stereochemistry and labels assigned. Anything else that reads a
+  label raises ValueErrorException for a molecule without them, which the caller
+  assigns with CIPLabeler::assignCIPLabels.
  */
 template <typename OutputType>
 class RDKIT_FINGERPRINTS_EXPORT FingerprintGenerator
@@ -326,9 +355,19 @@ class RDKIT_FINGERPRINTS_EXPORT FingerprintGenerator
   const bool df_ownsAtomInvGenerator;
   const bool df_ownsBondInvGenerator;
 
+  template <class Mol>
   std::unique_ptr<SparseIntVect<OutputType>> getFingerprintHelper(
-      const ROMol &mol, FingerprintFuncArguments &args,
+      const Mol &mol, FingerprintFuncArguments &args,
       const std::uint64_t fpSize = 0) const;
+  template <class Mol>
+  std::unique_ptr<SparseBitVect> getSparseFingerprintHelper(
+      const Mol &mol, FingerprintFuncArguments &args) const;
+  template <class Mol>
+  std::unique_ptr<SparseIntVect<std::uint32_t>> getCountFingerprintHelper(
+      const Mol &mol, FingerprintFuncArguments &args) const;
+  template <class Mol>
+  std::unique_ptr<ExplicitBitVect> getBitFingerprintHelper(
+      const Mol &mol, FingerprintFuncArguments &args) const;
 
  public:
   FingerprintGenerator(
@@ -347,28 +386,46 @@ class RDKIT_FINGERPRINTS_EXPORT FingerprintGenerator
 
   std::unique_ptr<SparseIntVect<OutputType>> getSparseCountFingerprint(
       const ROMol &mol, FingerprintFuncArguments &args) const;
+  std::unique_ptr<SparseIntVect<OutputType>> getSparseCountFingerprint(
+      const v2::RDMol &mol, FingerprintFuncArguments &args) const;
 
   std::unique_ptr<SparseBitVect> getSparseFingerprint(
       const ROMol &mol, FingerprintFuncArguments &args) const;
+  std::unique_ptr<SparseBitVect> getSparseFingerprint(
+      const v2::RDMol &mol, FingerprintFuncArguments &args) const;
 
   std::unique_ptr<SparseIntVect<std::uint32_t>> getCountFingerprint(
       const ROMol &mol, FingerprintFuncArguments &args) const;
+  std::unique_ptr<SparseIntVect<std::uint32_t>> getCountFingerprint(
+      const v2::RDMol &mol, FingerprintFuncArguments &args) const;
 
   std::unique_ptr<ExplicitBitVect> getFingerprint(
       const ROMol &mol, FingerprintFuncArguments &args) const;
+  std::unique_ptr<ExplicitBitVect> getFingerprint(
+      const v2::RDMol &mol, FingerprintFuncArguments &args) const;
 
   std::vector<std::unique_ptr<ExplicitBitVect>> getFingerprints(
       const std::vector<const ROMol *> &mols, int numThreads = 1) const;
+  std::vector<std::unique_ptr<ExplicitBitVect>> getFingerprints(
+      const std::vector<const v2::RDMol *> &mols, int numThreads = 1) const;
 
   std::vector<std::unique_ptr<SparseBitVect>> getSparseFingerprints(
       const std::vector<const ROMol *> &mols, int numThreads = 1) const;
+  std::vector<std::unique_ptr<SparseBitVect>> getSparseFingerprints(
+      const std::vector<const v2::RDMol *> &mols, int numThreads = 1) const;
 
   std::vector<std::unique_ptr<SparseIntVect<std::uint32_t>>>
   getCountFingerprints(const std::vector<const ROMol *> &mols,
                        int numThreads = 1) const;
+  std::vector<std::unique_ptr<SparseIntVect<std::uint32_t>>>
+  getCountFingerprints(const std::vector<const v2::RDMol *> &mols,
+                       int numThreads = 1) const;
 
   std::vector<std::unique_ptr<SparseIntVect<OutputType>>>
   getSparseCountFingerprints(const std::vector<const ROMol *> &mols,
+                             int numThreads = 1) const;
+  std::vector<std::unique_ptr<SparseIntVect<OutputType>>>
+  getSparseCountFingerprints(const std::vector<const v2::RDMol *> &mols,
                              int numThreads = 1) const;
 
   SparseIntVect<OutputType> *getSparseCountFingerprint(
@@ -382,6 +439,18 @@ class RDKIT_FINGERPRINTS_EXPORT FingerprintGenerator
                                  customBondInvariants);
     return getSparseCountFingerprint(mol, ffa).release();
   };
+  std::unique_ptr<SparseIntVect<OutputType>> getSparseCountFingerprint(
+      const v2::RDMol &mol,
+      const std::vector<std::uint32_t> *fromAtoms = nullptr,
+      const std::vector<std::uint32_t> *ignoreAtoms = nullptr, int confId = -1,
+      AdditionalOutput *additionalOutput = nullptr,
+      const std::vector<std::uint32_t> *customAtomInvariants = nullptr,
+      const std::vector<std::uint32_t> *customBondInvariants = nullptr) const {
+    FingerprintFuncArguments ffa(fromAtoms, ignoreAtoms, confId,
+                                 additionalOutput, customAtomInvariants,
+                                 customBondInvariants);
+    return getSparseCountFingerprint(mol, ffa);
+  };
 
   SparseBitVect *getSparseFingerprint(
       const ROMol &mol, const std::vector<std::uint32_t> *fromAtoms = nullptr,
@@ -393,6 +462,18 @@ class RDKIT_FINGERPRINTS_EXPORT FingerprintGenerator
                                  additionalOutput, customAtomInvariants,
                                  customBondInvariants);
     return getSparseFingerprint(mol, ffa).release();
+  };
+  std::unique_ptr<SparseBitVect> getSparseFingerprint(
+      const v2::RDMol &mol,
+      const std::vector<std::uint32_t> *fromAtoms = nullptr,
+      const std::vector<std::uint32_t> *ignoreAtoms = nullptr, int confId = -1,
+      AdditionalOutput *additionalOutput = nullptr,
+      const std::vector<std::uint32_t> *customAtomInvariants = nullptr,
+      const std::vector<std::uint32_t> *customBondInvariants = nullptr) const {
+    FingerprintFuncArguments ffa(fromAtoms, ignoreAtoms, confId,
+                                 additionalOutput, customAtomInvariants,
+                                 customBondInvariants);
+    return getSparseFingerprint(mol, ffa);
   };
 
   SparseIntVect<std::uint32_t> *getCountFingerprint(
@@ -406,6 +487,18 @@ class RDKIT_FINGERPRINTS_EXPORT FingerprintGenerator
                                  customBondInvariants);
     return getCountFingerprint(mol, ffa).release();
   };
+  std::unique_ptr<SparseIntVect<std::uint32_t>> getCountFingerprint(
+      const v2::RDMol &mol,
+      const std::vector<std::uint32_t> *fromAtoms = nullptr,
+      const std::vector<std::uint32_t> *ignoreAtoms = nullptr, int confId = -1,
+      AdditionalOutput *additionalOutput = nullptr,
+      const std::vector<std::uint32_t> *customAtomInvariants = nullptr,
+      const std::vector<std::uint32_t> *customBondInvariants = nullptr) const {
+    FingerprintFuncArguments ffa(fromAtoms, ignoreAtoms, confId,
+                                 additionalOutput, customAtomInvariants,
+                                 customBondInvariants);
+    return getCountFingerprint(mol, ffa);
+  };
 
   ExplicitBitVect *getFingerprint(
       const ROMol &mol, const std::vector<std::uint32_t> *fromAtoms = nullptr,
@@ -417,6 +510,18 @@ class RDKIT_FINGERPRINTS_EXPORT FingerprintGenerator
                                  additionalOutput, customAtomInvariants,
                                  customBondInvariants);
     return getFingerprint(mol, ffa).release();
+  };
+  std::unique_ptr<ExplicitBitVect> getFingerprint(
+      const v2::RDMol &mol,
+      const std::vector<std::uint32_t> *fromAtoms = nullptr,
+      const std::vector<std::uint32_t> *ignoreAtoms = nullptr, int confId = -1,
+      AdditionalOutput *additionalOutput = nullptr,
+      const std::vector<std::uint32_t> *customAtomInvariants = nullptr,
+      const std::vector<std::uint32_t> *customBondInvariants = nullptr) const {
+    FingerprintFuncArguments ffa(fromAtoms, ignoreAtoms, confId,
+                                 additionalOutput, customAtomInvariants,
+                                 customBondInvariants);
+    return getFingerprint(mol, ffa);
   };
 
   std::string infoString() const;
@@ -536,6 +641,29 @@ getCountFPBulk(const std::vector<const ROMol *> molVector, FPType fPType);
 
 RDKIT_FINGERPRINTS_EXPORT std::vector<ExplicitBitVect *> *getFPBulk(
     const std::vector<const ROMol *> molVector, FPType fPType);
+
+//! \name Overloads for an RDMol
+//! The \c Bulk forms give a null fingerprint for a null molecule.
+//! @{
+RDKIT_FINGERPRINTS_EXPORT std::unique_ptr<SparseIntVect<std::uint64_t>>
+getSparseCountFP(const v2::RDMol &mol, FPType fPType);
+RDKIT_FINGERPRINTS_EXPORT std::unique_ptr<SparseBitVect> getSparseFP(
+    const v2::RDMol &mol, FPType fPType);
+RDKIT_FINGERPRINTS_EXPORT std::unique_ptr<SparseIntVect<std::uint32_t>>
+getCountFP(const v2::RDMol &mol, FPType fPType);
+RDKIT_FINGERPRINTS_EXPORT std::unique_ptr<ExplicitBitVect> getFP(
+    const v2::RDMol &mol, FPType fPType);
+RDKIT_FINGERPRINTS_EXPORT
+std::vector<std::unique_ptr<SparseIntVect<std::uint64_t>>> getSparseCountFPBulk(
+    const std::vector<const v2::RDMol *> &molVector, FPType fPType);
+RDKIT_FINGERPRINTS_EXPORT std::vector<std::unique_ptr<SparseBitVect>>
+getSparseFPBulk(const std::vector<const v2::RDMol *> &molVector, FPType fPType);
+RDKIT_FINGERPRINTS_EXPORT
+std::vector<std::unique_ptr<SparseIntVect<std::uint32_t>>> getCountFPBulk(
+    const std::vector<const v2::RDMol *> &molVector, FPType fPType);
+RDKIT_FINGERPRINTS_EXPORT std::vector<std::unique_ptr<ExplicitBitVect>>
+getFPBulk(const std::vector<const v2::RDMol *> &molVector, FPType fPType);
+//! @}
 
 }  // namespace RDKit
 

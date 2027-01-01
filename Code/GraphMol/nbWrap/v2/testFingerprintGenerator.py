@@ -351,9 +351,11 @@ class TestMorgan(GeneratorTestCase):
       with self.subTest(argument=name):
         with self.assertRaisesRegex(TypeError, f"{name} must hold non-negative integers"):
           generator.GetFingerprint(mol, **{name: [0, -1]})
-    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+    self.assertMatches(
+      rdFingerprintGenerator.GetMorganGenerator(
+        atomInvariantsGenerator=rdFingerprintGenerator.GetMorganAtomInvGen(False)),
       v2FingerprintGenerator.GetMorganGenerator(
-        atomInvariantsGenerator=rdFingerprintGenerator.GetMorganAtomInvGen())
+        atomInvariantsGenerator=rdFingerprintGenerator.GetMorganAtomInvGen(False)))
 
   def test_chirality(self):
     for options in ({"includeChirality": True}, {"includeChirality": True, "radius": 3}):
@@ -412,6 +414,10 @@ class TestMorgan(GeneratorTestCase):
   def test_unsupported_options(self):
     with self.assertRaisesRegex(ValueError, "substructure matching"):
       v2FingerprintGenerator.GetMorganFeatureAtomInvGen()
+    generator = v2FingerprintGenerator.GetMorganGenerator(
+      atomInvariantsGenerator=rdFingerprintGenerator.GetMorganFeatureAtomInvGen())
+    with self.assertRaisesRegex(ValueError, "substructure matching"):
+      generator.GetFingerprint(v2.MolFromSmiles("CCO"))
 
 
 class TestRDKitFP(GeneratorTestCase):
@@ -463,9 +469,6 @@ class TestRDKitFP(GeneratorTestCase):
     self.assertIsInstance(generator, v2FingerprintGenerator.FingerprintGenerator64)
     self.assertIsInstance(generator.GetSparseCountFingerprint(v2.MolFromSmiles("CCO")),
                           DataStructs.ULongSparseIntVect)
-    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
-      v2FingerprintGenerator.GetRDKitFPGenerator(
-        atomInvariantsGenerator=rdFingerprintGenerator.GetRDKitAtomInvGen())
     with self.assertRaisesRegex(RuntimeError, "minPath==0"):
       v2FingerprintGenerator.GetRDKitFPGenerator(minPath=0)
 

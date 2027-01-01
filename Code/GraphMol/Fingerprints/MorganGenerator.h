@@ -38,6 +38,8 @@ class RDKIT_FINGERPRINTS_EXPORT MorganAtomInvGenerator
 
   std::vector<std::uint32_t> *getAtomInvariants(
       const ROMol &mol) const override;
+  std::unique_ptr<std::vector<std::uint32_t>> getAtomInvariants(
+      const v2::RDMol &mol) const override;
 
   std::string infoString() const override;
   void toJSON(boost::property_tree::ptree &pt) const override;
@@ -72,6 +74,8 @@ class RDKIT_FINGERPRINTS_EXPORT MorganFeatureAtomInvGenerator
 
   std::vector<std::uint32_t> *getAtomInvariants(
       const ROMol &mol) const override;
+  std::unique_ptr<std::vector<std::uint32_t>> getAtomInvariants(
+      const v2::RDMol &mol) const override;
 
   std::string infoString() const override;
   void toJSON(boost::property_tree::ptree &pt) const override;
@@ -102,6 +106,8 @@ class RDKIT_FINGERPRINTS_EXPORT MorganBondInvGenerator
 
   std::vector<std::uint32_t> *getBondInvariants(
       const ROMol &mol) const override;
+  std::unique_ptr<std::vector<std::uint32_t>> getBondInvariants(
+      const v2::RDMol &mol) const override;
 
   std::string infoString() const override;
   void toJSON(boost::property_tree::ptree &pt) const override;
@@ -171,6 +177,12 @@ class RDKIT_FINGERPRINTS_EXPORT MorganAtomEnv
   const unsigned int d_layer;
   const ROMol *d_mol = nullptr;
 
+ protected:
+  //! the molecule's number of atoms and distance matrix, which atomsPerBit
+  //! reads
+  virtual unsigned int getNumAtoms() const;
+  virtual const double *getDistanceMat() const;
+
  public:
   OutputType getBitId(
       FingerprintArguments *arguments,                   // unused
@@ -205,6 +217,14 @@ class RDKIT_FINGERPRINTS_EXPORT MorganEnvGenerator
  public:
   std::vector<AtomEnvironment<OutputType> *> getEnvironments(
       const ROMol &mol, FingerprintArguments *arguments,
+      const std::vector<std::uint32_t> *fromAtoms,
+      const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
+      const AdditionalOutput *additionalOutput,
+      const std::vector<std::uint32_t> *atomInvariants,
+      const std::vector<std::uint32_t> *bondInvariants,
+      const bool hashResults = false) const override;
+  std::vector<std::unique_ptr<AtomEnvironment<OutputType>>> getEnvironments(
+      const v2::RDMol &mol, FingerprintArguments *arguments,
       const std::vector<std::uint32_t> *fromAtoms,
       const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
       const AdditionalOutput *additionalOutput,

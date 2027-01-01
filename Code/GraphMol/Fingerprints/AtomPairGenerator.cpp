@@ -9,11 +9,12 @@
 //
 
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/V2/MolOps.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/AtomPairGenerator.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
-#include <GraphMol/MolAccess.h>
-#include <GraphMol/Fingerprints/Shared/AtomPairGenerator.h>
 #include <RDGeneral/hash/hash.hpp>
 
 #include <RDGeneral/BoostStartInclude.h>
@@ -24,15 +25,20 @@
 namespace RDKit {
 namespace AtomPair {
 using namespace AtomPairs;
+using Shared::MolHandle;
 
 AtomPairAtomInvGenerator::AtomPairAtomInvGenerator(
     bool includeChirality, bool topologicalTorsionCorrection)
     : df_includeChirality(includeChirality),
       df_topologicalTorsionCorrection(topologicalTorsionCorrection) {}
 
-std::vector<std::uint32_t> *AtomPairAtomInvGenerator::getAtomInvariants(
-    const ROMol &mol) const {
-  auto *atomInvariants = new std::vector<std::uint32_t>(mol.getNumAtoms());
+namespace {
+template <class Mol>
+std::unique_ptr<std::vector<std::uint32_t>> makeAtomInvariants(
+    MolHandle<Mol> mol, bool df_includeChirality,
+    bool df_topologicalTorsionCorrection) {
+  auto atomInvariants =
+      std::make_unique<std::vector<std::uint32_t>>(mol.getNumAtoms());
 
   for (const auto atom : mol.atoms()) {
     (*atomInvariants)[atom->getIdx()] =
@@ -41,6 +47,19 @@ std::vector<std::uint32_t> *AtomPairAtomInvGenerator::getAtomInvariants(
   }
 
   return atomInvariants;
+}
+}  // namespace
+
+std::vector<std::uint32_t> *AtomPairAtomInvGenerator::getAtomInvariants(
+    const ROMol &mol) const {
+  return makeAtomInvariants(MolHandle(mol), df_includeChirality,
+                            df_topologicalTorsionCorrection)
+      .release();
+}
+std::unique_ptr<std::vector<std::uint32_t>>
+AtomPairAtomInvGenerator::getAtomInvariants(const v2::RDMol &mol) const {
+  return makeAtomInvariants(MolHandle(mol), df_includeChirality,
+                            df_topologicalTorsionCorrection);
 }
 
 std::string AtomPairAtomInvGenerator::infoString() const {
@@ -110,8 +129,22 @@ template <typename OutputType>
 void AtomPairAtomEnv<OutputType>::updateAdditionalOutput(
     AdditionalOutput *additionalOutput, std::uint64_t bitId) const {
   PRECONDITION(additionalOutput, "bad output pointer");
-  Shared::AtomPairFingerprint::updateAdditionalOutput(
-      additionalOutput, bitId, d_atomIdFirst, d_atomIdSecond);
+  if (additionalOutput->bitInfoMap) {
+    (*additionalOutput->bitInfoMap)[bitId].emplace_back(d_atomIdFirst,
+                                                        d_atomIdSecond);
+  }
+  if (additionalOutput->atomToBits) {
+    additionalOutput->atomToBits->at(d_atomIdFirst).push_back(bitId);
+    additionalOutput->atomToBits->at(d_atomIdSecond).push_back(bitId);
+  }
+  if (additionalOutput->atomCounts) {
+    additionalOutput->atomCounts->at(d_atomIdFirst)++;
+    additionalOutput->atomCounts->at(d_atomIdSecond)++;
+  }
+  if (additionalOutput->atomsPerBit) {
+    (*additionalOutput->atomsPerBit)[bitId].push_back(std::vector<int>{
+        static_cast<int>(d_atomIdFirst), static_cast<int>(d_atomIdSecond)});
+  }
 }
 
 template <typename OutputType>
@@ -123,9 +156,34 @@ OutputType AtomPairAtomEnv<OutputType>::getBitId(
     const bool hashResults,
     const std::uint64_t  // fpSize
 ) const {
-  return Shared::AtomPairFingerprint::getBitId<OutputType>(
-      arguments, atomInvariants, d_atomIdFirst, d_atomIdSecond, d_distance,
-      hashResults);
+  PRECONDITION((atomInvariants->size() >= d_atomIdFirst) &&
+                   (atomInvariants->size() >= d_atomIdSecond),
+               "bad atom invariants size");
+
+  auto *atomPairArguments = dynamic_cast<AtomPairArguments *>(arguments);
+
+  std::uint32_t codeSizeLimit =
+      (1 << (codeSize +
+             (atomPairArguments->df_includeChirality ? numChiralBits : 0))) -
+      1;
+
+  std::uint32_t atomCodeFirst =
+      (*atomInvariants)[d_atomIdFirst] % codeSizeLimit;
+
+  std::uint32_t atomCodeSecond =
+      (*atomInvariants)[d_atomIdSecond] % codeSizeLimit;
+
+  std::uint32_t bitId = 0;
+  if (hashResults) {
+    gboost::hash_combine(bitId, std::min(atomCodeFirst, atomCodeSecond));
+    gboost::hash_combine(bitId, d_distance);
+    gboost::hash_combine(bitId, std::max(atomCodeFirst, atomCodeSecond));
+  } else {
+    bitId = getAtomPairCode(atomCodeFirst, atomCodeSecond, d_distance,
+                            atomPairArguments->df_includeChirality);
+  }
+
+  return bitId;
 }
 
 template <typename OutputType>
@@ -136,6 +194,74 @@ AtomPairAtomEnv<OutputType>::AtomPairAtomEnv(const unsigned int atomIdFirst,
       d_atomIdSecond(atomIdSecond),
       d_distance(distance) {}
 
+namespace {
+template <typename OutputType, class Environment, class Mol>
+std::vector<Environment> makeEnvironments(
+    MolHandle<Mol> mol, FingerprintArguments *arguments,
+    const std::vector<std::uint32_t> *fromAtoms,
+    const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
+    const AdditionalOutput *additionalOutput,
+    const std::vector<std::uint32_t> *,  // atomInvariants
+    const std::vector<std::uint32_t> *,  // bondInvariants,
+    const bool                           // hashResults
+) {
+  const unsigned int atomCount = mol.getNumAtoms();
+  PRECONDITION(!additionalOutput || !additionalOutput->atomToBits ||
+                   additionalOutput->atomToBits->size() == atomCount,
+               "bad atomToBits size in AdditionalOutput");
+
+  auto *atomPairArguments = dynamic_cast<AtomPairArguments *>(arguments);
+  PRECONDITION(atomPairArguments, "bad arguments type");
+  std::vector<Environment> result;
+  // an ROMol owns its distance matrix, and an RDMol's is found for the call
+  const double *distanceMatrix;
+  [[maybe_unused]] std::vector<double> ownDistanceMatrix;
+  if constexpr (std::is_same_v<Mol, const ROMol>) {
+    if (atomPairArguments->df_use2D) {
+      distanceMatrix = MolOps::getDistanceMat(mol.mol());
+    } else {
+      distanceMatrix = MolOps::get3DDistanceMat(mol.mol(), confId);
+    }
+  } else {
+    ownDistanceMatrix = atomPairArguments->df_use2D
+                            ? v2::MolOps::getDistanceMat(mol.mol())
+                            : v2::MolOps::get3DDistanceMat(mol.mol(), confId);
+    distanceMatrix = ownDistanceMatrix.data();
+  }
+
+  for (unsigned int i = 0; i < atomCount; ++i) {
+    if (ignoreAtoms && std::find(ignoreAtoms->begin(), ignoreAtoms->end(), i) !=
+                           ignoreAtoms->end()) {
+      continue;
+    }
+
+    for (unsigned int j = i + 1; j < atomCount; ++j) {
+      if (ignoreAtoms && std::find(ignoreAtoms->begin(), ignoreAtoms->end(),
+                                   j) != ignoreAtoms->end()) {
+        continue;
+      }
+
+      if (fromAtoms &&
+          (std::find(fromAtoms->begin(), fromAtoms->end(), i) ==
+           fromAtoms->end()) &&
+          (std::find(fromAtoms->begin(), fromAtoms->end(), j) ==
+           fromAtoms->end())) {
+        continue;
+      }
+      auto distance =
+          static_cast<unsigned int>(floor(distanceMatrix[i * atomCount + j]));
+
+      if (distance >= atomPairArguments->d_minDistance &&
+          distance <= atomPairArguments->d_maxDistance) {
+        result.emplace_back(new AtomPairAtomEnv<OutputType>(i, j, distance));
+      }
+    }
+  }
+
+  return result;
+}
+}  // namespace
+
 template <typename OutputType>
 std::vector<AtomEnvironment<OutputType> *>
 AtomPairEnvGenerator<OutputType>::getEnvironments(
@@ -143,20 +269,28 @@ AtomPairEnvGenerator<OutputType>::getEnvironments(
     const std::vector<std::uint32_t> *fromAtoms,
     const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
     const AdditionalOutput *additionalOutput,
-    const std::vector<std::uint32_t> *,  // atomInvariants
-    const std::vector<std::uint32_t> *,  // bondInvariants,
-    const bool                           // hashResults
-) const {
-  return Shared::AtomPairFingerprint::getEnvironments<
-      OutputType, AtomEnvironment<OutputType> *>(
-      mol, arguments, fromAtoms, ignoreAtoms, additionalOutput,
-      [&mol, confId](bool use2D) {
-        return use2D ? MolOps::getDistanceMat(mol)
-                     : MolOps::get3DDistanceMat(mol, confId);
-      },
-      [](unsigned int first, unsigned int second, unsigned int distance) {
-        return new AtomPairAtomEnv<OutputType>(first, second, distance);
-      });
+    const std::vector<std::uint32_t> *atomInvariants,
+    const std::vector<std::uint32_t> *bondInvariants,
+    const bool hashResults) const {
+  return makeEnvironments<OutputType, AtomEnvironment<OutputType> *>(
+      MolHandle(mol), arguments, fromAtoms, ignoreAtoms, confId,
+      additionalOutput, atomInvariants, bondInvariants, hashResults);
+}
+
+template <typename OutputType>
+std::vector<std::unique_ptr<AtomEnvironment<OutputType>>>
+AtomPairEnvGenerator<OutputType>::getEnvironments(
+    const v2::RDMol &mol, FingerprintArguments *arguments,
+    const std::vector<std::uint32_t> *fromAtoms,
+    const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
+    const AdditionalOutput *additionalOutput,
+    const std::vector<std::uint32_t> *atomInvariants,
+    const std::vector<std::uint32_t> *bondInvariants,
+    const bool hashResults) const {
+  return makeEnvironments<OutputType,
+                          std::unique_ptr<AtomEnvironment<OutputType>>>(
+      MolHandle(mol), arguments, fromAtoms, ignoreAtoms, confId,
+      additionalOutput, atomInvariants, bondInvariants, hashResults);
 }
 
 template <typename OutputType>

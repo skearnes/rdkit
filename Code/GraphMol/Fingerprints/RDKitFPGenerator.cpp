@@ -10,6 +10,8 @@
 
 #include <GraphMol/Fingerprints/RDKitFPGenerator.h>
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <RDGeneral/hash/hash.hpp>
 #include <cstdint>
@@ -31,8 +33,6 @@
 #include <boost/dynamic_bitset.hpp>
 
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
-#include <GraphMol/MolAccess.h>
-#include <GraphMol/Fingerprints/Shared/RDKitFPGenerator.h>
 
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/property_tree/ptree.hpp>
@@ -41,12 +41,30 @@
 
 namespace RDKit {
 namespace RDKitFP {
+using Shared::MolHandle;
+
+namespace {
+template <class Mol>
+std::unique_ptr<std::vector<std::uint32_t>> makeAtomInvariants(
+    MolHandle<Mol> mol) {
+  auto result = std::make_unique<std::vector<std::uint32_t>>();
+  result->reserve(mol.getNumAtoms());
+  for (const auto atom : mol.atoms()) {
+    unsigned int aHash = (atom->getAtomicNum() % 128) << 1 |
+                         static_cast<unsigned int>(atom->getIsAromatic());
+    result->push_back(aHash);
+  }
+  return result;
+}
+}  // namespace
 
 std::vector<std::uint32_t> *RDKitFPAtomInvGenerator::getAtomInvariants(
     const ROMol &mol) const {
-  auto *result = new std::vector<std::uint32_t>();
-  Shared::RDKitFingerprint::defaultAtomInvariants(mol, *result);
-  return result;
+  return makeAtomInvariants(MolHandle(mol)).release();
+}
+std::unique_ptr<std::vector<std::uint32_t>>
+RDKitFPAtomInvGenerator::getAtomInvariants(const v2::RDMol &mol) const {
+  return makeAtomInvariants(MolHandle(mol));
 }
 
 std::string RDKitFPAtomInvGenerator::infoString() const {
@@ -116,8 +134,31 @@ template <typename OutputType>
 void RDKitFPAtomEnv<OutputType>::updateAdditionalOutput(
     AdditionalOutput *additionalOutput, std::uint64_t bitId) const {
   PRECONDITION(additionalOutput, "bad output pointer");
-  Shared::RDKitFingerprint::updateAdditionalOutput(additionalOutput, bitId,
-                                                   d_atomsInPath, d_bondPath);
+  if (additionalOutput->bitPaths) {
+    (*additionalOutput->bitPaths)[bitId].push_back(d_bondPath);
+  }
+  if (additionalOutput->atomToBits || additionalOutput->atomCounts ||
+      additionalOutput->atomsPerBit) {
+    if (additionalOutput->atomsPerBit) {
+      (*additionalOutput->atomsPerBit)[bitId].emplace_back();
+    }
+    for (size_t i = 0; i < d_atomsInPath.size(); ++i) {
+      if (d_atomsInPath[i]) {
+        if (additionalOutput->atomsPerBit) {
+          (*additionalOutput->atomsPerBit)[bitId].back().push_back(i);
+        }
+        if (additionalOutput->atomToBits) {
+          auto &alist = additionalOutput->atomToBits->at(i);
+          if (std::find(alist.begin(), alist.end(), bitId) == alist.end()) {
+            alist.push_back(bitId);
+          }
+        }
+        if (additionalOutput->atomCounts) {
+          additionalOutput->atomCounts->at(i)++;
+        }
+      }
+    }
+  }
 }
 
 template <typename OutputType>
@@ -149,10 +190,10 @@ void RDKitFPEnvGenerator<OutputType>::fromJSON(
   AtomEnvironmentGenerator<OutputType>::fromJSON(pt);
 };
 
-template <typename OutputType>
-std::vector<AtomEnvironment<OutputType> *>
-RDKitFPEnvGenerator<OutputType>::getEnvironments(
-    const ROMol &mol, FingerprintArguments *arguments,
+namespace {
+template <typename OutputType, class Environment, class Mol>
+std::vector<Environment> makeEnvironments(
+    MolHandle<Mol> mol, FingerprintArguments *arguments,
     const std::vector<std::uint32_t> *fromAtoms,
     const std::vector<std::uint32_t> *ignoreAtoms,
     const int,                 // confId
@@ -160,14 +201,101 @@ RDKitFPEnvGenerator<OutputType>::getEnvironments(
     const std::vector<std::uint32_t> *atomInvariants,
     const std::vector<std::uint32_t> *,  // bondInvariants
     const bool                           // hashResults
-) const {
-  return Shared::RDKitFingerprint::getEnvironments<
-      OutputType, AtomEnvironment<OutputType> *>(
-      mol, arguments, fromAtoms, ignoreAtoms, atomInvariants,
-      [](OutputType bitId, const boost::dynamic_bitset<> &atomsInPath,
-         const INT_VECT &path) -> AtomEnvironment<OutputType> * {
-        return new RDKitFPAtomEnv<OutputType>(bitId, atomsInPath, path);
-      });
+) {
+  PRECONDITION(!atomInvariants || atomInvariants->size() >= mol.getNumAtoms(),
+               "bad atomInvariants size");
+
+  auto *fpArguments = dynamic_cast<RDKitFPArguments *>(arguments);
+  PRECONDITION(fpArguments, "bad arguments type");
+
+  std::vector<Environment> result;
+
+  // get all paths
+  INT_PATH_LIST_MAP allPaths;
+
+  boost::dynamic_bitset<> ignoreAtomsBitset;
+  if (ignoreAtoms) {
+    ignoreAtomsBitset.resize(mol.getNumAtoms());
+    std::ranges::for_each(*ignoreAtoms, [&](const auto atomIdx) {
+      ignoreAtomsBitset.set(atomIdx);
+    });
+  }
+  RDKitFPUtils::enumerateAllPaths(
+      mol.mol(), allPaths, fromAtoms, fpArguments->df_branchedPaths,
+      fpArguments->df_useHs, fpArguments->d_minPath, fpArguments->d_maxPath,
+      ignoreAtoms ? &ignoreAtomsBitset : nullptr);
+
+  // identify query bonds
+  std::vector<short> isQueryBond(mol.getNumBonds(), 0);
+  std::vector<std::conditional_t<std::is_same_v<Mol, const ROMol>, const Bond *,
+                                 Shared::BondHandle<Mol>>>
+      bondCache;
+  RDKitFPUtils::identifyQueryBonds(mol.mol(), bondCache, isQueryBond);
+
+  boost::dynamic_bitset<> atomsInPath(mol.getNumAtoms());
+  for (INT_PATH_LIST_MAP_CI paths = allPaths.begin(); paths != allPaths.end();
+       paths++) {
+    for (const auto &path : paths->second) {
+      // the bond hashes of the path
+      std::vector<std::uint32_t> bondHashes = RDKitFPUtils::generateBondHashes(
+          mol.mol(), atomsInPath, bondCache, isQueryBond, path,
+          fpArguments->df_useBondOrder, atomInvariants);
+      if (!bondHashes.size()) {
+        continue;
+      }
+
+      // hash the path to generate a seed:
+      unsigned long seed;
+      if (path.size() > 1) {
+        std::sort(bondHashes.begin(), bondHashes.end());
+
+        // finally, we will add the number of distinct atoms in the path at the
+        // end
+        // of the vect. This allows us to distinguish C1CC1 from CC(C)C
+        bondHashes.push_back(static_cast<std::uint32_t>(atomsInPath.count()));
+        seed = gboost::hash_range(bondHashes.begin(), bondHashes.end());
+      } else {
+        seed = bondHashes[0];
+      }
+
+      result.emplace_back(new RDKitFPAtomEnv<OutputType>(
+          static_cast<OutputType>(seed), atomsInPath, path));
+    }
+  }
+
+  return result;
+}
+}  // namespace
+
+template <typename OutputType>
+std::vector<AtomEnvironment<OutputType> *>
+RDKitFPEnvGenerator<OutputType>::getEnvironments(
+    const ROMol &mol, FingerprintArguments *arguments,
+    const std::vector<std::uint32_t> *fromAtoms,
+    const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
+    const AdditionalOutput *additionalOutput,
+    const std::vector<std::uint32_t> *atomInvariants,
+    const std::vector<std::uint32_t> *bondInvariants,
+    const bool hashResults) const {
+  return makeEnvironments<OutputType, AtomEnvironment<OutputType> *>(
+      MolHandle(mol), arguments, fromAtoms, ignoreAtoms, confId,
+      additionalOutput, atomInvariants, bondInvariants, hashResults);
+}
+
+template <typename OutputType>
+std::vector<std::unique_ptr<AtomEnvironment<OutputType>>>
+RDKitFPEnvGenerator<OutputType>::getEnvironments(
+    const v2::RDMol &mol, FingerprintArguments *arguments,
+    const std::vector<std::uint32_t> *fromAtoms,
+    const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
+    const AdditionalOutput *additionalOutput,
+    const std::vector<std::uint32_t> *atomInvariants,
+    const std::vector<std::uint32_t> *bondInvariants,
+    const bool hashResults) const {
+  return makeEnvironments<OutputType,
+                          std::unique_ptr<AtomEnvironment<OutputType>>>(
+      MolHandle(mol), arguments, fromAtoms, ignoreAtoms, confId,
+      additionalOutput, atomInvariants, bondInvariants, hashResults);
 }
 
 template <typename OutputType>

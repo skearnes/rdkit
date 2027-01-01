@@ -14,7 +14,7 @@ flowchart LR
   body -->|"Mol = RDMol"| v2acc["handles for RDMol<br/>V2/MolAccess.h"]
 ```
 
-Bodies not yet converted to this layout are in headers under `Shared/` directories, which v1's file and a file under `V2/` each build for one type.
+The exception is the query functions that v1's `QueryOps.h` keeps inline: their bodies are in `Code/GraphMol/Shared/QueryFunctions.h`, so v1's header needs none of v2's.
 
 ## Why one body
 
@@ -74,9 +74,9 @@ From lightest to heaviest:
 
 1. **A handle member** that each type implements its own way, such as `getValence`.
 2. **A trait** tested with `if constexpr`. v2 has no legacy modes, so `MolHandle<Mol>::hasLegacyModes` is `true` for `ROMol` and `false` for `RDMol`, and `RDMol`'s entry point raises when asked for a legacy algorithm. Static members such as `useLegacyRingFinding()` read v1's switch for `ROMol` and are `false` for `RDMol`.
-3. **Work in the entry point** before or after the body, or a callable it passes in, such as the fingerprint bodies' `makeEnvironment`, which builds each type's environment.
-4. **A class template** that the body calls and the file specializes for `RDMol`, such as `HydrogenCounts` for `removeHs`, or `MorganChirality`, where v1 assigns missing CIP labels to its `const` input and v2 raises.
-5. **Separate code under `V2/`** that calls shared pieces, such as v2's fingerprint generator classes.
+3. **Work in the entry point** before or after the body, such as the fingerprint generator's `assignStereo`, which labels an `RDMol`'s copy.
+4. **A class template** that the body calls and the file specializes for `RDMol`, such as `HydrogenCounts` for `removeHs`, or a pair of overloads, such as `ensureCIPLabels`, where v1 assigns missing CIP labels to its `const` input and v2 raises.
+5. **Separate code under `V2/`** that calls shared pieces, such as `V2/QueryOps.h`'s query classes.
 
 Sharing pays while the types differ at a few call sites of a long body. It stops paying where each type would keep more of its own code than it shares, which is level 5.
 
