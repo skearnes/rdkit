@@ -12,7 +12,10 @@
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/RDMolAccess.h>
 #include <GraphMol/QueryOps.h>
+#include <GraphMol/RDMolQueries.h>
+#include <RDGeneral/Exceptions.h>
 #include <algorithm>
+#include <type_traits>
 
 namespace RDKit {
 class ROMol;
@@ -21,12 +24,31 @@ namespace GenericGroups {
 
 namespace Matchers {
 
-using AtomMatcherFunc = std::function<bool(const Atom &)>;
-using BondMatcherFunc = std::function<bool(const Bond &)>;
+// type_identity_t has Mol deduced from the molecule that is passed along with
+// one of these
+template <class Mol>
+using AtomMatcherFunc =
+    std::type_identity_t<std::function<bool(const Shared::AtomHandle<Mol> &)>>;
+template <class Mol>
+using BondMatcherFunc =
+    std::type_identity_t<std::function<bool(const Shared::BondHandle<Mol> &)>>;
 
-bool IsHydrogen(const ROMol &mol, const Atom &atom,
-                boost::dynamic_bitset<> ignore) {
-  if (atom.getAtomicNum() == 1 && mol.getAtomDegree(&atom) == 1) {
+//! \name Ring finding for the molecules that a matcher gets without rings
+//! @{
+static void fastFindRings(const ROMol &mol) { MolOps::fastFindRings(mol); }
+static void findSSSR(const ROMol &mol) { MolOps::findSSSR(mol); }
+[[noreturn]] static void fastFindRings(const RDMol &) {
+  throw ValueErrorException(
+      "generic group matchers need the molecule's rings: call "
+      "MolOps::fastFindRings first");
+}
+[[noreturn]] static void findSSSR(const RDMol &mol) { fastFindRings(mol); }
+//! @}
+
+template <class Mol>
+static bool IsHydrogen(Shared::MolHandle<Mol>, Shared::AtomHandle<Mol> atom,
+                       boost::dynamic_bitset<> ignore) {
+  if (atom.getAtomicNum() == 1 && atom.getDegree() == 1) {
     ignore.set(atom.getIdx());  // just an H atom
     return true;
   }
@@ -34,20 +56,23 @@ bool IsHydrogen(const ROMol &mol, const Atom &atom,
   return false;
 }
 
-bool AllAtomsMatch(const ROMol &mol, const Atom &atom,
-                   boost::dynamic_bitset<> ignore, AtomMatcherFunc matcher,
-                   BondMatcherFunc bondMatcher = nullptr,
-                   AtomMatcherFunc atLeastOneAtom = nullptr,
-                   BondMatcherFunc atLeastOneBond = nullptr) {
-  PRECONDITION(&atom.getOwningMol() == &mol, "atom not owned by molecule");
+template <class Mol>
+static bool AllAtomsMatch(Shared::MolHandle<Mol> mol,
+                          Shared::AtomHandle<Mol> atom,
+                          boost::dynamic_bitset<> ignore,
+                          AtomMatcherFunc<Mol> matcher,
+                          BondMatcherFunc<Mol> bondMatcher = nullptr,
+                          AtomMatcherFunc<Mol> atLeastOneAtom = nullptr,
+                          BondMatcherFunc<Mol> atLeastOneBond = nullptr) {
+  PRECONDITION(&atom.mol() == &mol.mol(), "atom not owned by molecule");
   if (matcher && !matcher(atom)) {
     return false;
   }
   bool atomAtLeast = atLeastOneAtom == nullptr;
   bool bondAtLeast = atLeastOneBond == nullptr;
 
-  std::deque<const Atom *> nbrs;
-  nbrs.push_back(&atom);
+  std::deque<Shared::AtomHandle<Mol>> nbrs;
+  nbrs.push_back(atom);
   while (!nbrs.empty()) {
     const auto atm = nbrs.front();
     if (!atomAtLeast && atLeastOneAtom(*atm)) {
@@ -77,14 +102,16 @@ bool AllAtomsMatch(const ROMol &mol, const Atom &atom,
   return atomAtLeast && bondAtLeast;
 }
 
-bool GroupAtomMatcher(const ROMol &mol, const Atom &atom,
-                      boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool GroupAtomMatcher(Shared::MolHandle<Mol> mol,
+                             Shared::AtomHandle<Mol> atom,
+                             boost::dynamic_bitset<> ignore) {
   if (!mol.getRingInfo() || !mol.getRingInfo()->isFindFastOrBetter()) {
-    MolOps::fastFindRings(mol);
+    fastFindRings(mol);
   }
   auto atomMatcher = nullptr;
   auto bondMatcher = nullptr;
-  auto atLeastMatcher = [](const Atom &at) -> bool {
+  auto atLeastMatcher = [](const auto &at) -> bool {
     return at.getAtomicNum() != 1;
   };
 
@@ -92,8 +119,10 @@ bool GroupAtomMatcher(const ROMol &mol, const Atom &atom,
                        atLeastMatcher);
 }
 
-bool GroupHAtomMatcher(const ROMol &mol, const Atom &atom,
-                       boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool GroupHAtomMatcher(Shared::MolHandle<Mol> mol,
+                              Shared::AtomHandle<Mol> atom,
+                              boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -101,25 +130,29 @@ bool GroupHAtomMatcher(const ROMol &mol, const Atom &atom,
   return GroupAtomMatcher(mol, atom, ignore);
 }
 
-bool GroupStarAtomMatcher(const ROMol &mol, const Atom &atom,
-                          boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool GroupStarAtomMatcher(Shared::MolHandle<Mol> mol,
+                                 Shared::AtomHandle<Mol> atom,
+                                 boost::dynamic_bitset<> ignore) {
   if (!mol.getRingInfo() || !mol.getRingInfo()->isFindFastOrBetter()) {
-    MolOps::fastFindRings(mol);
+    fastFindRings(mol);
   }
   auto atomMatcher = nullptr;
   auto bondMatcher = nullptr;
-  auto atLeastMatcher = [](const Atom &at) -> bool {
+  auto atLeastMatcher = [](const auto &at) -> bool {
     return at.getAtomicNum() != 1;
   };
-  auto atLeastBondMatcher = [](const Bond &bnd) -> bool {
-    return queryIsBondInRing(&bnd);
+  auto atLeastBondMatcher = [](const auto &bnd) -> bool {
+    return queryIsBondInRing(bnd);
   };
   return AllAtomsMatch(mol, atom, ignore, atomMatcher, bondMatcher,
                        atLeastMatcher, atLeastBondMatcher);
 }
 
-bool GroupStarHAtomMatcher(const ROMol &mol, const Atom &atom,
-                           boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool GroupStarHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                  Shared::AtomHandle<Mol> atom,
+                                  boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -127,115 +160,131 @@ bool GroupStarHAtomMatcher(const ROMol &mol, const Atom &atom,
   return GroupStarAtomMatcher(mol, atom, ignore);
 }
 
-bool AlkylAtomMatcher(const ROMol &mol, const Atom &atom,
-                      boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool AlkylAtomMatcher(Shared::MolHandle<Mol> mol,
+                             Shared::AtomHandle<Mol> atom,
+                             boost::dynamic_bitset<> ignore) {
   if (!mol.getRingInfo() || !mol.getRingInfo()->isFindFastOrBetter()) {
-    MolOps::fastFindRings(mol);
+    fastFindRings(mol);
   }
-  auto atomMatcher = [](const Atom &at) -> bool {
+  auto atomMatcher = [](const auto &at) -> bool {
     return !at.getIsAromatic() &&
            (at.getAtomicNum() == 6 || at.getAtomicNum() == 1);
   };
-  auto atLeastMatcher = [](const Atom &at) -> bool {
+  auto atLeastMatcher = [](const auto &at) -> bool {
     return at.getAtomicNum() == 6;
   };
-  auto bondMatcher = [](const Bond &bnd) -> bool {
+  auto bondMatcher = [](const auto &bnd) -> bool {
     return bnd.getBondType() == Bond::BondType::SINGLE &&
-           !bnd.getIsAromatic() && !queryIsBondInRing(&bnd);
+           !bnd.getIsAromatic() && !queryIsBondInRing(bnd);
   };
   return AllAtomsMatch(mol, atom, ignore, atomMatcher, bondMatcher,
                        atLeastMatcher);
 }
 
-bool AlkylHAtomMatcher(const ROMol &mol, const Atom &atom,
-                       boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool AlkylHAtomMatcher(Shared::MolHandle<Mol> mol,
+                              Shared::AtomHandle<Mol> atom,
+                              boost::dynamic_bitset<> ignore) {
   if (!mol.getRingInfo() || !mol.getRingInfo()->isFindFastOrBetter()) {
-    MolOps::fastFindRings(mol);
+    fastFindRings(mol);
   }
-  auto atomMatcher = [](const Atom &at) -> bool {
+  auto atomMatcher = [](const auto &at) -> bool {
     return !at.getIsAromatic() &&
            (at.getAtomicNum() == 6 || at.getAtomicNum() == 1);
   };
 
-  auto bondMatcher = [](const Bond &bnd) -> bool {
+  auto bondMatcher = [](const auto &bnd) -> bool {
     return bnd.getBondType() == Bond::BondType::SINGLE &&
-           !bnd.getIsAromatic() && !queryIsBondInRing(&bnd);
+           !bnd.getIsAromatic() && !queryIsBondInRing(bnd);
   };
   return AllAtomsMatch(mol, atom, ignore, atomMatcher, bondMatcher);
 }
 
-bool AcyclicAtomMatcher(const ROMol &mol, const Atom &atom,
-                        boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool AcyclicAtomMatcher(Shared::MolHandle<Mol> mol,
+                               Shared::AtomHandle<Mol> atom,
+                               boost::dynamic_bitset<> ignore) {
   if (!mol.getRingInfo() || !mol.getRingInfo()->isFindFastOrBetter()) {
-    MolOps::fastFindRings(mol);
+    fastFindRings(mol);
   }
-  auto atomMatcher = [](const Atom &at) -> bool {
+  auto atomMatcher = [](const auto &at) -> bool {
     return at.getOwningMol().getRingInfo()->numAtomRings(at.getIdx()) == 0;
   };
 
-  auto atLeastMatcher = [](const Atom &at) -> bool {
+  auto atLeastMatcher = [](const auto &at) -> bool {
     return at.getAtomicNum() != 1;
   };
 
   return AllAtomsMatch(mol, atom, ignore, atomMatcher, nullptr, atLeastMatcher);
 }
 
-bool AcyclicHAtomMatcher(const ROMol &mol, const Atom &atom,
-                         boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool AcyclicHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                Shared::AtomHandle<Mol> atom,
+                                boost::dynamic_bitset<> ignore) {
   if (!mol.getRingInfo() || !mol.getRingInfo()->isFindFastOrBetter()) {
-    MolOps::fastFindRings(mol);
+    fastFindRings(mol);
   }
-  auto atomMatcher = [](const Atom &at) -> bool {
+  auto atomMatcher = [](const auto &at) -> bool {
     return at.getOwningMol().getRingInfo()->numAtomRings(at.getIdx()) == 0;
   };
   return AllAtomsMatch(mol, atom, ignore, atomMatcher);
 }
 
-bool CarboacyclicAtomMatcher(const ROMol &mol, const Atom &atom,
-                             boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool CarboacyclicAtomMatcher(Shared::MolHandle<Mol> mol,
+                                    Shared::AtomHandle<Mol> atom,
+                                    boost::dynamic_bitset<> ignore) {
   if (!mol.getRingInfo() || !mol.getRingInfo()->isFindFastOrBetter()) {
-    MolOps::fastFindRings(mol);
+    fastFindRings(mol);
   }
-  auto atomMatcher = [](const Atom &at) -> bool {
+  auto atomMatcher = [](const auto &at) -> bool {
     return (at.getAtomicNum() == 6 || at.getAtomicNum() == 1) &&
            at.getOwningMol().getRingInfo()->numAtomRings(at.getIdx()) == 0;
   };
-  auto atLeastMatcher = [](const Atom &at) -> bool {
+  auto atLeastMatcher = [](const auto &at) -> bool {
     return at.getAtomicNum() == 6;
   };
   return AllAtomsMatch(mol, atom, ignore, atomMatcher, nullptr, atLeastMatcher);
 }
 
-bool CarboacyclicHAtomMatcher(const ROMol &mol, const Atom &atom,
-                              boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool CarboacyclicHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                     Shared::AtomHandle<Mol> atom,
+                                     boost::dynamic_bitset<> ignore) {
   if (!mol.getRingInfo() || !mol.getRingInfo()->isFindFastOrBetter()) {
-    MolOps::fastFindRings(mol);
+    fastFindRings(mol);
   }
-  auto atomMatcher = [](const Atom &at) -> bool {
+  auto atomMatcher = [](const auto &at) -> bool {
     return (at.getAtomicNum() == 6 || at.getAtomicNum() == 1) &&
            at.getOwningMol().getRingInfo()->numAtomRings(at.getIdx()) == 0;
   };
   return AllAtomsMatch(mol, atom, ignore, atomMatcher);
 }
 
-bool HeteroacyclicAtomMatcher(const ROMol &mol, const Atom &atom,
-                              boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool HeteroacyclicAtomMatcher(Shared::MolHandle<Mol> mol,
+                                     Shared::AtomHandle<Mol> atom,
+                                     boost::dynamic_bitset<> ignore) {
   if (!mol.getRingInfo() || !mol.getRingInfo()->isFindFastOrBetter()) {
-    MolOps::fastFindRings(mol);
+    fastFindRings(mol);
   }
-  auto atomMatcher = [](const Atom &at) -> bool {
+  auto atomMatcher = [](const auto &at) -> bool {
     return at.getOwningMol().getRingInfo()->numAtomRings(at.getIdx()) == 0;
   };
-  auto atLeastOne = [](const Atom &at) -> bool {
+  auto atLeastOne = [](const auto &at) -> bool {
     return at.getAtomicNum() != 6 && at.getAtomicNum() != 1;
   };
-  BondMatcherFunc bondMatcher = nullptr;
+  BondMatcherFunc<Mol> bondMatcher = nullptr;
 
   return AllAtomsMatch(mol, atom, ignore, atomMatcher, bondMatcher, atLeastOne);
 }
 
-bool HeteroacyclicHAtomMatcher(const ROMol &mol, const Atom &atom,
-                               boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool HeteroacyclicHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                      Shared::AtomHandle<Mol> atom,
+                                      boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -243,16 +292,18 @@ bool HeteroacyclicHAtomMatcher(const ROMol &mol, const Atom &atom,
   return HeteroacyclicAtomMatcher(mol, atom, ignore);
 }
 
-bool AlkoxyacyclicAtomMatcher(const ROMol &mol, const Atom &atom,
-                              boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool AlkoxyacyclicAtomMatcher(Shared::MolHandle<Mol> mol,
+                                     Shared::AtomHandle<Mol> atom,
+                                     boost::dynamic_bitset<> ignore) {
   if (!mol.getRingInfo() || !mol.getRingInfo()->isFindFastOrBetter()) {
-    MolOps::fastFindRings(mol);
+    fastFindRings(mol);
   }
   if (atom.getDegree() != 2 || atom.getAtomicNum() != 8) {
     return false;
   }
-  const Atom *nnbr = nullptr;
-  for (const auto *nbr : mol.atomNeighbors(&atom)) {
+  Shared::AtomHandle<Mol> nnbr = nullptr;
+  for (const auto nbr : mol.atomNeighbors(atom)) {
     if (!ignore[nbr->getIdx()]) {
       nnbr = nbr;
       break;
@@ -261,23 +312,25 @@ bool AlkoxyacyclicAtomMatcher(const ROMol &mol, const Atom &atom,
   if (nnbr == nullptr) {
     return false;
   }
-  auto atomMatcher = [](const Atom &at) -> bool {
+  auto atomMatcher = [](const auto &at) -> bool {
     return !at.getIsAromatic() &&
            (at.getAtomicNum() == 6 || at.getAtomicNum() == 1);
   };
-  auto atLeastMatcher = [](const Atom &at) -> bool {
+  auto atLeastMatcher = [](const auto &at) -> bool {
     return at.getAtomicNum() == 6;
   };
-  auto bondMatcher = [](const Bond &bnd) -> bool {
+  auto bondMatcher = [](const auto &bnd) -> bool {
     return bnd.getBondType() == Bond::BondType::SINGLE &&
-           !bnd.getIsAromatic() && !queryIsBondInRing(&bnd);
+           !bnd.getIsAromatic() && !queryIsBondInRing(bnd);
   };
   return AllAtomsMatch(mol, *nnbr, ignore, atomMatcher, bondMatcher,
                        atLeastMatcher);
 }
 
-bool AlkoxyacyclicHAtomMatcher(const ROMol &mol, const Atom &atom,
-                               boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool AlkoxyacyclicHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                      Shared::AtomHandle<Mol> atom,
+                                      boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -286,40 +339,46 @@ bool AlkoxyacyclicHAtomMatcher(const ROMol &mol, const Atom &atom,
 }
 
 namespace {
-bool UnsatAlkXAtomMatcher(const ROMol &mol, const Atom &atom,
+template <class Mol>
+bool UnsatAlkXAtomMatcher(Shared::MolHandle<Mol> mol,
+                          Shared::AtomHandle<Mol> atom,
                           boost::dynamic_bitset<> ignore,
                           Bond::BondType extraBondType) {
   // nominally requires at least two Cs, but since it can only
   // contain Cs and Hs and since a multiple bond is required, that condition is
   // redundant
   if (!mol.getRingInfo() || !mol.getRingInfo()->isFindFastOrBetter()) {
-    MolOps::fastFindRings(mol);
+    fastFindRings(mol);
   }
-  auto atomMatcher = [](const Atom &at) -> bool {
+  auto atomMatcher = [](const auto &at) -> bool {
     return !at.getIsAromatic() &&
            (at.getAtomicNum() == 6 || at.getAtomicNum() == 1);
   };
-  auto bondMatcher = [extraBondType](const Bond &bnd) -> bool {
+  auto bondMatcher = [extraBondType](const auto &bnd) -> bool {
     return (bnd.getBondType() == Bond::BondType::SINGLE ||
             bnd.getBondType() == extraBondType) &&
-           !bnd.getIsAromatic() && !queryIsBondInRing(&bnd);
+           !bnd.getIsAromatic() && !queryIsBondInRing(bnd);
   };
-  auto atLeastMatcher = [extraBondType](const Bond &bnd) -> bool {
+  auto atLeastMatcher = [extraBondType](const auto &bnd) -> bool {
     return bnd.getBondType() == extraBondType;
   };
-  AtomMatcherFunc atomAtLeast = nullptr;
+  AtomMatcherFunc<Mol> atomAtLeast = nullptr;
   return AllAtomsMatch(mol, atom, ignore, atomMatcher, bondMatcher, atomAtLeast,
                        atLeastMatcher);
 }
 }  // namespace
 
-bool AlkenylAtomMatcher(const ROMol &mol, const Atom &atom,
-                        boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool AlkenylAtomMatcher(Shared::MolHandle<Mol> mol,
+                               Shared::AtomHandle<Mol> atom,
+                               boost::dynamic_bitset<> ignore) {
   return UnsatAlkXAtomMatcher(mol, atom, ignore, Bond::BondType::DOUBLE);
 }
 
-bool AlkenylHAtomMatcher(const ROMol &mol, const Atom &atom,
-                         boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool AlkenylHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                Shared::AtomHandle<Mol> atom,
+                                boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -327,13 +386,17 @@ bool AlkenylHAtomMatcher(const ROMol &mol, const Atom &atom,
   return UnsatAlkXAtomMatcher(mol, atom, ignore, Bond::BondType::DOUBLE);
 }
 
-bool AlkynylAtomMatcher(const ROMol &mol, const Atom &atom,
-                        boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool AlkynylAtomMatcher(Shared::MolHandle<Mol> mol,
+                               Shared::AtomHandle<Mol> atom,
+                               boost::dynamic_bitset<> ignore) {
   return UnsatAlkXAtomMatcher(mol, atom, ignore, Bond::BondType::TRIPLE);
 }
 
-bool AlkynylHAtomMatcher(const ROMol &mol, const Atom &atom,
-                         boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool AlkynylHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                Shared::AtomHandle<Mol> atom,
+                                boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -342,10 +405,11 @@ bool AlkynylHAtomMatcher(const ROMol &mol, const Atom &atom,
 }
 
 namespace {
-bool checkAtomRing(const ROMol &mol, const Atom &atom,
+template <class Mol>
+bool checkAtomRing(Shared::MolHandle<Mol> mol, Shared::AtomHandle<Mol> atom,
                    const boost::dynamic_bitset<> &ignore,
-                   std::span<const int> ring, AtomMatcherFunc matcher,
-                   AtomMatcherFunc atLeastOne) {
+                   std::span<const int> ring, AtomMatcherFunc<Mol> matcher,
+                   AtomMatcherFunc<Mol> atLeastOne) {
   bool atLeast = atLeastOne == nullptr;
   for (auto aidx : ring) {
     if (aidx != static_cast<int>(atom.getIdx()) &&
@@ -358,8 +422,10 @@ bool checkAtomRing(const ROMol &mol, const Atom &atom,
   }
   return atLeast;
 }
-bool checkBondRing(const ROMol &mol, std::span<const int> bring,
-                   BondMatcherFunc matcher, BondMatcherFunc atLeastOne) {
+template <class Mol>
+bool checkBondRing(Shared::MolHandle<Mol> mol, std::span<const int> bring,
+                   BondMatcherFunc<Mol> matcher,
+                   BondMatcherFunc<Mol> atLeastOne) {
   bool atLeast = atLeastOne == nullptr;
   for (auto bidx : bring) {
     if (matcher && !matcher(*mol.getBondWithIdx(bidx))) {
@@ -372,20 +438,21 @@ bool checkBondRing(const ROMol &mol, std::span<const int> bring,
   return atLeast;
 }
 
-bool FusedRingMatch(const ROMol &mol, const Atom &atom,
+template <class Mol>
+bool FusedRingMatch(Shared::MolHandle<Mol> mol, Shared::AtomHandle<Mol> atom,
                     boost::dynamic_bitset<> ignore,
-                    AtomMatcherFunc atomMatcher = nullptr,
-                    BondMatcherFunc bondMatcher = nullptr,
-                    AtomMatcherFunc atLeastOneAtomPerRing = nullptr,
-                    BondMatcherFunc atLeastOneBondPerRing = nullptr,
-                    AtomMatcherFunc atLeastOneAtom = nullptr) {
-  PRECONDITION(&atom.getOwningMol() == &mol, "atom not owned by molecule");
+                    AtomMatcherFunc<Mol> atomMatcher = nullptr,
+                    BondMatcherFunc<Mol> bondMatcher = nullptr,
+                    AtomMatcherFunc<Mol> atLeastOneAtomPerRing = nullptr,
+                    BondMatcherFunc<Mol> atLeastOneBondPerRing = nullptr,
+                    AtomMatcherFunc<Mol> atLeastOneAtom = nullptr) {
+  PRECONDITION(&atom.mol() == &mol.mol(), "atom not owned by molecule");
   if (atomMatcher && !atomMatcher(atom)) {
     return false;
   }
 
   if (!mol.getRingInfo() || !mol.getRingInfo()->isInitialized()) {
-    MolOps::findSSSR(mol);
+    findSSSR(mol);
   }
   if (!mol.getRingInfo()->numAtomRings(atom.getIdx())) {
     return false;
@@ -449,19 +516,23 @@ bool FusedRingMatch(const ROMol &mol, const Atom &atom,
 }
 }  // namespace
 
-bool CarbocycloalkylAtomMatcher(const ROMol &mol, const Atom &atom,
-                                boost::dynamic_bitset<> ignore) {
-  auto atomMatcher = [](const Atom &at) -> bool {
+template <class Mol>
+static bool CarbocycloalkylAtomMatcher(Shared::MolHandle<Mol> mol,
+                                       Shared::AtomHandle<Mol> atom,
+                                       boost::dynamic_bitset<> ignore) {
+  auto atomMatcher = [](const auto &at) -> bool {
     return !at.getIsAromatic() && at.getAtomicNum() == 6;
   };
-  auto bondMatcher = [](const Bond &bnd) -> bool {
+  auto bondMatcher = [](const auto &bnd) -> bool {
     return !bnd.getIsAromatic() && bnd.getBondType() == Bond::BondType::SINGLE;
   };
   return FusedRingMatch(mol, atom, ignore, atomMatcher, bondMatcher);
 }
 
-bool CarbocycloalkylHAtomMatcher(const ROMol &mol, const Atom &atom,
-                                 boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool CarbocycloalkylHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                        Shared::AtomHandle<Mol> atom,
+                                        boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -469,23 +540,27 @@ bool CarbocycloalkylHAtomMatcher(const ROMol &mol, const Atom &atom,
   return CarbocycloalkylAtomMatcher(mol, atom, ignore);
 }
 
-bool CarbocycloalkenylAtomMatcher(const ROMol &mol, const Atom &atom,
-                                  boost::dynamic_bitset<> ignore) {
-  auto atomMatcher = [](const Atom &at) -> bool {
+template <class Mol>
+static bool CarbocycloalkenylAtomMatcher(Shared::MolHandle<Mol> mol,
+                                         Shared::AtomHandle<Mol> atom,
+                                         boost::dynamic_bitset<> ignore) {
+  auto atomMatcher = [](const auto &at) -> bool {
     return at.getAtomicNum() == 6;
   };
-  auto atLeastOneBond = [](const Bond &bnd) -> bool {
+  auto atLeastOneBond = [](const auto &bnd) -> bool {
     return bnd.getIsAromatic() || bnd.getBondType() == Bond::BondType::DOUBLE ||
            bnd.getBondType() == Bond::BondType::AROMATIC;
   };
-  AtomMatcherFunc atLeastOne = nullptr;
-  BondMatcherFunc bondMatcher = nullptr;
+  AtomMatcherFunc<Mol> atLeastOne = nullptr;
+  BondMatcherFunc<Mol> bondMatcher = nullptr;
   return FusedRingMatch(mol, atom, ignore, atomMatcher, bondMatcher, atLeastOne,
                         atLeastOneBond);
 }
 
-bool CarbocycloalkenylHAtomMatcher(const ROMol &mol, const Atom &atom,
-                                   boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool CarbocycloalkenylHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                          Shared::AtomHandle<Mol> atom,
+                                          boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -493,19 +568,23 @@ bool CarbocycloalkenylHAtomMatcher(const ROMol &mol, const Atom &atom,
   return CarbocycloalkenylAtomMatcher(mol, atom, ignore);
 }
 
-bool CarboarylAtomMatcher(const ROMol &mol, const Atom &atom,
-                          boost::dynamic_bitset<> ignore) {
-  auto atomMatcher = [](const Atom &at) -> bool {
+template <class Mol>
+static bool CarboarylAtomMatcher(Shared::MolHandle<Mol> mol,
+                                 Shared::AtomHandle<Mol> atom,
+                                 boost::dynamic_bitset<> ignore) {
+  auto atomMatcher = [](const auto &at) -> bool {
     return at.getIsAromatic() && at.getAtomicNum() == 6;
   };
-  auto bondMatcher = [](const Bond &bnd) -> bool {
+  auto bondMatcher = [](const auto &bnd) -> bool {
     return bnd.getIsAromatic() || bnd.getBondType() == Bond::BondType::AROMATIC;
   };
   return FusedRingMatch(mol, atom, ignore, atomMatcher, bondMatcher);
 }
 
-bool CarboarylHAtomMatcher(const ROMol &mol, const Atom &atom,
-                           boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool CarboarylHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                  Shared::AtomHandle<Mol> atom,
+                                  boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -513,16 +592,20 @@ bool CarboarylHAtomMatcher(const ROMol &mol, const Atom &atom,
   return CarboarylAtomMatcher(mol, atom, ignore);
 }
 
-bool CarbocyclicAtomMatcher(const ROMol &mol, const Atom &atom,
-                            boost::dynamic_bitset<> ignore) {
-  auto atomMatcher = [](const Atom &at) -> bool {
+template <class Mol>
+static bool CarbocyclicAtomMatcher(Shared::MolHandle<Mol> mol,
+                                   Shared::AtomHandle<Mol> atom,
+                                   boost::dynamic_bitset<> ignore) {
+  auto atomMatcher = [](const auto &at) -> bool {
     return at.getAtomicNum() == 6;
   };
   return FusedRingMatch(mol, atom, ignore, atomMatcher);
 }
 
-bool CarbocyclicHAtomMatcher(const ROMol &mol, const Atom &atom,
-                             boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool CarbocyclicHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                    Shared::AtomHandle<Mol> atom,
+                                    boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -530,16 +613,20 @@ bool CarbocyclicHAtomMatcher(const ROMol &mol, const Atom &atom,
   return CarbocyclicAtomMatcher(mol, atom, ignore);
 }
 
-bool NoCarbonRingAtomMatcher(const ROMol &mol, const Atom &atom,
-                             boost::dynamic_bitset<> ignore) {
-  auto atomMatcher = [](const Atom &at) -> bool {
+template <class Mol>
+static bool NoCarbonRingAtomMatcher(Shared::MolHandle<Mol> mol,
+                                    Shared::AtomHandle<Mol> atom,
+                                    boost::dynamic_bitset<> ignore) {
+  auto atomMatcher = [](const auto &at) -> bool {
     return at.getAtomicNum() != 6;
   };
   return FusedRingMatch(mol, atom, ignore, atomMatcher);
 }
 
-bool NoCarbonRingHAtomMatcher(const ROMol &mol, const Atom &atom,
-                              boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool NoCarbonRingHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                     Shared::AtomHandle<Mol> atom,
+                                     boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -547,21 +634,25 @@ bool NoCarbonRingHAtomMatcher(const ROMol &mol, const Atom &atom,
   return NoCarbonRingAtomMatcher(mol, atom, ignore);
 }
 
-bool HeterocyclicAtomMatcher(const ROMol &mol, const Atom &atom,
-                             boost::dynamic_bitset<> ignore) {
-  auto atLeastOne = [](const Atom &at) -> bool {
+template <class Mol>
+static bool HeterocyclicAtomMatcher(Shared::MolHandle<Mol> mol,
+                                    Shared::AtomHandle<Mol> atom,
+                                    boost::dynamic_bitset<> ignore) {
+  auto atLeastOne = [](const auto &at) -> bool {
     return at.getAtomicNum() != 6 && at.getAtomicNum() != 1;
   };
-  AtomMatcherFunc atomMatcher = nullptr;
-  AtomMatcherFunc oneAtomPerRing = nullptr;
-  BondMatcherFunc bondMatcher = nullptr;
-  BondMatcherFunc oneBondPerRing = nullptr;
+  AtomMatcherFunc<Mol> atomMatcher = nullptr;
+  AtomMatcherFunc<Mol> oneAtomPerRing = nullptr;
+  BondMatcherFunc<Mol> bondMatcher = nullptr;
+  BondMatcherFunc<Mol> oneBondPerRing = nullptr;
   return FusedRingMatch(mol, atom, ignore, atomMatcher, bondMatcher,
                         oneAtomPerRing, oneBondPerRing, atLeastOne);
 }
 
-bool HeterocyclicHAtomMatcher(const ROMol &mol, const Atom &atom,
-                              boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool HeterocyclicHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                     Shared::AtomHandle<Mol> atom,
+                                     boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -569,23 +660,27 @@ bool HeterocyclicHAtomMatcher(const ROMol &mol, const Atom &atom,
   return HeterocyclicAtomMatcher(mol, atom, ignore);
 }
 
-bool HeteroarylAtomMatcher(const ROMol &mol, const Atom &atom,
-                           boost::dynamic_bitset<> ignore) {
-  auto atomMatcher = [](const Atom &at) -> bool { return at.getIsAromatic(); };
-  auto bondMatcher = [](const Bond &bnd) -> bool {
+template <class Mol>
+static bool HeteroarylAtomMatcher(Shared::MolHandle<Mol> mol,
+                                  Shared::AtomHandle<Mol> atom,
+                                  boost::dynamic_bitset<> ignore) {
+  auto atomMatcher = [](const auto &at) -> bool { return at.getIsAromatic(); };
+  auto bondMatcher = [](const auto &bnd) -> bool {
     return bnd.getIsAromatic() || bnd.getBondType() == Bond::BondType::AROMATIC;
   };
-  auto atLeastOne = [](const Atom &at) -> bool {
+  auto atLeastOne = [](const auto &at) -> bool {
     return at.getAtomicNum() != 6 && at.getAtomicNum() != 1;
   };
-  AtomMatcherFunc oneAtomPerRing = nullptr;
-  BondMatcherFunc oneBondPerRing = nullptr;
+  AtomMatcherFunc<Mol> oneAtomPerRing = nullptr;
+  BondMatcherFunc<Mol> oneBondPerRing = nullptr;
   return FusedRingMatch(mol, atom, ignore, atomMatcher, bondMatcher,
                         oneAtomPerRing, oneBondPerRing, atLeastOne);
 }
 
-bool HeteroarylHAtomMatcher(const ROMol &mol, const Atom &atom,
-                            boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool HeteroarylHAtomMatcher(Shared::MolHandle<Mol> mol,
+                                   Shared::AtomHandle<Mol> atom,
+                                   boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
@@ -593,25 +688,88 @@ bool HeteroarylHAtomMatcher(const ROMol &mol, const Atom &atom,
   return HeteroarylAtomMatcher(mol, atom, ignore);
 }
 
-bool CyclicAtomMatcher(const ROMol &mol, const Atom &atom,
-                       boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool CyclicAtomMatcher(Shared::MolHandle<Mol> mol,
+                              Shared::AtomHandle<Mol> atom,
+                              boost::dynamic_bitset<> ignore) {
   if (!mol.getRingInfo() || !mol.getRingInfo()->isFindFastOrBetter()) {
-    MolOps::fastFindRings(mol);
+    fastFindRings(mol);
   }
-  auto atomMatcher = [](const Atom &at) -> bool {
+  auto atomMatcher = [](const auto &at) -> bool {
     return at.getOwningMol().getRingInfo()->numAtomRings(at.getIdx()) > 0;
   };
   return FusedRingMatch(mol, atom, ignore, atomMatcher);
 }
 
-bool CyclicHAtomMatcher(const ROMol &mol, const Atom &atom,
-                        boost::dynamic_bitset<> ignore) {
+template <class Mol>
+static bool CyclicHAtomMatcher(Shared::MolHandle<Mol> mol,
+                               Shared::AtomHandle<Mol> atom,
+                               boost::dynamic_bitset<> ignore) {
   if (IsHydrogen(mol, atom, ignore)) {
     return true;
   }
 
   return CyclicAtomMatcher(mol, atom, ignore);
 }
+
+//! Calls \c USE with each matcher that the header declares.
+#define GENERIC_GROUP_MATCHERS(USE)  \
+  USE(GroupAtomMatcher)              \
+  USE(GroupHAtomMatcher)             \
+  USE(GroupStarAtomMatcher)          \
+  USE(GroupStarHAtomMatcher)         \
+  USE(AlkylAtomMatcher)              \
+  USE(AlkylHAtomMatcher)             \
+  USE(AcyclicAtomMatcher)            \
+  USE(AcyclicHAtomMatcher)           \
+  USE(CarboacyclicAtomMatcher)       \
+  USE(CarboacyclicHAtomMatcher)      \
+  USE(HeteroacyclicAtomMatcher)      \
+  USE(HeteroacyclicHAtomMatcher)     \
+  USE(AlkoxyacyclicAtomMatcher)      \
+  USE(AlkoxyacyclicHAtomMatcher)     \
+  USE(AlkenylAtomMatcher)            \
+  USE(AlkenylHAtomMatcher)           \
+  USE(AlkynylAtomMatcher)            \
+  USE(AlkynylHAtomMatcher)           \
+  USE(CarbocycloalkylAtomMatcher)    \
+  USE(CarbocycloalkylHAtomMatcher)   \
+  USE(CarbocycloalkenylAtomMatcher)  \
+  USE(CarbocycloalkenylHAtomMatcher) \
+  USE(CarboarylAtomMatcher)          \
+  USE(CarboarylHAtomMatcher)         \
+  USE(CarbocyclicAtomMatcher)        \
+  USE(CarbocyclicHAtomMatcher)       \
+  USE(NoCarbonRingAtomMatcher)       \
+  USE(NoCarbonRingHAtomMatcher)      \
+  USE(HeterocyclicAtomMatcher)       \
+  USE(HeterocyclicHAtomMatcher)      \
+  USE(HeteroarylAtomMatcher)         \
+  USE(HeteroarylHAtomMatcher)        \
+  USE(CyclicAtomMatcher)             \
+  USE(CyclicHAtomMatcher)
+
+#define DEFINE_FOR_ROMOL(Matcher)                               \
+  bool Matcher(const ROMol &mol, const Atom &atom,              \
+               boost::dynamic_bitset<> ignore) {                \
+    return Matcher(Shared::MolHandle(mol),                      \
+                   Shared::AtomHandle<const ROMol>(mol, &atom), \
+                   std::move(ignore));                          \
+  }
+GENERIC_GROUP_MATCHERS(DEFINE_FOR_ROMOL)
+#undef DEFINE_FOR_ROMOL
+
+using ROMolMatcher = bool (*)(const ROMol &, const Atom &,
+                              boost::dynamic_bitset<>);
+using RDMolMatcher = bool (*)(Shared::MolHandle<const RDMol>,
+                              RDMol::ConstAtomHandle, boost::dynamic_bitset<>);
+#define ROMOL_AND_RDMOL(Matcher) \
+  {static_cast<ROMolMatcher>(Matcher), static_cast<RDMolMatcher>(Matcher)},
+//! The RDMol version of each matcher of an ROMol.
+static const std::map<ROMolMatcher, RDMolMatcher> rdmolMatchers = {
+    GENERIC_GROUP_MATCHERS(ROMOL_AND_RDMOL)};
+#undef ROMOL_AND_RDMOL
+#undef GENERIC_GROUP_MATCHERS
 
 bool DAtomMatcher(const ROMol &, const Atom &atom,
                   boost::dynamic_bitset<> ignore) {
@@ -658,8 +816,29 @@ bool RAtomMatcher(const ROMol &mol, const Atom &atom,
 
 }  // namespace Matchers
 
-bool genericAtomMatcher(const ROMol &mol, const ROMol &query,
-                        const std::span<const unsigned int> &match) {
+//! \name Calls a matcher of genericMatchers, or its RDMol version
+//! @{
+using GenericMatcher = decltype(genericMatchers)::mapped_type;
+static bool callMatcher(const GenericMatcher &matcher,
+                        Shared::MolHandle<const ROMol> mol,
+                        Shared::AtomHandle<const ROMol> atom,
+                        const boost::dynamic_bitset<> &ignore) {
+  return matcher(mol, *atom.descriptor(), ignore);
+}
+static bool callMatcher(const GenericMatcher &matcher,
+                        Shared::MolHandle<const RDMol> mol,
+                        RDMol::ConstAtomHandle atom,
+                        const boost::dynamic_bitset<> &ignore) {
+  const auto romolMatcher = matcher.target<Matchers::ROMolMatcher>();
+  CHECK_INVARIANT(romolMatcher, "the matcher is not a function");
+  return Matchers::rdmolMatchers.at(*romolMatcher)(mol, atom, ignore);
+}
+//! @}
+
+template <class Mol>
+static bool genericAtomMatcher(Shared::MolHandle<Mol> mol,
+                               Shared::MolHandle<Mol> query,
+                               const std::span<const unsigned int> &match) {
   boost::dynamic_bitset<> ignore(mol.getNumAtoms());
   for (const auto idx : match) {
     ignore.set(idx);
@@ -674,13 +853,24 @@ bool genericAtomMatcher(const ROMol &mol, const ROMol &query,
                                genericLabel)) {
       auto found = genericMatchers.find(genericLabel);
       if (found != genericMatchers.end() &&
-          !found->second(mol, *mol.getAtomWithIdx(match[atom->getIdx()]),
-                         ignore)) {
+          !callMatcher(found->second, mol,
+                       mol.getAtomWithIdx(match[atom->getIdx()]), ignore)) {
         return false;
       }
     }
   }
   return true;
+}
+
+bool genericAtomMatcher(const ROMol &mol, const ROMol &query,
+                        const std::span<const unsigned int> &match) {
+  return genericAtomMatcher(Shared::MolHandle(mol), Shared::MolHandle(query),
+                            match);
+}
+bool genericAtomMatcher(const RDMol &mol, const RDMol &query,
+                        const std::span<const unsigned int> &match) {
+  return genericAtomMatcher(Shared::MolHandle(mol), Shared::MolHandle(query),
+                            match);
 }
 
 ROMol *adjustQueryPropertiesWithGenericGroups(
@@ -718,8 +908,30 @@ void convertGenericQueriesToSubstanceGroups(RDMol &mol) {
   convertGenericQueriesToSubstanceGroups(Shared::MolHandle(mol));
 }
 
-void setGenericQueriesFromProperties(ROMol &mol, bool useAtomLabels,
-                                     bool useSGroups) {
+//! Gives a dummy atom from a mol block, which matches atomic number 0, a query
+//! that matches any atom.
+static void matchAnyAtom(Shared::AtomHandle<ROMol> handle) {
+  const auto atom = handle.descriptor();
+  if (atom->hasQuery() && !atom->getAtomicNum() &&
+      atom->getQuery()->getDescription() == "AtomAtomicNum" &&
+      !atom->getQuery()->getNegation()) {
+    atom->setQuery(makeAtomNullQuery());
+  }
+}
+//! \overload
+static void matchAnyAtom(RDMol::AtomHandle atom) {
+  const auto query = atom.mol().getAtomQuery(atom.getIdx());
+  if (query && !atom.getAtomicNum() &&
+      query->getDescription() == "AtomAtomicNum" && !query->getNegation()) {
+    const std::unique_ptr<Atom::QUERYATOM_QUERY> anyAtom(makeAtomNullQuery());
+    atom.mol().setAtomQuery(atom.getIdx(), detail::convertQuery(*anyAtom));
+  }
+}
+
+template <class Mol>
+static void setGenericQueriesFromProperties(Shared::MolHandle<Mol> mol,
+                                            bool useAtomLabels,
+                                            bool useSGroups) {
   if (useAtomLabels) {
     for (const auto atom : mol.atoms()) {
       std::string label = "";
@@ -727,11 +939,7 @@ void setGenericQueriesFromProperties(ROMol &mol, bool useAtomLabels,
         continue;
       }
       // special case for generic groups from mol blocks:
-      if (atom->hasQuery() && !atom->getAtomicNum() &&
-          atom->getQuery()->getDescription() == "AtomAtomicNum" &&
-          !atom->getQuery()->getNegation()) {
-        atom->setQuery(makeAtomNullQuery());
-      }
+      matchAnyAtom(atom);
       // pseudoatom labels from CXSMILES end with "_p"... strip that if
       // present
       if (label.size() > 4 && label.compare(label.size() - 2, 2, "_p") == 0) {
@@ -748,7 +956,7 @@ void setGenericQueriesFromProperties(ROMol &mol, bool useAtomLabels,
     auto iter = sgs.begin();
     while (iter != sgs.end()) {
       const auto &sgroup = *iter;
-      if (sgroup.getProp<std::string>("TYPE") == "SUP") {
+      if (sgroup.template getProp<std::string>("TYPE") == "SUP") {
         std::string label;
         if (sgroup.getPropIfPresent("LABEL", label) &&
             genericMatchers.find(label) != genericMatchers.end()) {
@@ -765,6 +973,17 @@ void setGenericQueriesFromProperties(ROMol &mol, bool useAtomLabels,
       }
     }
   }
+}
+
+void setGenericQueriesFromProperties(ROMol &mol, bool useAtomLabels,
+                                     bool useSGroups) {
+  setGenericQueriesFromProperties(Shared::MolHandle(mol), useAtomLabels,
+                                  useSGroups);
+}
+void setGenericQueriesFromProperties(RDMol &mol, bool useAtomLabels,
+                                     bool useSGroups) {
+  setGenericQueriesFromProperties(Shared::MolHandle(mol), useAtomLabels,
+                                  useSGroups);
 }
 }  // namespace GenericGroups
 }  // namespace RDKit

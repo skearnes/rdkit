@@ -164,8 +164,8 @@ RDKIT_SUBSTRUCTMATCH_EXPORT unsigned int SubstructMatchCount(
   but do not write to \c query, so searches on several threads can share a
   query with recursive SMARTS.
 
-  \throws ValueErrorException if \c params asks for generic matchers, which
-  RDMol does not have yet.
+  \throws ValueErrorException if \c params asks for generic matchers, and one
+  needs the rings of \c mol, which have not been found.
 */
 //! @{
 RDKIT_SUBSTRUCTMATCH_EXPORT std::vector<MatchVectType> SubstructMatch(

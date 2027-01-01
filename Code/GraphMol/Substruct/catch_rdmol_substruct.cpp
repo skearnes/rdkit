@@ -444,18 +444,6 @@ TEST_CASE("The templates for one match and all matches take an RDMol") {
   CHECK(SubstructMatch(*mol, *query, matches) == 2);
 }
 
-TEST_CASE("Generic matchers on an RDMol throw") {
-  const auto mol = RDMolFromSmiles("CCO");
-  SubstructMatchParameters params;
-  params.useGenericMatchers = true;
-  const auto message = Catch::Matchers::MessageMatches(
-      Catch::Matchers::ContainsSubstring("useGenericMatchers"));
-  CHECK_THROWS_MATCHES(SubstructMatch(*mol, *mol, params), ValueErrorException,
-                       message);
-  CHECK_THROWS_MATCHES(SubstructMatchCount(*mol, *mol, params),
-                       ValueErrorException, message);
-}
-
 TEST_CASE("Empty molecules have no matches") {
   const RDMol empty;
   const auto mol = RDMolFromSmiles("C");

@@ -606,6 +606,12 @@ RDKIT_GENERICGROUPS_EXPORT ROMol *adjustQueryPropertiesWithGenericGroups(
 RDKIT_GENERICGROUPS_EXPORT bool genericAtomMatcher(
     const ROMol &mol, const ROMol &query,
     const std::span<const unsigned int> &match);
+//! \overload
+//! \throws ValueErrorException if a generic atom needs the rings of \c mol and
+//! they have not been found. The function for an ROMol finds them.
+RDKIT_GENERICGROUPS_EXPORT bool genericAtomMatcher(
+    const RDMol &mol, const RDMol &query,
+    const std::span<const unsigned int> &match);
 //! sets the apropriate generic query tags based on atom labels and/or SGroups
 /*
 
@@ -620,6 +626,9 @@ query tags in both, the one from the SGroup will be used.
 */
 RDKIT_GENERICGROUPS_EXPORT void setGenericQueriesFromProperties(
     ROMol &mol, bool useAtomLabels = true, bool useSGroups = true);
+//! \overload
+RDKIT_GENERICGROUPS_EXPORT void setGenericQueriesFromProperties(
+    RDMol &mol, bool useAtomLabels = true, bool useSGroups = true);
 RDKIT_GENERICGROUPS_EXPORT void convertGenericQueriesToSubstanceGroups(
     ROMol &mol);
 //! \overload
