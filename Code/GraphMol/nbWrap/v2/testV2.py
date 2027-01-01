@@ -821,6 +821,251 @@ class TestParsing(unittest.TestCase):
                          Chem.MolToCXSmarts(Chem.MolFromSmiles(smi)))
 
 
+SMARTS = [
+  "*",
+  "[#6]~[#7,#8]",
+  "c:c-!@c",
+  "[D3]~[D1]",
+  "[r5,r6]1~*~*~*~*~1",
+  "[R2]@[R2]",
+  "[$(CO),$(CN)]",
+  "[C;!$(C=O)]",
+  "[$(C[$(O[$(C=O)])])]",
+  "C[C@H](N)C(=O)O",
+  "F/C=C/F",
+  "O=C.O",
+  "[Xe]",
+]
+
+SEARCH_METHODS = ("HasSubstructMatch", "GetSubstructMatch", "GetSubstructMatches")
+
+
+def search_params(**fields):
+  """Returns a Chem.SubstructMatchParameters with the fields given."""
+  params = Chem.SubstructMatchParameters()
+  for field, value in fields.items():
+    setattr(params, field, value)
+  return params
+
+
+class TestSubstructure(unittest.TestCase):
+
+  def assert_matches_v1(self, mol, query, *args, **kwargs):
+    """Checks each search method against v1 and returns v1's GetSubstructMatches."""
+    for method in SEARCH_METHODS:
+      expected = getattr(mol, method)(query, *args, **kwargs)
+      self.assertEqual(getattr(v2.Mol(mol), method)(v2.Mol(query), *args, **kwargs), expected,
+                       method)
+    return expected
+
+  def test_mol_from_smarts_matches_v1(self):
+    for sma in SMARTS + ["CO |$a;b$| name"]:
+      with self.subTest(smarts=sma):
+        mol = v2.MolFromSmarts(sma)
+        self.assertIsInstance(mol, v2.Mol)
+        expected = Chem.MolFromSmarts(sma)
+        self.assertEqual(Chem.MolToCXSmarts(mol.ToV1()), Chem.MolToCXSmarts(expected))
+        self.assertEqual(mol.ToV1().GetPropsAsDict(True), expected.GetPropsAsDict(True))
+
+  def test_mol_from_smarts_arguments_match_v1(self):
+    merge_hs = Chem.SmartsParserParams()
+    merge_hs.mergeHs = True
+    without_name = Chem.SmartsParserParams()
+    without_name.parseName = False
+    without_cxsmiles = Chem.SmartsParserParams()
+    without_cxsmiles.allowCXSMILES = False
+    lenient = Chem.SmartsParserParams()
+    lenient.strictCXSMILES = False
+    cases = [
+      ("[H]CO", (True, ), {}),
+      ("[H]CO", (merge_hs, ), {}),
+      ("C{Q}", (), {"replacements": {"{Q}": "[N,O]"}}),
+      ("C{Q}[H]", (True, {"{Q}": "[N,O]"}), {}),
+      ("CO", (without_name, ), {}),
+      ("CO |$a;b$|", (without_cxsmiles, ), {}),
+      ("CO |foo|", (lenient, ), {}),
+    ]
+    with rdBase.BlockLogs():
+      for sma, args, kwargs in cases:
+        with self.subTest(smarts=sma, args=args, kwargs=kwargs):
+          mol = v2.MolFromSmarts(sma, *args, **kwargs).ToV1()
+          expected = Chem.MolFromSmarts(sma, *args, **kwargs)
+          self.assertEqual(Chem.MolToCXSmarts(mol), Chem.MolToCXSmarts(expected))
+          self.assertEqual(mol.GetPropsAsDict(True), expected.GetPropsAsDict(True))
+
+  def test_mol_from_smarts_failures_return_none(self):
+    without_name = Chem.SmartsParserParams()
+    without_name.parseName = False
+    with rdBase.BlockLogs():
+      for args in (("C(", ), ("[C", ), ("CC |foo|", ), ("CO name", without_name)):
+        with self.subTest(args=args):
+          self.assertIsNone(Chem.MolFromSmarts(*args))
+          self.assertIsNone(v2.MolFromSmarts(*args))
+
+  def test_searches_match_v1(self):
+    num_matches = dict.fromkeys(SMARTS, 0)
+    for smi in SMILES:
+      mol = Chem.MolFromSmiles(smi)
+      for sma in SMARTS:
+        with self.subTest(smiles=smi, smarts=sma):
+          num_matches[sma] += len(self.assert_matches_v1(mol, Chem.MolFromSmarts(sma)))
+    self.assertEqual([sma for sma, num in num_matches.items() if not num], ["[Xe]"])
+
+  def test_search_parameters_match_v1(self):
+    """Each parameter changes v2's matches as it does v1's."""
+    racemic = "C[C@H](F)Cl |&1:1|"
+    chirality = {"useChirality": True}
+    # a molecule, a query, the parameters to start from, and the one to add
+    cases = [
+      ("C[C@@H](F)Cl", "C[C@H](F)Cl", {}, chirality),
+      ("C[C@H](F)Cl", racemic, chirality, {"useEnhancedStereo": True}),
+      ("CC(F)Cl", "C[C@H](F)Cl", chirality, {"specifiedStereoQueryMatchesUnspecified": True}),
+      ("C1=CC=CC=C1C=CC=C", "c:c:c", {}, {"aromaticMatchesConjugated": True}),
+      ("C1CCC=CC1", "c1ccccc1", {}, {"aromaticMatchesSingleOrDouble": True}),
+      ("C1CC1", "CCC", {}, {"uniquify": False}),
+      ("CCCCC", "C", {}, {"maxMatches": 2}),
+      ("CCO", "CO", {}, {"atomProperties": ["label"]}),
+      ("CCO", "CO", {}, {"bondProperties": ["label"]}),
+    ]
+    cases = [(Chem.MolFromSmiles(mol), Chem.MolFromSmiles(query, sanitize=False), start, added)
+             for mol, query, start, added in cases]
+    mol = Chem.MolFromSmiles("CCN")
+    cases += [
+      (mol, Chem.MolFromSmarts("[$(C~*)]N"), {}, {"recursionPossible": False}),
+      (mol, Chem.MolFromSmarts("[$(C~*)]N"), {"maxMatches": 1}, {"maxRecursiveMatches": 1}),
+      (Chem.MolFromSmarts("[C,N]OC"), Chem.MolFromSmarts("[N,C]O"), {},
+       {"useQueryQueryMatches": True}),
+    ]
+    for mol, query, start, added in cases:
+      with self.subTest(query=Chem.MolToSmarts(query), start=start, added=added):
+        for item in (mol.GetAtomWithIdx(2), mol.GetBondWithIdx(1)):
+          item.SetProp("label", "x")
+        params = search_params(**start, **added)
+        changed = self.assert_matches_v1(mol, query, params)
+        self.assertEqual(self.assert_matches_v1(mol, query, params=params), changed)
+        self.assertNotEqual(self.assert_matches_v1(mol, query, search_params(**start)), changed)
+
+  def test_num_threads_matches_v1(self):
+    mol, query = Chem.MolFromSmiles("C" * 40), Chem.MolFromSmarts("[$(CC)]CC")
+    self.assertEqual(
+      len(self.assert_matches_v1(mol, query, search_params(numThreads=4, uniquify=False))), 76)
+
+  def test_search_arguments_match_v1(self):
+    mol = Chem.MolFromSmiles("C[C@H](N)C(=O)O.C[C@@H](N)C(=O)O")
+    chiral = Chem.MolFromSmiles("C[C@H](N)C(=O)O")
+    recursive = Chem.MolFromSmarts("[$(CO)]")
+    v2_mol, v2_chiral, v2_recursive = v2.Mol(mol), v2.Mol(chiral), v2.Mol(recursive)
+    for args in ((), (False, ), (True, True), (True, True, False)):
+      with self.subTest(args=args):
+        self.assertEqual(v2_mol.HasSubstructMatch(v2_recursive, *args),
+                         mol.HasSubstructMatch(recursive, *args))
+        self.assertEqual(v2_mol.GetSubstructMatch(v2_chiral, *args[:2]),
+                         mol.GetSubstructMatch(chiral, *args[:2]))
+        self.assertEqual(v2_mol.GetSubstructMatches(v2_chiral, *args),
+                         mol.GetSubstructMatches(chiral, *args))
+    self.assertFalse(v2_mol.HasSubstructMatch(v2_recursive, recursionPossible=False))
+    self.assertEqual(len(v2_mol.GetSubstructMatches(v2_chiral, useChirality=True)), 1)
+    carbon = v2.MolFromSmarts("C")
+    self.assertEqual(len(v2_mol.GetSubstructMatches(carbon, maxMatches=3)), 3)
+    self.assertEqual(len(v2.MolFromSmiles("CC").GetSubstructMatches(v2.MolFromSmarts("CC"), False)),
+                     2)
+
+  def test_callbacks_raise(self):
+    """v1's callbacks take v1's atoms, bonds, and molecules, so v2 refuses them."""
+    mol, query = v2.MolFromSmiles("CCO"), v2.MolFromSmarts("CO")
+    for setter in ("setExtraFinalCheck", "setExtraAtomCheckFunc", "setExtraBondCheckFunc"):
+      params = Chem.SubstructMatchParameters()
+      getattr(params, setter)(lambda first, second: True)
+      for method in SEARCH_METHODS:
+        with self.subTest(setter=setter, method=method):
+          with self.assertRaisesRegex(ValueError, f"{setter}.* cannot call them"):
+            getattr(mol, method)(query, params)
+
+  def test_generic_matchers_match_v1(self):
+    params = search_params(useGenericMatchers=True)
+    query = Chem.MolFromSmarts("[CH3]* |$;ARY_p$|")
+    mols = [Chem.MolFromSmiles(smi) for smi in ("Cc1ccccc1", "CC1CCCCC1")]
+    self.assertEqual([self.assert_matches_v1(mol, query, params) for mol in mols],
+                     [[[0, 1]], [[0, 1]]])
+    v2_query = v2.Mol(query)
+    Chem.SetGenericQueriesFromProperties(query)
+    v2.SetGenericQueriesFromProperties(v2_query)
+    self.assertEqual([self.assert_matches_v1(mol, query, params) for mol in mols], [[[0, 1]], []])
+    self.assertEqual([v2.Mol(mol).GetSubstructMatches(v2_query, params) for mol in mols],
+                     [[[0, 1]], []])
+    unringed = v2.MolFromSmiles("Cc1ccccc1", sanitize=False)
+    unringed.UpdatePropertyCache()
+    with self.assertRaisesRegex(ValueError, "need the molecule's rings"):
+      unringed.HasSubstructMatch(v2_query, params)
+
+  def test_generic_queries_from_properties_matches_v1(self):
+    for args in ((), (False, ), (True, False)):
+      with self.subTest(args=args):
+        query = Chem.MolFromSmarts("C* |$;ARY_p$|")
+        v2_query = v2.Mol(query)
+        Chem.SetGenericQueriesFromProperties(query, *args)
+        v2.SetGenericQueriesFromProperties(v2_query, *args)
+        self.assertEqual(atom_props(v2_query.ToV1()), atom_props(query))
+
+  def test_generic_queries_from_substance_groups_matches_v1(self):
+    for args in ((), (True, False), (False, True)):
+      with self.subTest(args=args):
+        query = Chem.MolFromSmarts("C*")
+        for label in ("ARY", "Other"):
+          group = Chem.CreateMolSubstanceGroup(query, "SUP")
+          group.SetProp("LABEL", label)
+          group.AddAtomWithIdx(1)
+        v2_query = v2.Mol(query)
+        Chem.SetGenericQueriesFromProperties(query, *args)
+        v2.SetGenericQueriesFromProperties(v2_query, *args)
+        res = v2_query.ToV1()
+        self.assertEqual(atom_props(res), atom_props(query))
+        self.assertEqual([group.GetProp("LABEL") for group in Chem.GetMolSubstanceGroups(res)],
+                         [group.GetProp("LABEL") for group in Chem.GetMolSubstanceGroups(query)])
+
+  def test_molecule_matches_itself(self):
+    mol = v2.MolFromSmiles("CC(=O)Oc1ccccc1C(=O)O")
+    self.assertEqual(mol.GetSubstructMatches(mol), [list(range(mol.GetNumAtoms()))])
+
+  def test_atoms_and_bonds_match_as_in_v1(self):
+    """HasQuery and Match give v1's answer for each pair of atoms and of bonds."""
+    queries = [Chem.MolFromSmarts(sma) for sma in SMARTS if "$(" not in sma]
+    mols = [Chem.MolFromSmiles(smi) for smi in SMILES]
+    for first, second in itertools.product(queries + mols[:4], mols + queries[1:3]):
+      v2_first, v2_second = v2.Mol(first), v2.Mol(second)
+      for getter in ("GetAtoms", "GetBonds"):
+        smarts = Chem.MolToSmarts(first), Chem.MolToSmarts(second)
+        # a ring query raises for an atom of a molecule whose rings are not known
+        with self.subTest(smarts=smarts, getter=getter), rdBase.BlockLogs():
+          self.assertEqual([item.HasQuery() for item in getattr(v2_first, getter)()],
+                           [item.HasQuery() for item in getattr(first, getter)()])
+          self.assertEqual([
+            outcome(a.Match, b) for a in getattr(v2_first, getter)()
+            for b in getattr(v2_second, getter)()
+          ], [
+            outcome(a.Match, b) for a in getattr(first, getter)()
+            for b in getattr(second, getter)()
+          ])
+
+  def test_match_with_a_recursive_query_raises(self):
+    """Only a search has a recursive query's matches, without which v1 answers False."""
+    atom = v2.MolFromSmarts("[$(CO)]").GetAtomWithIdx(0)
+    with self.assertRaisesRegex(ValueError, "recursive"):
+      atom.Match(v2.MolFromSmiles("CO").GetAtomWithIdx(0))
+
+  def test_match_with_a_stale_atom_raises(self):
+    mol, query = v2.MolFromSmiles("CCO"), v2.MolFromSmarts("CO")
+    pairs = ((query.GetAtomWithIdx(0), mol.GetAtomWithIdx(0)),
+             (query.GetBondWithIdx(0), mol.GetBondWithIdx(1)))
+    for item, other in pairs:
+      self.assertTrue(item.Match(other))
+    mol.RemoveAtom(0)
+    for item, other in pairs:
+      for first, second in ((item, other), (other, item)):
+        with self.assertRaisesRegex(RuntimeError, "Get it from the molecule again"):
+          first.Match(second)
+
+
 # Writer inputs that SMILES and STEREO_SMILES lack: double-bond stereo across
 # a ring closure and along a conjugated chain, non-tetrahedral centers, atom
 # maps, an isotope next to a cation, and molecules with more than one
@@ -2067,6 +2312,9 @@ class TestSignatures(unittest.TestCase):
           continue
         with self.subTest(cls=v2_class.__name__, method=name):
           expected = [(parameters[1:], defaults) for parameters, defaults in overloads(v1_method)]
+          if name in SEARCH_METHODS:
+            # v1 repeats each overload for a MolBundle, which v2 does not have.
+            expected = expected[::2]
           if name == "GetNumAtoms":
             # v1's overload without arguments repeats the defaults of the other.
             expected.remove(((), {}))
@@ -2157,6 +2405,30 @@ class TestThreads(unittest.TestCase):
 
     results = self.run_threads(*[write] * 8)
     self.assertEqual(set().union(*results), {v2.MolToSmiles(mol)})
+
+  def test_concurrent_searches(self):
+    """Threads share a recursive query while another changes a molecule being searched."""
+    mols = [v2.MolFromSmiles(smi) for smi in SMILES]
+    query = v2.MolFromSmarts("[$([#6]~[#8]),$([#6]~[#7])]")
+    carbon, edited = v2.MolFromSmarts("[#6]"), v2.MolFromSmiles("CCO")
+
+    def search():
+      return [[mol.GetSubstructMatches(query) for mol in mols] for _ in range(50)]
+
+    def match():
+      return {(edited.HasSubstructMatch(query),
+               carbon.GetAtomWithIdx(0).Match(edited.GetAtomWithIdx(0))) for _ in range(1000)}
+
+    def write():
+      for _ in range(1000):
+        edited.GetAtomWithIdx(0).SetIsotope(13)
+        edited.GetAtomWithIdx(0).SetIsotope(0)
+
+    v1_query = Chem.MolFromSmarts("[$([#6]~[#8]),$([#6]~[#7])]")
+    expected = [Chem.MolFromSmiles(smi).GetSubstructMatches(v1_query) for smi in SMILES]
+    results = self.run_threads(*[search] * 4, match, match, write)
+    self.assertEqual(results[:4], [[expected] * 50] * 4)
+    self.assertEqual(results[4:6], [{(True, True)}] * 2)
 
   def test_reads_during_writes(self):
     mol = v2.Mol(Chem.MolFromSmiles("c1ccc2ccccc2c1"))

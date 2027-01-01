@@ -53,7 +53,7 @@ Removed:
 
 ## Fixes
 
-Each has a test in `Code/GraphMol/catch_rdmol*.cpp`.
+Each has a test in one of the `catch_rdmol*.cpp` files.
 
 - Copy assignment copies queries and replaces the monomer information, and the move operations carry queries (`2892e07a5`).
 - `clear()` and the move operations leave `atomBondStarts` holding its leading entry, so adding an atom afterward stays in bounds (`2892e07a5`, `d229e5d00`).
@@ -62,6 +62,7 @@ Each has a test in `Code/GraphMol/catch_rdmol*.cpp`.
 - Copying one conformer by ID keeps its ID when the source has no explicit ID table (`d229e5d00`).
 - Dative, other, and three-center bonds contribute to valence as v1's `getBondTypeAsDouble` says (`3132c1da6`).
 - The implicit valence of an atom without a valence cache uses the explicit valence it computes (`4581313b6`).
+- An atom with a query and no computed valence counts no implicit hydrogens, as in v1, rather than raising (`31903c70c`).
 - `getAtomMapNum` ignores a cleared map number; removing an element of a property array updates its count of set elements; setting an element twice counts it once ([#129](https://github.com/skearnes/rdkit/pull/129)).
 - Clearing a molecule property or computed properties releases their values; copy-assigning a property copies its values; an out-of-range atom or bond index throws `IndexErrorException` rather than reading or writing past the arrays ([#139](https://github.com/skearnes/rdkit/pull/139)).
 - As in v1, a bookmark goes when its last atom or bond does; `clearComputedProps` resets `isStereochemDone`; a batch edit that removes anything clears computed properties; and `removeConformer` keeps the other conformers in order ([#140](https://github.com/skearnes/rdkit/pull/140)).

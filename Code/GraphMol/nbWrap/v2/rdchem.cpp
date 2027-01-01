@@ -23,6 +23,7 @@
 #include "AtomBond.h"
 #include "MolHolder.h"
 #include "Properties.h"
+#include "Substruct.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -281,12 +282,13 @@ void defineEditing(nb::class_<MolHolder> &mol) {
 NB_MODULE(rdchem, m) {
   m.doc() = "RDKit v2's molecule, with v1's Python names.";
   // Registers the v1 types these bindings take and return (Mol, RingInfo,
-  // and the atom and bond enums) and v1's exception translators, which v2's
-  // shared C++ exceptions go through.
+  // SubstructMatchParameters, and the atom and bond enums) and v1's exception
+  // translators, which v2's shared C++ exceptions go through.
   nb::module_::import_("rdkit.Chem.rdchem");
   auto mol = RDKit::python::defineMol(m);
   RDKit::python::defineAtomsAndBonds(m, mol);
   RDKit::python::defineEditing(mol);
   RDKit::python::defineArrays(mol);
   RDKit::python::defineProperties(mol);
+  RDKit::python::defineSubstructureSearch(mol);
 }

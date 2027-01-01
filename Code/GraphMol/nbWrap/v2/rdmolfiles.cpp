@@ -117,6 +117,50 @@ void defineSmiles(nb::module_ &m) {
       nb::rv_policy::take_ownership, molFromSmilesDoc);
 }
 
+//! Parses \c smarts and converts the molecule, or returns null where v1's
+//! Python MolFromSmarts returns None.
+/*!
+  \c parse calls v1's SmartsToMol. As for molFromSmiles, an error in it gives
+  null and one in the conversion raises.
+*/
+template <class Parse>
+MolHolder *molFromSmarts(Parse &&parse) {
+  nb::gil_scoped_release release;
+  std::unique_ptr<RWMol> mol;
+  try {
+    mol.reset(parse());
+  } catch (...) {
+    return nullptr;
+  }
+  return mol ? new MolHolder(toRDMol(*mol)) : nullptr;
+}
+
+const char *molFromSmartsDoc =
+    R"DOC(Returns a v2.Mol parsed from a SMARTS, or None on failure.
+
+Takes Chem.MolFromSmarts's arguments: a Chem.SmartsParserParams, or mergeHs and
+replacements. The SMARTS is parsed as Chem.MolFromSmarts parses it, so the
+result is None wherever v1's is.)DOC";
+
+void defineSmarts(nb::module_ &m) {
+  m.def(
+      "MolFromSmarts",
+      // params is a copy, which another Python thread cannot change while the
+      // GIL is released.
+      [](const std::string &smarts, RDKit::v1::SmartsParserParams params) {
+        return molFromSmarts([&] { return SmartsToMol(smarts, params); });
+      },
+      "SMARTS"_a, "params"_a, nb::rv_policy::take_ownership, molFromSmartsDoc);
+  m.def(
+      "MolFromSmarts",
+      [](const std::string &smarts, bool mergeHs, Replacements replacements) {
+        return molFromSmarts(
+            [&] { return SmartsToMol(smarts, 0, mergeHs, &replacements); });
+      },
+      "SMARTS"_a, "mergeHs"_a = false, "replacements"_a = Replacements(),
+      nb::rv_policy::take_ownership, molFromSmartsDoc);
+}
+
 //! Returns the items of \c obj as indices, or none for None.
 std::vector<int> readIndices(const nb::object &obj) {
   std::vector<int> res;
@@ -606,6 +650,7 @@ NB_MODULE(rdmolfiles, m) {
   nb::module_::import_("rdkit.Chem.v2.rdchem");
   nb::module_::import_("rdkit.Chem.rdmolfiles");
   RDKit::python::defineSmiles(m);
+  RDKit::python::defineSmarts(m);
   RDKit::python::defineRanking(m);
   RDKit::python::defineWriters(m);
   RDKit::python::defineMolBlockWriters(m);

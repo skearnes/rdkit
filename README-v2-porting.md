@@ -7,7 +7,7 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 1. Parse with `v2.MolFromSmiles(smiles)`, or convert a v1 molecule with `v2.Mol(mol)`.
 2. Replace `Chem.F(mol, ...)` with `v2.F(mol, ...)` for each function v2 binds. Arguments, keywords, and defaults are unchanged.
 3. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
-4. Convert back with `mol.ToV1()` for everything else, such as reading properties.
+4. Convert back with `mol.ToV1()` for everything else, such as writing SMARTS.
 
 ## Molecules
 
@@ -155,6 +155,26 @@ True
 
 v2 tells whether an unspecified double bond is crossed from the atom ranks of stereo perception without legacy mode, which `v2.MolFromSmiles` runs. A v1 molecule parsed with legacy perception on, v1's default, lacks those ranks, so v2 may cross a double bond in `v2.Mol(mol)` that v1 does not; turn it off with `Chem.SetUseLegacyStereoPerception(False)` before parsing to match v1.
 
+## Substructure search
+
+`MolFromSmarts`, `HasSubstructMatch`, `GetSubstructMatch`, and `GetSubstructMatches` take v1's arguments, either a `Chem.SubstructMatchParameters` or the separate ones, and give v1's matches in v1's order:
+
+```pycon
+>>> mol = v2.MolFromSmiles("CC(=O)Oc1ccccc1C(=O)O")
+>>> mol.GetSubstructMatches(v2.MolFromSmarts("[$(C=O)]O"))
+[[1, 3], [10, 12]]
+>>> params = Chem.SubstructMatchParameters()
+>>> params.maxMatches = 1
+>>> mol.GetSubstructMatches(v2.MolFromSmarts("[$(C=O)]O"), params)
+[[1, 3]]
+```
+
+Three cases raise `ValueError` where v1 gives an answer:
+
+- The parameters have a Python function, such as one from `setExtraFinalCheck`. Search `mol.ToV1()` instead.
+- `useGenericMatchers` is set and a generic atom needs rings that have not been found. Call `v2.FastFindRings(mol)` first.
+- `Match` is called on an atom with a recursive query, for which v1 returns `False`. Search for the query instead.
+
 ## Stereo and CIP labels
 
 `AssignStereochemistry`, `SetBondStereoFromDirections`, and `FindPotentialStereo` run v1's perception without legacy stereo perception, whatever `Chem.SetUseLegacyStereoPerception` says. `rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels` stores v1's CIP labels as properties:
@@ -212,4 +232,4 @@ v1's MolOps functions hold the GIL. v2's release it: calls that only read a mole
 
 ## Not bound yet
 
-Convert with `ToV1()` for properties, conformer objects, stereo and substance groups, editing, pickling, parsing anything but SMILES, and everything else outside the functions above.
+Convert with `ToV1()` for conformer objects, stereo and substance groups, pickling, parsing anything but SMILES and SMARTS, building and writing queries, and everything else outside the functions above.

@@ -41,9 +41,10 @@ auto readMol(MolHolder &holder, F &&f, bool releaseGil = true) {
 }
 
 template <class F>
-auto readMols(const std::vector<MolHolder *> &holders, F &&f) {
-  return detail::readMols<nanobind::gil_scoped_release>(holders,
-                                                        std::forward<F>(f));
+auto readMols(const std::vector<MolHolder *> &holders, F &&f,
+              bool releaseGil = true) {
+  return detail::readMols<nanobind::gil_scoped_release>(
+      holders, std::forward<F>(f), releaseGil);
 }
 
 template <class F>

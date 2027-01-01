@@ -103,6 +103,23 @@ V1Enum bondEnum(BondHandle &bond) {
   return static_cast<V1Enum>(bondField<Getter>(bond));
 }
 
+template <template <class> class Access, class Handle>
+bool hasQuery(Handle &handle) {
+  return readHandle(handle, [](const RDMol &mol, uint32_t index) {
+    return Access<const RDMol>(mol, index).hasQuery();
+  });
+}
+
+template <template <class> class Access, class Handle>
+bool matches(Handle &handle, Handle &other) {
+  return readHandles(
+      handle, other,
+      [](const RDMol &mol, uint32_t index, const RDMol &otherMol,
+         uint32_t otherIndex) {
+        return Access<const RDMol>(mol, index).Match({otherMol, otherIndex});
+      });
+}
+
 //! The indices of atoms or bonds, and the molecule's removals when they were
 //! read, which a handle needs from under the same lock.
 struct Indices {
@@ -317,6 +334,12 @@ void defineAtom(nb::module_ &m) {
             return makeHandles<BondHandle>(atom.owner, indices);
           },
           "Returns the atom's bonds.")
+      .def("HasQuery", &hasQuery<Shared::AtomHandle, AtomHandle>,
+           "Returns whether the atom has a query.")
+      .def("Match", &matches<Shared::AtomHandle, AtomHandle>, "other"_a,
+           "Returns whether another atom matches this atom's query, or this "
+           "atom if it has no query. A recursive query raises ValueError, "
+           "since only a substructure search finds its matches.")
       .def("SetAtomicNum",
            &setField<uint8_t, &AtomData::setAtomicNum, AtomHandle>, "newNum"_a)
       .def("SetFormalCharge",
@@ -467,7 +490,12 @@ void defineBond(nb::module_ &m) {
             });
           },
           "Returns the indices of the atoms that the bond's stereo refers to, "
-          "or an empty list without them.");
+          "or an empty list without them.")
+      .def("HasQuery", &hasQuery<Shared::BondHandle, BondHandle>,
+           "Returns whether the bond has a query.")
+      .def("Match", &matches<Shared::BondHandle, BondHandle>, "what"_a,
+           "Returns whether another bond matches this bond's query, or this "
+           "bond if it has no query.");
   defineProperties(bondClass);
 }
 

@@ -998,12 +998,17 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
 
   //! Returns the number of hydrogens on an atom: hydrogen atoms bonded to it
   //! (\c EXPLICIT), its implicit hydrogens (\c IMPLICIT), or both.
+  /*!
+    Implicit hydrogens that are computed need a preceding call to
+    updatePropertyCache or calcAtomImplicitValence, except on an atom with a
+    query, which has none until then.
+  */
   uint32_t getAtomNumHs(uint32_t atomIndex,
                         AtomEnums::NeighborType which) const {
     URANGE_CHECK(atomIndex, getNumAtoms());
     uint32_t res = 0;
     if (which != AtomEnums::NeighborType::EXPLICIT) {
-      res += atomData[atomIndex].getNumImplicitHs();
+      res += countImplicitHs(atomIndex);
     }
     if (which != AtomEnums::NeighborType::IMPLICIT) {
       for (uint32_t pos = atomBondStarts[atomIndex];
@@ -1016,13 +1021,14 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
     return res;
   }
   //! Returns an atom's degree: its neighbors in the graph (\c EXPLICIT), its
-  //! implicit hydrogens (\c IMPLICIT), or both.
+  //! implicit hydrogens (\c IMPLICIT), or both. Counts implicit hydrogens as
+  //! getAtomNumHs does.
   uint32_t getAtomDegree(uint32_t atomIndex,
                          AtomEnums::NeighborType which) const {
     URANGE_CHECK(atomIndex, getNumAtoms());
     uint32_t res = 0;
     if (which != AtomEnums::NeighborType::EXPLICIT) {
-      res += atomData[atomIndex].getNumImplicitHs();
+      res += countImplicitHs(atomIndex);
     }
     if (which != AtomEnums::NeighborType::IMPLICIT) {
       res += atomBondStarts[atomIndex + 1] - atomBondStarts[atomIndex];
@@ -1647,6 +1653,16 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   Ranges::IndirectRange<true, true> atomBonds(atomindex_t atomIndex) const;
 
  private:
+  //! Returns an atom's implicit hydrogens, as getAtomNumHs counts them.
+  uint32_t countImplicitHs(uint32_t atomIndex) const {
+    const AtomData &atom = atomData[atomIndex];
+    if (atom.numImplicitHs == AtomData::unsetValenceVal &&
+        hasAtomQuery(atomIndex)) {
+      return 0;
+    }
+    return atom.getNumImplicitHs();
+  }
+
   //! Removes the atoms set in \c atoms, their bonds, and the bonds set in
   //! \c bonds, then clears computed properties if \c clearComputed and
   //! anything was removed.

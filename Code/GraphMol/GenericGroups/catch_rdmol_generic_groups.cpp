@@ -211,6 +211,7 @@ M  END
   const auto useSGroups = GENERATE(true, false);
   CAPTURE(useAtomLabels, useSGroups);
   size_t numLabels = 0;
+  size_t numGroups = 0;
   for (const auto &mol : mols) {
     REQUIRE(mol);
     auto rdmol = toRDMol(*mol);
@@ -230,7 +231,10 @@ M  END
               v1Atom->getPropIfPresent(name, expected));
         CHECK(value == expected);
       }
-      numLabels += atom.hasProp(common_properties::_QueryAtomGenericLabel);
+      if (atom.hasProp(common_properties::_QueryAtomGenericLabel)) {
+        ++numLabels;
+        CHECK(!atom.hasProp(common_properties::atomLabel));
+      }
       REQUIRE(atom.hasQuery() == v1Atom->hasQuery());
       if (atom.hasQuery()) {
         CHECK(rdmol.getAtomQuery(atom.getIdx())->getDescription() ==
@@ -239,6 +243,8 @@ M  END
     }
     const auto &sgroups = rdmol.getSubstanceGroups();
     REQUIRE(sgroups.size() == getSubstanceGroups(*mol).size());
+    numGroups += sgroups.size();
   }
   CHECK(numLabels == 2u * useAtomLabels + useSGroups);
+  CHECK(numGroups == 2u - useSGroups);
 }

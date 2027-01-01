@@ -7,14 +7,15 @@ rdkit_nanobind_extension(v2rdchem
                          rdchem.cpp
                          Arrays.cpp
                          AtomBond.cpp
+                         Substruct.cpp
                          DEST Chem/v2
-                         LINK_LIBRARIES GraphMol)
+                         LINK_LIBRARIES SubstructMatch GraphMol)
 set_target_properties(v2rdchem PROPERTIES OUTPUT_NAME rdchem)
 
 rdkit_nanobind_extension(v2rdmolops
                          rdmolops.cpp
                          DEST Chem/v2
-                         LINK_LIBRARIES GraphMol)
+                         LINK_LIBRARIES GenericGroups GraphMol)
 set_target_properties(v2rdmolops PROPERTIES OUTPUT_NAME rdmolops)
 
 rdkit_nanobind_extension(v2rdmolfiles
