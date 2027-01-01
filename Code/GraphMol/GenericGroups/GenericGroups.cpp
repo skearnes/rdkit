@@ -10,7 +10,7 @@
 #include "GenericGroups.h"
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/QueryOps.h>
 #include <algorithm>
 
@@ -714,7 +714,7 @@ void convertGenericQueriesToSubstanceGroups(Shared::MolHandle<Mol> mol) {
 void convertGenericQueriesToSubstanceGroups(ROMol &mol) {
   convertGenericQueriesToSubstanceGroups(Shared::MolHandle(mol));
 }
-void convertGenericQueriesToSubstanceGroups(v2::RDMol &mol) {
+void convertGenericQueriesToSubstanceGroups(RDMol &mol) {
   convertGenericQueriesToSubstanceGroups(Shared::MolHandle(mol));
 }
 

@@ -10,7 +10,7 @@
 //
 
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <algorithm>
 #include <list>
@@ -312,7 +312,7 @@ Sort<Mol> Rule4b<Mol>::getRefSorter(
 }
 
 template class Rule4b<ROMol>;
-template class Rule4b<v2::RDMol>;
+template class Rule4b<RDMol>;
 
 }  // namespace CIPLabeler
 }  // namespace RDKit

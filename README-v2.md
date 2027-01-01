@@ -5,7 +5,6 @@ The `rdkit-v2` branch of [skearnes/rdkit](https://github.com/skearnes/rdkit) mov
 > [!IMPORTANT]
 > **Open questions for upstream review**
 >
-> - **The `RDKit::v2` namespace is taken.** v1 already declares a newer parser API in it, `RDKit::v2::SmilesParse` and `RDKit::v2::FileParsers` (`SmilesParse.h`, `FileParsers.h`), whose functions return `RWMol`. This branch puts `RDMol` and its functions in the same namespace, which is why v2's SMILES parser is `RDMolFromSmiles`. Before going upstream, either this branch's namespace gets a new name or v1's `v2` parsers come to return `RDMol`.
 > - **Raw pointers.** skearnes/rdkit#2 says to "only return unique or shared pointers". Some `RDMol` getters return raw pointers that own nothing, such as `getStereoGroups`, `getAtomMonomerInfo`, `getAtomQuery`, and `getConformerPositions`. Does the rule cover access that owns nothing?
 > - **Legacy modes.** v2 has none (below). Upstream may want them.
 > - **Parameter objects.** v2 takes v1's arguments in C++ and Python, so `MolToSmiles` takes either a `SmilesWriteParams` or v1's separate arguments for its fields, such as `kekuleSmiles=True`. Should v2 take only the object? If not, most Python arguments could become keyword-only, so that `MolToSmiles(mol, False, True)` cannot set flags by position. Either choice is separate from moving to `RDMol`.
@@ -21,11 +20,11 @@ v1's molecule, `ROMol` (and `RWMol`), is a graph of `Atom` and `Bond` objects. v
 
 ## What v2 adds
 
-v2's code is in the `RDKit::v2` namespace, in `V2/` directories beside v1's (`Code/GraphMol/V2/`, `Code/GraphMol/SmilesParse/V2/`, and so on). The `GraphMol` library includes `Code/GraphMol/V2/`. Most of the others hold only headers, which name the `RDMol` overloads in v1's libraries.
+In C++, v1 and v2 differ only in the molecule type, `ROMol` or `RDMol`, so `RDMol` and its overloads are in the `RDKit` namespace, in v1's headers and libraries. A type of `RDMol`'s own is named after it, such as `RDMolSubstanceGroup`. The `RDKit::v2` namespace is v1's newer parser API, whose functions return `RWMol`; `RDMolFromSmiles` and `RDMolFromSmarts` are in `RDKit::v2::SmilesParse` beside it.
 
-- `RDMol` (`Code/GraphMol/V2/RDMol.h`): atoms and bonds as records addressed by index, with compressed adjacency lists, conformers in one buffer, and properties stored per property.
-- Handles (`AtomHandle` and `BondHandle` in `Code/GraphMol/V2/MolAccess.h`): an atom or bond as its molecule and an index, with v1's member names. `RDMol`'s `atoms()`, `bonds()`, `atomNeighbors()`, and `atomBonds()` return them, and the shared bodies read and edit both molecule types through them.
-- `toRDMol` and `toRWMol` (`Code/GraphMol/V2/RDMolConversion.h`): copies between the types that keep atom and bond order, and queries.
+- `RDMol` (`Code/GraphMol/RDMol.h`): atoms and bonds as records addressed by index, with compressed adjacency lists, conformers in one buffer, and properties stored per property.
+- Handles (`RDMol::AtomHandle` and `RDMol::BondHandle`, in `Code/GraphMol/RDMolAccess.h`): an atom or bond as its molecule and an index, with v1's member names. `RDMol`'s `atoms()`, `bonds()`, `atomNeighbors()`, and `atomBonds()` return them, and the shared bodies read and edit both molecule types through them.
+- `toRDMol` and `toRWMol` (`Code/GraphMol/RDMolConversion.h`): copies between the types that keep atom and bond order, and queries.
 - Ports of v1's ring finding, sanitization, Kekulization, aromaticity, stereo cleanup and perception, hydrogen removal, distance matrices, subgraph enumeration, canonical ranking, CIP labeling, fingerprint generators, and SMILES, CXSMILES, and mol block writers. Each takes v1's arguments and gives v1's results, except that:
   - A v2 function never writes to a `const` molecule. What v1 stores on its input, such as the SMILES writers' output order, v2 returns. Where v1 would compute something on its input first, such as the CIP labels that the fingerprints' chirality options read, v2 raises `ValueErrorException`.
   - v2 has no depictor. v1's mol block writers compute 2D coordinates for a molecule without a conformer when `includeStereo` is set; v2's raise `ValueErrorException` instead.
@@ -101,7 +100,7 @@ Leave these out of pull requests to rdkit/rdkit:
 
 ## Temporary code
 
-Once v1's functions take `RDMol` and `ROMol` is retired, remove the conversions, the tests' comparisons with v1, v1's handle specializations (`Code/GraphMol/MolAccess.h`), and v2's copies of v1 declarations, such as `v2::SubstanceGroup` and the fingerprint generator classes. The shared bodies then need only `RDMol`.
+Once v1's functions take `RDMol` and `ROMol` is retired, remove the conversions, the tests' comparisons with v1, v1's handle specializations (`Code/GraphMol/MolAccess.h`), and `ROMol`'s versions of types that `RDMol` has its own of, such as `SubstanceGroup`. The shared bodies then need only `RDMol`.
 
 ## Merging
 

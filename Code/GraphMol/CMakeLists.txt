@@ -15,8 +15,8 @@ rdkit_library(GraphMol
         NontetrahedralStereo.cpp Atropisomers.cpp
         WedgeBonds.cpp MolProps.cpp Subset.cpp Bridgeheads.cpp
         JointRing.cpp
-        V2/RDMol.cpp V2/SubstanceGroup.cpp V2/RDMolConversion.cpp
-        V2/QueryOps.cpp
+        RDMol.cpp RDMolSubstanceGroup.cpp RDMolConversion.cpp
+        RDMolQueries.cpp
         SHARED
         LINK_LIBRARIES RDGeometryLib RDGeneral)
 target_compile_definitions(GraphMol PRIVATE RDKIT_GRAPHMOL_BUILD)
@@ -47,6 +47,13 @@ rdkit_headers(Atom.h
         QueryOps.h
         RDKitBase.h
         RDKitQueries.h
+        RDMol.h
+        RDMolAccess.h
+        RDMolConversion.h
+        RDMolEnums.h
+        RDMolQueries.h
+        RDMolStackElem.h
+        RDMolSubstanceGroup.h
         Resonance.h
         RingInfo.h
         Rings.h
@@ -223,7 +230,39 @@ rdkit_catch_test(graphmolOrganometallicsCatch catch_organometallics.cpp
 rdkit_catch_test(graphmolSGroupCatch catch_sgroups.cpp
         LINK_LIBRARIES SmilesParse FileParsers GraphMol)
 
-add_subdirectory(V2)
+# Linked into every Catch2 suite for RDMol, where it fails a test case that
+# starts a thread without the [threads] tag.
+if(RDK_BUILD_CPP_TESTS)
+  add_library(threadsTagCatch OBJECT catch_threads_tag.cpp)
+  target_link_libraries(threadsTagCatch PUBLIC Catch2::Catch2
+                        ${CMAKE_DL_LIBS})
+endif()
+
+rdkit_catch_test(rdmolCatch catch_rdmol.cpp
+        LINK_LIBRARIES GraphMol threadsTagCatch)
+
+rdkit_catch_test(rdmolConversionCatch catch_rdmol_conversion.cpp
+        LINK_LIBRARIES SmilesParse GraphMol threadsTagCatch)
+
+rdkit_catch_test(rdmolOpsCatch catch_rdmol_ops.cpp
+        LINK_LIBRARIES FileParsers SmilesParse GraphMol threadsTagCatch
+        SHARD_COUNT 8)
+
+rdkit_catch_test(rdmolCanonCatch catch_rdmol_canon.cpp
+        LINK_LIBRARIES SmilesParse GraphMol threadsTagCatch)
+
+rdkit_catch_test(molLockCatch catch_mol_lock.cpp
+        LINK_LIBRARIES GraphMol threadsTagCatch)
+if(RDK_BUILD_CPP_TESTS)
+  # A deadlock shows up as a timeout.
+  set_tests_properties(molLockCatch PROPERTIES TIMEOUT 300)
+endif()
+
+rdkit_catch_test(rdmolQueriesCatch catch_rdmol_queries.cpp
+        LINK_LIBRARIES SmilesParse GraphMol threadsTagCatch)
+
+rdkit_catch_test(rdmolStereoCatch catch_rdmol_stereo.cpp
+        LINK_LIBRARIES FileParsers SmilesParse GraphMol threadsTagCatch)
 
 rdkit_catch_test(graphmolAdjustQueryCatch catch_adjustquery.cpp
         LINK_LIBRARIES SubstructMatch FileParsers SmilesParse GraphMol)

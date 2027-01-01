@@ -15,7 +15,7 @@
 //! bond->setBondType(type).
 //!
 //! GraphMol/MolAccess.h specializes the handles for ROMol and RWMol, and
-//! GraphMol/V2/MolAccess.h for RDMol, each for the const type too. A file that
+//! GraphMol/RDMolAccess.h for RDMol, each for the const type too. A file that
 //! builds a body includes the specializations for the types it builds it for.
 //! The concepts below list the members every specialization has, and each
 //! MolAccess.h checks its specializations against them. The specializations
@@ -31,12 +31,13 @@
 //! since they change the molecule and not the handle. MolHandle's removeAtom
 //! invalidates the atom's handles.
 //!
-//! Enumerations are v1's: Atom::ChiralType, Atom::HybridizationType,
-//! Bond::BondType, Bond::BondDir, and Bond::BondStereo.
+//! Enumerations are Atom's and Bond's: Atom::ChiralType,
+//! Atom::HybridizationType, Bond::BondType, Bond::BondDir, and
+//! Bond::BondStereo.
 //!
 //! MolHandle converts to Mol &, so a body runs another algorithm by passing
 //! its handle to the function, which picks the overload for the molecule type.
-//! hasLegacyModes says whether the type follows v1's legacy switches; a body
+//! hasLegacyModes says whether the type follows the legacy switches; a body
 //! tests it with if constexpr around code that must not build for RDMol, which
 //! has no legacy modes. A body reads a switch through MolHandle's static
 //! member for it, such as useLegacyRingFinding(), which is false for RDMol.
@@ -104,7 +105,7 @@ class HandleBase {
   }
 
   Mol &mol() const { return *d_mol; }
-  //! The molecule, with v1's members.
+  //! The molecule, with ROMol's members.
   MolHandle<Mol> getOwningMol() const { return MolHandle<Mol>(mol()); }
   Descriptor descriptor() const { return d_descriptor; }
 
@@ -169,7 +170,7 @@ auto descriptorsOf(const std::vector<Handle> &handles) {
   return res;
 }
 
-//! A stereo group of a molecule, with v1's StereoGroup member names.
+//! A stereo group of a molecule, with StereoGroup's member names.
 template <class Mol>
 class StereoGroupHandle {
  public:
@@ -208,9 +209,9 @@ class StereoGroupHandle {
   unsigned int d_groupIdx;
 };
 
-//! The atom handle's members for v1's model: an explicit-hydrogen count beside
-//! the computed one, and query atoms. v2's atom handle emulates them, and a
-//! body that calls them has to change when ROMol is retired.
+//! The atom handle's members for ROMol's model: an explicit-hydrogen count
+//! beside the computed one, and query atoms. RDMol's atom handle emulates them,
+//! and a body that calls them has to change when ROMol is retired.
 template <class H>
 concept V1ModelAtomHandleApi = requires(const H atom, Atom::ValenceType which) {
   { atom.getNumExplicitHs() } -> std::same_as<unsigned int>;
@@ -363,8 +364,8 @@ concept WritableBondHandleApi =
       { bond.clearProp(key) } -> std::same_as<void>;
     };
 
-//! The molecule handle's members for v1: its legacy switches, and atoms and
-//! bonds without an owning molecule. v2's molecule handle answers them with
+//! The molecule handle's members for ROMol: its legacy switches, and atoms and
+//! bonds without an owning molecule. RDMol's molecule handle answers them with
 //! constants, and a body that calls them has to change when ROMol is retired.
 template <class Mol>
 concept V1ModelMolHandleApi = requires(const MolHandle<Mol> molecule) {
@@ -511,8 +512,8 @@ concept WritableMolHandleApi =
     };
 
 //! The members of a molecule handle that edit the molecule's graph or run
-//! the entry points that need an editable molecule: v1's RWMol and v2's
-//! molecule, not const.
+//! the entry points that need an editable molecule: RWMol and RDMol, not
+//! const.
 template <class Mol>
 concept EditableMolHandleApi =
     WritableMolHandleApi<Mol> &&

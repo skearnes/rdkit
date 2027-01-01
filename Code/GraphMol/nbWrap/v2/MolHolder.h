@@ -16,14 +16,14 @@
 
 #include <nanobind/nanobind.h>
 
-#include <GraphMol/V2/RDMol.h>
+#include <GraphMol/RDMol.h>
 
 #include <utility>
 #include <vector>
 
 #include "MolLock.h"
 
-namespace RDKit::v2::python {
+namespace RDKit::python {
 
 //! Returns the Python v2.Mol that holds \c holder. Needs the GIL.
 inline nanobind::object ownerOf(MolHolder &holder) {
@@ -60,6 +60,6 @@ auto writeMolFrom(MolHolder &target, MolHolder &source, F &&f,
 }
 //! @}
 
-}  // namespace RDKit::v2::python
+}  // namespace RDKit::python
 
 #endif

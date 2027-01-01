@@ -10,7 +10,7 @@
 //
 
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include "Sort.h"
 #include "rules/SequenceRule.h"
@@ -100,7 +100,7 @@ std::vector<std::vector<Edge<Mol> *>> Sort<Mol>::getGroups(
 }
 
 template class Sort<ROMol>;
-template class Sort<v2::RDMol>;
+template class Sort<RDMol>;
 
 }  // namespace CIPLabeler
 }  // namespace RDKit

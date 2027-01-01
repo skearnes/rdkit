@@ -25,9 +25,7 @@
 #include <GraphMol/Subgraphs/Subgraphs.h>
 
 namespace RDKit {
-namespace v2 {
 class RDMol;
-}  // namespace v2
 namespace Shared {
 template <class Mol>
 class AtomHandle;
@@ -66,8 +64,8 @@ RDKIT_FINGERPRINTS_EXPORT std::uint32_t getAtomCode(
     const Atom *atom, unsigned int branchSubtract = 0,
     bool includeChirality = false);
 //! \overload
-//! Takes the handle of an atom of an ROMol or an RDMol. With \c
-//! includeChirality, an atom of an RDMol with a chiral tag needs the
+//! Takes the handle of an atom of an ROMol or an RDMol. With
+//! \c includeChirality, an atom of an RDMol with a chiral tag needs the
 //! molecule's CIP labels, and raises ValueErrorException without them.
 template <class Mol>
 RDKIT_FINGERPRINTS_EXPORT std::uint32_t getAtomCode(
@@ -132,7 +130,7 @@ RDKIT_FINGERPRINTS_EXPORT void getConnectivityInvariants(
     bool includeRingMembership = true);
 //! \overload
 RDKIT_FINGERPRINTS_EXPORT void getConnectivityInvariants(
-    const v2::RDMol &mol, std::vector<std::uint32_t> &invars,
+    const RDMol &mol, std::vector<std::uint32_t> &invars,
     bool includeRingMembership = true);
 const std::string morganConnectivityInvariantVersion = "1.0.0";
 
@@ -172,7 +170,7 @@ RDKIT_FINGERPRINTS_EXPORT void enumerateAllPaths(
     boost::dynamic_bitset<> *ignoreAtoms = nullptr);
 //! \overload
 RDKIT_FINGERPRINTS_EXPORT void enumerateAllPaths(
-    const v2::RDMol &mol, std::map<int, std::list<std::vector<int>>> &allPaths,
+    const RDMol &mol, std::map<int, std::list<std::vector<int>>> &allPaths,
     const std::vector<std::uint32_t> *fromAtoms, bool branchedPaths, bool useHs,
     unsigned int minPath, unsigned int maxPath,
     boost::dynamic_bitset<> *ignoreAtoms = nullptr);
@@ -182,8 +180,7 @@ RDKIT_FINGERPRINTS_EXPORT void identifyQueryBonds(
     std::vector<short> &isQueryBond);
 //! \overload
 RDKIT_FINGERPRINTS_EXPORT void identifyQueryBonds(
-    const v2::RDMol &mol,
-    std::vector<Shared::BondHandle<const v2::RDMol>> &bondCache,
+    const RDMol &mol, std::vector<Shared::BondHandle<const RDMol>> &bondCache,
     std::vector<short> &isQueryBond);
 
 RDKIT_FINGERPRINTS_EXPORT std::vector<unsigned int> generateBondHashes(
@@ -193,8 +190,8 @@ RDKIT_FINGERPRINTS_EXPORT std::vector<unsigned int> generateBondHashes(
     bool useBondOrder, const std::vector<std::uint32_t> *atomInvariants);
 //! \overload
 RDKIT_FINGERPRINTS_EXPORT std::vector<unsigned int> generateBondHashes(
-    const v2::RDMol &mol, boost::dynamic_bitset<> &atomsInPath,
-    const std::vector<Shared::BondHandle<const v2::RDMol>> &bondCache,
+    const RDMol &mol, boost::dynamic_bitset<> &atomsInPath,
+    const std::vector<Shared::BondHandle<const RDMol>> &bondCache,
     const std::vector<short> &isQueryBond, const std::vector<int> &path,
     bool useBondOrder, const std::vector<std::uint32_t> *atomInvariants);
 

@@ -34,6 +34,10 @@ rdkit_catch_test(fpTestCatch catch_tests.cpp LINK_LIBRARIES Fingerprints FilePar
 
 rdkit_catch_test(fpGenTestCatch fpgen_catch_tests.cpp LINK_LIBRARIES Fingerprints FileParsers)
 
+rdkit_catch_test(rdmolFingerprintsCatch catch_rdmol_fingerprints.cpp
+                 LINK_LIBRARIES Fingerprints CIPLabeler SmilesParse GraphMol
+                 threadsTagCatch)
+
 if(RDK_BUILD_BOOST_PYTHON_WRAPPERS)
 add_subdirectory(Wrap)
 endif()
@@ -41,4 +45,3 @@ endif()
 if(RDK_BUILD_NANOBIND_WRAPPERS)
   add_subdirectory(nbWrap)
 endif()
-add_subdirectory(V2)

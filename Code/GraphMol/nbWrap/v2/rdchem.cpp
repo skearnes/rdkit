@@ -11,8 +11,8 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
 
-#include <GraphMol/V2/RDMol.h>
-#include <GraphMol/V2/RDMolConversion.h>
+#include <GraphMol/RDMol.h>
+#include <GraphMol/RDMolConversion.h>
 #include <GraphMol/ROMol.h>
 #include <GraphMol/RWMol.h>
 #include <RDGeneral/types.h>
@@ -27,7 +27,7 @@
 namespace nb = nanobind;
 using namespace nb::literals;
 
-namespace RDKit::v2::python {
+namespace RDKit::python {
 namespace {
 
 const char *molDoc = R"DOC(A molecule stored as RDKit v2's flat arrays.
@@ -276,7 +276,7 @@ void defineEditing(nb::class_<MolHolder> &mol) {
 }
 
 }  // namespace
-}  // namespace RDKit::v2::python
+}  // namespace RDKit::python
 
 NB_MODULE(rdchem, m) {
   m.doc() = "RDKit v2's molecule, with v1's Python names.";
@@ -284,9 +284,9 @@ NB_MODULE(rdchem, m) {
   // and the atom and bond enums) and v1's exception translators, which v2's
   // shared C++ exceptions go through.
   nb::module_::import_("rdkit.Chem.rdchem");
-  auto mol = RDKit::v2::python::defineMol(m);
-  RDKit::v2::python::defineAtomsAndBonds(m, mol);
-  RDKit::v2::python::defineEditing(mol);
-  RDKit::v2::python::defineArrays(mol);
-  RDKit::v2::python::defineProperties(mol);
+  auto mol = RDKit::python::defineMol(m);
+  RDKit::python::defineAtomsAndBonds(m, mol);
+  RDKit::python::defineEditing(mol);
+  RDKit::python::defineArrays(mol);
+  RDKit::python::defineProperties(mol);
 }

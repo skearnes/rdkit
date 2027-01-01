@@ -12,7 +12,7 @@
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/Rings.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <RDGeneral/types.h>
 #include <boost/container/small_vector.hpp>
 #include <boost/dynamic_bitset.hpp>
@@ -1200,16 +1200,15 @@ int countAtomElec(const Atom *at) {
   PRECONDITION(at, "bad atom");
   return countAtomElec(AtomHandle<const ROMol>(at->getOwningMol(), at));
 }
-int countAtomElec(const v2::RDMol &mol, unsigned int atomIdx) {
+int countAtomElec(const RDMol &mol, unsigned int atomIdx) {
   return countAtomElec(MolHandle(mol).getAtomWithIdx(atomIdx));
 }
 void setMMFFAromaticity(RWMol &mol) { setMMFFAromaticity(MolHandle(mol)); }
-void setMMFFAromaticity(v2::RDMol &mol) { setMMFFAromaticity(MolHandle(mol)); }
+void setMMFFAromaticity(RDMol &mol) { setMMFFAromaticity(MolHandle(mol)); }
 int setAromaticity(RWMol &mol, AromaticityModel model, int (*func)(RWMol &)) {
   return setAromaticity(MolHandle(mol), model, func);
 }
-int setAromaticity(v2::RDMol &mol, AromaticityModel model,
-                   int (*func)(v2::RDMol &)) {
+int setAromaticity(RDMol &mol, AromaticityModel model, int (*func)(RDMol &)) {
   return setAromaticity(MolHandle(mol), model, func);
 }
 };  // end of namespace MolOps

@@ -2,20 +2,20 @@
 
 `RDMol` and its supporting files come from NVIDIA's RDMol work: [rietmann-nv/rdkit@536ad1a](https://github.com/rietmann-nv/rdkit/tree/536ad1acb9c2f374738c2144f149088e3e722299) (branch `rdmol_upload`), the branch behind rdkit/rdkit#9059. This file lists what the `rdkit-v2` branch has changed in that code, so a reviewer can tell NVIDIA's work from this branch's. [README-v2.md](README-v2.md) describes v2 as a whole.
 
-Each file was copied verbatim in a commit of its own, and every change came in a later commit. To see every change to a file, diff from its copy commit, naming both its old and new paths:
+Each file was copied verbatim in a commit of its own, and every change came in a later commit. To see every change to a file, diff from its copy commit, naming its path there if it has moved since:
 
 ```bash
-git diff -M deb31fc15 rdkit-v2 -- Code/GraphMol/RDMol.h Code/GraphMol/V2/RDMol.h
+git diff -M deb31fc15 rdkit-v2 -- Code/GraphMol/RDMol.h
 ```
 
 ## Files
 
 | File on `rdkit-v2` | Copied from | Copy commit |
 |---|---|---|
-| `Code/GraphMol/V2/RDMol.h`, `RDMol.cpp` | `Code/GraphMol/RDMol.h`, `RDMol.cpp` | `deb31fc15` |
-| `Code/GraphMol/V2/catch_rdmol.cpp` | `Code/GraphMol/catch_rdmol.cpp` | `deb31fc15` |
-| `Code/GraphMol/V2/GraphMolEnums.h` | `Code/GraphMol/GraphMolEnums.h` | `deb31fc15` |
-| `Code/GraphMol/V2/SubstanceGroup.h`, `SubstanceGroup.cpp` | `Code/GraphMol/SubstanceGroup.h`, `SubstanceGroup.cpp`, the `RDMol`-owned version without its `ROMol` overloads | `d5ed26c49` |
+| `Code/GraphMol/RDMol.h`, `RDMol.cpp` | `Code/GraphMol/RDMol.h`, `RDMol.cpp` | `deb31fc15` |
+| `Code/GraphMol/catch_rdmol.cpp` | `Code/GraphMol/catch_rdmol.cpp` | `deb31fc15` |
+| `Code/GraphMol/RDMolEnums.h` | `Code/GraphMol/GraphMolEnums.h` | `deb31fc15` |
+| `Code/GraphMol/RDMolSubstanceGroup.h`, `RDMolSubstanceGroup.cpp` | `Code/GraphMol/SubstanceGroup.h`, `SubstanceGroup.cpp`, the `RDMol`-owned version without its `ROMol` overloads | `d5ed26c49` |
 | `Code/Bench/data` | `Code/Bench/data` | `58ff37afc` |
 
 Removed:
@@ -28,11 +28,11 @@ Removed:
 ## Design changes
 
 - **No `ROMol` compatibility layer** (`2892e07a5`). `RDMol` sits beside `ROMol` rather than beneath it: no `asROMol`/`asRWMol`, no `CompatibilityData`, and no `Atom`, `Bond`, `QueryAtom`, or `QueryBond`. `getAtomMonomerInfo` and `setAtomMonomerInfo` replace the monomer access that went through `Atom`.
-- **`RDKit::v2` namespace** (`537a7b6e1`). `RDMol` shares v1's `ConformerException`, `FIND_RING_TYPE`, and `StereoGroupType` rather than redefining them.
+- **v1's types where they need no change** (`537a7b6e1`). `RDMol` shares v1's `ConformerException`, `FIND_RING_TYPE`, and `StereoGroupType` rather than redefining them.
 - **v1's `RingInfo` in place of `RingInfoCache`** (`e451111b8`), so both molecule types share one ring type (rdkit/rdkit#9477).
 - **One implicit-hydrogen count** (`4581313b6`). `AtomData` keeps `numImplicitHs` and `implicitHsFixed` in place of `numExplicitHs` and `noImplicit`; `getAtomNumHs`, `getAtomDegree`, and `getAtomValence` take an `AtomEnums::NeighborType`. See README-v2.md's "Hydrogens".
-- **`const` is safe across threads** (`e58479f55`). `v2::SubstanceGroup` inherits `RDProps` privately and wraps its setters in non-`const` methods.
-- **Linear batch edit** ([#130](https://github.com/skearnes/rdkit/pull/130)). `commitBatchEdit` removes the marked bonds, then the marked atoms, in one pass each, rather than one call at a time; `v2::SubstanceGroup` gains v1's batch removal methods.
+- **`const` is safe across threads** (`e58479f55`). `RDMolSubstanceGroup` inherits `RDProps` privately and wraps its setters in non-`const` methods.
+- **Linear batch edit** ([#130](https://github.com/skearnes/rdkit/pull/130)). `commitBatchEdit` removes the marked bonds, then the marked atoms, in one pass each, rather than one call at a time; `RDMolSubstanceGroup` gains v1's batch removal methods.
 - **Property storage owns its values** ([#139](https://github.com/skearnes/rdkit/pull/139)). `PropArray` keeps its values in a vector of their family's type, and a molecule value is an `OwnedRDValue`, so properties copy, move, and destroy through their default members. Names are `std::string_view`s, so lookups allocate nothing. Array access returns nullptr unless every element is set, and `addAtomProp` and `addBondProp` fill an existing property's unset elements. `copyProp`, `copySingleProp`, and `Property`'s unused type accessors are gone.
 - **One removal path** ([#140](https://github.com/skearnes/rdkit/pull/140)). `removeAtom` and `removeBond` remove a one-element set through the batch edit's code, so `PropArray::removeElement`, `StereoGroups::removeAtomFromGroups`, and `removeBondFromGroups` are gone. The bookmark getters are `const`.
 - **One computed flag per value** ([#151](https://github.com/skearnes/rdkit/pull/151)). Each atom's and bond's value has its own flag, where NVIDIA's code has one for the whole property, so `clearComputedProps` keeps the values that are not computed. As in v1, a value set as computed stays computed until it is cleared.
@@ -48,12 +48,12 @@ Removed:
 - `getConformerAtomCapacity`, for the Python bindings' conformer arrays (`37ff1e85c`).
 - `addAtom(other, atomIndex)`, which copies an atom with its properties, query, and monomer information, for the Python bindings' `AddAtom` ([#158](https://github.com/skearnes/rdkit/pull/158)).
 - `replaceAtom`, `replaceBond`, and `insertMol`, with v1's behavior on indices instead of pointers ([#162](https://github.com/skearnes/rdkit/pull/162)).
-- `v2::QueryOps::isMetal`, `hasComplexBondTypeQuery`, `hasBondTypeQuery`, and `isComplexQuery` for atom and bond queries (`87e582f40`, `057c89df6`, `a7b178274`).
-- `Code/GraphMol/V2/QueryOps.h`: ring, recursive, and property query classes, and conversions of queries to and from v1's ([#168](https://github.com/skearnes/rdkit/pull/168)). A recursive query holds its molecule but not its matches, so threads can share it.
+- `QueryOps::isMetal`, `hasComplexBondTypeQuery`, `hasBondTypeQuery`, and `isComplexQuery` for atom and bond queries (`87e582f40`, `057c89df6`, `a7b178274`).
+- `Code/GraphMol/RDMolQueries.h`: ring and recursive query classes, and conversions of queries to and from v1's ([#168](https://github.com/skearnes/rdkit/pull/168)). A recursive query holds its molecule but not its matches, so threads can share it.
 
 ## Fixes
 
-Each has a test in `Code/GraphMol/V2/`.
+Each has a test in `Code/GraphMol/catch_rdmol*.cpp`.
 
 - Copy assignment copies queries and replaces the monomer information, and the move operations carry queries (`2892e07a5`).
 - `clear()` and the move operations leave `atomBondStarts` holding its leading entry, so adding an atom afterward stays in bounds (`2892e07a5`, `d229e5d00`).

@@ -34,9 +34,7 @@
 // #define VERBOSE_CANON 1
 
 namespace RDKit {
-namespace v2 {
 class RDMol;
-}
 namespace Canon {
 struct canon_atom;
 
@@ -124,7 +122,7 @@ struct RDKIT_GRAPHMOL_EXPORT bondholder {
 };
 using BondholderVector = boost::container::small_vector<bondholder, 4>;
 struct RDKIT_GRAPHMOL_EXPORT canon_atom {
-  const Atom *atom{nullptr};  // null when ranking a v2::RDMol
+  const Atom *atom{nullptr};  // null when ranking a RDMol
   int index{-1};
   unsigned int degree{0};
   unsigned int totalNumHs{0};
@@ -155,7 +153,7 @@ RDKIT_GRAPHMOL_EXPORT void updateAtomNeighborNumSwaps(
 //! \overload
 /*!
   For the atoms of \c mol, whose rings are \c ringInfo. new_canon.cpp
-  instantiates it for ROMol and v2::RDMol.
+  instantiates it for ROMol and RDMol.
 */
 template <class Mol>
 void updateAtomNeighborNumSwaps(
@@ -164,7 +162,7 @@ void updateAtomNeighborNumSwaps(
     std::vector<std::pair<unsigned int, unsigned int>> &result);
 
 namespace detail {
-//! The molecule itself for an ROMol, and its handle for a v2::RDMol.
+//! The molecule itself for an ROMol, and its handle for a RDMol.
 template <class Mol>
 decltype(auto) getMol(const Mol &mol) {
   if constexpr (std::is_same_v<Mol, ROMol>) {
@@ -174,7 +172,7 @@ decltype(auto) getMol(const Mol &mol) {
   }
 }
 //! The atom that atoms[idx] describes: a pointer for an ROMol, and a handle
-//! for a v2::RDMol.
+//! for a RDMol.
 template <class Mol>
 auto getAtom(const Mol &mol, const canon_atom *atoms, unsigned int idx) {
   if constexpr (std::is_same_v<Mol, ROMol>) {
@@ -959,7 +957,7 @@ RDKIT_GRAPHMOL_EXPORT void rankMolAtoms(
   has any, and otherwise finds them for the call.
 */
 RDKIT_GRAPHMOL_EXPORT void rankMolAtoms(
-    const v2::RDMol &mol, std::vector<unsigned int> &res, bool breakTies = true,
+    const RDMol &mol, std::vector<unsigned int> &res, bool breakTies = true,
     bool includeChirality = true, bool includeIsotopes = true,
     bool includeAtomMaps = true, bool includeChiralPresence = false,
     bool includeStereoGroups = true, bool useNonStereoRanks = false,
@@ -980,7 +978,7 @@ RDKIT_GRAPHMOL_EXPORT void rankFragmentAtoms(
   bitset or a symbol vector does not have one entry per atom or bond.
 */
 RDKIT_GRAPHMOL_EXPORT void rankFragmentAtoms(
-    const v2::RDMol &mol, std::vector<unsigned int> &res,
+    const RDMol &mol, std::vector<unsigned int> &res,
     const boost::dynamic_bitset<> &atomsInPlay,
     const boost::dynamic_bitset<> &bondsInPlay,
     const std::vector<std::string> *atomSymbols,
@@ -1003,7 +1001,7 @@ inline void rankFragmentAtoms(
 };
 //! \overload
 inline void rankFragmentAtoms(
-    const v2::RDMol &mol, std::vector<unsigned int> &res,
+    const RDMol &mol, std::vector<unsigned int> &res,
     const boost::dynamic_bitset<> &atomsInPlay,
     const boost::dynamic_bitset<> &bondsInPlay,
     const std::vector<std::string> *atomSymbols = nullptr,
@@ -1025,7 +1023,7 @@ RDKIT_GRAPHMOL_EXPORT void initCanonAtoms(const ROMol &mol,
                                           bool includeStereoGroups = true);
 
 namespace detail {
-// new_canon.cpp instantiates these for ROMol and v2::RDMol. ringInfo is the
+// new_canon.cpp instantiates these for ROMol and RDMol. ringInfo is the
 // molecule's own if null.
 template <class Mol>
 void initFragmentCanonAtoms(const Mol &mol,

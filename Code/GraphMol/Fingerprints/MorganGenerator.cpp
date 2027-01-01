@@ -11,8 +11,9 @@
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
-#include <GraphMol/V2/MolOps.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/Atropisomers.h>
+#include <GraphMol/Chirality.h>
 #include <GraphMol/Fingerprints/FingerprintGenerator.h>
 #include <GraphMol/Fingerprints/MorganGenerator.h>
 #include <RDGeneral/Exceptions.h>
@@ -29,7 +30,6 @@
 #include <memory>
 
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
-#include <GraphMol/Chirality.h>
 #include <GraphMol/Fingerprints/CIPLabels.h>
 
 #include <RDGeneral/BoostStartInclude.h>
@@ -55,7 +55,7 @@ std::vector<std::uint32_t> *MorganAtomInvGenerator::getAtomInvariants(
   return atomInvariants.release();
 }
 std::unique_ptr<std::vector<std::uint32_t>>
-MorganAtomInvGenerator::getAtomInvariants(const v2::RDMol &mol) const {
+MorganAtomInvGenerator::getAtomInvariants(const RDMol &mol) const {
   auto atomInvariants =
       std::make_unique<std::vector<std::uint32_t>>(mol.getNumAtoms());
   getConnectivityInvariants(mol, *atomInvariants, df_includeRingMembership);
@@ -179,9 +179,9 @@ std::vector<std::uint32_t> *MorganFeatureAtomInvGenerator::getAtomInvariants(
   return result;
 }
 std::unique_ptr<std::vector<std::uint32_t>>
-MorganFeatureAtomInvGenerator::getAtomInvariants(const v2::RDMol &) const {
+MorganFeatureAtomInvGenerator::getAtomInvariants(const RDMol &) const {
   throw ValueErrorException(
-      "Morgan's feature invariants need substructure matching, which v2 "
+      "Morgan's feature invariants need substructure matching, which RDMol "
       "does not have yet");
 }
 
@@ -238,7 +238,7 @@ std::vector<std::uint32_t> *MorganBondInvGenerator::getBondInvariants(
       .release();
 }
 std::unique_ptr<std::vector<std::uint32_t>>
-MorganBondInvGenerator::getBondInvariants(const v2::RDMol &mol) const {
+MorganBondInvGenerator::getBondInvariants(const RDMol &mol) const {
   return makeBondInvariants(MolHandle(mol), df_useBondTypes, df_useChirality);
 }
 
@@ -400,7 +400,7 @@ std::vector<Environment> makeEnvironments(
   if constexpr (!isROMol) {
     if (additionalOutput && additionalOutput->atomsPerBit) {
       distances = std::make_shared<const std::vector<double>>(
-          v2::MolOps::getDistanceMat(mol.mol()));
+          MolOps::getDistanceMat(mol.mol()));
     }
   }
   const auto addEnvironment = [&](OutputType code, unsigned int atomIdx,
@@ -622,7 +622,7 @@ MorganEnvGenerator<OutputType>::getEnvironments(
 template <typename OutputType>
 std::vector<std::unique_ptr<AtomEnvironment<OutputType>>>
 MorganEnvGenerator<OutputType>::getEnvironments(
-    const v2::RDMol &mol, FingerprintArguments *arguments,
+    const RDMol &mol, FingerprintArguments *arguments,
     const std::vector<std::uint32_t> *fromAtoms,
     const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
     const AdditionalOutput *additionalOutput,

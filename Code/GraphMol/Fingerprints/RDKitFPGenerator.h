@@ -63,7 +63,7 @@ class RDKIT_FINGERPRINTS_EXPORT RDKitFPAtomInvGenerator
   std::vector<std::uint32_t> *getAtomInvariants(
       const ROMol &mol) const override;
   std::unique_ptr<std::vector<std::uint32_t>> getAtomInvariants(
-      const v2::RDMol &mol) const override;
+      const RDMol &mol) const override;
 
   std::string infoString() const override;
   void toJSON(boost::property_tree::ptree &pt) const override;
@@ -132,7 +132,7 @@ class RDKIT_FINGERPRINTS_EXPORT RDKitFPEnvGenerator
       const std::vector<std::uint32_t> *bondInvariants,
       bool hashResults = false) const override;
   std::vector<std::unique_ptr<AtomEnvironment<OutputType>>> getEnvironments(
-      const v2::RDMol &mol, FingerprintArguments *arguments,
+      const RDMol &mol, FingerprintArguments *arguments,
       const std::vector<std::uint32_t> *fromAtoms,
       const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
       const AdditionalOutput *additionalOutput,
@@ -196,6 +196,56 @@ RDKIT_FINGERPRINTS_EXPORT FingerprintGenerator<OutputType> *getRDKitFPGenerator(
     const RDKitFPArguments &args,
     AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
     bool ownsAtomInvGen = false);
+
+//! Returns an RDKit fingerprint generator, as getRDKitFPGenerator does.
+/*!
+  The generator keeps a copy of the atom invariants generator it is given,
+  and uses RDKitFPAtomInvGenerator if it is not. Its additional output fills
+  \c atomToBits, \c atomCounts, \c bitPaths, and \c atomsPerBit.
+
+  \tparam OutputType std::uint32_t or std::uint64_t, the type of the bit IDs
+*/
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>> makeRDKitFPGenerator(
+    const RDKitFPArguments &args,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr) {
+  return std::unique_ptr<FingerprintGenerator<OutputType>>(
+      getRDKitFPGenerator<OutputType>(
+          args,
+          atomInvariantsGenerator ? atomInvariantsGenerator->clone() : nullptr,
+          true));
+}
+
+//! \overload
+/*!
+  \param minPath the fewest bonds in a path
+  \param maxPath the most bonds in a path
+  \param useHs whether paths include the molecule's explicit hydrogens
+  \param branchedPaths whether to use branched subgraphs, not only linear
+      paths
+  \param useBondOrder whether bond orders enter the path hashes
+  \param atomInvariantsGenerator if given, computes the atom invariants
+  \param countSimulation whether the bit fingerprints simulate counts
+  \param countBounds the counts at which simulated counts set each bit
+  \param fpSize the size of the bit and count fingerprints
+  \param numBitsPerFeature the number of bits each path sets in the bit
+      fingerprints
+*/
+template <typename OutputType>
+std::unique_ptr<FingerprintGenerator<OutputType>> makeRDKitFPGenerator(
+    unsigned int minPath = 1, unsigned int maxPath = 7, bool useHs = true,
+    bool branchedPaths = true, bool useBondOrder = true,
+    const AtomInvariantsGenerator *atomInvariantsGenerator = nullptr,
+    bool countSimulation = false,
+    std::vector<std::uint32_t> countBounds = {1, 2, 4, 8},
+    std::uint32_t fpSize = 2048, std::uint32_t numBitsPerFeature = 2) {
+  return std::unique_ptr<FingerprintGenerator<OutputType>>(
+      getRDKitFPGenerator<OutputType>(
+          minPath, maxPath, useHs, branchedPaths, useBondOrder,
+          atomInvariantsGenerator ? atomInvariantsGenerator->clone() : nullptr,
+          countSimulation, std::move(countBounds), fpSize, numBitsPerFeature,
+          true));
+}
 
 }  // namespace RDKitFP
 }  // namespace RDKit

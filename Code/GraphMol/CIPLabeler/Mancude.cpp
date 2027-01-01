@@ -18,7 +18,7 @@
 ///
 
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <list>
 #include <vector>
@@ -321,7 +321,7 @@ std::vector<FractionalAtomicNum> calcFracAtomNums(CIPMol<Mol> &mol) {
 }
 
 template std::vector<FractionalAtomicNum> calcFracAtomNums(CIPMol<ROMol> &);
-template std::vector<FractionalAtomicNum> calcFracAtomNums(CIPMol<v2::RDMol> &);
+template std::vector<FractionalAtomicNum> calcFracAtomNums(CIPMol<RDMol> &);
 
 }  // namespace CIPLabeler
 }  // namespace RDKit

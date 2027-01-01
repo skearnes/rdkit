@@ -9,7 +9,7 @@
 //  of the RDKit source tree.
 //
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <RDGeneral/types.h>
 
@@ -218,7 +218,7 @@ Descriptor Tetrahedral<Mol>::label(Node *node, const Rules &comp) {
 }
 
 template class Tetrahedral<ROMol>;
-template class Tetrahedral<v2::RDMol>;
+template class Tetrahedral<RDMol>;
 
 }  // namespace CIPLabeler
 }  // namespace RDKit

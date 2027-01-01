@@ -9,7 +9,7 @@
 //  of the RDKit source tree.
 //
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <GraphMol/Chirality.h>
 #include <GraphMol/Atropisomers.h>
@@ -199,7 +199,7 @@ Descriptor AtropisomerBond<Mol>::label(Node *root1, Digraph &digraph,
 }
 
 template class AtropisomerBond<ROMol>;
-template class AtropisomerBond<v2::RDMol>;
+template class AtropisomerBond<RDMol>;
 
 }  // namespace CIPLabeler
 }  // namespace RDKit

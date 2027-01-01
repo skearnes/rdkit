@@ -18,6 +18,7 @@
 #include <memory>
 
 namespace RDKit {
+class RDMol;
 class RWMol;
 class Atom;
 class Bond;
@@ -90,6 +91,36 @@ RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::Atom> AtomFromSmarts(
     const std::string &sma);
 RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::Bond> BondFromSmarts(
     const std::string &sma);
+
+//! Parses a SMILES into an RDMol, with MolFromSmiles and then toRDMol.
+/*!
+  Parses as ROMol's MolFromSmiles does, but perceives stereo with RDMol's
+  assignStereochemistry, which has no legacy mode.
+
+  Returns null for a SMILES syntax error. A CXSMILES error or a failed
+  sanitization throws as it does for MolFromSmiles.
+
+  \throws ValueErrorException if toRDMol does.
+*/
+RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDMol> RDMolFromSmiles(
+    const std::string &smi,
+    const SmilesParserParams &params = SmilesParserParams());
+
+//! Parses a SMARTS into an RDMol, with MolFromSmarts and then toRDMol.
+/*!
+  Returns null for a SMARTS syntax error. A CXSMARTS error throws as it does for
+  MolFromSmarts.
+*/
+RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDMol> RDMolFromSmarts(
+    const std::string &sma,
+    const SmartsParserParams &params = SmartsParserParams());
+
+namespace detail {
+//! Converts a molecule from ROMol's MolFromSmilesWithoutStereoPerception,
+//! parsed with \c params, and perceives its stereo as RDMolFromSmiles does.
+RDKIT_SMILESPARSE_EXPORT RDMol
+rdmolFromParsedSmiles(const RWMol &mol, const SmilesParserParams &params);
+}  // namespace detail
 
 }  // namespace SmilesParse
 }  // namespace v2

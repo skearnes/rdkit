@@ -17,9 +17,9 @@
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/Canon.h>
-#include <GraphMol/V2/MolAccess.h>
-#include <GraphMol/SmilesParse/V2/SmilesWrite.h>
+#include <GraphMol/RDMolStackElem.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/FileParsers/MolFileStereochem.h>
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/dynamic_bitset.hpp>
@@ -414,7 +414,7 @@ std::string FragmentSmilesConstruct(
   // an element's obj holds an ROMol's atom or bond as a pointer and an RDMol's
   // as a handle
   std::vector<std::conditional_t<std::is_same_v<Mol, ROMol>,
-                                 Canon::MolStackElem, v2::detail::MolStackElem>>
+                                 Canon::MolStackElem, Canon::RDMolStackElem>>
       molStack;
   // try to prevent excessive reallocation
   molStack.reserve(mol.getNumAtoms() + mol.getNumBonds());
@@ -526,17 +526,17 @@ void storeOutputOrder(const ROMol &mol, const SmilesOutputOrder &order) {
   }
 }
 
-void checkNoQueries(const v2::RDMol &mol) {
+void checkNoQueries(const RDMol &mol) {
   const MolHandle handle(mol);
   if (std::ranges::any_of(handle.atoms(),
                           [](const auto atom) { return atom.hasQuery(); })) {
     throw ValueErrorException(
-        "v2's SMILES writer does not support query atoms");
+        "RDMol's SMILES writer does not support query atoms");
   }
   if (std::ranges::any_of(handle.bonds(),
                           [](const auto bond) { return bond.hasQuery(); })) {
     throw ValueErrorException(
-        "v2's SMILES writer does not support query bonds");
+        "RDMol's SMILES writer does not support query bonds");
   }
 }
 }  // namespace
@@ -821,7 +821,7 @@ std::string MolToSmiles(const ROMol &mol, const SmilesWriteParams &params) {
   bool doingCXSmiles = false;
   return SmilesWrite::detail::MolToSmiles(mol, params, doingCXSmiles);
 }
-std::string MolToSmiles(const v2::RDMol &mol, const SmilesWriteParams &params,
+std::string MolToSmiles(const RDMol &mol, const SmilesWriteParams &params,
                         SmilesOutputOrder *order) {
   SmilesWrite::checkNoQueries(mol);
   bool doingCXSmiles = false;
@@ -912,7 +912,7 @@ std::string MolToCXSmiles(const ROMol &mol, const SmilesWriteParams &params,
                           RestoreBondDirOption restoreBondDirs) {
   return MolToCXSmiles(MolHandle(mol), params, flags, restoreBondDirs);
 }
-std::string MolToCXSmiles(const v2::RDMol &mol, const SmilesWriteParams &params,
+std::string MolToCXSmiles(const RDMol &mol, const SmilesWriteParams &params,
                           std::uint32_t flags,
                           RestoreBondDirOption restoreBondDirs) {
   SmilesWrite::checkNoQueries(mol);
@@ -948,7 +948,7 @@ std::vector<std::string> MolToRandomSmilesVect(
                                allHsExplicit);
 }
 std::vector<std::string> MolToRandomSmilesVect(
-    const v2::RDMol &mol, unsigned int numSmiles, unsigned int randomSeed,
+    const RDMol &mol, unsigned int numSmiles, unsigned int randomSeed,
     bool doIsomericSmiles, bool doKekule, bool allBondsExplicit,
     bool allHsExplicit) {
   SmilesWrite::checkNoQueries(mol);
@@ -1207,7 +1207,7 @@ std::string MolFragmentToSmiles(const ROMol &mol,
   SmilesWrite::storeOutputOrder(mol, order);
   return res;
 }
-std::string MolFragmentToSmiles(const v2::RDMol &mol,
+std::string MolFragmentToSmiles(const RDMol &mol,
                                 const SmilesWriteParams &params,
                                 const std::vector<int> &atomsToUse,
                                 const std::vector<int> *bondsToUse,
@@ -1247,7 +1247,7 @@ std::string MolFragmentToCXSmiles(const ROMol &mol,
   }
   return res;
 }
-std::string MolFragmentToCXSmiles(const v2::RDMol &mol,
+std::string MolFragmentToCXSmiles(const RDMol &mol,
                                   const SmilesWriteParams &params,
                                   const std::vector<int> &atomsToUse,
                                   const std::vector<int> *bondsToUse,
@@ -1259,7 +1259,7 @@ std::string MolFragmentToCXSmiles(const v2::RDMol &mol,
   auto res = MolFragmentToSmiles(mol, params, atomsToUse, bondsToUse,
                                  atomSymbols, bondSymbols, &outputOrder);
   // picking the wedges edits the molecule, so the extensions come from a copy
-  v2::RDMol tmol(mol);
+  RDMol tmol(mol);
   auto cxext = SmilesWrite::getCXExtensions(tmol, outputOrder);
   if (!cxext.empty()) {
     res += " " + cxext;

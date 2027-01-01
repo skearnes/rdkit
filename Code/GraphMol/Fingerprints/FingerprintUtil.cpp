@@ -10,7 +10,7 @@
 
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
 #include <GraphMol/Subgraphs/Subgraphs.h>
 #include <RDGeneral/hash/hash.hpp>
@@ -50,8 +50,8 @@ namespace {
 unsigned int piElectrons(AtomHandle<const ROMol> atom) {
   return numPiElectrons(*atom.descriptor());
 }
-unsigned int piElectrons(AtomHandle<const v2::RDMol> atom) {
-  return v2::numPiElectrons(atom.mol(), atom.getIdx());
+unsigned int piElectrons(AtomHandle<const RDMol> atom) {
+  return numPiElectrons(atom.mol(), atom.getIdx());
 }
 }  // namespace
 
@@ -109,8 +109,7 @@ std::uint32_t getAtomCode(AtomHandle<Mol> atom, unsigned int branchSubtract,
   return code;
 };
 template std::uint32_t getAtomCode(AtomHandle<const ROMol>, unsigned int, bool);
-template std::uint32_t getAtomCode(AtomHandle<const v2::RDMol>, unsigned int,
-                                   bool);
+template std::uint32_t getAtomCode(AtomHandle<const RDMol>, unsigned int, bool);
 
 std::uint32_t getAtomCode(const Atom *atom, unsigned int branchSubtract,
                           bool includeChirality) {
@@ -307,8 +306,7 @@ void getConnectivityInvariants(const ROMol &mol, std::vector<uint32_t> &invars,
                                bool includeRingMembership) {
   getConnectivityInvariants(MolHandle(mol), invars, includeRingMembership);
 }
-void getConnectivityInvariants(const v2::RDMol &mol,
-                               std::vector<uint32_t> &invars,
+void getConnectivityInvariants(const RDMol &mol, std::vector<uint32_t> &invars,
                                bool includeRingMembership) {
   getConnectivityInvariants(MolHandle(mol), invars, includeRingMembership);
 }
@@ -383,9 +381,7 @@ void findPaths(const Mol &mol, INT_PATH_LIST_MAP &allPaths,
 }
 
 const Bond *cached(BondHandle<const ROMol> bond) { return bond.descriptor(); }
-BondHandle<const v2::RDMol> cached(BondHandle<const v2::RDMol> bond) {
-  return bond;
-}
+BondHandle<const RDMol> cached(BondHandle<const RDMol> bond) { return bond; }
 
 template <class Mol, class CachedBond>
 void findQueryBonds(MolHandle<Mol> mol, std::vector<CachedBond> &bondCache,
@@ -507,7 +503,7 @@ void enumerateAllPaths(const ROMol &mol, INT_PATH_LIST_MAP &allPaths,
   findPaths(mol, allPaths, fromAtoms, branchedPaths, useHs, minPath, maxPath,
             ignoreAtoms);
 }
-void enumerateAllPaths(const v2::RDMol &mol, INT_PATH_LIST_MAP &allPaths,
+void enumerateAllPaths(const RDMol &mol, INT_PATH_LIST_MAP &allPaths,
                        const std::vector<std::uint32_t> *fromAtoms,
                        bool branchedPaths, bool useHs, unsigned int minPath,
                        unsigned int maxPath,
@@ -520,8 +516,8 @@ void identifyQueryBonds(const ROMol &mol, std::vector<const Bond *> &bondCache,
                         std::vector<short> &isQueryBond) {
   findQueryBonds(MolHandle(mol), bondCache, isQueryBond);
 }
-void identifyQueryBonds(const v2::RDMol &mol,
-                        std::vector<BondHandle<const v2::RDMol>> &bondCache,
+void identifyQueryBonds(const RDMol &mol,
+                        std::vector<BondHandle<const RDMol>> &bondCache,
                         std::vector<short> &isQueryBond) {
   findQueryBonds(MolHandle(mol), bondCache, isQueryBond);
 }
@@ -535,8 +531,8 @@ std::vector<unsigned int> generateBondHashes(
                    atomInvariants);
 }
 std::vector<unsigned int> generateBondHashes(
-    const v2::RDMol &mol, boost::dynamic_bitset<> &atomsInPath,
-    const std::vector<BondHandle<const v2::RDMol>> &bondCache,
+    const RDMol &mol, boost::dynamic_bitset<> &atomsInPath,
+    const std::vector<BondHandle<const RDMol>> &bondCache,
     const std::vector<short> &isQueryBond, const PATH_TYPE &path,
     bool useBondOrder, const std::vector<std::uint32_t> *atomInvariants) {
   return hashBonds(mol, atomsInPath, bondCache, isQueryBond, path, useBondOrder,

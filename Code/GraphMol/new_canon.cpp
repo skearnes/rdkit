@@ -14,8 +14,8 @@
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
-#include <GraphMol/V2/Rings.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/Rings.h>
 #include <algorithm>
 #include <cstring>
 #include <cassert>
@@ -409,7 +409,7 @@ template void rankWithFunctor(AtomCompareFunctor<ROMol> &, bool,
                               const boost::dynamic_bitset<> *,
                               const boost::dynamic_bitset<> *,
                               const RingInfo *);
-template void rankWithFunctor(AtomCompareFunctor<v2::RDMol> &, bool,
+template void rankWithFunctor(AtomCompareFunctor<RDMol> &, bool,
                               std::vector<int> &, bool, bool, bool,
                               const boost::dynamic_bitset<> *,
                               const boost::dynamic_bitset<> *,
@@ -789,7 +789,7 @@ template void initFragmentCanonAtoms(const ROMol &,
                                      const boost::dynamic_bitset<> &,
                                      const boost::dynamic_bitset<> &,
                                      std::span<int>, bool);
-template void initFragmentCanonAtoms(const v2::RDMol &,
+template void initFragmentCanonAtoms(const RDMol &,
                                      std::vector<Canon::canon_atom> &, bool,
                                      const std::vector<std::string> *,
                                      const std::vector<std::string> *,
@@ -952,16 +952,16 @@ template RDKIT_GRAPHMOL_EXPORT void updateAtomNeighborNumSwaps(
     const ROMol &, const RingInfo *, canon_atom *, BondholderVector &,
     unsigned int, std::vector<std::pair<unsigned int, unsigned int>> &);
 template RDKIT_GRAPHMOL_EXPORT void updateAtomNeighborNumSwaps(
-    const v2::RDMol &, const RingInfo *, canon_atom *, BondholderVector &,
+    const RDMol &, const RingInfo *, canon_atom *, BondholderVector &,
     unsigned int, std::vector<std::pair<unsigned int, unsigned int>> &);
 
 // The molecule's rings or, if fastFindRings or a fuller search has not found
 // them, rings found here and kept in foundRings. The molecule stays as it is.
-static const RingInfo *getRings(const v2::RDMol &mol, RingInfo &foundRings) {
+static const RingInfo *getRings(const RDMol &mol, RingInfo &foundRings) {
   if (mol.getRingInfo().isFindFastOrBetter()) {
     return &mol.getRingInfo();
   }
-  v2::MolOps::fastFindRings(mol, foundRings);
+  MolOps::fastFindRings(mol, foundRings);
   return &foundRings;
 }
 
@@ -1017,7 +1017,7 @@ void rankMolAtoms(const ROMol &mol, std::vector<unsigned int> &res,
     mol.getRingInfo()->reset();
   }
 }  // end of rankMolAtoms()
-void rankMolAtoms(const v2::RDMol &mol, std::vector<unsigned int> &res,
+void rankMolAtoms(const RDMol &mol, std::vector<unsigned int> &res,
                   bool breakTies, bool includeChirality, bool includeIsotopes,
                   bool includeAtomMaps, bool includeChiralPresence,
                   bool includeStereoGroups, bool useNonStereoRanks,
@@ -1101,7 +1101,7 @@ void rankFragmentAtoms(const ROMol &mol, std::vector<unsigned int> &res,
     mol.getRingInfo()->reset();
   }
 }  // end of rankFragmentAtoms()
-void rankFragmentAtoms(const v2::RDMol &mol, std::vector<unsigned int> &res,
+void rankFragmentAtoms(const RDMol &mol, std::vector<unsigned int> &res,
                        const boost::dynamic_bitset<> &atomsInPlay,
                        const boost::dynamic_bitset<> &bondsInPlay,
                        const std::vector<std::string> *atomSymbols,

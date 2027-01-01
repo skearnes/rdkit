@@ -16,7 +16,7 @@
 #include "QueryOps.h"
 #include "MonomerInfo.h"
 #include "MolAccess.h"
-#include "V2/MolAccess.h"
+#include "RDMolAccess.h"
 
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
@@ -981,7 +981,7 @@ unsigned int numPiElectrons(const Atom &atom) {
   return numPiElectrons(Shared::AtomHandle<const ROMol>(
       Shared::detail::owningMolOrEmpty(&atom), &atom));
 }
-unsigned int v2::numPiElectrons(const RDMol &mol, atomindex_t atomIndex) {
+unsigned int numPiElectrons(const RDMol &mol, atomindex_t atomIndex) {
   return RDKit::numPiElectrons(
       Shared::MolHandle(mol).getAtomWithIdx(atomIndex));
 }

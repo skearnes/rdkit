@@ -10,7 +10,7 @@
 #include "RDKitBase.h"
 #include "Bridgeheads.h"
 #include "MolAccess.h"
-#include "V2/MolAccess.h"
+#include "RDMolAccess.h"
 
 #include <iostream>
 #include <boost/dynamic_bitset.hpp>
@@ -212,8 +212,8 @@ std::vector<unsigned int> findBridgeheadAtoms(
 
 }  // namespace MolOps
 
-bool v2::detail::isAtomBridgehead(const RDMol &mol, const RingInfo &rings,
-                                  atomindex_t atomIdx) {
+bool detail::isAtomBridgehead(const RDMol &mol, const RingInfo &rings,
+                              atomindex_t atomIdx) {
   const auto atom = MolHandle(mol).getAtomWithIdx(atomIdx);
   if (atom.getDegree() < 3) {
     return false;

@@ -11,8 +11,8 @@
 #include <GraphMol/Canon.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/Canon.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolStackElem.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/new_canon.h>
 
 #include <GraphMol/SmilesParse/SmilesParseOps.h>
@@ -41,20 +41,19 @@ namespace {
 // atoms and bonds as pointers and an RDMol's as handles.
 template <class Mol>
 using StackElem = std::conditional_t<std::is_same_v<Mol, ROMol>, MolStackElem,
-                                     v2::detail::MolStackElem>;
+                                     Canon::RDMolStackElem>;
 template <class Mol>
 using Stack = std::vector<StackElem<Mol>>;
 
 // What a stack element holds for an atom or bond, and back.
 Atom *stackRef(AtomHandle<ROMol> atom) { return atom.descriptor(); }
 Bond *stackRef(BondHandle<ROMol> bond) { return bond.descriptor(); }
-AtomHandle<v2::RDMol> stackRef(AtomHandle<v2::RDMol> atom) { return atom; }
-BondHandle<v2::RDMol> stackRef(BondHandle<v2::RDMol> bond) { return bond; }
+AtomHandle<RDMol> stackRef(AtomHandle<RDMol> atom) { return atom; }
+BondHandle<RDMol> stackRef(BondHandle<RDMol> bond) { return bond; }
 BondHandle<ROMol> bondOf(MolHandle<ROMol> mol, const MolStackElem &elem) {
   return {mol.mol(), elem.obj.bond};
 }
-BondHandle<v2::RDMol> bondOf(MolHandle<v2::RDMol>,
-                             const v2::detail::MolStackElem &elem) {
+BondHandle<RDMol> bondOf(MolHandle<RDMol>, const Canon::RDMolStackElem &elem) {
   return elem.obj.bond;
 }
 
@@ -1739,10 +1738,10 @@ void canonicalizeFragment(ROMol &mol, int atomIdx,
                        atomsInPlay, bondsInPlay, bondSymbols, doIsomericSmiles,
                        doRandom, doChiralInversions);
 }
-void canonicalizeFragment(v2::RDMol &mol, int atomIdx,
+void canonicalizeFragment(RDMol &mol, int atomIdx,
                           std::vector<AtomColors> &colors,
                           const std::vector<unsigned int> &ranks,
-                          std::vector<v2::detail::MolStackElem> &molStack,
+                          std::vector<Canon::RDMolStackElem> &molStack,
                           const boost::dynamic_bitset<> *atomsInPlay,
                           const boost::dynamic_bitset<> *bondsInPlay,
                           const std::vector<std::string> *bondSymbols,
@@ -1856,7 +1855,7 @@ void canonicalizeEnhancedStereo(ROMol &mol,
                                 const std::vector<unsigned int> *atomRanks) {
   canonicalizeEnhancedStereo(MolHandle(mol), atomRanks);
 }
-void canonicalizeEnhancedStereo(v2::RDMol &mol,
+void canonicalizeEnhancedStereo(RDMol &mol,
                                 const std::vector<unsigned int> *atomRanks) {
   canonicalizeEnhancedStereo(MolHandle(mol), atomRanks);
 }

@@ -12,4 +12,5 @@ rdkit_catch_test(testSubgraphs1 testSubgraphs1.cpp LINK_LIBRARIES Subgraphs Smil
 rdkit_catch_test(testSubgraphs2 testSubgraphs2.cpp LINK_LIBRARIES SmilesParse Subgraphs)
 rdkit_catch_test(subgraphsCatch catch_tests.cpp LINK_LIBRARIES SmilesParse Subgraphs)
 
-add_subdirectory(V2)
+rdkit_catch_test(rdmolSubgraphsCatch catch_rdmol_subgraphs.cpp
+                 LINK_LIBRARIES Subgraphs SmilesParse GraphMol threadsTagCatch)

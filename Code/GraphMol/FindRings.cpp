@@ -11,7 +11,7 @@
 #include <GraphMol/Rings.h>
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/MolOps.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <RDGeneral/RDLog.h>
 #include <RDGeneral/Exceptions.h>
 
@@ -125,7 +125,7 @@ void convertToBonds(const VECT_INT_VECT &res, VECT_INT_VECT &brings,
   convertToBonds(res, brings, MolHandle(mol));
 }
 void convertToBonds(const VECT_INT_VECT &res, VECT_INT_VECT &brings,
-                    const v2::RDMol &mol) {
+                    const RDMol &mol) {
   convertToBonds(res, brings, MolHandle(mol));
 }
 }  // end of namespace RingUtils
@@ -1235,13 +1235,13 @@ int findSSSR(const ROMol &mol, VECT_INT_VECT &res, bool includeDativeBonds,
   return findSSSR(MolHandle(mol), res, includeDativeBonds,
                   includeHydrogenBonds);
 }
-int findSSSR(v2::RDMol &mol, VECT_INT_VECT *res, bool includeDativeBonds,
+int findSSSR(RDMol &mol, VECT_INT_VECT *res, bool includeDativeBonds,
              bool includeHydrogenBonds) {
   VECT_INT_VECT rings;
   return findSSSR(mol, res ? *res : rings, includeDativeBonds,
                   includeHydrogenBonds);
 }
-int findSSSR(v2::RDMol &mol, VECT_INT_VECT &res, bool includeDativeBonds,
+int findSSSR(RDMol &mol, VECT_INT_VECT &res, bool includeDativeBonds,
              bool includeHydrogenBonds) {
   return findSSSR(MolHandle(mol), res, includeDativeBonds,
                   includeHydrogenBonds);
@@ -1252,7 +1252,7 @@ int symmetrizeSSSR(ROMol &mol, VECT_INT_VECT &res,
   return symmetrizeSSSR(MolHandle(mol), mol.getRingInfo(), res, algorithm,
                         recalcSSSR, includeDativeBonds, includeHydrogenBonds);
 }
-int symmetrizeSSSR(v2::RDMol &mol, VECT_INT_VECT &res,
+int symmetrizeSSSR(RDMol &mol, VECT_INT_VECT &res,
                    SymmetrizeSSSRAlgorithm algorithm, bool recalcSSSR,
                    bool includeDativeBonds, bool includeHydrogenBonds) {
   if (algorithm == SymmetrizeSSSRAlgorithm::LEGACY) {
@@ -1265,7 +1265,7 @@ int symmetrizeSSSR(v2::RDMol &mol, VECT_INT_VECT &res,
 void fastFindRings(const ROMol &mol) {
   fastFindRings(MolHandle(mol), mol.getRingInfo());
 }
-void fastFindRings(v2::RDMol &mol) {
+void fastFindRings(RDMol &mol) {
   fastFindRings(MolHandle(mol), &mol.getRingInfo());
 }
 void findRingFamilies(const ROMol &mol, bool includeDativeBonds,
@@ -1273,14 +1273,14 @@ void findRingFamilies(const ROMol &mol, bool includeDativeBonds,
   findRingFamilies(MolHandle(mol), mol.getRingInfo(), includeDativeBonds,
                    includeHydrogenBonds);
 }
-void findRingFamilies(v2::RDMol &mol, bool includeDativeBonds,
+void findRingFamilies(RDMol &mol, bool includeDativeBonds,
                       bool includeHydrogenBonds) {
   findRingFamilies(MolHandle(mol), &mol.getRingInfo(), includeDativeBonds,
                    includeHydrogenBonds);
 }
 }  // namespace MolOps
 
-namespace v2::MolOps {
+namespace MolOps {
 void fastFindRings(const RDMol &mol, RingInfo &ringInfo) {
   RDKit::MolOps::fastFindRings(MolHandle(mol), &ringInfo);
 }
@@ -1291,6 +1291,6 @@ int symmetrizeSSSR(const RDMol &mol, RingInfo &ringInfo,
       MolHandle(mol), &ringInfo, res, SymmetrizeSSSRAlgorithm::RDL, true,
       includeDativeBonds, includeHydrogenBonds);
 }
-}  // namespace v2::MolOps
+}  // namespace MolOps
 
 }  // namespace RDKit

@@ -1254,7 +1254,7 @@ class TestMolBlockWriting(unittest.TestCase):
 
   WRITERS = ("MolToMolBlock", "MolToV2KMolBlock", "MolToV3KMolBlock")
   FILE_WRITERS = ("MolToMolFile", "MolToV3KMolFile")
-  NO_COORDINATES = ("v2's mol block writer cannot compute coordinates: the molecule needs a "
+  NO_COORDINATES = ("RDMol's mol block writer cannot compute coordinates: the molecule needs a "
                     "conformer, or includeStereo false")
 
   def setUp(self):

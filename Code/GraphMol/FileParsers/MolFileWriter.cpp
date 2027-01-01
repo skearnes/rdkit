@@ -20,7 +20,7 @@
 #include <GraphMol/Chirality.h>
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <RDGeneral/Ranking.h>
 #include <RDGeneral/LocaleSwitcher.h>
 
@@ -1527,26 +1527,26 @@ std::string writeMolBlock(const ROMol &mol, const MolWriterParams &params,
                              whichFormat, params.precision, aromaticBonds);
 }
 
-std::string writeMolBlock(const v2::RDMol &mol, const MolWriterParams &params,
+std::string writeMolBlock(const RDMol &mol, const MolWriterParams &params,
                           int confId, MolFileFormat whichFormat) {
   const MolHandle handle(mol);
   if (std::ranges::any_of(handle.atoms(),
                           [](const auto atom) { return atom.hasQuery(); })) {
     throw ValueErrorException(
-        "v2's mol block writer does not support query atoms");
+        "RDMol's mol block writer does not support query atoms");
   }
   if (std::ranges::any_of(handle.bonds(),
                           [](const auto bond) { return bond.hasQuery(); })) {
     throw ValueErrorException(
-        "v2's mol block writer does not support query bonds");
+        "RDMol's mol block writer does not support query bonds");
   }
   if (params.includeStereo && !mol.getNumConformers()) {
     throw ValueErrorException(
-        "v2's mol block writer cannot compute coordinates: the molecule needs "
+        "RDMol's mol block writer cannot compute coordinates: the molecule needs "
         "a conformer, or includeStereo false");
   }
   RDKit::Utils::LocaleSwitcher switcher;
-  v2::RDMol copy(mol);
+  RDMol copy(mol);
   boost::dynamic_bitset<> aromaticBonds(copy.getNumBonds());
   prepareMol(MolHandle(copy), params, aromaticBonds);
   return outputMolToMolBlock(MolHandle(copy), confId, whichFormat,
@@ -1560,7 +1560,7 @@ std::string MolToMolBlock(const ROMol &mol, const MolWriterParams &params,
       params.forceV3000 ? MolFileFormat::V3000 : MolFileFormat::unspecified;
   return writeMolBlock(mol, params, confId, whichFormat);
 }
-std::string MolToMolBlock(const v2::RDMol &mol, const MolWriterParams &params,
+std::string MolToMolBlock(const RDMol &mol, const MolWriterParams &params,
                           int confId) {
   MolFileFormat whichFormat =
       params.forceV3000 ? MolFileFormat::V3000 : MolFileFormat::unspecified;
@@ -1571,8 +1571,8 @@ std::string MolToV2KMolBlock(const ROMol &mol, const MolWriterParams &params,
                              int confId) {
   return writeMolBlock(mol, params, confId, MolFileFormat::V2000);
 }
-std::string MolToV2KMolBlock(const v2::RDMol &mol,
-                             const MolWriterParams &params, int confId) {
+std::string MolToV2KMolBlock(const RDMol &mol, const MolWriterParams &params,
+                             int confId) {
   return writeMolBlock(mol, params, confId, MolFileFormat::V2000);
 }
 
@@ -1594,7 +1594,7 @@ void MolToMolFile(const ROMol &mol, const std::string &fName,
   *outStream << outString;
   delete outStream;
 }
-void MolToMolFile(const v2::RDMol &mol, const std::string &fName,
+void MolToMolFile(const RDMol &mol, const std::string &fName,
                   const MolWriterParams &params, int confId) {
   const auto molBlock = MolToMolBlock(mol, params, confId);
   std::ofstream outStream(fName);

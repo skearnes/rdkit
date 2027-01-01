@@ -10,7 +10,7 @@
 //
 
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <GraphMol/MolOps.h>
 
@@ -116,7 +116,7 @@ int CIPMol<Mol>::getBondOrder(BondHandle<Mol> bond) {
 };
 
 template class CIPMol<ROMol>;
-template class CIPMol<v2::RDMol>;
+template class CIPMol<RDMol>;
 
 }  // namespace CIPLabeler
 }  // namespace RDKit

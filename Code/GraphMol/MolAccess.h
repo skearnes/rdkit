@@ -8,8 +8,8 @@
 //  of the RDKit source tree.
 //
 //! \file MolAccess.h
-//! The handles of ROMol and RWMol, through which a v1 file builds a
-//! shared algorithm body. MolHandles.h describes the members.
+//! The handles of ROMol and RWMol, through which a file builds a shared
+//! algorithm body. MolHandles.h describes the members.
 #ifndef RD_MOLACCESS_H
 #define RD_MOLACCESS_H
 
@@ -108,7 +108,7 @@ class MolHandle<Mol> {
   using StereoGroups = std::vector<StereoGroup>;
 
   static constexpr bool hasLegacyModes = true;
-  //! v1's legacy switches.
+  //! The legacy switches.
   static bool useLegacyRingFinding() {
     return MolOps::getUseLegacyRingFinding();
   }
@@ -981,12 +981,12 @@ static_assert(EditableMolHandleApi<RWMol>);
 static_assert(!EditableMolHandleApi<ROMol>);
 
 namespace detail {
-//! The handle of a v1 atom, which must belong to a molecule.
+//! The handle of an Atom, which must belong to a molecule.
 inline AtomHandle<const ROMol> handleOf(const Atom *atom) {
   PRECONDITION(atom, "bad atom");
   return {atom->getOwningMol(), atom};
 }
-//! The handle of a v1 bond. A bond that belongs to no molecule raises when
+//! The handle of a Bond. A bond that belongs to no molecule raises when
 //! its atoms are read, but has a type, stereo, and properties.
 inline BondHandle<const ROMol> handleOf(const Bond *bond) {
   PRECONDITION(bond, "bad bond");

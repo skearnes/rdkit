@@ -14,8 +14,8 @@
 
 #include <GraphMol/Chirality.h>
 #include <GraphMol/MolOps.h>
-#include <GraphMol/V2/RDMol.h>
-#include <GraphMol/V2/MolOps.h>
+#include <GraphMol/RDMol.h>
+#include <GraphMol/Atropisomers.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -29,7 +29,7 @@
 namespace nb = nanobind;
 using namespace nb::literals;
 
-namespace RDKit::v2::python {
+namespace RDKit::python {
 namespace {
 
 using RingList = std::vector<std::vector<int>>;
@@ -314,16 +314,16 @@ void defineMatrices(nb::module_ &m) {
 }
 
 }  // namespace
-}  // namespace RDKit::v2::python
+}  // namespace RDKit::python
 
 NB_MODULE(rdmolops, m) {
   m.doc() = "RDKit v2's molecule operations, with v1's Python names.";
   // v2.Mol, and v1's enums and RemoveHsParameters, which v2 shares.
   nb::module_::import_("rdkit.Chem.v2.rdchem");
   nb::module_::import_("rdkit.Chem.rdmolops");
-  RDKit::v2::python::defineSanitization(m);
-  RDKit::v2::python::defineRings(m);
-  RDKit::v2::python::defineHydrogens(m);
-  RDKit::v2::python::defineStereo(m);
-  RDKit::v2::python::defineMatrices(m);
+  RDKit::python::defineSanitization(m);
+  RDKit::python::defineRings(m);
+  RDKit::python::defineHydrogens(m);
+  RDKit::python::defineStereo(m);
+  RDKit::python::defineMatrices(m);
 }

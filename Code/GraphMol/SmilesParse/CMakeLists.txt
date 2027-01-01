@@ -84,4 +84,8 @@ rdkit_catch_test(nontetrahedralCatch nontetrahedral_tests.cpp LINK_LIBRARIES Fil
 rdkit_catch_test(v2smiTestCatch v2catch_tests.cpp LINK_LIBRARIES SmilesParse )
 rdkit_catch_test(smartsTestCatch smarts_catch_tests.cpp LINK_LIBRARIES FileParsers SmilesParse )
 
-add_subdirectory(V2)
+rdkit_catch_test(rdmolSmilesWriteCatch catch_rdmol_smiles_write.cpp
+                 LINK_LIBRARIES SmilesParse threadsTagCatch SHARD_COUNT 4)
+rdkit_catch_test(rdmolCXSmilesWriteCatch catch_rdmol_cxsmiles_write.cpp
+                 LINK_LIBRARIES SmilesParse FileParsers Depictor threadsTagCatch
+                 SHARD_COUNT 4)

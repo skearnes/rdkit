@@ -1,0 +1,181 @@
+//
+//  Copyright (C) 2026 RDKit contributors
+//
+//   @@ All Rights Reserved @@
+//  This file is part of the RDKit.
+//  The contents are covered by the terms of the BSD license
+//  which is included in the file license.txt, found at the root
+//  of the RDKit source tree.
+//
+// Tests the locks that the Python bindings hold while they use a molecule,
+// without Python, so that the rdmol-tsan CI job can run them under
+// ThreadSanitizer.
+#include <catch2/catch_all.hpp>
+
+#include <GraphMol/RDMol.h>
+#include <GraphMol/nbWrap/v2/MolLock.h>
+
+#include <atomic>
+#include <cstdint>
+#include <functional>
+#include <mutex>
+#include <thread>
+#include <utility>
+#include <vector>
+
+using namespace RDKit;
+using python::MolHolder;
+
+namespace {
+
+//! Runs the threads without a GIL, whose handoffs could hide a race.
+struct NoGil {
+  struct Hold {
+    // Defined so that a variable of this type counts as used.
+    Hold() {}
+  };
+  struct Release {
+    Release() {}
+  };
+};
+
+//! Stands in for Python's GIL, which a thread holds when it calls a binding.
+struct StandInGil {
+  static inline std::mutex gil;
+  struct Hold {
+    std::scoped_lock<std::mutex> guard{gil};
+  };
+  struct Release {
+    Release() { gil.unlock(); }
+    ~Release() { gil.lock(); }
+    Release(const Release &) = delete;
+    Release &operator=(const Release &) = delete;
+  };
+};
+
+constexpr int numRepeats = 300;
+
+//! A molecule of two atoms whose isotopes the tests keep equal.
+RDMol makeMol() {
+  RDMol res;
+  res.addAtom().setAtomicNum(6);
+  res.addAtom().setAtomicNum(6);
+  return res;
+}
+
+bool isConsistent(const RDMol &mol) {
+  return mol.getNumAtoms() >= 2 &&
+         mol.getAtom(0).getIsotope() == mol.getAtom(1).getIsotope();
+}
+
+void runThreads(const std::vector<std::function<void()>> &functions) {
+  std::vector<std::thread> threads;
+  for (const auto &function : functions) {
+    threads.emplace_back(function);
+  }
+  for (auto &thread : threads) {
+    thread.join();
+  }
+}
+
+}  // namespace
+
+TEMPLATE_TEST_CASE("Using molecules from several threads", "[threads]", NoGil,
+                   StandInGil) {
+  using Hold = typename TestType::Hold;
+  using Release = typename TestType::Release;
+  MolHolder first(makeMol());
+  MolHolder second(makeMol());
+  // Catch2's assertions are not safe to use from several threads.
+  std::atomic<int> numInconsistent{0};
+
+  // Calls that release the GIL may take it back for a while, as writing to a
+  // log that is redirected to Python does.
+  auto read = [&](MolHolder &holder, bool releaseGil) {
+    for (int i = 0; i < numRepeats; ++i) {
+      const Hold hold;
+      numInconsistent += !python::detail::readMol<Release>(
+          holder,
+          [releaseGil](const RDMol &mol) {
+            if (releaseGil) {
+              const Hold holdForLog;
+            }
+            return isConsistent(mol);
+          },
+          releaseGil);
+    }
+  };
+  auto readBoth = [&](const std::vector<MolHolder *> &holders) {
+    for (int i = 0; i < numRepeats; ++i) {
+      const Hold hold;
+      numInconsistent += !python::detail::readMols<Release>(
+          holders, [](const std::vector<const RDMol *> &mols) {
+            const Hold holdForLog;
+            bool res = true;
+            for (const RDMol *mol : mols) {
+              res = res && (mol == nullptr || isConsistent(*mol));
+            }
+            return res;
+          });
+    }
+  };
+  auto write = [&](MolHolder &holder, bool releaseGil) {
+    for (int i = 0; i < numRepeats; ++i) {
+      const Hold hold;
+      python::detail::writeMol<Release>(
+          holder,
+          [releaseGil](RDMol &mol) {
+            if (releaseGil) {
+              const Hold holdForLog;
+            }
+            for (uint32_t atom : {0, 1}) {
+              mol.getAtom(atom).setIsotope(mol.getAtom(atom).getIsotope() + 1);
+            }
+          },
+          releaseGil);
+    }
+  };
+  auto addAndRemove = [&](MolHolder &target, MolHolder &source,
+                          bool releaseGil) {
+    for (int i = 0; i < numRepeats; ++i) {
+      const Hold hold;
+      numInconsistent += !python::detail::writeMolFrom<Release>(
+          target, source,
+          [releaseGil](RDMol &mol, const RDMol &from) {
+            if (releaseGil) {
+              const Hold holdForLog;
+            }
+            mol.addAtom(from, 0);
+            return isConsistent(mol) && isConsistent(from);
+          },
+          releaseGil);
+      python::detail::writeMol<Release>(
+          target, [](RDMol &mol) { mol.removeAtom(mol.getNumAtoms() - 1); },
+          releaseGil);
+    }
+  };
+
+  runThreads({
+      [&] { read(first, true); },
+      [&] { read(second, false); },
+      [&] { readBoth({&first, nullptr, &second, &first}); },
+      [&] { readBoth({&second, &first}); },
+      [&] { write(first, true); },
+      [&] { write(first, false); },
+      [&] { write(second, false); },
+      [&] { addAndRemove(first, second, true); },
+      [&] { addAndRemove(second, first, true); },
+      [&] { addAndRemove(first, second, false); },
+      [&] { addAndRemove(second, first, false); },
+      [&] { addAndRemove(first, first, false); },
+  });
+
+  CHECK(numInconsistent == 0);
+  CHECK(first.mol.getNumAtoms() == 2);
+  CHECK(second.mol.getNumAtoms() == 2);
+  CHECK(first.mol.getAtom(0).getIsotope() == 2 * numRepeats);
+  CHECK(second.mol.getAtom(0).getIsotope() == numRepeats);
+  CHECK(first.removals.atoms == 3 * numRepeats);
+  CHECK(second.removals.atoms == 2 * numRepeats);
+  CHECK(first.removals.bonds == 0);
+}

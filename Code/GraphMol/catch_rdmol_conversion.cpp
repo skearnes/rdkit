@@ -1,0 +1,1196 @@
+//
+//  Copyright (C) 2026 RDKit contributors
+//
+//   @@ All Rights Reserved @@
+//  This file is part of the RDKit.
+//  The contents are covered by the terms of the BSD license
+//  which is included in the file license.txt, found at the root
+//  of the RDKit source tree.
+//
+#include <catch2/catch_all.hpp>
+
+#include <GraphMol/MacroAtomInfo.h>
+#include <GraphMol/MolOps.h>
+#include <GraphMol/MonomerInfo.h>
+#include <GraphMol/QueryBond.h>
+#include <GraphMol/QueryOps.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/RDMolConversion.h>
+#include <GraphMol/Atropisomers.h>
+#include <GraphMol/Chirality.h>
+#include <GraphMol/RingInfo.h>
+#include <GraphMol/rdmol_test_molecules.h>
+#include <GraphMol/SmilesParse/SmilesParse.h>
+#include <GraphMol/SmilesParse/SmartsWrite.h>
+#include <GraphMol/SmilesParse/SmilesWrite.h>
+#include <GraphMol/StereoGroup.h>
+#include <GraphMol/SubstanceGroup.h>
+#include <GraphMol/test_fixtures.h>
+
+#include <algorithm>
+#include <future>
+#include <map>
+#include <memory>
+#include <random>
+#include <set>
+#include <span>
+#include <sstream>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+using namespace RDKit;
+using Catch::Matchers::ContainsSubstring;
+using RDKit::AtomEnums::NeighborType;
+using RDKit::test::corpus;
+
+namespace {
+
+using PropMap = std::map<std::string, std::tuple<int, std::string, bool>>;
+
+//! Returns a property's type tag, value as a string, and computed flag.
+std::tuple<int, std::string, bool> describe(const RDValue &value,
+                                            bool computed) {
+  std::string text;
+  rdvalue_tostring(value, text);
+  return {static_cast<int>(value.getTag()), text, computed};
+}
+
+// Props is ROMol's RDProps or RDMolSubstanceGroup, which has RDProps's readers.
+template <typename Props>
+PropMap propsOf(const Props &props, bool skipStereochemDone = false) {
+  STR_VECT computedNames;
+  props.getPropIfPresent(RDKit::detail::computedPropName, computedNames);
+  PropMap result;
+  for (const auto &pair : props.getDict()) {
+    if (pair.key == RDKit::detail::computedPropName ||
+        (skipStereochemDone &&
+         pair.key == common_properties::_StereochemDone)) {
+      continue;
+    }
+    const bool computed = std::find(computedNames.begin(), computedNames.end(),
+                                    pair.key) != computedNames.end();
+    result[pair.key] = describe(pair.val, computed);
+  }
+  return result;
+}
+
+PropMap propsOf(const RDMol &mol, RDProperties::Scope scope,
+                uint32_t index = RDProperties::PropIterator::anyIndexMarker) {
+  PropMap result;
+  for (auto it = mol.beginProps(true, scope, index); it != mol.endProps();
+       ++it) {
+    result[it->name()] =
+        describe(it->getValueAsRDValue(index).get(), it->isComputed(index));
+  }
+  return result;
+}
+
+std::tuple<double, double, double> coordinates(const RDGeom::Point3D &point) {
+  return {point.x, point.y, point.z};
+}
+
+std::vector<int> asVector(std::span<const int> indices) {
+  return {indices.begin(), indices.end()};
+}
+
+std::map<int, std::vector<int>> sorted(
+    const std::unordered_map<int, std::vector<int>> &bookmarks) {
+  return {bookmarks.begin(), bookmarks.end()};
+}
+
+//! Checks that an ROMol and an RDMol hold the same molecule.
+void checkSame(const ROMol &expected, const RDMol &actual) {
+  REQUIRE(actual.getNumAtoms() == expected.getNumAtoms());
+  REQUIRE(actual.getNumBonds() == expected.getNumBonds());
+
+  for (const Atom *atom : expected.atoms()) {
+    const uint32_t index = atom->getIdx();
+    INFO("atom " << index);
+    const AtomData &data = actual.getAtom(index);
+    CHECK(static_cast<int>(data.getAtomicNum()) == atom->getAtomicNum());
+    CHECK(data.getImplicitHsFixed() ==
+          (atom->getNoImplicit() || atom->getNumExplicitHs() > 0));
+    CHECK(data.getFormalCharge() == atom->getFormalCharge());
+    CHECK(data.getIsotope() == atom->getIsotope());
+    CHECK(static_cast<int>(data.getChiralTag()) ==
+          static_cast<int>(atom->getChiralTag()));
+    CHECK(static_cast<int>(data.getHybridization()) ==
+          static_cast<int>(atom->getHybridization()));
+    CHECK(data.getIsAromatic() == atom->getIsAromatic());
+    CHECK(data.getNumRadicalElectrons() == atom->getNumRadicalElectrons());
+    CHECK(data.getFlags() == atom->getFlags());
+
+    REQUIRE(data.needsUpdatePropertyCache() ==
+            atom->needsUpdatePropertyCache());
+    if (!atom->needsUpdatePropertyCache()) {
+      // ROMol's hydrogens outside the graph, stored and computed, are RDMol's
+      // implicit ones.
+      const unsigned int implicitHs = atom->getTotalNumHs();
+      CHECK(actual.getAtomNumHs(index, NeighborType::IMPLICIT) == implicitHs);
+      CHECK(actual.getAtomNumHs(index, NeighborType::EXPLICIT) ==
+            atom->getTotalNumHs(true) - implicitHs);
+      CHECK(actual.getAtomNumHs(index, AtomEnums::NeighborType::ALL) ==
+            atom->getTotalNumHs(true));
+      CHECK(actual.getAtomDegree(index, NeighborType::EXPLICIT) ==
+            atom->getDegree());
+      CHECK(actual.getAtomDegree(index, NeighborType::IMPLICIT) == implicitHs);
+      CHECK(actual.getAtomDegree(index, AtomEnums::NeighborType::ALL) ==
+            atom->getTotalDegree());
+      CHECK(actual.getAtomValence(index, NeighborType::EXPLICIT) ==
+            atom->getTotalValence() - implicitHs);
+      CHECK(actual.getAtomValence(index, NeighborType::IMPLICIT) ==
+            implicitHs);
+      CHECK(actual.getAtomValence(index, AtomEnums::NeighborType::ALL) ==
+            atom->getTotalValence());
+    } else if (atom->getNoImplicit()) {
+      CHECK(data.getNumImplicitHs() == atom->getNumExplicitHs());
+    }
+
+    std::vector<uint32_t> expectedBonds;
+    std::vector<uint32_t> expectedNeighbors;
+    for (const Bond *bond : expected.atomBonds(atom)) {
+      expectedBonds.push_back(bond->getIdx());
+      expectedNeighbors.push_back(bond->getOtherAtomIdx(index));
+    }
+    const auto [bondsBegin, bondsEnd] = actual.getAtomBonds(index);
+    const auto [neighborsBegin, neighborsEnd] = actual.getAtomNeighbors(index);
+    CHECK(std::vector<uint32_t>(bondsBegin, bondsEnd) == expectedBonds);
+    CHECK(std::vector<uint32_t>(neighborsBegin, neighborsEnd) ==
+          expectedNeighbors);
+
+    CHECK(propsOf(actual, RDProperties::Scope::ATOM, index) == propsOf(*atom));
+
+    const AtomMonomerInfo *expectedInfo = atom->getMonomerInfo();
+    const AtomMonomerInfo *actualInfo = actual.getAtomMonomerInfo(index);
+    REQUIRE((actualInfo == nullptr) == (expectedInfo == nullptr));
+    if (expectedInfo != nullptr) {
+      CHECK(actualInfo->getMonomerType() == expectedInfo->getMonomerType());
+      CHECK(actualInfo->getName() == expectedInfo->getName());
+      const auto *expectedResidue =
+          dynamic_cast<const AtomPDBResidueInfo *>(expectedInfo);
+      const auto *actualResidue =
+          dynamic_cast<const AtomPDBResidueInfo *>(actualInfo);
+      REQUIRE((actualResidue == nullptr) == (expectedResidue == nullptr));
+      if (expectedResidue != nullptr) {
+        CHECK(actualResidue->getResidueName() ==
+              expectedResidue->getResidueName());
+        CHECK(actualResidue->getResidueNumber() ==
+              expectedResidue->getResidueNumber());
+        CHECK(actualResidue->getChainId() == expectedResidue->getChainId());
+      }
+    }
+  }
+
+  for (const Bond *bond : expected.bonds()) {
+    const uint32_t index = bond->getIdx();
+    INFO("bond " << index);
+    const BondData &data = actual.getBond(index);
+    CHECK(static_cast<int>(data.getBondType()) ==
+          static_cast<int>(bond->getBondType()));
+    CHECK(data.getBeginAtomIdx() == bond->getBeginAtomIdx());
+    CHECK(data.getEndAtomIdx() == bond->getEndAtomIdx());
+    CHECK(static_cast<int>(data.getBondDir()) ==
+          static_cast<int>(bond->getBondDir()));
+    CHECK(static_cast<int>(data.getStereo()) ==
+          static_cast<int>(bond->getStereo()));
+    CHECK(data.getIsAromatic() == bond->getIsAromatic());
+    CHECK(data.getIsConjugated() == bond->getIsConjugated());
+    CHECK(data.getFlags() == bond->getFlags());
+    std::vector<int> stereoAtoms;
+    if (data.hasStereoAtoms()) {
+      stereoAtoms = {static_cast<int>(data.getStereoAtoms()[0]),
+                     static_cast<int>(data.getStereoAtoms()[1])};
+    }
+    CHECK(stereoAtoms == bond->getStereoAtoms());
+    CHECK(propsOf(actual, RDProperties::Scope::BOND, index) == propsOf(*bond));
+  }
+
+  REQUIRE(actual.getNumConformers() == expected.getNumConformers());
+  uint32_t conformerIndex = 0;
+  for (auto it = expected.beginConformers(); it != expected.endConformers();
+       ++it, ++conformerIndex) {
+    const Conformer &conformer = **it;
+    const uint32_t id = actual.getConformerId(conformerIndex);
+    CHECK(id == conformer.getId());
+    CHECK(actual.is3DConformer(id) == conformer.is3D());
+    const double *positions = actual.getConformerPositions(id);
+    for (uint32_t atom = 0; atom < expected.getNumAtoms(); ++atom) {
+      const RDGeom::Point3D &position = conformer.getAtomPos(atom);
+      CHECK(positions[3 * atom] == position.x);
+      CHECK(positions[3 * atom + 1] == position.y);
+      CHECK(positions[3 * atom + 2] == position.z);
+    }
+  }
+
+  CHECK(propsOf(actual, RDProperties::Scope::MOL) == propsOf(expected, true));
+  CHECK(actual.getIsStereochemDone() ==
+        expected.hasProp(common_properties::_StereochemDone));
+
+  const auto &expectedGroups = expected.getStereoGroups();
+  const StereoGroups *actualGroups = actual.getStereoGroups();
+  REQUIRE((actualGroups == nullptr ? 0 : actualGroups->getNumGroups()) ==
+          expectedGroups.size());
+  for (uint32_t group = 0; group < expectedGroups.size(); ++group) {
+    const StereoGroup &expectedGroup = expectedGroups[group];
+    CHECK(actualGroups->getGroupType(group) == expectedGroup.getGroupType());
+    CHECK(actualGroups->getReadID(group) == expectedGroup.getReadId());
+    CHECK(actualGroups->getWriteID(group) == expectedGroup.getWriteId());
+    std::vector<uint32_t> expectedAtoms;
+    for (const Atom *atom : expectedGroup.getAtoms()) {
+      expectedAtoms.push_back(atom->getIdx());
+    }
+    std::vector<uint32_t> expectedBonds;
+    for (const Bond *bond : expectedGroup.getBonds()) {
+      expectedBonds.push_back(bond->getIdx());
+    }
+    const auto [atomsBegin, atomsEnd] = actualGroups->getAtoms(group);
+    const auto [bondsBegin, bondsEnd] = actualGroups->getBonds(group);
+    CHECK(std::vector<uint32_t>(atomsBegin, atomsEnd) == expectedAtoms);
+    CHECK(std::vector<uint32_t>(bondsBegin, bondsEnd) == expectedBonds);
+  }
+
+  const auto &expectedSGroups = getSubstanceGroups(expected);
+  const auto &actualSGroups = actual.getSubstanceGroups();
+  REQUIRE(actualSGroups.size() == expectedSGroups.size());
+  for (size_t group = 0; group < expectedSGroups.size(); ++group) {
+    const SubstanceGroup &expectedGroup = expectedSGroups[group];
+    const RDMolSubstanceGroup &actualGroup = actualSGroups[group];
+    CHECK(&actualGroup.getOwningMol() == &actual);
+    CHECK(propsOf(actualGroup) == propsOf(expectedGroup));
+    CHECK(actualGroup.getIsValid() == expectedGroup.getIsValid());
+    CHECK(actualGroup.getAtoms() == expectedGroup.getAtoms());
+    CHECK(actualGroup.getParentAtoms() == expectedGroup.getParentAtoms());
+    CHECK(actualGroup.getBonds() == expectedGroup.getBonds());
+    REQUIRE(actualGroup.getBrackets().size() ==
+            expectedGroup.getBrackets().size());
+    for (size_t i = 0; i < expectedGroup.getBrackets().size(); ++i) {
+      for (size_t corner = 0; corner < 3; ++corner) {
+        CHECK(coordinates(actualGroup.getBrackets()[i][corner]) ==
+              coordinates(expectedGroup.getBrackets()[i][corner]));
+      }
+    }
+    REQUIRE(actualGroup.getCStates().size() ==
+            expectedGroup.getCStates().size());
+    for (size_t i = 0; i < expectedGroup.getCStates().size(); ++i) {
+      CHECK(actualGroup.getCStates()[i].bondIdx ==
+            expectedGroup.getCStates()[i].bondIdx);
+      CHECK(coordinates(actualGroup.getCStates()[i].vector) ==
+            coordinates(expectedGroup.getCStates()[i].vector));
+    }
+    REQUIRE(actualGroup.getAttachPoints().size() ==
+            expectedGroup.getAttachPoints().size());
+    for (size_t i = 0; i < expectedGroup.getAttachPoints().size(); ++i) {
+      const auto &expectedPoint = expectedGroup.getAttachPoints()[i];
+      const auto &actualPoint = actualGroup.getAttachPoints()[i];
+      CHECK(actualPoint.aIdx == expectedPoint.aIdx);
+      CHECK(actualPoint.lvIdx == expectedPoint.lvIdx);
+      CHECK(actualPoint.id == expectedPoint.id);
+    }
+  }
+
+  // Copies, because the fused-ring accessors are not const.
+  RingInfo expectedRings = *expected.getRingInfo();
+  RingInfo actualRings = actual.getRingInfo();
+  REQUIRE(actualRings.isInitialized() == expectedRings.isInitialized());
+  if (expectedRings.isInitialized()) {
+    CHECK(actualRings.getRingType() == expectedRings.getRingType());
+    REQUIRE(actualRings.numRings() == expectedRings.numRings());
+    for (uint32_t ring = 0; ring < actualRings.numRings(); ++ring) {
+      CHECK(asVector(actualRings.atomRings()[ring]) ==
+            asVector(expectedRings.atomRings()[ring]));
+      CHECK(asVector(actualRings.bondRings()[ring]) ==
+            asVector(expectedRings.bondRings()[ring]));
+      CHECK(actualRings.numFusedBonds(ring) ==
+            expectedRings.numFusedBonds(ring));
+    }
+    for (const Atom *atom : expected.atoms()) {
+      CHECK(asVector(actualRings.atomMembers(atom->getIdx())) ==
+            asVector(expectedRings.atomMembers(atom->getIdx())));
+    }
+    for (const Bond *bond : expected.bonds()) {
+      CHECK(asVector(actualRings.bondMembers(bond->getIdx())) ==
+            asVector(expectedRings.bondMembers(bond->getIdx())));
+    }
+  }
+  REQUIRE(actualRings.areRingFamiliesInitialized() ==
+          expectedRings.areRingFamiliesInitialized());
+  if (expectedRings.areRingFamiliesInitialized()) {
+    CHECK(actualRings.numRingFamilies() == expectedRings.numRingFamilies());
+    CHECK(actualRings.numRelevantCycles() ==
+          expectedRings.numRelevantCycles());
+    CHECK(actualRings.atomRingFamilies() == expectedRings.atomRingFamilies());
+    CHECK(actualRings.bondRingFamilies() == expectedRings.bondRingFamilies());
+    CHECK(actualRings.atomRelevantCycles() ==
+          expectedRings.atomRelevantCycles());
+  }
+
+  auto &source = const_cast<ROMol &>(expected);
+  std::map<int, std::vector<int>> expectedAtomBookmarks;
+  for (const auto &[mark, atoms] : *source.getAtomBookmarks()) {
+    for (const Atom *atom : atoms) {
+      expectedAtomBookmarks[mark].push_back(atom->getIdx());
+    }
+  }
+  std::map<int, std::vector<int>> expectedBondBookmarks;
+  for (const auto &[mark, bonds] : *source.getBondBookmarks()) {
+    for (const Bond *bond : bonds) {
+      expectedBondBookmarks[mark].push_back(bond->getIdx());
+    }
+  }
+  CHECK(sorted(actual.getAtomBookmarks()) == expectedAtomBookmarks);
+  CHECK(sorted(actual.getBondBookmarks()) == expectedBondBookmarks);
+}
+
+//! Converts \c mol to an RDMol and back, checking each step.
+std::unique_ptr<RWMol> roundTrip(const ROMol &mol) {
+  const RDMol converted = toRDMol(mol);
+  checkSame(mol, converted);
+  auto back = std::make_unique<RWMol>(toRWMol(converted));
+  checkSame(*back, converted);
+  return back;
+}
+
+}  // namespace
+
+TEST_CASE("Round trips through RDMol keep the molecule") {
+  const std::string smiles = GENERATE(from_range(corpus()));
+  INFO(smiles);
+  const std::unique_ptr<RWMol> mol(SmilesToMol(smiles));
+  REQUIRE(mol);
+  const auto back = roundTrip(*mol);
+  CHECK(MolToCXSmiles(*back) == MolToCXSmiles(*mol));
+  // Non-canonical SMILES follows atom and bond order.
+  SmilesWriteParams params;
+  params.canonical = false;
+  CHECK(MolToSmiles(*back, params) == MolToSmiles(*mol, params));
+}
+
+TEST_CASE("Unset valence caches and ring information stay unset") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("c1ccccc1C(=O)[O-]"));
+  REQUIRE(mol);
+  mol->getAtomWithIdx(0)->clearPropertyCache();
+  mol->getRingInfo()->reset();
+  const RDMol converted = toRDMol(*mol);
+  CHECK(converted.getAtom(0).needsUpdatePropertyCache());
+  CHECK(!converted.getAtom(1).needsUpdatePropertyCache());
+  CHECK(!converted.getRingInfo().isInitialized());
+  roundTrip(*mol);
+}
+
+TEST_CASE("Explicit hydrogens on ROMol atoms become fixed counts") {
+  // Removing the hydrogen from an aromatic nitrogen leaves it one explicit
+  // hydrogen, without noImplicit.
+  const std::unique_ptr<RWMol> mol(SmilesToMol("[H]n1cccc1"));
+  REQUIRE(mol);
+  Atom *center = mol->getAtomWithIdx(0);
+  REQUIRE(center->getNumExplicitHs() == 1);
+  REQUIRE(!center->getNoImplicit());
+
+  auto check = [&mol]() {
+    const RDMol converted = toRDMol(*mol);
+    CHECK(converted.getAtom(0).getImplicitHsFixed());
+    CHECK(converted.getAtom(0).getNumImplicitHs() == 1);
+    const RWMol back = toRWMol(converted);
+    CHECK(back.getAtomWithIdx(0)->getNoImplicit());
+    CHECK(back.getAtomWithIdx(0)->getNumExplicitHs() == 1);
+    CHECK(back.getAtomWithIdx(0)->getTotalNumHs() == 1);
+    // Atoms without stored hydrogens stay computed.
+    CHECK(!converted.getAtom(1).getImplicitHsFixed());
+    CHECK(!back.getAtomWithIdx(1)->getNoImplicit());
+  };
+
+  SECTION("With a valence cache") { check(); }
+
+  SECTION("Without one") {
+    center->clearPropertyCache();
+    REQUIRE(center->needsUpdatePropertyCache());
+    check();
+    CHECK(center->needsUpdatePropertyCache());
+  }
+}
+
+TEST_CASE("Computed ROMol hydrogens join the fixed count") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("CC"));
+  REQUIRE(mol);
+  Atom *atom = mol->getAtomWithIdx(0);
+  atom->setNumExplicitHs(1);
+  mol->updatePropertyCache(false);
+  REQUIRE(atom->getTotalNumHs() == 3);
+
+  const RDMol converted = toRDMol(*mol);
+  CHECK(converted.getAtom(0).getImplicitHsFixed());
+  CHECK(converted.getAtom(0).getNumImplicitHs() == 3);
+  const RWMol back = toRWMol(converted);
+  CHECK(back.getAtomWithIdx(0)->getNoImplicit());
+  CHECK(back.getAtomWithIdx(0)->getNumExplicitHs() == 3);
+}
+
+TEST_CASE("Conversion copies cached hydrogen counts") {
+  // setAromaticity leaves the valence caches as they were, so the nitrogen of
+  // a Kekule pyrrole keeps its hydrogen once aromatic, where recomputing the
+  // counts of an aromatic nitrogen gives it none.
+  SmilesParserParams params;
+  params.sanitize = false;
+  const std::unique_ptr<RWMol> kekule(SmilesToMol("C1=CNC=C1", params));
+  REQUIRE(kekule);
+  kekule->updatePropertyCache(false);
+  constexpr uint32_t nitrogen = 2;
+
+  SECTION("ROMol to RDMol") {
+    RWMol mol(*kekule);
+    RDKit::MolOps::setAromaticity(mol);
+    REQUIRE(mol.getAtomWithIdx(nitrogen)->getIsAromatic());
+    REQUIRE(mol.getAtomWithIdx(nitrogen)->getTotalNumHs() == 1);
+    const RDMol converted = toRDMol(mol);
+    CHECK(converted.getAtomNumHs(nitrogen, AtomEnums::NeighborType::ALL) == 1);
+    roundTrip(mol);
+  }
+
+  SECTION("RDMol to ROMol") {
+    RDMol mol = toRDMol(*kekule);
+    MolOps::setAromaticity(mol);
+    REQUIRE(mol.getAtom(nitrogen).getIsAromatic());
+    REQUIRE(mol.getAtomNumHs(nitrogen, AtomEnums::NeighborType::ALL) == 1);
+    const RWMol back = toRWMol(mol);
+    CHECK(back.getAtomWithIdx(nitrogen)->getTotalNumHs() == 1);
+    checkSame(back, mol);
+  }
+}
+
+TEST_CASE("Ring families are kept") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("C12C3C4C1C5C2C3C45"));
+  REQUIRE(mol);
+  MolOps::findRingFamilies(*mol);
+  REQUIRE(mol->getRingInfo()->numRingFamilies() > 0);
+  const RDMol converted = toRDMol(*mol);
+  CHECK(converted.getRingInfo().areRingFamiliesInitialized());
+  roundTrip(*mol);
+}
+
+TEST_CASE("Properties keep their types and computed flags") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("CCO"));
+  REQUIRE(mol);
+  mol->setProp("int", 3);
+  mol->setProp("unsigned", 4u);
+  mol->setProp("double", 2.5);
+  mol->setProp("bool", true);
+  mol->setProp("string", std::string("text"));
+  mol->setProp("vector", std::vector<int>{1, 2, 3});
+  mol->setProp("computed", 7, true);
+  mol->getAtomWithIdx(0)->setAtomMapNum(5);
+  mol->getAtomWithIdx(2)->setAtomMapNum(6);
+  mol->getAtomWithIdx(1)->setProp("label", std::string("middle"));
+  mol->getAtomWithIdx(0)->setProp("rank", 1, true);
+  mol->getAtomWithIdx(1)->setProp("rank", 2, true);
+  mol->getAtomWithIdx(0)->setProp("partly", 1.5);
+  mol->getAtomWithIdx(1)->setProp("partly", 2.5, true);
+  mol->getBondWithIdx(1)->setProp("weight", 0.5);
+
+  const RDMol converted = toRDMol(*mol);
+  CHECK(converted.getAtomMapNum(0) == 5);
+  CHECK(converted.getAtomMapNum(1) == 0);
+  CHECK(converted.getAtomMapNum(2) == 6);
+  auto atomProperty = [&converted](const char *name) {
+    for (auto it = converted.beginProps(true, RDProperties::Scope::ATOM);
+         it != converted.endProps(); ++it) {
+      if (it->name() == name) {
+        return *it;
+      }
+    }
+    FAIL("no atom property " << name);
+    return RDProperties::Property();
+  };
+  CHECK(atomProperty("partly").getRawType() ==
+        RDProperties::PropertyType::DOUBLE);
+  CHECK(atomProperty("rank").isComputed(0));
+  CHECK(!atomProperty("partly").isComputed(0));
+  CHECK(atomProperty("partly").isComputed(1));
+
+  roundTrip(*mol);
+}
+
+TEST_CASE("Conformers keep their IDs and dimensionality") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("CO"));
+  REQUIRE(mol);
+  for (const auto &[id, is3D, offset] :
+       {std::tuple{5u, true, 0.0}, std::tuple{9u, false, 1.0}}) {
+    auto *conformer = new Conformer(2);
+    conformer->setId(id);
+    conformer->set3D(is3D);
+    conformer->setAtomPos(0, RDGeom::Point3D(offset, 0.25, is3D ? 1.0 : 0.0));
+    conformer->setAtomPos(1, RDGeom::Point3D(1.4 + offset, -0.5, 0.0));
+    mol->addConformer(conformer, false);
+  }
+  const RDMol converted = toRDMol(*mol);
+  CHECK(converted.getConformerId(0) == 5);
+  CHECK(converted.getConformerId(1) == 9);
+  CHECK(!converted.is3DConformer(9));
+  roundTrip(*mol);
+}
+
+TEST_CASE("Substance groups keep their contents") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("CC(C)CO"));
+  REQUIRE(mol);
+  SubstanceGroup polymer(mol.get(), "SRU");
+  polymer.setProp("LABEL", std::string("n"));
+  polymer.setProp("CONNECT", std::string("HT"));
+  polymer.addAtomWithIdx(1);
+  polymer.addAtomWithIdx(2);
+  polymer.addBondWithIdx(0);
+  polymer.addBondWithIdx(2);
+  polymer.addBracket({RDGeom::Point3D(0, 1, 0), RDGeom::Point3D(0, -1, 0),
+                      RDGeom::Point3D(0, 0, 0)});
+  polymer.addCState(0, RDGeom::Point3D(0.5, 0.5, 0));
+  addSubstanceGroup(*mol, polymer);
+
+  SubstanceGroup superatom(mol.get(), "SUP");
+  superatom.setProp("LABEL", std::string("OH"));
+  superatom.addAtomWithIdx(4);
+  superatom.addBondWithIdx(3);
+  superatom.addAttachPoint(4, 3, "1");
+  superatom.setIsValid(false);
+  addSubstanceGroup(*mol, superatom);
+
+  const auto back = roundTrip(*mol);
+  CHECK(MolToCXSmiles(*back) == MolToCXSmiles(*mol));
+}
+
+TEST_CASE("Stereo groups keep their read and write IDs") {
+  const std::unique_ptr<RWMol> mol(
+      SmilesToMol("C[C@@H](O)[C@H](C)F |o1:1,&2:3|"));
+  REQUIRE(mol);
+  std::vector<StereoGroup> groups = mol->getStereoGroups();
+  REQUIRE(groups.size() == 2);
+  groups[0].setWriteId(7);
+  groups[1].setWriteId(8);
+  mol->setStereoGroups(std::move(groups));
+  const RDMol converted = toRDMol(*mol);
+  REQUIRE(converted.getStereoGroups() != nullptr);
+  CHECK(converted.getStereoGroups()->getWriteID(0) == 7);
+  CHECK(converted.getStereoGroups()->getReadID(1) == 2);
+  roundTrip(*mol);
+}
+
+TEST_CASE("Monomer information and bookmarks are kept") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("NCC(=O)O"));
+  REQUIRE(mol);
+  mol->getAtomWithIdx(0)->setMonomerInfo(
+      new AtomPDBResidueInfo(" N  ", 1, "", "GLY", 7, "A"));
+  mol->getAtomWithIdx(1)->setMonomerInfo(new AtomMonomerInfo(
+      AtomMonomerInfo::AtomMonomerType::OTHER, "carbon"));
+  mol->setAtomBookmark(mol->getAtomWithIdx(1), 3);
+  mol->setAtomBookmark(mol->getAtomWithIdx(0), 3);
+  mol->setAtomBookmark(mol->getAtomWithIdx(4), 11);
+  mol->setBondBookmark(mol->getBondWithIdx(2), 2);
+  roundTrip(*mol);
+}
+
+TEST_CASE("Atom and bond flags are kept") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("CCO"));
+  REQUIRE(mol);
+  mol->getAtomWithIdx(1)->setFlags(0x8000000000000001ULL);
+  mol->getBondWithIdx(0)->setFlags(42);
+  roundTrip(*mol);
+}
+
+TEST_CASE("Converting a molecule RDMol cannot hold throws") {
+  SECTION("macro atom information") {
+    const std::unique_ptr<RWMol> mol(SmilesToMol("CO"));
+    REQUIRE(mol);
+    mol->getAtomWithIdx(0)->setMacroAtomInfo(new MacroAtomInfo());
+    CHECK_THROWS_WITH(
+        toRDMol(*mol),
+        ContainsSubstring("does not support macro atom information"));
+  }
+  SECTION("a conformer ID too large for RDMol") {
+    const std::unique_ptr<RWMol> mol(SmilesToMol("CO"));
+    REQUIRE(mol);
+    auto *conformer = new Conformer(2);
+    conformer->setId(3000000000u);
+    mol->addConformer(conformer, false);
+    CHECK_THROWS_WITH(toRDMol(*mol),
+                      ContainsSubstring("conformer ID 3000000000 does not fit"));
+  }
+  SECTION("bonds out of index order") {
+    const std::unique_ptr<RWMol> mol(SmilesToMol("CC(C)C"));
+    REQUIRE(mol);
+    RDMol converted = toRDMol(*mol);
+    // Swap the order of the central atom's first two bonds.
+    const uint32_t start = converted.getAtomBondStartsVector()[1];
+    auto &bonds = converted.getBondDataIndicesVector();
+    auto &neighbors = converted.getOtherAtomIndicesVector();
+    std::swap(bonds[start], bonds[start + 1]);
+    std::swap(neighbors[start], neighbors[start + 1]);
+    CHECK_THROWS_WITH(toRWMol(converted),
+                      ContainsSubstring("bonds to be in index order"));
+  }
+}
+
+namespace {
+
+using Removal = std::pair<std::vector<uint32_t>, std::vector<uint32_t>>;
+
+//! Removes \c atoms, their bonds, and \c bonds from \c mol one call at a time:
+//! the bonds, then the atoms, each in decreasing index order. Removing an
+//! atom clears computed properties if \c clearProps.
+void removeOneAtATime(RDMol &mol, const Removal &removal,
+                      bool clearProps = true) {
+  const auto &[atoms, bonds] = removal;
+  std::set<uint32_t> allBonds(bonds.begin(), bonds.end());
+  for (uint32_t atom : atoms) {
+    const auto [begin, end] = mol.getAtomBonds(atom);
+    allBonds.insert(begin, end);
+  }
+  for (auto it = allBonds.rbegin(); it != allBonds.rend(); ++it) {
+    mol.removeBond(*it);
+  }
+  const std::set<uint32_t> atomSet(atoms.begin(), atoms.end());
+  for (auto it = atomSet.rbegin(); it != atomSet.rend(); ++it) {
+    mol.removeAtom(*it, clearProps);
+  }
+}
+
+//! Removes \c atoms, their bonds, and \c bonds from ROMol's \c mol one call at
+//! a time, as removeOneAtATime does for an RDMol.
+void removeOneAtATime(RWMol &mol, const Removal &removal,
+                      bool clearProps = true) {
+  const auto &[atoms, bonds] = removal;
+  std::set<uint32_t> allBonds(bonds.begin(), bonds.end());
+  for (uint32_t atom : atoms) {
+    for (const Bond *bond : mol.atomBonds(mol.getAtomWithIdx(atom))) {
+      allBonds.insert(bond->getIdx());
+    }
+  }
+  for (auto it = allBonds.rbegin(); it != allBonds.rend(); ++it) {
+    const Bond *bond = mol.getBondWithIdx(*it);
+    mol.removeBond(bond->getBeginAtomIdx(), bond->getEndAtomIdx());
+  }
+  const std::set<uint32_t> atomSet(atoms.begin(), atoms.end());
+  for (auto it = atomSet.rbegin(); it != atomSet.rend(); ++it) {
+    mol.removeAtom(mol.getAtomWithIdx(*it), clearProps);
+  }
+}
+
+//! Removes \c atoms and \c bonds from \c mol in one batch edit.
+void removeInBatch(RDMol &mol, const Removal &removal) {
+  mol.beginBatchEdit();
+  for (uint32_t atom : removal.first) {
+    mol.removeAtom(atom);
+  }
+  for (uint32_t bond : removal.second) {
+    mol.removeBond(bond);
+  }
+  mol.commitBatchEdit();
+}
+
+//! Removes \c atoms and \c bonds from ROMol's \c mol in one batch edit.
+void removeInBatch(RWMol &mol, const Removal &removal) {
+  mol.beginBatchEdit();
+  for (uint32_t atom : removal.first) {
+    mol.removeAtom(atom);
+  }
+  for (uint32_t bond : removal.second) {
+    const Bond *removed = mol.getBondWithIdx(bond);
+    mol.removeBond(removed->getBeginAtomIdx(), removed->getEndAtomIdx());
+  }
+  mol.commitBatchEdit();
+}
+
+//! Every \c step'th index below \c count, from \c offset.
+std::vector<uint32_t> every(uint32_t count, uint32_t step, uint32_t offset) {
+  std::vector<uint32_t> result;
+  for (uint32_t i = offset; i < count; i += step) {
+    result.push_back(i);
+  }
+  return result;
+}
+
+//! Removals from \c mol: none, every atom, every bond, regular subsets, a
+//! removal that marks atoms and bonds twice, and random subsets.
+std::vector<Removal> removalsFor(const RDMol &mol, std::mt19937 &rng) {
+  const uint32_t numAtoms = mol.getNumAtoms();
+  const uint32_t numBonds = mol.getNumBonds();
+  std::vector<Removal> result{
+      {{}, {}},
+      {every(numAtoms, 1, 0), {}},
+      {{}, every(numBonds, 1, 0)},
+      {every(numAtoms, 3, 0), {}},
+      {{}, every(numBonds, 2, 1)},
+      {every(numAtoms, 4, 1), every(numBonds, 3, 2)},
+  };
+  if (numAtoms > 1 && numBonds > 0) {
+    result.push_back({{numAtoms - 1, 0, numAtoms - 1}, {0, 0}});
+  }
+  for (int trial = 0; trial < 6; ++trial) {
+    Removal removal;
+    for (uint32_t atom = 0; atom < numAtoms; ++atom) {
+      if (rng() % 100 < 30) {
+        removal.first.push_back(atom);
+      }
+    }
+    for (uint32_t bond = 0; bond < numBonds; ++bond) {
+      if (rng() % 100 < 25) {
+        removal.second.push_back(bond);
+      }
+    }
+    result.push_back(std::move(removal));
+  }
+  return result;
+}
+
+//! Molecules carrying the state that removing atoms and bonds updates.
+std::vector<std::unique_ptr<RWMol>> batchEditInputs() {
+  std::vector<std::string> smiles = corpus();
+  smiles.insert(smiles.end(),
+                {"CCC(C)C(C)CC |Sg:n:2,3::ht,Sg:n:4,5::hh|",
+                 "CCOCC |SgD:2:PieceName:val::::,SgD:0,1:other:x::::|",
+                 "CCO |atomProp:0.p1.5:2.p2.x|",
+                 "C[C@H](F)C[C@@H](Cl)C[C@H](Br)C |o1:1,&1:4,&2:7|",
+                 "C/C=C/C=C/C", "C1CC2CCC1CC2", "c1ccccc1.C[Fe]"});
+  std::vector<std::unique_ptr<RWMol>> mols;
+  for (const auto &text : smiles) {
+    std::unique_ptr<RWMol> mol(SmilesToMol(text));
+    REQUIRE(mol);
+    mols.push_back(std::move(mol));
+  }
+
+  // Hydrogens, conformers, and computed properties.
+  auto withHs = std::make_unique<RWMol>(*mols[5]);
+  MolOps::addHs(*withHs);
+  auto *conformer = new Conformer(withHs->getNumAtoms());
+  for (uint32_t i = 0; i < withHs->getNumAtoms(); ++i) {
+    conformer->setAtomPos(i, RDGeom::Point3D(i, 2.0 * i, -1.0 * i));
+  }
+  withHs->addConformer(conformer, true);
+  auto *second = new Conformer(*conformer);
+  second->setId(9);
+  second->set3D(false);
+  withHs->addConformer(second, false);
+  withHs->getAtomWithIdx(1)->setProp("rank", 2, true);
+  withHs->getAtomWithIdx(4)->setProp("rank", 5, true);
+  withHs->getBondWithIdx(2)->setProp("weight", 0.5, true);
+  withHs->getBondWithIdx(3)->setProp("label", std::string("kept"));
+  mols.push_back(std::move(withHs));
+
+  // Nested substance groups, a superatom, and a polymer's crossing state.
+  std::unique_ptr<RWMol> grouped(SmilesToMol("CC(C)COCC"));
+  REQUIRE(grouped);
+  SubstanceGroup polymer(grouped.get(), "SRU");
+  polymer.setProp("index", 1u);
+  polymer.addAtomWithIdx(1);
+  polymer.addAtomWithIdx(2);
+  polymer.addBondWithIdx(0);
+  polymer.addBondWithIdx(2);
+  polymer.addCState(0, RDGeom::Point3D(0.5, 0.5, 0));
+  addSubstanceGroup(*grouped, polymer);
+  SubstanceGroup child(grouped.get(), "DAT");
+  child.setProp("index", 2u);
+  child.setProp("PARENT", 1u);
+  child.addAtomWithIdx(5);
+  addSubstanceGroup(*grouped, child);
+  SubstanceGroup grandchild(grouped.get(), "DAT");
+  grandchild.setProp("index", 3u);
+  grandchild.setProp("PARENT", 2u);
+  grandchild.addAtomWithIdx(6);
+  addSubstanceGroup(*grouped, grandchild);
+  SubstanceGroup superatom(grouped.get(), "SUP");
+  superatom.addAtomWithIdx(4);
+  superatom.addBondWithIdx(3);
+  superatom.addAttachPoint(4, 3, "1");
+  addSubstanceGroup(*grouped, superatom);
+  mols.push_back(std::move(grouped));
+
+  // Stereo groups with bonds, as atropisomers have.
+  std::unique_ptr<RWMol> axial(SmilesToMol("C[C@H](F)CC(C)CC(Br)CC"));
+  REQUIRE(axial);
+  std::vector<StereoGroup> stereoGroups;
+  stereoGroups.emplace_back(
+      StereoGroupType::STEREO_OR, std::vector<Atom *>{axial->getAtomWithIdx(1)},
+      std::vector<Bond *>{axial->getBondWithIdx(3), axial->getBondWithIdx(7)},
+      1);
+  stereoGroups.emplace_back(
+      StereoGroupType::STEREO_AND, std::vector<Atom *>{},
+      std::vector<Bond *>{axial->getBondWithIdx(5), axial->getBondWithIdx(8)},
+      1);
+  axial->setStereoGroups(std::move(stereoGroups));
+  mols.push_back(std::move(axial));
+
+  // Monomer information and bookmarks.
+  std::unique_ptr<RWMol> residue(SmilesToMol("NCC(=O)OCC"));
+  REQUIRE(residue);
+  residue->getAtomWithIdx(0)->setMonomerInfo(
+      new AtomPDBResidueInfo(" N  ", 1, "", "GLY", 7, "A"));
+  residue->getAtomWithIdx(3)->setMonomerInfo(
+      new AtomMonomerInfo(AtomMonomerInfo::AtomMonomerType::OTHER, "oxygen"));
+  residue->getAtomWithIdx(6)->setMonomerInfo(
+      new AtomPDBResidueInfo(" C  ", 7, "", "ETH", 8, "B"));
+  residue->setAtomBookmark(residue->getAtomWithIdx(1), 3);
+  residue->setAtomBookmark(residue->getAtomWithIdx(0), 3);
+  residue->setAtomBookmark(residue->getAtomWithIdx(5), 3);
+  residue->setAtomBookmark(residue->getAtomWithIdx(4), 11);
+  residue->setBondBookmark(residue->getBondWithIdx(2), 2);
+  residue->setBondBookmark(residue->getBondWithIdx(5), 2);
+  residue->setBondBookmark(residue->getBondWithIdx(0), 4);
+  mols.push_back(std::move(residue));
+
+  // A mol file bond to several of a ring's atoms.
+  auto &haptic = *mols[corpus().size() + 6];
+  haptic.getBondWithIdx(6)->setProp(common_properties::_MolFileBondEndPts,
+                                    std::string("(4 1 3 4 6)"));
+  haptic.getBondWithIdx(6)->setProp(common_properties::_MolFileBondAttach,
+                                    std::string("ALL"));
+  return mols;
+}
+
+}  // namespace
+
+TEST_CASE("Removing atoms and bonds matches ROMol") {
+  std::mt19937 rng(42);
+  for (const auto &mol : batchEditInputs()) {
+    const RDMol original = toRDMol(*mol);
+    for (const auto &removal : removalsFor(original, rng)) {
+      CAPTURE(MolToCXSmiles(*mol), removal.first, removal.second);
+      {
+        INFO("in a batch edit");
+        RWMol expected(*mol);
+        removeInBatch(expected, removal);
+        RDMol actual(original);
+        removeInBatch(actual, removal);
+        checkSame(expected, actual);
+      }
+      for (bool clearProps : {true, false}) {
+        INFO("one call at a time, clearProps " << clearProps);
+        RWMol expected(*mol);
+        removeOneAtATime(expected, removal, clearProps);
+        if (!removal.first.empty()) {
+          // RDMol resets its ring information whenever it removes an atom;
+          // ROMol keeps it, unrenumbered, after removing an atom with no bonds.
+          expected.getRingInfo()->reset();
+        }
+        RDMol actual(original);
+        removeOneAtATime(actual, removal, clearProps);
+        checkSame(expected, actual);
+      }
+    }
+  }
+}
+
+TEST_CASE("Removing a conformer keeps the others in order, as ROMol does") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("CO"));
+  REQUIRE(mol);
+  for (bool sequentialIds : {true, false}) {
+    for (uint32_t removed = 0; removed < 3; ++removed) {
+      CAPTURE(sequentialIds, removed);
+      RWMol expected(*mol);
+      for (uint32_t i = 0; i < 3; ++i) {
+        auto *conformer = new Conformer(2);
+        conformer->setAtomPos(0, RDGeom::Point3D(i, 0.0, 0.0));
+        conformer->setAtomPos(1, RDGeom::Point3D(0.0, i, 1.0));
+        conformer->setId(sequentialIds ? i : 5 + 2 * i);
+        expected.addConformer(conformer, false);
+      }
+      RDMol actual = toRDMol(expected);
+      const uint32_t id = sequentialIds ? removed : 5 + 2 * removed;
+      expected.removeConformer(id);
+      actual.removeConformer(id);
+      checkSame(expected, actual);
+    }
+  }
+}
+
+TEST_CASE("Removing hydrogens clears the stereo-done state, as ROMol does") {
+  std::unique_ptr<RWMol> expected(SmilesToMol("F[C@H](Cl)C"));
+  REQUIRE(expected);
+  MolOps::addHs(*expected);
+  expected->setProp(common_properties::_StereochemDone, 1, true);
+  RDMol actual = toRDMol(*expected);
+  REQUIRE(actual.getIsStereochemDone());
+  MolOps::removeHs(*expected, MolOps::RemoveHsParameters());
+  MolOps::removeHs(actual);
+  CHECK(!expected->hasProp(common_properties::_StereochemDone));
+  CHECK(!actual.getIsStereochemDone());
+}
+
+TEST_CASE("A batch edit keeps the remaining atoms' and bonds' queries") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("CCOCCN"));
+  REQUIRE(mol);
+  const auto describe = [](const RDMol &rdmol) {
+    std::vector<std::string> result;
+    for (uint32_t atom = 0; atom < rdmol.getNumAtoms(); ++atom) {
+      const auto *query = rdmol.getAtomQuery(atom);
+      result.push_back(query ? query->getDescription() : "");
+    }
+    for (uint32_t bond = 0; bond < rdmol.getNumBonds(); ++bond) {
+      const auto *query = rdmol.getBondQuery(bond);
+      result.push_back(query ? query->getDescription() : "");
+    }
+    return result;
+  };
+  RDMol original = toRDMol(*mol);
+  for (uint32_t atom : {0u, 2u, 3u, 5u}) {
+    auto query = std::make_unique<RDMol::QUERYATOM_QUERY>();
+    query->setDescription("atom " + std::to_string(atom));
+    original.setAtomQuery(atom, std::move(query));
+  }
+  for (uint32_t bond : {1u, 2u, 4u}) {
+    auto query = std::make_unique<RDMol::QUERYBOND_QUERY>();
+    query->setDescription("bond " + std::to_string(bond));
+    original.setBondQuery(bond, std::move(query));
+  }
+  const Removal removal{{2}, {4}};
+  RDMol expected(original);
+  removeOneAtATime(expected, removal);
+  RDMol actual(original);
+  removeInBatch(actual, removal);
+  CHECK(describe(actual) == describe(expected));
+  CHECK(describe(actual) ==
+        std::vector<std::string>{"atom 0", "", "atom 3", "", "atom 5", "", ""});
+}
+
+#ifdef RDK_BUILD_THREADSAFE_SSS
+namespace {
+
+//! Returns what const RDMol methods, and the functions that take a const
+//! RDMol, report about \c mol, as text.
+std::string describeConst(const RDMol &mol) {
+  using RDProperties::Scope;
+  std::ostringstream out;
+  auto write = [&out](const PropMap &props) {
+    for (const auto &[name, value] : props) {
+      const auto &[tag, text, computed] = value;
+      out << name << '=' << tag << ':' << text << ':' << computed << ' ';
+    }
+    out << '\n';
+  };
+  write(propsOf(mol, Scope::MOL));
+  for (uint32_t atom = 0; atom < mol.getNumAtoms(); ++atom) {
+    out << mol.hasAtomValenceViolation(atom);
+    if (!mol.getAtom(atom).needsUpdatePropertyCache()) {
+      out << ' ' << mol.getAtomNumHs(atom, AtomEnums::NeighborType::ALL) << ' '
+          << mol.getAtomDegree(atom, AtomEnums::NeighborType::ALL) << ' '
+          << mol.getAtomValence(atom, AtomEnums::NeighborType::ALL);
+    }
+    out << ' ';
+    write(propsOf(mol, Scope::ATOM, atom));
+  }
+  for (uint32_t bond = 0; bond < mol.getNumBonds(); ++bond) {
+    write(propsOf(mol, Scope::BOND, bond));
+  }
+  for (const auto &group : mol.getSubstanceGroups()) {
+    write(propsOf(group));
+  }
+  for (const double distance : MolOps::getDistanceMat(mol, true, true)) {
+    out << distance << ' ';
+  }
+  out << '\n';
+  // The conversion reads atoms, bonds, conformers, rings, and groups.
+  out << MolToCXSmiles(toRWMol(mol));
+  return out.str();
+}
+
+}  // namespace
+
+TEST_CASE("Const RDMol methods and functions can run on several threads",
+          "[threads]") {
+  std::vector<std::unique_ptr<RWMol>> sources;
+  for (const auto &smiles : corpus()) {
+    sources.emplace_back(SmilesToMol(smiles));
+  }
+  auto &withGroup = sources.emplace_back(SmilesToMol("CCO"));
+  REQUIRE(withGroup);
+  SubstanceGroup group(withGroup.get(), "DAT");
+  group.setProp("FIELDNAME", std::string("label"));
+  group.addAtomWithIdx(2);
+  addSubstanceGroup(*withGroup, group);
+
+  constexpr int numThreads = 4;
+  for (const auto &source : sources) {
+    REQUIRE(source);
+    INFO(MolToCXSmiles(*source));
+    const RDMol mol = toRDMol(*source);
+    const std::string expected = describeConst(mol);
+    std::vector<std::future<std::string>> results;
+    for (int thread = 0; thread < numThreads; ++thread) {
+      results.push_back(
+          std::async(std::launch::async, describeConst, std::cref(mol)));
+    }
+    // Catch2 assertions are not thread-safe, so they run here.
+    for (auto &result : results) {
+      CHECK(result.get() == expected);
+    }
+  }
+}
+#endif
+
+TEST_CASE("Empty molecules convert") {
+  const RWMol empty;
+  const RDMol converted = toRDMol(empty);
+  CHECK(converted.getNumAtoms() == 0);
+  roundTrip(empty);
+}
+
+TEST_CASE("Bond valence contributions match ROMol") {
+  const int type = GENERATE(range(0, int(Bond::ZERO) + 1));
+  const auto bondType = static_cast<Bond::BondType>(type);
+  INFO(bondType);
+  RWMol mol;
+  mol.addAtom(new Atom(26), false, true);
+  mol.addAtom(new Atom(6), false, true);
+  mol.addBond(0, 1, bondType);
+  const RDMol converted = toRDMol(mol);
+  CHECK(getTwiceBondType(converted.getBond(0).getBondType()) ==
+        2 * mol.getBondWithIdx(0)->getBondTypeAsDouble());
+  for (const unsigned int atomIdx : {0u, 1u}) {
+    CHECK(converted.getBond(0).getTwiceValenceContrib(atomIdx) ==
+          2 * mol.getBondWithIdx(0)->getValenceContrib(
+                  mol.getAtomWithIdx(atomIdx)));
+  }
+}
+
+namespace {
+
+//! SMILES for RDMolFromSmiles: the corpus, NVIDIA's sets, and CXSMILES with
+//! wedged and wavy bonds, queries, radicals, coordinate bonds, enhanced stereo,
+//! substance groups, and names.
+const std::vector<std::string> &parseSmiles() {
+  static const std::vector<std::string> smiles = [] {
+    std::vector<std::string> res = corpus();
+    for (const auto &[s, label] : RDKit::test::benchSmiles()) {
+      res.push_back(s);
+    }
+    res.insert(
+        res.end(),
+        {"CC(F)Cl |(-1.3,0,;0,0,;0.75,1.3,;0.75,-1.3,),wU:1.2|",
+         "CC=CC |(0,0,;1,0,;2,0,;3,0,),w:1.0|", "C[CH2]C |^1:1|",
+         "[Pt]1(Cl)(Cl)NN1 |C:3.2,4.3|", "C[C@H](O)[C@@H](C)F |o1:1,&2:3|",
+         "CCO |SgD:2:PieceName:Value::::|", "OCC(C)O |Sg:n:1,2::ht:::|",
+         "CCO ethanol", "CCO |$;;O_x$| named", "[H]C([H])C", "C[C@H]([H])F",
+         "C~C", "C~C/C=C/C", "CO* |$;;star_e$|", "*c1ccccc1 |m:0:1.2.3|",
+         "C[C@H](F)* |$;;;Q_e$|"});
+    return res;
+  }();
+  return smiles;
+}
+
+}  // namespace
+
+//! RDMolFromSmiles perceives stereo without legacy mode, whatever ROMol's
+//! switch says, and otherwise matches ROMol's parser.
+TEST_CASE("RDMolFromSmiles matches MolFromSmiles without legacy stereo") {
+  const auto [sanitize, removeHs, skipCleanup] =
+      GENERATE(table<bool, bool, bool>({{true, true, false},
+                                        {false, true, false},
+                                        {true, false, false},
+                                        {false, false, false},
+                                        {true, true, true}}));
+  CAPTURE(sanitize, removeHs, skipCleanup);
+  v2::SmilesParse::SmilesParserParams params;
+  params.sanitize = sanitize;
+  params.removeHs = removeHs;
+  params.skipCleanup = skipCleanup;
+  for (const auto &smiles : parseSmiles()) {
+    INFO(smiles);
+    std::unique_ptr<RWMol> expected;
+    try {
+      UseLegacyStereoPerceptionFixture newStereo(false);
+      expected = v2::SmilesParse::MolFromSmiles(smiles, params);
+    } catch (const MolSanitizeException &) {
+      CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles(smiles, params),
+                      MolSanitizeException);
+      continue;
+    }
+    REQUIRE(expected);
+    // RDMol's stereo perception stores no _potentialStereo.
+    expected->clearProp("_potentialStereo");
+    for (const bool legacy : {false, true}) {
+      INFO("legacy stereo perception " << legacy);
+      UseLegacyStereoPerceptionFixture stereo(legacy);
+      const auto actual = v2::SmilesParse::RDMolFromSmiles(smiles, params);
+      REQUIRE(actual);
+      checkSame(*expected, *actual);
+    }
+  }
+}
+
+TEST_CASE("RDMolFromSmiles takes MolFromSmiles's parameters") {
+  v2::SmilesParse::SmilesParserParams params;
+  SECTION("replacements") {
+    // CC{Q}C becomes CCOCCOC.
+    params.replacements = {{"{Q}", "OCCO"}};
+    const auto mol = v2::SmilesParse::RDMolFromSmiles("CC{Q}C", params);
+    REQUIRE(mol);
+    CHECK(mol->getNumAtoms() == 7);
+  }
+  SECTION("parseName") {
+    const std::string_view nameToken = common_properties::_Name;
+    std::string name;
+    const auto named = v2::SmilesParse::RDMolFromSmiles("CCO ethanol", params);
+    REQUIRE(named);
+    CHECK(named->getMolPropIfPresent(nameToken, name));
+    CHECK(name == "ethanol");
+    // With parseName off, text after the SMILES is a CXSMILES error.
+    params.parseName = false;
+    CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles("CCO ethanol", params),
+                    SmilesParseException);
+    params.strictCXSMILES = false;
+    const auto unnamed =
+        v2::SmilesParse::RDMolFromSmiles("CCO ethanol", params);
+    REQUIRE(unnamed);
+    CHECK_FALSE(unnamed->getMolPropIfPresent(nameToken, name));
+  }
+  SECTION("allowCXSMILES") {
+    // Without CXSMILES, the extension is read as the name.
+    params.allowCXSMILES = false;
+    const auto mol =
+        v2::SmilesParse::RDMolFromSmiles("CO |(0,0,0;1.4,0,0)|", params);
+    REQUIRE(mol);
+    CHECK(mol->getNumConformers() == 0);
+  }
+  SECTION("strictCXSMILES") {
+    CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles("CC |foo|", params),
+                    SmilesParseException);
+    params.strictCXSMILES = false;
+    const auto mol = v2::SmilesParse::RDMolFromSmiles("CC |foo|", params);
+    REQUIRE(mol);
+    CHECK(mol->getNumAtoms() == 2);
+  }
+}
+
+TEST_CASE("RDMolFromSmiles fails as MolFromSmiles does") {
+  SECTION("a syntax error gives null") {
+    CHECK_FALSE(v2::SmilesParse::RDMolFromSmiles("C1CC"));
+    CHECK_FALSE(v2::SmilesParse::RDMolFromSmiles("CC(C"));
+  }
+  SECTION("failed sanitization throws") {
+    CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles("c1cccc1"),
+                    KekulizeException);
+    CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles("CN(C)(C)C"),
+                    AtomValenceException);
+  }
+}
+
+TEST_CASE("RDMolFromSmarts matches MolFromSmarts") {
+  for (const std::string smarts :
+       {"[#6]-[OH]", "[C@H](F)(Cl)[$(CC=O)]", "F/C=C/[!#1]", "C~C name",
+        "[CH3][CH2] |$foo;bar$|", "[H]C[2H]"}) {
+    for (const bool mergeHs : {false, true}) {
+      INFO(smarts << ", mergeHs " << mergeHs);
+      v2::SmilesParse::SmartsParserParams params;
+      params.mergeHs = mergeHs;
+      const auto expected = v2::SmilesParse::MolFromSmarts(smarts, params);
+      REQUIRE(expected);
+      const auto actual = v2::SmilesParse::RDMolFromSmarts(smarts, params);
+      REQUIRE(actual);
+      checkSame(*expected, *actual);
+      CHECK(MolToCXSmarts(toRWMol(*actual)) == MolToCXSmarts(*expected));
+    }
+  }
+}
+
+TEST_CASE("RDMolFromSmarts fails as MolFromSmarts does") {
+  CHECK_FALSE(v2::SmilesParse::RDMolFromSmarts("[#6"));
+  CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmarts("CC |foo|"),
+                  SmilesParseException);
+}

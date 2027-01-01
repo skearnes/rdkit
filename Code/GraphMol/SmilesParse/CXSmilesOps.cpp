@@ -19,7 +19,7 @@
 #include <GraphMol/MolOps.h>
 #include <GraphMol/JointRing.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include "SmilesWrite.h"
 #include "SmilesParse.h"
@@ -2796,7 +2796,7 @@ std::string getCXExtensions(const ROMol &mol, const SmilesOutputOrder &order,
                             std::uint32_t flags) {
   return getCXExtensions(MolHandle(mol), order.atoms, order.bonds, flags);
 }
-std::string getCXExtensions(v2::RDMol &mol, const SmilesOutputOrder &order,
+std::string getCXExtensions(RDMol &mol, const SmilesOutputOrder &order,
                             std::uint32_t flags) {
   return getCXExtensions(MolHandle(mol), order.atoms, order.bonds, flags);
 }

@@ -14,7 +14,7 @@
 
 #include "FileParsers.h"
 #include "MolSGroupWriting.h"
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 namespace RDKit {
 namespace SGroupWriting {
@@ -751,7 +751,7 @@ const std::string GetV3000MolFileSGroupLines(const unsigned int idx,
   template const std::string GetV3000MolFileSGroupLines(const unsigned int, \
                                                         const Group &);
 INSTANTIATE(const ROMol, SubstanceGroup)
-INSTANTIATE(v2::RDMol, v2::SubstanceGroup)
+INSTANTIATE(RDMol, RDMolSubstanceGroup)
 #undef INSTANTIATE
 
 }  // namespace SGroupWriting

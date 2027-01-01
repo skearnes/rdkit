@@ -139,4 +139,5 @@ rdkit_catch_test(multithreadedSupplierCatchTest multithreaded_supplier_catch.cpp
     LINK_LIBRARIES FileParsers)
 endif()
 
-add_subdirectory(V2)
+rdkit_catch_test(rdmolMolFileWriteCatch catch_rdmol_molfile_write.cpp
+    LINK_LIBRARIES FileParsers Depictor threadsTagCatch)

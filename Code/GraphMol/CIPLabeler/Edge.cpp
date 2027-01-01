@@ -9,7 +9,7 @@
 //  of the RDKit source tree.
 //
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <stdexcept>
 
@@ -59,7 +59,7 @@ void Edge<Mol>::flip() {
 }
 
 template class Edge<ROMol>;
-template class Edge<v2::RDMol>;
+template class Edge<RDMol>;
 
 }  // namespace CIPLabeler
 }  // namespace RDKit

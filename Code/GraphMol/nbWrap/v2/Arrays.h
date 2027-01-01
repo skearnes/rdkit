@@ -21,7 +21,7 @@
 
 #include "MolHolder.h"
 
-namespace RDKit::v2::python {
+namespace RDKit::python {
 
 //! A numpy array of \c N dimensions.
 template <class T, std::size_t N>
@@ -43,6 +43,6 @@ Array<T, N> newArray(std::vector<T> values,
 //! Adds the Mol methods that return numpy arrays.
 void defineArrays(nanobind::class_<MolHolder> &mol);
 
-}  // namespace RDKit::v2::python
+}  // namespace RDKit::python
 
 #endif

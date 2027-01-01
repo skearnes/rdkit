@@ -9,7 +9,7 @@
 //  of the RDKit source tree.
 //
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/V2/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <list>
 
@@ -114,7 +114,7 @@ Sort<Mol> Rule5New<Mol>::getRefSorter(
 }
 
 template class Rule5New<ROMol>;
-template class Rule5New<v2::RDMol>;
+template class Rule5New<RDMol>;
 
 }  // namespace CIPLabeler
 }  // namespace RDKit
