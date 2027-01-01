@@ -3372,9 +3372,11 @@ A note on the flags controlling which atoms/bonds are modified:
                 (python::arg("mol"), python::arg("useAtomLabels") = true,
                  python::arg("useSGroups") = true),
                 "documentation");
-    python::def("ConvertGenericQueriesToSubstanceGroups",
-                GenericGroups::convertGenericQueriesToSubstanceGroups,
-                python::arg("mol"), "documentation");
+    python::def(
+        "ConvertGenericQueriesToSubstanceGroups",
+        (void (*)(
+            ROMol &))&GenericGroups::convertGenericQueriesToSubstanceGroups,
+        python::arg("mol"), "documentation");
     python::def(
         "SetAllowNontetrahedralChirality",
         Chirality::setAllowNontetrahedralChirality, python::args("val"),
