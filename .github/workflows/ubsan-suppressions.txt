@@ -1,6 +1,6 @@
 # Catch2 outlier_variance divides by zero for some quickbench samples.
 float-divide-by-zero:catch2/benchmark/detail/catch_stats.cpp
 # A dummy atom's weight and a zero-order bond's length are infinite.
-float-divide-by-zero:GraphMol/Shared/Matrices.h
+float-divide-by-zero:GraphMol/Matrices.cpp
 # The potential at a charged atom's position is infinite.
 float-divide-by-zero:ElectrostaticPotential/ElectrostaticPotential.cpp
