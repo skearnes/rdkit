@@ -18,6 +18,9 @@
 #include <stdexcept>
 
 namespace RDKit {
+namespace v2 {
+class RDMol;
+}
 namespace Atropisomers {
 using AtropAtomAndBondVec = std::pair<Atom *, std::vector<Bond *>>;
 RDKIT_GRAPHMOL_EXPORT void detectAtropisomerChirality(ROMol &mol,
@@ -42,6 +45,8 @@ RDKIT_GRAPHMOL_EXPORT void getAllAtomIdsForStereoGroup(
         &wedgeBonds);
 
 RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomerStereoGroups(ROMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomerStereoGroups(v2::RDMol &mol);
 }  // namespace Atropisomers
 }  // namespace RDKit
 #endif

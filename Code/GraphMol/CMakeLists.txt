@@ -16,10 +16,8 @@ rdkit_library(GraphMol
         WedgeBonds.cpp MolProps.cpp Subset.cpp Bridgeheads.cpp
         JointRing.cpp
         V2/RDMol.cpp V2/SubstanceGroup.cpp V2/RDMolConversion.cpp
-        V2/ConjugHybrid.cpp V2/AddHs.cpp V2/FindRings.cpp V2/MolOps.cpp
-        V2/Aromaticity.cpp V2/Chirality.cpp V2/Atropisomers.cpp
-        V2/Matrices.cpp V2/Atom.cpp V2/new_canon.cpp V2/Canon.cpp
-        V2/WedgeBonds.cpp V2/JointRing.cpp V2/QueryOps.cpp
+        V2/Chirality.cpp V2/Atropisomers.cpp V2/new_canon.cpp V2/Canon.cpp
+        V2/WedgeBonds.cpp V2/QueryOps.cpp
         SHARED
         LINK_LIBRARIES RDGeometryLib RDGeneral)
 target_compile_definitions(GraphMol PRIVATE RDKIT_GRAPHMOL_BUILD)

@@ -23,6 +23,9 @@
 #include <span>
 
 namespace RDKit {
+namespace v2 {
+class RDMol;
+}
 class Atom;
 class Bond;
 class ROMol;
@@ -170,12 +173,28 @@ struct RDKIT_GRAPHMOL_EXPORT StereoInfo {
 */
 RDKIT_GRAPHMOL_EXPORT std::vector<StereoInfo> findPotentialStereo(
     ROMol &mol, bool cleanIt, bool flagPossible = true);
+//! \overload
+/// Does not store the result as a property
+RDKIT_GRAPHMOL_EXPORT std::vector<StereoInfo> findPotentialStereo(
+    v2::RDMol &mol, bool cleanIt, bool flagPossible = true);
 //! overload
 RDKIT_GRAPHMOL_EXPORT std::vector<StereoInfo> findPotentialStereo(
     const ROMol &mol);
+//! \overload
+/*!
+  Leaves the molecule as it is: it takes the arguments of the overload for a
+  molecule that can change, so a call means the same for either, but raises
+  ValueErrorException if \c cleanIt is true or the property cache needs
+  updating. The molecule's rings are read when they are the symmetrized SSSR,
+  and otherwise found for the call.
+*/
+RDKIT_GRAPHMOL_EXPORT std::vector<StereoInfo> findPotentialStereo(
+    const v2::RDMol &mol, bool cleanIt = false, bool flagPossible = true);
 
 //! removes atoms without specified chirality from stereo groups
 RDKIT_GRAPHMOL_EXPORT void cleanupStereoGroups(ROMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void cleanupStereoGroups(v2::RDMol &mol);
 
 //! calls the approximate legacy code for assigning CIP labels
 RDKIT_GRAPHMOL_EXPORT void assignLegacyCIPLabels(

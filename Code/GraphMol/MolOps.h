@@ -34,6 +34,10 @@ class Conformer;
 namespace v2 {
 class RDMol;
 }
+namespace Shared {
+template <class Mol>
+class MolHandle;
+}
 using INVAR_VECT = std::vector<double>;
 using INVAR_VECT_I = INVAR_VECT::iterator;
 using INVAR_VECT_CI = INVAR_VECT::const_iterator;
@@ -54,12 +58,18 @@ namespace MolOps {
    \return the number of electrons
 */
 RDKIT_GRAPHMOL_EXPORT int countAtomElec(const Atom *at);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT int countAtomElec(const v2::RDMol &mol,
+                                        unsigned int atomIdx);
 
 //! sums up all atomic formal charges and returns the result
 RDKIT_GRAPHMOL_EXPORT int getFormalCharge(const ROMol &mol);
 
 //! returns whether or not the given Atom is involved in a conjugated bond
 RDKIT_GRAPHMOL_EXPORT bool atomHasConjugatedBond(const Atom *at);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT bool atomHasConjugatedBond(const v2::RDMol &mol,
+                                                 unsigned int atomIdx);
 
 //! find fragments (disconnected components of the molecular graph)
 /*!
@@ -74,6 +84,9 @@ RDKIT_GRAPHMOL_EXPORT bool atomHasConjugatedBond(const Atom *at);
 */
 RDKIT_GRAPHMOL_EXPORT unsigned int getMolFrags(const ROMol &mol,
                                                std::vector<int> &mapping);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT unsigned int getMolFrags(const v2::RDMol &mol,
+                                               std::vector<int> &mapping);
 //! find fragments (disconnected components of the molecular graph)
 /*!
 
@@ -87,6 +100,9 @@ RDKIT_GRAPHMOL_EXPORT unsigned int getMolFrags(const ROMol &mol,
 */
 RDKIT_GRAPHMOL_EXPORT unsigned int getMolFrags(
     const ROMol &mol, std::vector<std::vector<int>> &frags);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT unsigned int getMolFrags(
+    const v2::RDMol &mol, std::vector<std::vector<int>> &frags);
 
 //! splits a molecule into its component fragments
 /// (disconnected components of the molecular graph)
@@ -365,6 +381,16 @@ RDKIT_GRAPHMOL_EXPORT void removeHs(
     RWMol &mol, const RemoveHsParameters &ps = RemoveHsParameters(),
     bool sanitize = true);
 //! \overload
+/*!
+  An RDMol atom has one hydrogen count, computed or fixed. A heavy atom keeps a
+  removed hydrogen by fixing its count, where an ROMol atom raises its
+  explicit-hydrogen count. A chiral atom whose count was computed and that keeps
+  more than one hydrogen this way gets a computed count at the end.
+*/
+RDKIT_GRAPHMOL_EXPORT void removeHs(
+    v2::RDMol &mol, const RemoveHsParameters &ps = RemoveHsParameters(),
+    bool sanitize = true);
+//! \overload
 /// The caller owns the pointer this returns
 RDKIT_GRAPHMOL_EXPORT ROMol *removeHs(
     const ROMol &mol, const RemoveHsParameters &ps = RemoveHsParameters(),
@@ -374,6 +400,8 @@ RDKIT_GRAPHMOL_EXPORT ROMol *removeHs(
 /// Throws a ValueErrorException if \c mol is an RWMol with a batch edit in
 /// progress.
 RDKIT_GRAPHMOL_EXPORT void removeAllHs(RWMol &mol, bool sanitize = true);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void removeAllHs(v2::RDMol &mol, bool sanitize = true);
 //! \overload
 /// The caller owns the pointer this returns
 RDKIT_GRAPHMOL_EXPORT ROMol *removeAllHs(const ROMol &mol,
@@ -605,7 +633,13 @@ RDKIT_GRAPHMOL_EXPORT void sanitizeMol(
     RWMol &mol, unsigned int &operationThatFailed,
     unsigned int sanitizeOps = SanitizeFlags::SANITIZE_ALL);
 //! \overload
+RDKIT_GRAPHMOL_EXPORT void sanitizeMol(
+    v2::RDMol &mol, unsigned int &operationThatFailed,
+    unsigned int sanitizeOps = SanitizeFlags::SANITIZE_ALL);
+//! \overload
 RDKIT_GRAPHMOL_EXPORT void sanitizeMol(RWMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void sanitizeMol(v2::RDMol &mol);
 
 //! \brief Identifies chemistry problems (things that don't make chemical
 //! sense) in a molecule
@@ -655,6 +689,12 @@ enum AromaticityModel {
 
 //! sets the aromaticity model for a molecule to MMFF94
 RDKIT_GRAPHMOL_EXPORT void setMMFFAromaticity(RWMol &mol);
+//! \overload
+/*!
+  A ring atom other than carbon that computes hydrogens gets a fixed count of
+  them, where an ROMol atom gets an explicit-hydrogen count.
+*/
+RDKIT_GRAPHMOL_EXPORT void setMMFFAromaticity(v2::RDMol &mol);
 
 //! Sets up the aromaticity for a molecule
 /*!
@@ -687,6 +727,10 @@ RDKIT_GRAPHMOL_EXPORT void setMMFFAromaticity(RWMol &mol);
 RDKIT_GRAPHMOL_EXPORT int setAromaticity(
     RWMol &mol, AromaticityModel model = AROMATICITY_DEFAULT,
     int (*func)(RWMol &) = nullptr);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT int setAromaticity(
+    v2::RDMol &mol, AromaticityModel model = AROMATICITY_DEFAULT,
+    int (*func)(v2::RDMol &) = nullptr);
 
 //! Designed to be called by the sanitizer to handle special cases before
 /// anything is done.
@@ -709,6 +753,8 @@ RDKIT_GRAPHMOL_EXPORT int setAromaticity(
 
 */
 RDKIT_GRAPHMOL_EXPORT void cleanUp(RWMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void cleanUp(v2::RDMol &mol);
 
 //! Designed to be called by the sanitizer to handle special cases for
 //! organometallic species before valence is perceived
@@ -726,9 +772,17 @@ RDKIT_GRAPHMOL_EXPORT void cleanUp(RWMol &mol);
 
 */
 RDKIT_GRAPHMOL_EXPORT void cleanUpOrganometallics(RWMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void cleanUpOrganometallics(v2::RDMol &mol);
 
 //! Called by the sanitizer to assign radical counts to atoms
 RDKIT_GRAPHMOL_EXPORT void assignRadicals(RWMol &mol);
+//! \overload
+/*!
+  Skips atoms with a computed hydrogen count, as the ROMol overload skips atoms
+  without \c noImplicit.
+*/
+RDKIT_GRAPHMOL_EXPORT void assignRadicals(v2::RDMol &mol);
 
 //! adjust the number of implicit and explicit Hs for special cases
 /*!
@@ -746,6 +800,12 @@ RDKIT_GRAPHMOL_EXPORT void assignRadicals(RWMol &mol);
 
 */
 RDKIT_GRAPHMOL_EXPORT void adjustHs(RWMol &mol);
+//! \overload
+/*!
+  An atom that would lose hydrogens has its count fixed at the old value, where
+  an ROMol atom gets a higher explicit-hydrogen count.
+*/
+RDKIT_GRAPHMOL_EXPORT void adjustHs(v2::RDMol &mol);
 
 //! Kekulizes the molecule
 /*!
@@ -838,9 +898,13 @@ RDKIT_GRAPHMOL_EXPORT bool KekulizeIfPossible(v2::RDMol &mol,
 
 //! flags the molecule's conjugated bonds
 RDKIT_GRAPHMOL_EXPORT void setConjugation(ROMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void setConjugation(v2::RDMol &mol);
 
 //! calculates and sets the hybridization of all a molecule's Stoms
 RDKIT_GRAPHMOL_EXPORT void setHybridization(ROMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void setHybridization(v2::RDMol &mol);
 
 //!  @}
 
@@ -909,7 +973,17 @@ RDKIT_GRAPHMOL_EXPORT int findSSSR(const ROMol &mol,
                                    bool includeDativeBonds = false,
                                    bool includeHydrogenBonds = false);
 //! \overload
+RDKIT_GRAPHMOL_EXPORT int findSSSR(v2::RDMol &mol,
+                                   std::vector<std::vector<int>> &res,
+                                   bool includeDativeBonds = false,
+                                   bool includeHydrogenBonds = false);
+//! \overload
 RDKIT_GRAPHMOL_EXPORT int findSSSR(const ROMol &mol,
+                                   std::vector<std::vector<int>> *res = nullptr,
+                                   bool includeDativeBonds = false,
+                                   bool includeHydrogenBonds = false);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT int findSSSR(v2::RDMol &mol,
                                    std::vector<std::vector<int>> *res = nullptr,
                                    bool includeDativeBonds = false,
                                    bool includeHydrogenBonds = false);
@@ -922,8 +996,14 @@ RDKIT_GRAPHMOL_EXPORT int findSSSR(const ROMol &mol,
   return values >0
 */
 RDKIT_GRAPHMOL_EXPORT void fastFindRings(const ROMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void fastFindRings(v2::RDMol &mol);
 
 RDKIT_GRAPHMOL_EXPORT void findRingFamilies(const ROMol &mol,
+                                            bool includeDativeBonds = false,
+                                            bool includeHydrogenBonds = false);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void findRingFamilies(v2::RDMol &mol,
                                             bool includeDativeBonds = false,
                                             bool includeHydrogenBonds = false);
 
@@ -971,8 +1051,28 @@ RDKIT_GRAPHMOL_EXPORT int symmetrizeSSSR(
     bool recalcSSSR = true, bool includeDativeBonds = false,
     bool includeHydrogenBonds = false);
 //! \overload
+/*!
+  RDMol has no legacy ring finding: \c DEFAULT is \c RDL whatever
+  getUseLegacyRingFinding() says, and \c LEGACY raises ValueErrorException.
+*/
+RDKIT_GRAPHMOL_EXPORT int symmetrizeSSSR(
+    v2::RDMol &mol, std::vector<std::vector<int>> &res,
+    SymmetrizeSSSRAlgorithm algorithm = SymmetrizeSSSRAlgorithm::DEFAULT,
+    bool recalcSSSR = true, bool includeDativeBonds = false,
+    bool includeHydrogenBonds = false);
+//! \overload
 inline int symmetrizeSSSR(
     ROMol &mol,
+    SymmetrizeSSSRAlgorithm algorithm = SymmetrizeSSSRAlgorithm::DEFAULT,
+    bool recalcSSSR = true, bool includeDativeBonds = false,
+    bool includeHydrogenBonds = false) {
+  std::vector<std::vector<int>> res;
+  return symmetrizeSSSR(mol, res, algorithm, recalcSSSR, includeDativeBonds,
+                        includeHydrogenBonds);
+}
+//! \overload
+inline int symmetrizeSSSR(
+    v2::RDMol &mol,
     SymmetrizeSSSRAlgorithm algorithm = SymmetrizeSSSRAlgorithm::DEFAULT,
     bool recalcSSSR = true, bool includeDativeBonds = false,
     bool includeHydrogenBonds = false) {
@@ -990,7 +1090,23 @@ inline int symmetrizeSSSR(ROMol &mol, std::vector<std::vector<int>> &res,
                         includeDativeBonds, includeHydrogenBonds);
 }
 //! \overload
+inline int symmetrizeSSSR(v2::RDMol &mol, std::vector<std::vector<int>> &res,
+                          bool includeDativeBonds,
+                          bool includeHydrogenBonds = false) {
+  bool recalcSSSR = true;
+  return symmetrizeSSSR(mol, res, SymmetrizeSSSRAlgorithm::DEFAULT, recalcSSSR,
+                        includeDativeBonds, includeHydrogenBonds);
+}
+//! \overload
 inline int symmetrizeSSSR(ROMol &mol, bool includeDativeBonds,
+                          bool includeHydrogenBonds = false) {
+  std::vector<std::vector<int>> res;
+  bool recalcSSSR = true;
+  return symmetrizeSSSR(mol, res, SymmetrizeSSSRAlgorithm::DEFAULT, recalcSSSR,
+                        includeDativeBonds, includeHydrogenBonds);
+}
+//! \overload
+inline int symmetrizeSSSR(v2::RDMol &mol, bool includeDativeBonds,
                           bool includeHydrogenBonds = false) {
   std::vector<std::vector<int>> res;
   bool recalcSSSR = true;
@@ -1053,6 +1169,10 @@ RDKIT_GRAPHMOL_EXPORT double *getAdjacencyMatrix(
 RDKIT_GRAPHMOL_EXPORT double *getDistanceMat(
     const ROMol &mol, bool useBO = false, bool useAtomWts = false,
     bool force = false, const char *propNamePrefix = nullptr);
+//! \overload
+/// Computes the matrix on each call and stores nothing on the molecule
+RDKIT_GRAPHMOL_EXPORT std::vector<double> getDistanceMat(
+    const v2::RDMol &mol, bool useBO = false, bool useAtomWts = false);
 
 //! Computes the molecule's topological distance matrix
 /*!
@@ -1106,6 +1226,10 @@ RDKIT_GRAPHMOL_EXPORT double *getDistanceMat(
 RDKIT_GRAPHMOL_EXPORT double *get3DDistanceMat(
     const ROMol &mol, int confId = -1, bool useAtomWts = false,
     bool force = false, const char *propNamePrefix = nullptr);
+//! \overload
+/// Computes the matrix on each call and stores nothing on the molecule
+RDKIT_GRAPHMOL_EXPORT std::vector<double> get3DDistanceMat(
+    const v2::RDMol &mol, int confId = -1, bool useAtomWts = false);
 
 //! Find the shortest path between two atoms
 /*!
@@ -1139,6 +1263,7 @@ class Hybridizations {
     throw FileParseException("not to be called without a mol parameter");
   };
   Hybridizations(const ROMol &mol);
+  Hybridizations(const v2::RDMol &mol);
   Hybridizations(const Hybridizations &) {
     throw FileParseException("not to be called without a mol parameter");
   };
@@ -1158,19 +1283,29 @@ class Hybridizations {
   unsigned int size() const { return d_hybridizations.size(); }
 
  private:
+  template <class Mol>
+  void compute(Shared::MolHandle<Mol> mol);
+
   std::vector<int> d_hybridizations;
 };
 
 //! removes bogus chirality markers (e.g. tetrahedral flags on non-sp3
 //! centers):
 RDKIT_GRAPHMOL_EXPORT void cleanupChirality(RWMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void cleanupChirality(v2::RDMol &mol);
 
 //! removes bogus atropisomeric markers (e.g. those without sp2 begin and end
 //! atoms):
 RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomers(RWMol &mol,
                                                Hybridizations &hybridizations);
 //! \overload
+RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomers(v2::RDMol &mol,
+                                               Hybridizations &hybridizations);
+//! \overload
 RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomers(RWMol &);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomers(v2::RDMol &mol);
 
 //! \brief Uses a conformer to assign ChiralTypes to a molecule's atoms
 /*!
@@ -1238,6 +1373,8 @@ RDKIT_GRAPHMOL_EXPORT void clearDirFlags(ROMol &mol,
 //! Assign CIS/TRANS bond stereochemistry tags based on neighboring
 //! directions
 RDKIT_GRAPHMOL_EXPORT void setBondStereoFromDirections(ROMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void setBondStereoFromDirections(v2::RDMol &mol);
 
 //! Assign stereochemistry tags to atoms and bonds.
 /*!
@@ -1270,6 +1407,11 @@ RDKIT_GRAPHMOL_EXPORT void setBondStereoFromDirections(ROMol &mol);
 */
 RDKIT_GRAPHMOL_EXPORT void assignStereochemistry(
     ROMol &mol, bool cleanIt = false, bool force = false,
+    bool flagPossibleStereoCenters = false);
+//! \overload
+/// RDMol has no legacy stereo perception: the legacy switch changes nothing
+RDKIT_GRAPHMOL_EXPORT void assignStereochemistry(
+    v2::RDMol &mol, bool cleanIt = false, bool force = false,
     bool flagPossibleStereoCenters = false);
 //! Removes all stereochemistry information from atoms (i.e. R/S) and bonds
 /// i.e. Z/E)

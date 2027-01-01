@@ -14,7 +14,7 @@ The `rdkit-v2` branch of [skearnes/rdkit](https://github.com/skearnes/rdkit) mov
 
 v1's molecule, `ROMol` (and `RWMol`), is a graph of `Atom` and `Bond` objects. v2's, `RDMol`, holds the same chemistry in flat arrays addressed by atom and bond index. The branch ports v1's algorithms to `RDMol` one at a time (skearnes/rdkit#14), working toward v1 itself adopting `RDMol`.
 
-- **One body per algorithm.** v1 and v2 run the same code, a template over the molecule type in a `Shared/` header, and v1 names nothing from v2, except in the trial layout of `Kekulize.cpp`. [README-shared.md](README-shared.md) describes the design.
+- **One body per algorithm.** v1 and v2 run the same code: a template over the molecule type in v1's own source file, built for both types, with an overload for `RDMol` in v1's header. [README-shared.md](README-shared.md) describes the design.
 - **v2 runs on the `RDMol` itself.** v2 code never converts an `RDMol` to run v1 code on it.
 - **v2 changes two rules.** Each atom holds one implicit-hydrogen count ([Hydrogens](#hydrogens)), and `const` methods are safe to call from several threads at once ([Threads](#threads)).
 - **v2 has no legacy modes.** Where v1 keeps a legacy code path behind a global switch, such as `Chirality::setUseLegacyStereoPerception` or `MolOps::setUseLegacyRingFinding`, v2 ports only the path that v1 runs with the switch off, and never reads the switch.
@@ -101,7 +101,7 @@ Leave these out of pull requests to rdkit/rdkit:
 
 ## Temporary code
 
-Once v1's functions take `RDMol` and `ROMol` is retired, remove the conversions, the tests' comparisons with v1, v1's handle specializations (`Code/GraphMol/MolAccess.h`), and v2's copies of v1 declarations, such as `v2::SubstanceGroup` and the fingerprint generator classes. The templates in `Shared/` then need only `RDMol`.
+Once v1's functions take `RDMol` and `ROMol` is retired, remove the conversions, the tests' comparisons with v1, v1's handle specializations (`Code/GraphMol/MolAccess.h`), and v2's copies of v1 declarations, such as `v2::SubstanceGroup` and the fingerprint generator classes. The shared bodies then need only `RDMol`.
 
 ## Merging
 
