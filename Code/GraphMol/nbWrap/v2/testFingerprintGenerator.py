@@ -533,9 +533,10 @@ class TestAtomPair(GeneratorTestCase):
   def test_types(self):
     generator = v2FingerprintGenerator.GetAtomPairGenerator()
     self.assertIsInstance(generator, v2FingerprintGenerator.FingerprintGenerator64)
-    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
-      v2FingerprintGenerator.GetAtomPairGenerator(
-        atomInvariantsGenerator=rdFingerprintGenerator.GetAtomPairAtomInvGen())
+    invariants = rdFingerprintGenerator.GetAtomPairAtomInvGen()
+    self.assertMatches(
+      rdFingerprintGenerator.GetAtomPairGenerator(atomInvariantsGenerator=invariants),
+      v2FingerprintGenerator.GetAtomPairGenerator(atomInvariantsGenerator=invariants))
     with self.assertRaisesRegex(RuntimeError, "bad distances provided"):
       v2FingerprintGenerator.GetAtomPairGenerator(minDistance=3, maxDistance=2)
 
@@ -594,9 +595,10 @@ class TestTopologicalTorsion(GeneratorTestCase):
   def test_types(self):
     generator = v2FingerprintGenerator.GetTopologicalTorsionGenerator()
     self.assertIsInstance(generator, v2FingerprintGenerator.FingerprintGenerator64)
-    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
-      v2FingerprintGenerator.GetTopologicalTorsionGenerator(
-        atomInvariantsGenerator=rdFingerprintGenerator.GetAtomPairAtomInvGen())
+    invariants = rdFingerprintGenerator.GetAtomPairAtomInvGen()
+    self.assertMatches(
+      rdFingerprintGenerator.GetTopologicalTorsionGenerator(atomInvariantsGenerator=invariants),
+      v2FingerprintGenerator.GetTopologicalTorsionGenerator(atomInvariantsGenerator=invariants))
 
   def test_chirality(self):
     self.assertChiralityMatches(
@@ -626,8 +628,9 @@ class TestJSON(GeneratorTestCase):
   def test_unsupported_parts(self):
     json = rdFingerprintGenerator.GetMorganGenerator(
       radius=2, atomInvariantsGenerator=rdFingerprintGenerator.GetMorganFeatureAtomInvGen()).ToJSON()
+    generator = v2FingerprintGenerator.FingerprintGeneratorFromJSON(json)
     with self.assertRaisesRegex(ValueError, "feature invariants need substructure matching"):
-      v2FingerprintGenerator.FingerprintGeneratorFromJSON(json)
+      generator.GetFingerprint(v2.MolFromSmiles("CCO"))
     with self.assertRaisesRegex(ValueError, "no atomEnvironmentGenerator"):
       v2FingerprintGenerator.FingerprintGeneratorFromJSON(
         '{"fingerprintArguments": {"type": "MorganArguments"}}')
