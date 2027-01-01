@@ -34,6 +34,7 @@
 #include <RDGeneral/types.h>
 
 #include <concepts>
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <ranges>
@@ -120,6 +121,9 @@ class MolHandle<Mol> {
   explicit MolHandle(Mol &mol) : d_mol(&mol) {}
 
   Mol &mol() const { return *d_mol; }
+  //! The molecule, so that a template can pass its handle to a function with
+  //! an overload for each molecule type.
+  operator Mol &() const { return *d_mol; }
 
   // Atoms and bonds.
   unsigned int getNumAtoms() const { return constMol().getNumAtoms(); }
@@ -343,7 +347,8 @@ class MolHandle<Mol> {
     return constMol().getPropIfPresent(key, value);
   }
   template <class T>
-  void setProp(std::string_view key, const T &value, bool computed) const
+  void setProp(std::string_view key, const T &value,
+               bool computed = false) const
     requires(!std::is_const_v<Mol>)
   {
     mol().setProp(key, value, computed);
@@ -353,7 +358,7 @@ class MolHandle<Mol> {
   {
     mol().clearProp(key);
   }
-  void clearComputedProps(bool includeRings) const
+  void clearComputedProps(bool includeRings = true) const
     requires(!std::is_const_v<Mol>)
   {
     mol().clearComputedProps(includeRings);
@@ -375,7 +380,7 @@ class MolHandle<Mol> {
     detail::MolHandleBodies::setIsotopicHs(mol(), atomIdx, isotopes);
   }
   //! Updates every atom's cached valences, checking them when \c strict.
-  void updatePropertyCache(bool strict) const
+  void updatePropertyCache(bool strict = true) const
     requires(!std::is_const_v<Mol>)
   {
     mol().updatePropertyCache(strict);
@@ -504,12 +509,11 @@ class MolHandle<Mol> {
   {
     mol().rollbackBatchEdit();
   }
-  //! Removes the atom and its bonds, leaving computed properties for the
-  //! caller to clear.
-  void removeAtom(AtomDescriptor atom) const
+  //! Removes the atom and its bonds.
+  void removeAtom(AtomDescriptor atom, bool clearProps) const
     requires(isEditable)
   {
-    mol().removeAtom(atom, false);
+    mol().removeAtom(atom, clearProps);
   }
   void sanitizeMol() const
     requires(isEditable)
@@ -564,8 +568,13 @@ class AtomHandle<Mol>
 
  public:
   using Base::Base;
+  //! The handle of no atom, which tests false.
+  AtomHandle(std::nullptr_t = nullptr) : Base(MolHandle<Mol>::noAtom()) {}
   using Base::descriptor;
   using Base::mol;
+
+  //! False for no atom, as from noAtom.
+  explicit operator bool() const { return descriptor() != nullptr; }
 
   unsigned int getIdx() const { return atom()->getIdx(); }
 
@@ -581,6 +590,10 @@ class AtomHandle<Mol>
     return atom()->getNumRadicalElectrons();
   }
   int countAtomElec() const { return RDKit::MolOps::countAtomElec(atom()); }
+  //! Whether any of the atom's bonds is conjugated.
+  bool atomHasConjugatedBond() const {
+    return RDKit::MolOps::atomHasConjugatedBond(atom());
+  }
   //! Whether the atom is a metal, by the definition of the \c M query.
   bool isMetal() const { return RDKit::QueryOps::isMetal(*atom()); }
   //! Whether the atom is a dummy: atomic number 0 without a query, or a query
@@ -600,6 +613,8 @@ class AtomHandle<Mol>
     return atom()->getTotalNumHs(includeNeighbors);
   }
   unsigned int getNumExplicitHs() const { return atom()->getNumExplicitHs(); }
+  //! The computed hydrogen count, or 0 when the count is fixed.
+  unsigned int getNumImplicitHs() const { return atom()->getNumImplicitHs(); }
   //! Whether the hydrogen count is fixed rather than computed from the
   //! valence model: noImplicit.
   bool getNoImplicit() const { return atom()->getNoImplicit(); }
@@ -747,7 +762,8 @@ class AtomHandle<Mol>
     descriptor()->setProp(RDKit::common_properties::_UnknownStereo, 1);
   }
   template <class T>
-  void setProp(std::string_view key, const T &value, bool computed) const
+  void setProp(std::string_view key, const T &value,
+               bool computed = false) const
     requires(!std::is_const_v<Mol>)
   {
     setPropOn(descriptor(), key, value, computed);
@@ -757,18 +773,30 @@ class AtomHandle<Mol>
   {
     descriptor()->clearProp(key);
   }
-  //! Recomputes the explicit valence without checking it, and returns it as
+  //! Recomputes the explicit valence, and returns it as
   //! getValence(Atom::ValenceType::EXPLICIT) does.
-  unsigned int calcExplicitValence() const
+  unsigned int calcExplicitValence(bool strict) const
     requires(!std::is_const_v<Mol>)
   {
-    return descriptor()->calcExplicitValence(false);
+    return descriptor()->calcExplicitValence(strict);
   }
-  //! Recomputes the implicit valence without checking it, and returns it.
-  unsigned int calcImplicitValence() const
+  //! Recomputes the implicit valence, and returns it.
+  unsigned int calcImplicitValence(bool strict) const
     requires(!std::is_const_v<Mol>)
   {
-    return descriptor()->calcImplicitValence(false);
+    return descriptor()->calcImplicitValence(strict);
+  }
+  //! Adds to the hydrogens the atom keeps whatever its valence.
+  void addExplicitHs(unsigned int num) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setNumExplicitHs(descriptor()->getNumExplicitHs() + num);
+  }
+  //! Sets the hydrogens the atom keeps whatever its valence.
+  void setNumExplicitHs(unsigned int num) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setNumExplicitHs(num);
   }
   //! Drops the atom's stored hydrogens, so that its count is computed.
   void clearExplicitHs() const
@@ -777,11 +805,11 @@ class AtomHandle<Mol>
     descriptor()->setNoImplicit(false);
     descriptor()->setNumExplicitHs(0);
   }
-  //! Updates the atom's cached valences without checking them.
-  void updatePropertyCache() const
+  //! Updates the atom's cached valences.
+  void updatePropertyCache(bool strict) const
     requires(!std::is_const_v<Mol>)
   {
-    descriptor()->updatePropertyCache(false);
+    descriptor()->updatePropertyCache(strict);
   }
 
   // The graph.
@@ -829,6 +857,8 @@ class BondHandle<Mol>
 
  public:
   using Base::Base;
+  //! The handle of no bond, which tests false.
+  BondHandle(std::nullptr_t = nullptr) : Base(MolHandle<Mol>::noBond()) {}
   using Base::descriptor;
   using Base::mol;
 
@@ -960,7 +990,8 @@ class BondHandle<Mol>
     descriptor()->setEndAtom(atom.descriptor());
   }
   template <class T>
-  void setProp(std::string_view key, const T &value, bool computed) const
+  void setProp(std::string_view key, const T &value,
+               bool computed = false) const
     requires(!std::is_const_v<Mol>)
   {
     setPropOn(descriptor(), key, value, computed);

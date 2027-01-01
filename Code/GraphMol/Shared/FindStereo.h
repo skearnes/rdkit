@@ -23,7 +23,6 @@
 #include <GraphMol/Bond.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/RingInfo.h>
-#include <GraphMol/Shared/ConjugHybrid.h>
 #include <GraphMol/Shared/MolHandles.h>
 #include <GraphMol/Shared/NewCanon.h>
 #include <GraphMol/new_canon.h>
@@ -168,7 +167,7 @@ bool isAtomPotentialTetrahedralCenter(const Mol &mol, const RingInfo &rings,
     // Also: cannot be SP2 hybridized or have a conjugated bond
     //   (this was Github #7434)
     return atom.getHybridization() == Atom::HybridizationType::SP3 &&
-           !ConjugHybrid::atomHasConjugatedBond(mol, atomRef) &&
+           !atom.atomHasConjugatedBond() &&
            (rings.isAtomInRingOfSize(atom.getIdx(), 3) ||
             atom.queryIsAtomBridgehead(rings));
   }

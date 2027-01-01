@@ -13,18 +13,94 @@
 #include <GraphMol/BondIterators.h>
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/MolOps.h>
-#include <GraphMol/Shared/Matrices.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <memory>
 #include <boost/shared_array.hpp>
 #include <algorithm>
 #include <cstring>
 
 namespace RDKit {
+using Shared::MolHandle;
 
-using Shared::Matrices::LOCAL_INF;
+const int LOCAL_INF = (int)1e8;
 
 // local utility namespace
 namespace {
+/* ----------------------------------------------
+
+This implements the Floyd-Warshall all-pairs-shortest-paths
+algorithm as described on pg 564 of the White Book (Cormen, Leiserson, Rivest)
+
+Arguments:
+adjMat: the adjacency matrix.  This is overwritten with the shortest
+paths, should be dim x dim
+dim: the size of adjMat
+pathMat: the path matrix, should be dim x dim
+
+-----------------------------------------------*/
+template <class T>
+void FloydWarshall(int dim, T *adjMat, int *pathMat) {
+  int k, i, j;
+  T *currD, *lastD, *tTemp;
+  int *currP, *lastP, *iTemp;
+
+  currD = new T[dim * dim];
+  currP = new int[dim * dim];
+  lastD = new T[dim * dim];
+  lastP = new int[dim * dim];
+
+  memcpy(static_cast<void *>(lastD), static_cast<void *>(adjMat),
+         dim * dim * sizeof(T));
+
+  // initialize the paths
+  for (i = 0; i < dim; i++) {
+    int itab = i * dim;
+    for (j = 0; j < dim; j++) {
+      if (i == j || adjMat[itab + j] == LOCAL_INF) {
+        pathMat[itab + j] = -1;
+      } else {
+        pathMat[itab + j] = i;
+      }
+    }
+  }
+  memcpy(static_cast<void *>(lastP), static_cast<void *>(pathMat),
+         dim * dim * sizeof(int));
+
+  for (k = 0; k < dim; k++) {
+    int ktab = k * dim;
+    for (i = 0; i < dim; i++) {
+      int itab = i * dim;
+      for (j = 0; j < dim; j++) {
+        T v1 = lastD[itab + j];
+        T v2 = lastD[itab + k] + lastD[ktab + j];
+        if (v1 <= v2) {
+          currD[itab + j] = v1;
+          currP[itab + j] = lastP[itab + j];
+        } else {
+          currD[itab + j] = v2;
+          currP[itab + j] = lastP[ktab + j];
+        }
+      }
+    }
+    tTemp = currD;
+    currD = lastD;
+    lastD = tTemp;
+
+    iTemp = currP;
+    currP = lastP;
+    lastP = iTemp;
+  }
+  memcpy(static_cast<void *>(adjMat), static_cast<void *>(lastD),
+         dim * dim * sizeof(T));
+  memcpy(static_cast<void *>(pathMat), static_cast<void *>(lastP),
+         dim * dim * sizeof(int));
+
+  delete[] currD;
+  delete[] currP;
+  delete[] lastD;
+  delete[] lastP;
+}
+
 template <class T>
 void FloydWarshall(int dim, T *adjMat, int *pathMat,
                    const std::vector<int> &activeAtoms) {
@@ -87,6 +163,73 @@ void FloydWarshall(int dim, T *adjMat, int *pathMat,
   delete[] lastD;
   delete[] lastP;
 }
+
+// Fills dMat with the topological distance matrix and pathMat with the
+// Floyd-Warshall path matrix, each with one entry for each pair of atoms.
+template <class Mol>
+void fillDistanceMat(MolHandle<Mol> mol, bool useBO, bool useAtomWts,
+                     double *dMat, int *pathMat) {
+  int nAts = mol.getNumAtoms();
+  if (!nAts) {
+    // an empty matrix can be a null pointer, which memset must not be given
+    return;
+  }
+  int i, j;
+  // initialize off diagonals to LOCAL_INF and diagonals to 0
+  for (i = 0; i < nAts * nAts; i++) {
+    dMat[i] = LOCAL_INF;
+  }
+  for (i = 0; i < nAts; i++) {
+    dMat[i * nAts + i] = 0.0;
+  }
+
+  for (const auto bond : mol.bonds()) {
+    i = bond->getBeginAtomIdx();
+    j = bond->getEndAtomIdx();
+    double contrib;
+    if (useBO) {
+      if (!bond->getIsAromatic()) {
+        contrib = 1. / bond->getBondTypeAsDouble();
+      } else {
+        contrib = 2. / 3.;
+      }
+    } else {
+      contrib = 1.0;
+    }
+    dMat[i * nAts + j] = contrib;
+    dMat[j * nAts + i] = contrib;
+  }
+
+  memset(static_cast<void *>(pathMat), 0, nAts * nAts * sizeof(int));
+  FloydWarshall(nAts, dMat, pathMat);
+
+  if (useAtomWts) {
+    for (i = 0; i < nAts; i++) {
+      int anum = mol.getAtomWithIdx(i)->getAtomicNum();
+      dMat[i * nAts + i] = 6.0 / anum;
+    }
+  }
+}
+
+// Fills dMat with the distances between the atoms, whose positions
+// positionOf(i) returns.
+template <class Mol, class PositionOf>
+void fill3DDistanceMat(MolHandle<Mol> mol, PositionOf positionOf,
+                       bool useAtomWts, double *dMat) {
+  unsigned int nAts = mol.getNumAtoms();
+  for (unsigned int i = 0; i < nAts; ++i) {
+    if (useAtomWts) {
+      dMat[i * nAts + i] = 6.0 / mol.getAtomWithIdx(i)->getAtomicNum();
+    } else {
+      dMat[i * nAts + i] = 0.0;
+    }
+    for (unsigned int j = i + 1; j < nAts; ++j) {
+      double dist = (positionOf(i) - positionOf(j)).length();
+      dMat[i * nAts + j] = dist;
+      dMat[j * nAts + i] = dist;
+    }
+  }
+}
 }  // namespace
 
 namespace MolOps {
@@ -114,7 +257,7 @@ double *getDistanceMat(const ROMol &mol, bool useBO, bool useAtomWts,
   int nAts = mol.getNumAtoms();
   auto *dMat = new double[nAts * nAts];
   auto *pathMat = new int[nAts * nAts];
-  Shared::Matrices::getDistanceMat(mol, useBO, useAtomWts, dMat, pathMat);
+  fillDistanceMat(MolHandle(mol), useBO, useAtomWts, dMat, pathMat);
   sptr.reset(dMat);
   mol.setProp(propName, sptr, true);
   boost::shared_array<int> iSptr(pathMat);
@@ -161,7 +304,7 @@ double *getDistanceMat(const ROMol &mol, const std::vector<int> &activeAtoms,
 
   auto *pathMat = new int[nAts * nAts];
   memset(static_cast<void *>(pathMat), 0, nAts * nAts * sizeof(int));
-  Shared::Matrices::FloydWarshall(nAts, dMat, pathMat);
+  FloydWarshall(nAts, dMat, pathMat);
   delete[] pathMat;
 
   if (useAtomWts) {
@@ -310,8 +453,9 @@ double *get3DDistanceMat(const ROMol &mol, int confId, bool useAtomWts,
 
   unsigned int nAts = mol.getNumAtoms();
   auto *dMat = new double[nAts * nAts];
-  Shared::Matrices::get3DDistanceMat(
-      mol,
+
+  fill3DDistanceMat(
+      MolHandle(mol),
       [&conf](unsigned int i) -> const RDGeom::Point3D & {
         return conf.getAtomPos(i);
       },
@@ -322,6 +466,32 @@ double *get3DDistanceMat(const ROMol &mol, int confId, bool useAtomWts,
     mol.setProp(propName, sptr, true);
   }
   return dMat;
+}
+
+std::vector<double> getDistanceMat(const v2::RDMol &mol, bool useBO,
+                                   bool useAtomWts) {
+  const std::size_t numAtoms = mol.getNumAtoms();
+  std::vector<double> distances(numAtoms * numAtoms);
+  // The search fills a path matrix too, which this overload does not keep.
+  std::vector<int> paths(numAtoms * numAtoms);
+  fillDistanceMat(MolHandle(mol), useBO, useAtomWts, distances.data(),
+                  paths.data());
+  return distances;
+}
+
+std::vector<double> get3DDistanceMat(const v2::RDMol &mol, int confId,
+                                     bool useAtomWts) {
+  const double *positions = mol.getConformerPositions(confId);
+  const std::size_t numAtoms = mol.getNumAtoms();
+  std::vector<double> distances(numAtoms * numAtoms);
+  fill3DDistanceMat(
+      MolHandle(mol),
+      [positions](unsigned int i) {
+        return RDGeom::Point3D(positions[3 * i], positions[3 * i + 1],
+                               positions[3 * i + 2]);
+      },
+      useAtomWts, distances.data());
+  return distances;
 }
 }  // end of namespace MolOps
 }  // end of namespace RDKit

@@ -9,25 +9,23 @@
 //
 //! \file Shared/MolHandles.h
 //! MolHandle<Mol>, AtomHandle<Mol>, and BondHandle<Mol>: how an algorithm body
-//! in Shared/ reads and edits a molecule of type Mol, so one body builds for
-//! v1's and v2's molecules. A body makes a handle of its molecule,
-//! `const MolHandle molecule(mol);`, and calls molecule.getNumAtoms(),
-//! molecule.getAtomWithIdx(i).getAtomicNum(), and bond.setBondType(type).
+//! reads and edits a molecule of type Mol, so one body builds for ROMol and
+//! for RDMol. An atom or bond handle dereferences to itself, so a body written
+//! for Atom* and Bond* compiles with handles: atom->getAtomicNum(),
+//! bond->setBondType(type).
 //!
 //! GraphMol/MolAccess.h specializes the handles for ROMol and RWMol, and
-//! GraphMol/V2/MolAccess.h for v2's molecule, each for the const type too. A
-//! file that builds a body includes the specializations for the type it
-//! builds it for. Nothing in Shared/ names v2's types, since v1's files
-//! include it. The concepts below list the members every specialization has,
-//! with every type but the descriptors', and each MolAccess.h checks its
-//! specializations against them. The specializations document what a member
-//! means for their molecule type where the name leaves it open.
+//! GraphMol/V2/MolAccess.h for RDMol, each for the const type too. A file that
+//! builds a body includes the specializations for the types it builds it for.
+//! The concepts below list the members every specialization has, and each
+//! MolAccess.h checks its specializations against them. The specializations
+//! document what a member means for their molecule type where the name leaves
+//! it open.
 //!
-//! Atoms and bonds are descriptors: Atom* and Bond* for ROMol, indices for
-//! v2's molecule. An atom or bond handle holds a pointer to the molecule and a
-//! descriptor; a container that outlives a loop holds descriptors, from
-//! descriptor(), or indices. ROMol finds a bond by index in linear time, so a
-//! body walks molecule.bonds() and atom.bonds() rather than indices.
+//! An atom or bond handle holds a pointer to the molecule and a descriptor:
+//! Atom* and Bond* for ROMol, indices for RDMol. ROMol finds a bond by index
+//! in linear time, so a body walks mol.bonds() and mol.atomBonds(atom) rather
+//! than indices.
 //!
 //! Handles of a const molecule have no mutators. Mutators are const members,
 //! since they change the molecule and not the handle. MolHandle's removeAtom
@@ -36,13 +34,12 @@
 //! Enumerations are v1's: Atom::ChiralType, Atom::HybridizationType,
 //! Bond::BondType, Bond::BondDir, and Bond::BondStereo.
 //!
-//! MolHandle's members named for an entry point, such as findSSSR, Kekulize,
-//! and sanitizeMol, call that entry point for the molecule type, so a body can
-//! run another algorithm on the molecule. Its hasLegacyModes says whether the
-//! type follows v1's legacy switches; a body tests it with if constexpr around
-//! code that v2's molecule, which has no legacy modes, must not build. A body
-//! reads a switch through MolHandle's static member for it, such as
-//! useLegacyRingFinding(), which is false for v2's molecule.
+//! MolHandle converts to Mol &, so a body runs another algorithm by passing
+//! its handle to the function, which picks the overload for the molecule type.
+//! hasLegacyModes says whether the type follows v1's legacy switches; a body
+//! tests it with if constexpr around code that must not build for RDMol, which
+//! has no legacy modes. A body reads a switch through MolHandle's static
+//! member for it, such as useLegacyRingFinding(), which is false for RDMol.
 #ifndef RD_SHARED_MOLHANDLES_H
 #define RD_SHARED_MOLHANDLES_H
 
@@ -95,6 +92,10 @@ class HandleBase {
       : d_mol(&mol), d_descriptor(descriptor) {}
 
   bool operator==(const HandleBase &) const = default;
+  //! Whether this is the handle of no atom or bond.
+  bool operator==(std::nullptr_t) const {
+    return !static_cast<bool>(static_cast<const Handle &>(*this));
+  }
 
   Mol &mol() const { return *d_mol; }
   Descriptor descriptor() const { return d_descriptor; }
@@ -104,17 +105,47 @@ class HandleBase {
   const Handle *operator->() const { return static_cast<const Handle *>(this); }
   const Handle &operator*() const { return static_cast<const Handle &>(*this); }
 
+ protected:
+  //! \c none is the descriptor of no atom or bond.
+  explicit HandleBase(Descriptor none) : d_mol(nullptr), d_descriptor(none) {}
+
  private:
   Mol *d_mol;
   Descriptor d_descriptor;
 };
 }  // namespace detail
 
-//! RDKit::isAromaticAtom for a handle.
+//! \name RDKit's functions of the same names, for a handle
+//! @{
 template <class Mol>
 bool isAromaticAtom(const AtomHandle<Mol> &atom) {
   return atom.isAromaticAtom();
 }
+template <class Mol>
+bool isAtomDummy(const AtomHandle<Mol> &atom) {
+  return atom.isAtomDummy();
+}
+template <class Mol>
+bool queryIsAtomInRing(const AtomHandle<Mol> &atom) {
+  return MolHandle(atom.mol()).getRingInfo()->numAtomRings(atom.getIdx()) != 0;
+}
+template <class Mol>
+bool queryIsBondInRing(const BondHandle<Mol> &bond) {
+  return MolHandle(bond.mol()).getRingInfo()->numBondRings(bond.getIdx()) != 0;
+}
+template <class Mol>
+bool isBondOrderQuery(const BondHandle<Mol> &bond) {
+  return bond.isBondOrderQuery();
+}
+template <class Mol>
+bool isDative(const BondHandle<Mol> &bond) {
+  return RDKit::isDative(bond.getBondType());
+}
+template <class Mol>
+decltype(auto) getSubstanceGroups(const MolHandle<Mol> &mol) {
+  return mol.getSubstanceGroups();
+}
+//! @}
 
 //! The atom handle's members for v1's model: an explicit-hydrogen count beside
 //! the computed one, and query atoms. v2's atom handle emulates them, and a
@@ -122,6 +153,7 @@ bool isAromaticAtom(const AtomHandle<Mol> &atom) {
 template <class H>
 concept V1ModelAtomHandleApi = requires(const H atom, Atom::ValenceType which) {
   { atom.getNumExplicitHs() } -> std::same_as<unsigned int>;
+  { atom.getNumImplicitHs() } -> std::same_as<unsigned int>;
   { atom.getNoImplicit() } -> std::same_as<bool>;
   { atom.getValence(which) } -> std::same_as<unsigned int>;
   { atom.hasSingleHQuery() } -> std::same_as<bool>;
@@ -143,6 +175,7 @@ concept AtomHandleApi = requires(
   { atom.getFormalCharge() } -> std::same_as<int>;
   { atom.getNumRadicalElectrons() } -> std::same_as<unsigned int>;
   { atom.countAtomElec() } -> std::same_as<int>;
+  { atom.atomHasConjugatedBond() } -> std::same_as<bool>;
   { atom.isMetal() } -> std::same_as<bool>;
   { atom.isAtomDummy() } -> std::same_as<bool>;
   { atom.getAtomMapNum() } -> std::same_as<int>;
@@ -201,10 +234,12 @@ concept WritableAtomHandleApi =
       { atom.setUnknownStereo() } -> std::same_as<void>;
       { atom.setProp(key, 0, true) } -> std::same_as<void>;
       { atom.clearProp(key) } -> std::same_as<void>;
-      { atom.calcExplicitValence() } -> std::same_as<unsigned int>;
-      { atom.calcImplicitValence() } -> std::same_as<unsigned int>;
+      { atom.calcExplicitValence(false) } -> std::same_as<unsigned int>;
+      { atom.calcImplicitValence(false) } -> std::same_as<unsigned int>;
+      { atom.addExplicitHs(1u) } -> std::same_as<void>;
+      { atom.setNumExplicitHs(1u) } -> std::same_as<void>;
       { atom.clearExplicitHs() } -> std::same_as<void>;
-      { atom.updatePropertyCache() } -> std::same_as<void>;
+      { atom.updatePropertyCache(true) } -> std::same_as<void>;
     };
 
 //! The members of every bond handle. It tests false when getBondBetweenAtoms
@@ -444,7 +479,7 @@ concept EditableMolHandleApi =
       { molecule.beginBatchEdit() } -> std::same_as<void>;
       { molecule.commitBatchEdit() } -> std::same_as<void>;
       { molecule.rollbackBatchEdit() } -> std::same_as<void>;
-      { molecule.removeAtom(atom) } -> std::same_as<void>;
+      { molecule.removeAtom(atom, false) } -> std::same_as<void>;
       { molecule.sanitizeMol() } -> std::same_as<void>;
       { molecule.sanitizeMol(operationThatFailed, 0u) } -> std::same_as<void>;
       { molecule.Kekulize(true, true) } -> std::same_as<void>;
@@ -471,5 +506,20 @@ constexpr bool handlesComplete =
     !requires(const AtomHandle<const Mol> atom) { atom.setIsAromatic(true); } &&
     !requires(const BondHandle<const Mol> bond) { bond.setIsAromatic(true); };
 }  // namespace RDKit::Shared
+
+namespace RDKit {
+namespace QueryOps {
+template <class Mol>
+bool isMetal(const Shared::AtomHandle<Mol> &atom) {
+  return atom.isMetal();
+}
+}  // namespace QueryOps
+namespace Chirality {
+template <class Mol>
+bool hasNonTetrahedralStereo(const Shared::AtomHandle<Mol> &atom) {
+  return atom.hasNonTetrahedralStereo();
+}
+}  // namespace Chirality
+}  // namespace RDKit
 
 #endif

@@ -85,7 +85,7 @@ RDKIT_GRAPHMOL_EXPORT void wedgeBondsFromAtropisomers(
     std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
         &wedgeBonds);
 
-//! The body of collectJRConstraints. V2/JointRing.cpp builds it.
+//! The body of collectJRConstraints. JointRing.cpp builds it.
 RDKIT_GRAPHMOL_EXPORT std::vector<JointRingConstraint> collectJRConstraints(
     const RDMol &mol);
 
@@ -142,6 +142,9 @@ class MolHandle<Mol> {
   explicit MolHandle(Mol &mol) : d_mol(&mol) {}
 
   Mol &mol() const { return *d_mol; }
+  //! The molecule, so that a template can pass its handle to a function with
+  //! an overload for each molecule type.
+  operator Mol &() const { return *d_mol; }
 
   // Atoms and bonds.
   unsigned int getNumAtoms() const { return constMol().getNumAtoms(); }
@@ -386,7 +389,8 @@ class MolHandle<Mol> {
     return constMol().getMolPropIfPresent(key, value);
   }
   template <class T>
-  void setProp(std::string_view key, const T &value, bool computed) const
+  void setProp(std::string_view key, const T &value,
+               bool computed = false) const
     requires(!std::is_const_v<Mol>)
   {
     mol().setMolProp(key, value, computed);
@@ -396,7 +400,7 @@ class MolHandle<Mol> {
   {
     mol().clearMolPropIfPresent(key);
   }
-  void clearComputedProps(bool includeRings) const
+  void clearComputedProps(bool includeRings = true) const
     requires(!std::is_const_v<Mol>)
   {
     mol().clearComputedProps(includeRings);
@@ -414,7 +418,7 @@ class MolHandle<Mol> {
     setIsotopicHsOn(mol(), atomIdx, isotopes);
   }
   //! Updates every atom's cached valences, checking them when \c strict.
-  void updatePropertyCache(bool strict) const
+  void updatePropertyCache(bool strict = true) const
     requires(!std::is_const_v<Mol>)
   {
     mol().updatePropertyCache(strict);
@@ -560,12 +564,11 @@ class MolHandle<Mol> {
   {
     mol().rollbackBatchEdit();
   }
-  //! Removes the atom and its bonds, leaving computed properties for the
-  //! caller to clear.
-  void removeAtom(atomindex_t atomIdx) const
+  //! Removes the atom and its bonds.
+  void removeAtom(atomindex_t atomIdx, bool clearProps) const
     requires(!std::is_const_v<Mol>)
   {
-    mol().removeAtom(atomIdx, false);
+    mol().removeAtom(atomIdx, clearProps);
   }
   void sanitizeMol() const
     requires(!std::is_const_v<Mol>)
@@ -669,31 +672,7 @@ class MolHandle<Mol> {
   //! Fills \c fragmentOf with each atom's fragment, numbered in the order of
   //! the fragments' first atoms, and returns the number of fragments.
   unsigned int fragmentIndices(std::vector<int> &fragmentOf) const {
-    const auto &mol = constMol();
-    fragmentOf.assign(mol.getNumAtoms(), -1);
-    int numFragments = 0;
-    std::vector<atomindex_t> toVisit;
-    for (atomindex_t start = 0; start < mol.getNumAtoms(); ++start) {
-      if (fragmentOf[start] >= 0) {
-        continue;
-      }
-      fragmentOf[start] = numFragments;
-      toVisit.push_back(start);
-      while (!toVisit.empty()) {
-        const atomindex_t atomIdx = toVisit.back();
-        toVisit.pop_back();
-        auto [begin, end] = mol.getAtomBonds(atomIdx);
-        for (auto bondIdx = begin; bondIdx != end; ++bondIdx) {
-          const auto nbrIdx = mol.getBond(*bondIdx).getOtherAtomIdx(atomIdx);
-          if (fragmentOf[nbrIdx] < 0) {
-            fragmentOf[nbrIdx] = numFragments;
-            toVisit.push_back(nbrIdx);
-          }
-        }
-      }
-      ++numFragments;
-    }
-    return numFragments;
+    return v2::MolOps::getMolFrags(constMol(), fragmentOf);
   }
 
   Mol *d_mol;
@@ -708,8 +687,15 @@ class AtomHandle<Mol>
 
  public:
   using Base::Base;
+  //! The handle of no atom, which tests false.
+  AtomHandle(std::nullptr_t = nullptr) : Base(MolHandle<Mol>::noAtom()) {}
   using Base::descriptor;
   using Base::mol;
+
+  //! False for no atom, as from noAtom.
+  explicit operator bool() const {
+    return descriptor() != std::numeric_limits<atomindex_t>::max();
+  }
 
   unsigned int getIdx() const { return descriptor(); }
 
@@ -735,6 +721,10 @@ class AtomHandle<Mol>
   }
   int countAtomElec() const {
     return v2::MolOps::countAtomElec(constMol(), descriptor());
+  }
+  //! Whether any of the atom's bonds is conjugated.
+  bool atomHasConjugatedBond() const {
+    return v2::MolOps::atomHasConjugatedBond(constMol(), descriptor());
   }
   //! Whether the atom is a metal, by the definition of v1's \c M query.
   bool isMetal() const { return v2::QueryOps::isMetal(atomData()); }
@@ -770,6 +760,10 @@ class AtomHandle<Mol>
     const auto &atom = atomData();
     return atom.getImplicitHsFixed() ? atom.getNumImplicitHs() : 0;
   }
+  //! The computed hydrogen count, or 0 when the count is fixed.
+  unsigned int getNumImplicitHs() const {
+    return getNoImplicit() ? 0 : atomData().getNumImplicitHs();
+  }
   //! Whether the hydrogen count is fixed rather than computed from the
   //! valence model: v1's noImplicit.
   bool getNoImplicit() const { return atomData().getImplicitHsFixed(); }
@@ -788,8 +782,9 @@ class AtomHandle<Mol>
   //! cached valences.
   unsigned int getValence(Atom::ValenceType which) const {
     if (which == Atom::ValenceType::EXPLICIT) {
-      return v2::MolOps::details::explicitValenceWithFixedHs(constMol(),
-                                                             descriptor());
+      return constMol().getAtomValence(descriptor(),
+                                       v2::AtomEnums::NeighborType::EXPLICIT) +
+             getNumExplicitHs();
     }
     const auto &atom = atomData();
     return atom.getImplicitHsFixed() ? 0 : atom.getNumImplicitHs();
@@ -959,7 +954,8 @@ class AtomHandle<Mol>
                             descriptor(), 1);
   }
   template <class T>
-  void setProp(std::string_view key, const T &value, bool computed) const
+  void setProp(std::string_view key, const T &value,
+               bool computed = false) const
     requires(!std::is_const_v<Mol>)
   {
     mol().setSingleAtomProp(key, descriptor(), value, computed);
@@ -969,19 +965,33 @@ class AtomHandle<Mol>
   {
     mol().clearSingleAtomProp(key, descriptor());
   }
-  //! Recomputes the explicit valence without checking it, and returns it as
+  //! Recomputes the explicit valence, and returns it as
   //! getValence(Atom::ValenceType::EXPLICIT) does.
-  unsigned int calcExplicitValence() const
+  unsigned int calcExplicitValence(bool strict) const
     requires(!std::is_const_v<Mol>)
   {
-    mol().calcAtomExplicitValence(descriptor(), false);
-    return v2::MolOps::details::explicitValenceWithFixedHs(mol(), descriptor());
+    mol().calcAtomExplicitValence(descriptor(), strict);
+    return getValence(Atom::ValenceType::EXPLICIT);
   }
-  //! Recomputes the implicit valence without checking it, and returns it.
-  unsigned int calcImplicitValence() const
+  //! Recomputes the implicit valence, and returns it.
+  unsigned int calcImplicitValence(bool strict) const
     requires(!std::is_const_v<Mol>)
   {
-    return mol().calcAtomImplicitValence(descriptor(), false);
+    return mol().calcAtomImplicitValence(descriptor(), strict);
+  }
+  //! Adds to the hydrogens the atom keeps whatever its valence, by fixing its
+  //! count.
+  void addExplicitHs(unsigned int num) const
+    requires(!std::is_const_v<Mol>)
+  {
+    setNumExplicitHs(atomData().getNumImplicitHs() + num);
+  }
+  //! Sets the hydrogens the atom keeps whatever its valence, by fixing its
+  //! count.
+  void setNumExplicitHs(unsigned int num) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().getAtom(descriptor()).setNumImplicitHs(num);
   }
   //! Makes the atom's hydrogen count computed rather than fixed.
   void clearExplicitHs() const
@@ -989,11 +999,11 @@ class AtomHandle<Mol>
   {
     mol().getAtom(descriptor()).setImplicitHsFixed(false);
   }
-  //! Updates the atom's cached valences without checking them.
-  void updatePropertyCache() const
+  //! Updates the atom's cached valences.
+  void updatePropertyCache(bool strict) const
     requires(!std::is_const_v<Mol>)
   {
-    mol().updateAtomPropertyCache(descriptor(), false);
+    mol().updateAtomPropertyCache(descriptor(), strict);
   }
 
   // The graph.
@@ -1040,6 +1050,8 @@ class BondHandle<Mol>
 
  public:
   using Base::Base;
+  //! The handle of no bond, which tests false.
+  BondHandle(std::nullptr_t = nullptr) : Base(MolHandle<Mol>::noBond()) {}
   using Base::descriptor;
   using Base::mol;
 
@@ -1191,7 +1203,8 @@ class BondHandle<Mol>
     mol().getBond(descriptor()).setEndAtomIdx(atom.descriptor());
   }
   template <class T>
-  void setProp(std::string_view key, const T &value, bool computed) const
+  void setProp(std::string_view key, const T &value,
+               bool computed = false) const
     requires(!std::is_const_v<Mol>)
   {
     mol().setSingleBondProp(key, descriptor(), value, computed);

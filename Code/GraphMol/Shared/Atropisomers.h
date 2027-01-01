@@ -536,10 +536,10 @@ void detectAtropisomerChirality(Mol &mol, ConfRef conf,
     const auto beginAtom = bondToTry.getBeginAtom();
     const auto endAtom = bondToTry.getEndAtom();
     if (beginAtom.needsUpdatePropertyCache()) {
-      beginAtom.updatePropertyCache();
+      beginAtom.updatePropertyCache(false);
     }
     if (endAtom.needsUpdatePropertyCache()) {
-      endAtom.updatePropertyCache();
+      endAtom.updatePropertyCache(false);
     }
 
     if (bondToTry.getBondType() == Bond::SINGLE &&

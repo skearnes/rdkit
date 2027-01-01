@@ -625,7 +625,7 @@ void KekulizeFragment(MolHandle<Mol> mol,
     if (!atomsToUse[atom->getIdx()]) {
       continue;
     }
-    atom->calcImplicitValence();
+    atom->calcImplicitValence(false);
     valences[atom->getIdx()] = atom->getTotalValence();
     if (isAromaticAtom(*atom)) {
       foundAromatic = true;
@@ -734,7 +734,7 @@ void KekulizeFragment(MolHandle<Mol> mol,
         if ((atom->getAtomicNum() == 7 || atom->getAtomicNum() == 15) &&
             atom->getFormalCharge() == 0 && atom->getNumExplicitHs() == 1) {
           atom->clearExplicitHs();
-          atom->updatePropertyCache();
+          atom->updatePropertyCache(false);
         }
       }
     }

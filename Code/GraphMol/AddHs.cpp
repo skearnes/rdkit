@@ -8,26 +8,31 @@
 //  of the RDKit source tree.
 //
 #include "RDKitBase.h"
-#include "MolAccess.h"
-#include <GraphMol/Shared/AddHs.h>
+#include <algorithm>
+#include <cstdint>
+#include <functional>
+#include <limits>
 #include <list>
 #include "QueryAtom.h"
 #include "QueryOps.h"
+#include "MolAccess.h"
 #include "MonomerInfo.h"
 #include "Chirality.h"
+#include "V2/HydrogenCounts.h"
+#include "V2/MolAccess.h"
 #include <Geometry/Transform3D.h>
 #include <Geometry/point.h>
+#include <RDGeneral/Exceptions.h>
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/dynamic_bitset.hpp>
 #include <boost/range/iterator_range.hpp>
 
-#include <map>
-#include <type_traits>
-#include <vector>
-
 constexpr double sq_dist_zero_tol = 1.e-4;
 
 namespace RDKit {
+using Shared::AtomHandle;
+using Shared::BondHandle;
+using Shared::MolHandle;
 
 // Local utility functionality:
 namespace {
@@ -112,6 +117,105 @@ void AssignHsResidueInfo(RWMol &mol) {
       }
     }
   }
+}
+
+template <class Mol>
+std::map<unsigned int, std::vector<unsigned int>> getIsoMap(
+    MolHandle<Mol> mol) {
+  std::map<unsigned int, std::vector<unsigned int>> isoMap;
+  mol.clearIsotopicHs();
+  for (auto bond : mol.bonds()) {
+    auto ba = bond->getBeginAtom();
+    auto ea = bond->getEndAtom();
+    int ha = -1;
+    unsigned int iso;
+    if (ba->getAtomicNum() == 1 && ba->getIsotope() &&
+        ea->getAtomicNum() != 1) {
+      ha = ea->getIdx();
+      iso = ba->getIsotope();
+    } else if (ea->getAtomicNum() == 1 && ea->getIsotope() &&
+               ba->getAtomicNum() != 1) {
+      ha = ba->getIdx();
+      iso = ea->getIsotope();
+    }
+    if (ha == -1) {
+      continue;
+    }
+    auto &v = isoMap[ha];
+    v.push_back(iso);
+  }
+  return isoMap;
+}
+
+// Returns whether an atom has already been removed by removeHs(), which
+// removes atoms in a batch edit, so that they remain in the molecule until it
+// is committed. Code removing Hs must ignore them to get the same results as
+// if they had been removed immediately. Since the Hs are removed in order of
+// decreasing index, when removing the H with index currentIdx, the atoms
+// already removed are the Hs to be removed with a higher index.
+struct RemovedAtoms {
+  const boost::dynamic_bitset<> &atomsToRemove;
+  unsigned int currentIdx;
+
+  template <class Mol>
+  bool operator()(AtomHandle<Mol> atom) const {
+    return atom->getIdx() > currentIdx && atomsToRemove[atom->getIdx()];
+  }
+};
+
+// What removeHs reads and writes on a heavy atom's hydrogen count.
+template <class Mol>
+class HydrogenCounts {
+ public:
+  explicit HydrogenCounts(Mol &mol) : mol(mol) {}
+  void cacheValence(AtomHandle<Mol>) {}
+  bool fixedBefore(AtomHandle<Mol> atom) const { return atom->getNoImplicit(); }
+  unsigned int cachedValence(AtomHandle<Mol> atom) const {
+    return atom->getTotalValence();
+  }
+  void keepHydrogen(AtomHandle<Mol> atom) { atom->addExplicitHs(1); }
+  void finishRemoval(const boost::dynamic_bitset<> &) {}
+  // This correction also applies when no hydrogen vertex was removed.
+  void correctChiralHydrogens() {
+    for (auto atom : mol.atoms()) {
+      if (!atom->getNoImplicit() &&
+          atom->getChiralTag() != Atom::CHI_UNSPECIFIED &&
+          atom->getNumExplicitHs() > 1) {
+        atom->setNumExplicitHs(0);
+        atom->updatePropertyCache(false);
+      }
+    }
+  }
+
+ private:
+  Mol &mol;
+};
+
+template <>
+class HydrogenCounts<v2::RDMol> : public v2::detail::HydrogenCounts {
+  using v2::detail::HydrogenCounts::HydrogenCounts;
+};
+
+template <class Mol>
+bool may_need_extra_H(MolHandle<Mol> mol, AtomHandle<Mol> atom,
+                      const RemovedAtoms &isRemoved,
+                      const HydrogenCounts<Mol> &counts) {
+  unsigned single_bonds = 0;
+  unsigned aromatic_bonds = 0;
+  for (auto bond : mol.atomBonds(atom)) {
+    if (isRemoved(bond->getOtherAtom(atom))) {
+      continue;
+    }
+    if (bond->getBondType() == Bond::SINGLE) {
+      ++single_bonds;
+    } else if (bond->getBondType() == Bond::AROMATIC) {
+      ++aromatic_bonds;
+    } else {
+      return false;
+    }
+  }
+  return single_bonds == 1 && aromatic_bonds == 2 &&
+         counts.cachedValence(atom) == 3;
 }
 
 }  // end of unnamed namespace
@@ -600,54 +704,704 @@ void addHs(RWMol &mol, const AddHsParameters &params,
   }
 }
 
-}  // namespace MolOps
-
-namespace Shared::AddHs {
 namespace {
-template <>
-class HydrogenCounts<RWMol> {
- public:
-  explicit HydrogenCounts(const RWMol &) {}
+// the number of bonds of an atom to atoms that haven't been removed (see
+// RemovedAtoms)
+template <class Mol>
+unsigned int getRemainingDegree(MolHandle<Mol> mol, AtomHandle<Mol> atom,
+                                const RemovedAtoms &isRemoved) {
+  unsigned int degree = 0;
+  for (const auto nbr : mol.atomNeighbors(atom)) {
+    if (!isRemoved(nbr)) {
+      ++degree;
+    }
+  }
+  return degree;
+}
 
-  //! v1 reads the valence from the atom's cache.
-  void cacheValence(const RWMol &, const Atom *) {}
-  bool fixedBefore(const RWMol &, const Atom *atom) const {
-    return atom->getNoImplicit();
+// returns whether or not an adjustment was made, in case we want that info
+template <class Mol>
+bool adjustStereoAtomsIfRequired(MolHandle<Mol> mol, AtomHandle<Mol> atom,
+                                 AtomHandle<Mol> heavyAtom,
+                                 const RemovedAtoms &isRemoved) {
+  PRECONDITION(atom != nullptr, "bad atom");
+  PRECONDITION(heavyAtom != nullptr, "bad heavy atom");
+  // nothing we can do if the degree is only 2 (and we should have covered
+  // that earlier anyway)
+  if (getRemainingDegree(mol, heavyAtom, isRemoved) == 2) {
+    return false;
   }
-  unsigned int cachedValence(const RWMol &, const Atom *atom) const {
-    return atom->getTotalValence();
+  const auto &cbnd =
+      mol.getBondBetweenAtoms(atom->getIdx(), heavyAtom->getIdx());
+  if (!cbnd) {
+    return false;
   }
-  void keepHydrogen(RWMol &, Atom *atom) {
-    atom->setNumExplicitHs(atom->getNumExplicitHs() + 1);
-  }
-  void finishRemoval(RWMol &, const boost::dynamic_bitset<> &) {}
-
-  //! Clears the explicit count of a chiral atom without noImplicit that has
-  //! more than one explicit hydrogen.
-  void resetStereocenters(RWMol &mol) {
-    for (auto atom : mol.atoms()) {
-      if (!atom->getNoImplicit() &&
-          atom->getChiralTag() != Atom::CHI_UNSPECIFIED) {
-        unsigned int numExplicitHs = atom->getNumExplicitHs();
-        if (numExplicitHs > 1) {
-          atom->setNumExplicitHs(0);
-          atom->updatePropertyCache(false);
+  for (const auto bnd : mol.atomBonds(heavyAtom)) {
+    if (bnd->getBondType() == Bond::DOUBLE &&
+        bnd->getStereo() > Bond::STEREOANY) {
+      const int slot = bnd->stereoAtomSlot(atom->getIdx());
+      if (slot >= 0) {
+        // slot is the position of this atom's index in the list.
+        // find the index of another atom attached to the heavy atom and
+        // use it to update the slot
+        unsigned int dblNbrIdx = bnd->getOtherAtomIdx(heavyAtom->getIdx());
+        for (const auto nbr : mol.atomNeighbors(heavyAtom)) {
+          if (nbr->getIdx() == dblNbrIdx || nbr->getIdx() == atom->getIdx() ||
+              isRemoved(nbr)) {
+            continue;
+          }
+          bnd->setStereoAtom(slot, nbr->getIdx());
+          bool madeAdjustment = true;
+          switch (bnd->getStereo()) {
+            case Bond::STEREOCIS:
+              bnd->setStereo(Bond::STEREOTRANS);
+              break;
+            case Bond::STEREOTRANS:
+              bnd->setStereo(Bond::STEREOCIS);
+              break;
+            default:
+              // I think we shouldn't need to do anything with E and Z...
+              madeAdjustment = false;
+              break;
+          }
+          return madeAdjustment;
         }
       }
     }
   }
+  return false;
+}
+
+template <class Mol>
+void molRemoveH(MolHandle<Mol> mol, unsigned int idx, bool updateExplicitCount,
+                const RemovedAtoms &isRemoved, HydrogenCounts<Mol> &counts) {
+  auto atom = mol.getAtomWithIdx(idx);
+  PRECONDITION(atom->getAtomicNum() == 1, "idx corresponds to a non-Hydrogen");
+  for (const auto bond : mol.atomBonds(atom)) {
+    auto heavyAtom = bond->getOtherAtom(atom);
+    // (the neighbor can be an H that has already been removed, such as the
+    // other atom in [H][H])
+    if (isRemoved(heavyAtom)) {
+      continue;
+    }
+    int heavyAtomNum = heavyAtom->getAtomicNum();
+
+    // we'll update the neighbor's explicit H count if we were told to
+    // *or* if the neighbor is chiral, in which case the H is needed
+    // in order to complete the coordination
+    // *or* if the neighbor has the noImplicit flag set:
+    if (updateExplicitCount || counts.fixedBefore(heavyAtom) ||
+        heavyAtom->getChiralTag() != Atom::CHI_UNSPECIFIED) {
+      counts.keepHydrogen(heavyAtom);
+    } else {
+      // this is a special case related to Issue 228 and the
+      // "disappearing Hydrogen" problem discussed in MolOps::adjustHs
+      //
+      // If we remove a hydrogen from an aromatic N or P, or if
+      // the heavy atom it is connected to is not in its default
+      // valence state, we need to be *sure* to increment the
+      // explicit count, even if the H itself isn't marked as explicit
+      const INT_VECT &defaultVs =
+          PeriodicTable::getTable()->getValenceList(heavyAtomNum);
+      if (((heavyAtomNum == 7 || heavyAtomNum == 15 ||
+            may_need_extra_H(mol, heavyAtom, isRemoved, counts)) &&
+           isAromaticAtom(*heavyAtom)) ||
+          (std::find(defaultVs.begin() + 1, defaultVs.end(),
+                     counts.cachedValence(heavyAtom)) != defaultVs.end())) {
+        counts.keepHydrogen(heavyAtom);
+      }
+    }
+
+    // One other consequence of removing the H from the graph is
+    // that we may change the ordering of the bonds about a
+    // chiral center.  This may change the chiral label at that
+    // atom.  We deal with that by explicitly checking here:
+    if (heavyAtom->getChiralTag() != Atom::CHI_UNSPECIFIED) {
+      INT_LIST neighborIndices;
+      INT_LIST remainingBonds;
+      for (const auto nbnd : mol.atomBonds(heavyAtom)) {
+        if (isRemoved(nbnd->getOtherAtom(heavyAtom))) {
+          continue;
+        }
+        remainingBonds.push_back(nbnd->getIdx());
+        if (nbnd->getIdx() != bond->getIdx()) {
+          neighborIndices.push_back(nbnd->getIdx());
+        }
+      }
+      neighborIndices.push_back(bond->getIdx());
+
+      // (like heavyAtom->getPerturbationOrder(), but ignoring the bonds to
+      // removed atoms)
+      int nSwaps = static_cast<int>(
+          countSwapsToInterconvert(neighborIndices, remainingBonds));
+      // std::cerr << "H: "<<atom->getIdx()<<" hvy:
+      // "<<heavyAtom->getIdx()<<" swaps: " << nSwaps<<std::endl;
+      if (nSwaps % 2) {
+        heavyAtom->invertChirality();
+      }
+    }
+
+    // If we are removing a H atom that defines bond stereo (e.g. imines),
+    // Then also remove the bond stereo information, as it is no longer valid.
+    if (getRemainingDegree(mol, heavyAtom, isRemoved) == 2) {
+      for (auto nbnd : mol.atomBonds(heavyAtom)) {
+        if (nbnd != bond && !isRemoved(nbnd->getOtherAtom(heavyAtom))) {
+          if (nbnd->getStereo() > Bond::STEREOANY) {
+            nbnd->setStereo(Bond::STEREONONE);
+            nbnd->clearStereoAtoms();
+          }
+          break;
+        }
+      }
+    }
+
+    // if it's a wavy bond, then we need to
+    // mark the beginning atom with the _UnknownStereo tag.
+    // so that we know later that something was affecting its
+    // stereochem
+    if (bond->getBondDir() == Bond::UNKNOWN &&
+        bond->getBeginAtomIdx() == heavyAtom->getIdx()) {
+      heavyAtom->setProp(common_properties::_UnknownStereo, 1);
+    } else if (bond->getBondDir() == Bond::ENDDOWNRIGHT ||
+               bond->getBondDir() == Bond::ENDUPRIGHT) {
+      // if the direction is set on this bond and the atom it's connected to
+      // has no other single bonds with directions set, then we need to set
+      // direction on one of the other neighbors in order to avoid double
+      // bond stereochemistry possibly being lost. This was github #754
+      bool foundADir = false;
+      BondHandle<Mol> oBond = nullptr;
+      for (const auto nbnd : mol.atomBonds(heavyAtom)) {
+        if (nbnd->getIdx() != bond->getIdx() &&
+            !isRemoved(nbnd->getOtherAtom(heavyAtom)) &&
+            nbnd->getBondType() == Bond::SINGLE) {
+          if (nbnd->getBondDir() == Bond::NONE) {
+            oBond = nbnd;
+          } else {
+            foundADir = true;
+          }
+        }
+      }
+      if (!foundADir && oBond != nullptr) {
+        bool flipIt = (oBond->getBeginAtom() == heavyAtom) &&
+                      (bond->getBeginAtom() == heavyAtom);
+        if (flipIt) {
+          oBond->setBondDir(bond->getBondDir() == Bond::ENDDOWNRIGHT
+                                ? Bond::ENDUPRIGHT
+                                : Bond::ENDDOWNRIGHT);
+        } else {
+          oBond->setBondDir(bond->getBondDir());
+        }
+      }
+      // if this atom is one of the stereoatoms for a double bond we need
+      // to switch the stereo atom on this end to be the other neighbor
+      // This was part of github #1810
+      adjustStereoAtomsIfRequired(mol, atom, heavyAtom, isRemoved);
+    } else {
+      // if this atom is one of the stereoatoms for a double bond we need
+      // to switch the stereo atom on this end to be the other neighbor
+      // This was part of github #1810
+      adjustStereoAtomsIfRequired(mol, atom, heavyAtom, isRemoved);
+    }
+  }
+
+  // (the H and its bonds are removed from any SGroups by
+  // removeHsFromSubstanceGroups())
+
+  // computed properties will be cleared after all hydrogens are removed
+  bool clearProps = false;
+  mol.removeAtom(atom->descriptor(), clearProps);
+}
+
+// Removes the Hs to be removed, and their bonds, from any SGroups that include
+// them, so that the SGroups don't get removed when the atoms are removed. Since
+// we allow removing SGroup SAP lvidx H atoms, we need to check for those and
+// update them. This is done for all the Hs at once, since doing it for each H
+// would be quadratic.
+template <class Mol>
+void removeHsFromSubstanceGroups(MolHandle<Mol> mol,
+                                 const boost::dynamic_bitset<> &atomsToRemove) {
+  auto &sgs = getSubstanceGroups(mol);
+  if (sgs.empty()) {
+    return;
+  }
+  boost::dynamic_bitset<> bondsToRemove(mol.getNumBonds());
+  for (auto atom : mol.atoms()) {
+    if (atomsToRemove[atom->getIdx()]) {
+      for (auto bond : mol.atomBonds(atom)) {
+        bondsToRemove.set(bond->getIdx());
+      }
+    }
+  }
+  // Like SubstanceGroup::remove{Atom,ParentAtom,Bond}WithIdx() for each
+  // index, this only removes the first occurrence of each index. seen is
+  // scratch space for it, which is all false between calls; it's allocated
+  // once, since allocating it for each SGroup would be quadratic.
+  boost::dynamic_bitset<> seen(std::max(mol.getNumAtoms(), mol.getNumBonds()));
+  auto removeIndices = [&seen](const std::vector<unsigned int> &indices,
+                               const boost::dynamic_bitset<> &toRemove,
+                               std::vector<unsigned int> &remaining) {
+    bool changed = false;
+    for (auto idx : indices) {
+      if (idx < toRemove.size() && toRemove[idx] && !seen[idx]) {
+        seen.set(idx);
+        changed = true;
+      } else {
+        remaining.push_back(idx);
+      }
+    }
+    for (auto idx : indices) {
+      if (idx < seen.size()) {
+        seen.reset(idx);
+      }
+    }
+    return changed;
+  };
+  for (auto &sg : sgs) {
+    std::vector<unsigned int> remaining;
+    if (removeIndices(sg.getBonds(), bondsToRemove, remaining)) {
+      sg.setBonds(std::move(remaining));
+    }
+    remaining.clear();
+    if (removeIndices(sg.getAtoms(), atomsToRemove, remaining)) {
+      sg.setAtoms(std::move(remaining));
+    }
+    remaining.clear();
+    if (removeIndices(sg.getParentAtoms(), atomsToRemove, remaining)) {
+      sg.setParentAtoms(std::move(remaining));
+    }
+    for (auto &sap : sg.getAttachPoints()) {
+      if (sap.lvIdx >= 0 &&
+          static_cast<unsigned int>(sap.lvIdx) < atomsToRemove.size() &&
+          atomsToRemove[sap.lvIdx]) {
+        sap.lvIdx = -1;
+      }
+    }
+  }
+}
+
+// Determines which H atoms can't be removed because of SGroups. This is
+// computed once, when constructed, instead of looking at all the SGroups for
+// each H, which would be quadratic (or worse, since looking up a bond by index
+// is linear in the number of bonds).
+//
+// With removeInSGroups, H atoms with special roles in an SGroup can't be
+// removed; this checks the SGroups' bonds, attach points and CStates in the
+// same order as before, and a malformed SGroup (with a bond index out of
+// range, or a bond with neither atom in the SGroup) only causes an exception
+// when checking an H that isn't found to have a special role before reaching
+// it, as before. Otherwise, H atoms included in any SGroup can't be removed.
+template <class Mol>
+class SGroupHChecker {
+ public:
+  SGroupHChecker(MolHandle<Mol> mol, const RemoveHsParameters &ps)
+      : d_mol(mol) {
+    if (!getSubstanceGroups(mol).empty()) {
+      init(ps.removeInSGroups);
+    }
+  }
+
+  // returns whether the H atom can't be removed because of the SGroups
+  bool isProtected(AtomHandle<Mol> atom) const {
+    if (getSubstanceGroups(d_mol).empty()) {
+      return false;
+    }
+    if (d_firstRole[atom->getIdx()] < d_firstInvalid) {
+      return true;
+    }
+    if (d_throwInvalid) {
+      d_throwInvalid();
+    }
+    return false;
+  }
+
+ private:
+  static constexpr auto none = std::numeric_limits<std::uint64_t>::max();
+
+  void init(bool removeInSGroups) {
+    const auto numAtoms = d_mol.getNumAtoms();
+    d_firstRole.assign(numAtoms, none);
+    std::uint64_t position = 0;
+    auto setRole = [this, &position, numAtoms](unsigned int idx) {
+      if (idx < numAtoms && d_firstRole[idx] == none) {
+        d_firstRole[idx] = position;
+      }
+    };
+    if (!removeInSGroups) {
+      for (const auto &sg : getSubstanceGroups(d_mol)) {
+        // like SubstanceGroup::includesAtom()
+        for (auto idx : sg.getAtoms()) {
+          setRole(idx);
+        }
+        for (auto idx : sg.getParentAtoms()) {
+          setRole(idx);
+        }
+        for (const auto &sap : sg.getAttachPoints()) {
+          setRole(sap.aIdx);
+          if (sap.lvIdx >= 0) {
+            setRole(sap.lvIdx);
+          }
+        }
+      }
+      return;
+    }
+
+    std::vector<BondHandle<Mol>> bonds(d_mol.getNumBonds());
+    for (const auto bond : d_mol.bonds()) {
+      bonds[bond->getIdx()] = bond;
+    }
+    boost::dynamic_bitset<> inSGroup(numAtoms);
+    for (const auto &sg : getSubstanceGroups(d_mol)) {
+      for (auto idx : sg.getAtoms()) {
+        if (idx < numAtoms) {
+          inSGroup.set(idx);
+        }
+      }
+      // The H atom is one of the "caps" of the SGroup. Technically,
+      // it's not part of the group, but it defines its boundaries.
+      for (auto bondIdx : sg.getBonds()) {
+        if (bondIdx >= bonds.size()) {
+          // getBondType() throws
+          setInvalid(position, [&sg, bondIdx] { sg.getBondType(bondIdx); });
+          break;
+        }
+        const auto bond = bonds[bondIdx];
+        const bool beginIn = inSGroup[bond->getBeginAtomIdx()];
+        const bool endIn = inSGroup[bond->getEndAtomIdx()];
+        if (!beginIn && !endIn) {
+          // getBondType() throws
+          setInvalid(position, [&sg, bondIdx] { sg.getBondType(bondIdx); });
+          break;
+        }
+        if (beginIn != endIn) {  // an XBOND
+          setRole(bond->getBeginAtomIdx());
+          setRole(bond->getEndAtomIdx());
+        }
+        ++position;
+      }
+      for (auto idx : sg.getAtoms()) {
+        if (idx < numAtoms) {
+          inSGroup.reset(idx);
+        }
+      }
+      if (d_throwInvalid) {
+        return;
+      }
+
+      // The H atoms is an attach point. This would be weird, but is possible.
+      // (if it is a 'leaving atom' we don't care, though)
+      for (const auto &sap : sg.getAttachPoints()) {
+        setRole(sap.aIdx);
+        ++position;
+      }
+
+      // The bond to the H atom defines a CState
+      for (const auto &cs : sg.getCStates()) {
+        if (cs.bondIdx >= bonds.size()) {
+          // getBondWithIdx() throws
+          const auto bondIdx = cs.bondIdx;
+          setInvalid(position, [this, bondIdx] {
+            d_mol.getBondWithIdx(bondIdx)->getBeginAtomIdx();
+          });
+          return;
+        }
+        setRole(bonds[cs.bondIdx]->getBeginAtomIdx());
+        setRole(bonds[cs.bondIdx]->getEndAtomIdx());
+        ++position;
+      }
+    }
+  }
+
+  void setInvalid(std::uint64_t position, std::function<void()> throwIt) {
+    d_firstInvalid = position;
+    d_throwInvalid = std::move(throwIt);
+  }
+
+  MolHandle<Mol> d_mol;
+  // for each atom, the position, in the order in which the SGroups are
+  // checked, at which it's first found to have a special role
+  std::vector<std::uint64_t> d_firstRole;
+  // the position of the first malformed SGroup bond, and a function throwing
+  // the exception it caused before
+  std::uint64_t d_firstInvalid = none;
+  std::function<void()> d_throwInvalid;
 };
-}  // namespace
-}  // namespace Shared::AddHs
 
-namespace MolOps {
+template <class Mol>
+bool shouldRemoveH(MolHandle<Mol> mol, AtomHandle<Mol> atom,
+                   const RemoveHsParameters &ps,
+                   const SGroupHChecker<Mol> &sgroupChecker) {
+  if (atom->getAtomicNum() != 1) {
+    return false;
+  }
+  if (!ps.removeWithQuery && atom->hasQuery()) {
+    return false;
+  }
+  if (!ps.removeDegreeZero && !atom->getDegree()) {
+    if (ps.showWarnings) {
+      BOOST_LOG(rdWarningLog)
+          << "WARNING: not removing hydrogen atom without neighbors"
+          << std::endl;
+    }
+    return false;
+  }
+  if (!ps.removeHigherDegrees && atom->getDegree() > 1) {
+    return false;
+  }
+  if (!ps.removeIsotopes && !ps.removeAndTrackIsotopes && atom->getIsotope()) {
+    return false;
+  }
+  if (!ps.removeNonimplicit && !atom->hasProp(common_properties::isImplicit)) {
+    return false;
+  }
+  if (!ps.removeMapped && atom->getAtomMapNum()) {
+    return false;
+  }
 
+  // If removing H in SGroups, do not remove H atoms in special roles in the
+  // SGroup; otherwise, do not remove H atoms in SGroups
+  if (sgroupChecker.isProtected(atom)) {
+    return false;
+  }
+  if (!ps.removeHydrides && atom->getFormalCharge() == -1) {
+    return false;
+  }
+  bool removeIt = true;
+  if (atom->getDegree() &&
+      (!ps.removeDummyNeighbors || !ps.removeDefiningBondStereo ||
+       !ps.removeOnlyHNeighbors || !ps.removeNontetrahedralNeighbors ||
+       !ps.removeWithWedgedBond)) {
+    bool onlyHNeighbors = true;
+    for (const auto nbr : mol.atomNeighbors(atom)) {
+      // is it a dummy?
+      if (!ps.removeDummyNeighbors && nbr->getAtomicNum() < 1) {
+        if (ps.showWarnings) {
+          BOOST_LOG(rdWarningLog) << "WARNING: not removing hydrogen atom "
+                                     "with dummy atom neighbors"
+                                  << std::endl;
+        }
+        return false;
+      }
+      // does it have non-tetrahedral stereo:
+      if (!ps.removeNontetrahedralNeighbors &&
+          Chirality::hasNonTetrahedralStereo(nbr)) {
+        if (ps.showWarnings) {
+          BOOST_LOG(rdWarningLog)
+              << "WARNING: not removing hydrogen atom "
+                 "with neighbor that has non-tetrahedral stereochemistry"
+              << std::endl;
+        }
+        return false;
+      }
+      if (!ps.removeOnlyHNeighbors && nbr->getAtomicNum() != 1) {
+        onlyHNeighbors = false;
+      }
+      if (!ps.removeWithWedgedBond) {
+        const auto bnd = mol.getBondBetweenAtoms(atom->getIdx(), nbr->getIdx());
+        if (bnd->getBondDir() == Bond::BEGINDASH ||
+            bnd->getBondDir() == Bond::BEGINWEDGE) {
+          if (ps.showWarnings) {
+            BOOST_LOG(rdWarningLog) << "WARNING: not removing hydrogen atom "
+                                       "with wedged bond"
+                                    << std::endl;
+          }
+          return false;
+        }
+      }
+      // Check to see if the neighbor has a double bond and we're the only
+      // neighbor at this end.  This was part of github #1810
+      if (!ps.removeDefiningBondStereo && nbr->getDegree() == 2) {
+        for (const auto bnd : mol.atomBonds(nbr)) {
+          if (bnd->getBondType() == Bond::DOUBLE &&
+              (bnd->getStereo() > Bond::STEREOANY ||
+               mol.getBondBetweenAtoms(atom->getIdx(), nbr->getIdx())
+                       ->getBondDir() > Bond::NONE)) {
+            return false;
+          }
+        }
+      }
+    }
+    if (removeIt && (!ps.removeOnlyHNeighbors && onlyHNeighbors)) {
+      return false;
+    }
+  }
+  return removeIt;
+}
+
+// Do not remove H atoms that are part of SGroups that only contain H atoms.
+template <class Mol>
+void filter_sgroup_emptying_hydrogens(MolHandle<Mol> mol,
+                                      boost::dynamic_bitset<> &atomsToRemove) {
+  for (const auto &sg : getSubstanceGroups(mol)) {
+    const auto &atoms = sg.getAtoms();
+    const auto &patoms = sg.getParentAtoms();
+
+    // If the SGroup already didn't have atoms, we don't care about it
+    if (atoms.empty() && patoms.empty()) {
+      continue;
+    }
+
+    auto would_remove_atom = [&atomsToRemove](const auto idx) {
+      return atomsToRemove[idx];
+    };
+
+    auto no_atoms = atoms.empty() ||
+                    std::all_of(atoms.begin(), atoms.end(), would_remove_atom);
+    if (no_atoms) {
+      auto no_patoms =
+          patoms.empty() ||
+          std::all_of(patoms.begin(), patoms.end(), would_remove_atom);
+      if (no_patoms) {
+        for (auto atom : atoms) {
+          atomsToRemove.set(atom, false);
+        }
+        for (auto patom : patoms) {
+          atomsToRemove.set(patom, false);
+        }
+      }
+    }
+  }
+}
+
+// Sanitization refreshes the property cache and clears computed properties.
+// We can go straight to it only when there are no H vertices to remove and
+// no isotope or substance group bookkeeping to do.
+template <class Mol>
+bool canSanitizeDirectly(MolHandle<Mol> mol, const RemoveHsParameters &ps) {
+  if (mol.getNumAtoms() == 0) {
+    return false;
+  }
+  // Isotope tracking clears stored _isotopicHs even when no H atoms remain.
+  if (ps.removeAndTrackIsotopes) {
+    return false;
+  }
+  if (!getSubstanceGroups(mol).empty()) {
+    return false;
+  }
+  return std::ranges::none_of(
+      mol.atoms(), [](const auto atom) { return atom->getAtomicNum() == 1; });
+}
+
+// Removing Hs while a batch edit is in progress isn't supported: the Hs
+// wouldn't be removed until the batch edit is committed, but the heavy atoms
+// they are bound to would be modified immediately (and a copy of the molecule
+// wouldn't include the pending deletions).
+template <class Mol>
+void checkNotInBatchEdit(MolHandle<Mol> mol) {
+  if (mol.isInBatchEdit()) {
+    throw ValueErrorException(
+        "Hs can't be removed from a molecule with a batch edit in progress");
+  }
+}
+
+}  // end of anonymous namespace
+
+template <class Mol>
+void removeHs(MolHandle<Mol> mol, const RemoveHsParameters &ps, bool sanitize,
+              HydrogenCounts<Mol> &counts) {
+  checkNotInBatchEdit(mol);
+  const bool sanitizeAfterRemoval = sanitize && ps.removeNonimplicit;
+  // Without sanitization the full path must update the cache itself.
+  if (sanitizeAfterRemoval && canSanitizeDirectly(mol, ps)) {
+    sanitizeMol(mol);
+    counts.correctChiralHydrogens();
+    return;
+  }
+  if (ps.removeAndTrackIsotopes) {
+    // if there are any non-isotopic Hs remove them first
+    // to make sure chirality is preserved
+    bool needRemoveHs = false;
+    for (auto atom : mol.atoms()) {
+      if (atom->getAtomicNum() == 1 && atom->getIsotope() == 0) {
+        needRemoveHs = true;
+        break;
+      }
+    }
+    if (needRemoveHs) {
+      RemoveHsParameters psCopy(ps);
+      psCopy.removeAndTrackIsotopes = false;
+      psCopy.removeIsotopes = false;
+      removeHs(mol, psCopy, false, counts);
+    }
+  }
+  for (auto atom : mol.atoms()) {
+    atom->updatePropertyCache(false);
+    counts.cacheValence(atom);
+  }
+  if (ps.removeAndTrackIsotopes) {
+    for (const auto &pair : getIsoMap(mol)) {
+      mol.setIsotopicHs(pair.first, pair.second);
+    }
+  }
+  boost::dynamic_bitset<> atomsToRemove{mol.getNumAtoms(), 0};
+
+  const SGroupHChecker<Mol> sgroupChecker(mol, ps);
+  for (auto atom : mol.atoms()) {
+    if (shouldRemoveH(mol, atom, ps, sgroupChecker)) {
+      atomsToRemove.set(atom->getIdx());
+    }
+  }  // end of the loop over atoms
+
+  // Once we know which H atoms would be removed, filter out those that
+  // would cause any SGroups to become empty
+  if (ps.removeInSGroups) {
+    filter_sgroup_emptying_hydrogens(mol, atomsToRemove);
+  }
+
+  // now that we know which atoms need to be removed, go ahead and remove them.
+  // Removing them one at a time would be quadratic in the number of atoms, so
+  // they are removed in a batch edit. Since they are removed in order of
+  // decreasing index, the atoms already removed when removing an H are those to
+  // be removed with a higher index; molRemoveH() ignores them, which gives the
+  // same results as if they had been removed immediately.
+  mol.beginBatchEdit();
+  try {
+    removeHsFromSubstanceGroups(mol, atomsToRemove);
+    for (int idx = mol.getNumAtoms() - 1; idx >= 0; --idx) {
+      if (atomsToRemove[idx]) {
+        const RemovedAtoms isRemoved{atomsToRemove,
+                                     static_cast<unsigned int>(idx)};
+        molRemoveH(mol, idx, ps.updateExplicitCount, isRemoved, counts);
+      }
+    }
+  } catch (...) {
+    // don't leave the molecule in a batch edit, where any atoms removed
+    // later would only be marked for removal
+    mol.rollbackBatchEdit();
+    throw;
+  }
+  mol.commitBatchEdit();
+  counts.finishRemoval(atomsToRemove);
+  mol.clearComputedProps(true);
+  //
+  //  If we didn't only remove implicit Hs, which are guaranteed to
+  //  be the highest numbered atoms, we may have altered atom indices.
+  //  This can screw up derived properties (such as ring members), so
+  //  do some checks:
+  //
+  //  NOTE: atomsToRemove.empty() is only true for a molecule without atoms;
+  //  it doesn't check whether any Hs were removed. Don't change it to
+  //  atomsToRemove.any(): callers rely on removeHs() sanitizing the molecule
+  //  even when there are no Hs to remove (for example, SmilesToMol() calls
+  //  removeHs() instead of sanitizeMol()).
+  //
+  if (!atomsToRemove.empty() && sanitizeAfterRemoval) {
+    sanitizeMol(mol);
+  }
+
+  if (!atomsToRemove.empty()) {
+    counts.correctChiralHydrogens();
+  }
+}
 void removeHs(RWMol &mol, const RemoveHsParameters &ps, bool sanitize) {
-  Shared::AddHs::HydrogenCounts<RWMol> counts(mol);
-  Shared::AddHs::removeHydrogens(mol, ps, sanitize, counts);
+  HydrogenCounts<RWMol> counts(mol);
+  removeHs(MolHandle(mol), ps, sanitize, counts);
+}
+void removeHs(v2::RDMol &mol, const RemoveHsParameters &ps, bool sanitize) {
+  HydrogenCounts<v2::RDMol> counts(mol);
+  removeHs(MolHandle(mol), ps, sanitize, counts);
 }
 ROMol *removeHs(const ROMol &mol, const RemoveHsParameters &ps, bool sanitize) {
-  Shared::AddHs::checkNotInBatchEdit(mol);
+  checkNotInBatchEdit(MolHandle(mol));
   auto *res = new RWMol(mol);
   try {
     removeHs(*res, ps, sanitize);
@@ -666,7 +1420,7 @@ void removeHs(RWMol &mol, bool implicitOnly, bool updateExplicitCount,
 };
 ROMol *removeHs(const ROMol &mol, bool implicitOnly, bool updateExplicitCount,
                 bool sanitize) {
-  Shared::AddHs::checkNotInBatchEdit(mol);
+  checkNotInBatchEdit(MolHandle(mol));
   auto *res = new RWMol(mol);
   RemoveHsParameters ps;
   ps.removeNonimplicit = !implicitOnly;
@@ -680,11 +1434,32 @@ ROMol *removeHs(const ROMol &mol, bool implicitOnly, bool updateExplicitCount,
   return static_cast<ROMol *>(res);
 }
 
-void removeAllHs(RWMol &mol, bool sanitize) {
-  removeHs(mol, Shared::AddHs::removeAllHsParameters(), sanitize);
+template <class Mol>
+void removeAllHs(MolHandle<Mol> mol, bool sanitize) {
+  RemoveHsParameters ps;
+  ps.removeDegreeZero = true;
+  ps.removeHigherDegrees = true;
+  ps.removeOnlyHNeighbors = true;
+  ps.removeIsotopes = true;
+  ps.removeDummyNeighbors = true;
+  ps.removeDefiningBondStereo = true;
+  ps.removeWithWedgedBond = true;
+  ps.removeWithQuery = true;
+  ps.removeNonimplicit = true;
+  ps.removeInSGroups = true;
+  ps.showWarnings = false;
+  ps.removeHydrides = true;
+  ps.removeNontetrahedralNeighbors = true;
+  removeHs(mol, ps, sanitize);
 };
+void removeAllHs(RWMol &mol, bool sanitize) {
+  removeAllHs(MolHandle(mol), sanitize);
+}
+void removeAllHs(v2::RDMol &mol, bool sanitize) {
+  removeAllHs(MolHandle(mol), sanitize);
+}
 ROMol *removeAllHs(const ROMol &mol, bool sanitize) {
-  Shared::AddHs::checkNotInBatchEdit(mol);
+  checkNotInBatchEdit(MolHandle(mol));
   auto *res = new RWMol(mol);
   try {
     removeAllHs(*res, sanitize);
@@ -954,5 +1729,4 @@ std::pair<bool, bool> hasQueryHs(const ROMol &mol) {
 }
 
 }  // namespace MolOps
-
 }  // namespace RDKit

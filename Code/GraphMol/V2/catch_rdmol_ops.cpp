@@ -654,6 +654,9 @@ std::vector<SanitizationStep> withSanitizeSteps(
   return steps;
 }
 
+//! A function object for an overloaded function that takes only a molecule.
+#define CALL(function) [](auto &mol) { function(mol); }
+
 const std::vector<SanitizationStep> &sanitizationSteps() {
   constexpr unsigned int beforeKekulize =
       SanitizeFlags::SANITIZE_CLEANUP |
@@ -683,20 +686,38 @@ const std::vector<SanitizationStep> &sanitizationSteps() {
       ~(SanitizeFlags::SANITIZE_CLEANUP |
         SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS);
   static const std::vector<SanitizationStep> steps = withSanitizeSteps({
-      {"cleanUp", RDKit::MolOps::cleanUp, v2::MolOps::cleanUp,
-       [](RWMol &) {}, {}, false},
-      {"cleanUpOrganometallics", RDKit::MolOps::cleanUpOrganometallics,
-       v2::MolOps::cleanUpOrganometallics, RDKit::MolOps::cleanUp, {}, false},
-      {"assignRadicals", RDKit::MolOps::assignRadicals,
-       v2::MolOps::assignRadicals, sanitizeWith(beforeRadicals), {}, false},
-      {"setConjugation", RDKit::MolOps::setConjugation,
-       v2::MolOps::setConjugation, sanitizeWith(beforeConjugation), {}, false},
-      {"setHybridization", RDKit::MolOps::setHybridization,
-       v2::MolOps::setHybridization, sanitizeWith(beforeHybridization), {},
+      {"cleanUp",
+       CALL(RDKit::MolOps::cleanUp),
+       CALL(v2::MolOps::cleanUp),
+       [](RWMol &) {},
+       {},
        false},
-      {"adjustHs",
-       [](RWMol &mol) { RDKit::MolOps::adjustHs(mol); },
-       v2::MolOps::adjustHs,
+      {"cleanUpOrganometallics",
+       CALL(RDKit::MolOps::cleanUpOrganometallics),
+       CALL(v2::MolOps::cleanUpOrganometallics),
+       CALL(RDKit::MolOps::cleanUp),
+       {},
+       false},
+      {"assignRadicals",
+       CALL(RDKit::MolOps::assignRadicals),
+       CALL(v2::MolOps::assignRadicals),
+       sanitizeWith(beforeRadicals),
+       {},
+       false},
+      {"setConjugation",
+       CALL(RDKit::MolOps::setConjugation),
+       CALL(v2::MolOps::setConjugation),
+       sanitizeWith(beforeConjugation),
+       {},
+       false},
+      {"setHybridization",
+       CALL(RDKit::MolOps::setHybridization),
+       CALL(v2::MolOps::setHybridization),
+       sanitizeWith(beforeHybridization),
+       {},
+       false},
+      {"adjustHs", [](RWMol &mol) { RDKit::MolOps::adjustHs(mol); },
+       CALL(v2::MolOps::adjustHs),
        sanitizeWith(SanitizeFlags::SANITIZE_CLEANUP |
                     SanitizeFlags::SANITIZE_CLEANUP_ORGANOMETALLICS),
        sanitizeWith(perceptionBeforeAdjustHs), true},
@@ -706,8 +727,8 @@ const std::vector<SanitizationStep> &sanitizationSteps() {
                    false),
       kekulizeStep("Kekulize canonical keeping aromatic flags", beforeKekulize,
                    false, true),
-      kekulizeStep("Kekulize without backtracking", beforeKekulize, true,
-                   false, 0),
+      kekulizeStep("Kekulize without backtracking", beforeKekulize, true, false,
+                   0),
       kekulizeStep("Kekulize without cleanup", 0, true, false),
       kekulizeIfPossibleStep("KekulizeIfPossible", beforeKekulize, false),
       kekulizeIfPossibleStep("KekulizeIfPossible canonical", beforeKekulize,
@@ -720,21 +741,35 @@ const std::vector<SanitizationStep> &sanitizationSteps() {
                       AromaticityModel::AROMATICITY_MDL),
       aromaticityStep("setAromaticity MMFF94", beforeMMFF,
                       AromaticityModel::AROMATICITY_MMFF94, true),
-      aromaticityStep("setAromaticity without ring information",
-                      beforeKekulize, AromaticityModel::AROMATICITY_DEFAULT),
-      {"setMMFFAromaticity", RDKit::MolOps::setMMFFAromaticity,
-       v2::MolOps::setMMFFAromaticity, sanitizeWith(beforeMMFF), {}, true},
+      aromaticityStep("setAromaticity without ring information", beforeKekulize,
+                      AromaticityModel::AROMATICITY_DEFAULT),
+      {"setMMFFAromaticity",
+       CALL(RDKit::MolOps::setMMFFAromaticity),
+       CALL(v2::MolOps::setMMFFAromaticity),
+       sanitizeWith(beforeMMFF),
+       {},
+       true},
       {"cleanupAtropisomers",
        [](RWMol &mol) { RDKit::MolOps::cleanupAtropisomers(mol); },
-       v2::MolOps::cleanupAtropisomers, sanitizeWith(beforeAtropisomers), {},
-       false, false},
+       CALL(v2::MolOps::cleanupAtropisomers),
+       sanitizeWith(beforeAtropisomers),
+       {},
+       false,
+       false},
       // Without hybridization, both compute it on a copy.
       {"cleanupAtropisomers without hybridization",
        [](RWMol &mol) { RDKit::MolOps::cleanupAtropisomers(mol); },
-       v2::MolOps::cleanupAtropisomers, sanitizeWith(beforeHybridization), {},
-       false, false},
-      {"cleanupChirality", RDKit::MolOps::cleanupChirality,
-       v2::MolOps::cleanupChirality, sanitizeWith(beforeChirality), {}, false},
+       CALL(v2::MolOps::cleanupAtropisomers),
+       sanitizeWith(beforeHybridization),
+       {},
+       false,
+       false},
+      {"cleanupChirality",
+       CALL(RDKit::MolOps::cleanupChirality),
+       CALL(v2::MolOps::cleanupChirality),
+       sanitizeWith(beforeChirality),
+       {},
+       false},
   });
   return steps;
 }
@@ -2195,7 +2230,7 @@ TEST_CASE("Stereo group cleanup matches v1") {
         unpreparedStep(
             "cleanupStereoGroups",
             [](RWMol &m) { RDKit::Chirality::cleanupStereoGroups(m); },
-            v2::Chirality::cleanupStereoGroups),
+            CALL(v2::Chirality::cleanupStereoGroups)),
         *mol));
   }
   SECTION("a group added after cleanupStereoGroups") {
@@ -2235,14 +2270,14 @@ TEST_CASE("Stereo group cleanup matches v1") {
     CHECK(v2Ids == expected);
   }
   SECTION("cleanupAtropisomerStereoGroups") {
-    CHECK(checkStep(
-        unpreparedStep(
-            "cleanupAtropisomerStereoGroups",
-            [](RWMol &m) {
-              RDKit::Atropisomers::cleanupAtropisomerStereoGroups(m);
-            },
-            v2::Atropisomers::cleanupAtropisomerStereoGroups),
-        *mol));
+    CHECK(checkStep(unpreparedStep(
+                        "cleanupAtropisomerStereoGroups",
+                        [](RWMol &m) {
+                          RDKit::Atropisomers::cleanupAtropisomerStereoGroups(
+                              m);
+                        },
+                        CALL(v2::Atropisomers::cleanupAtropisomerStereoGroups)),
+                    *mol));
   }
 }
 

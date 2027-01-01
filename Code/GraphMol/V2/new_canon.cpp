@@ -17,24 +17,24 @@
 #include <string>
 #include <vector>
 
-namespace RDKit::v2::Canon {
+namespace RDKit::Canon {
 namespace {
 //! Calls \c rank with \c mol's rings, or with rings found for the call when
 //! the molecule has none that fastFindRings or a fuller search found.
 template <class Rank>
-void withRings(const RDMol &mol, Rank rank) {
+void withRings(const v2::RDMol &mol, Rank rank) {
   const RingInfo &molRings = mol.getRingInfo();
   if (molRings.isFindFastOrBetter()) {
     rank(molRings);
     return;
   }
   RingInfo rings;
-  MolOps::fastFindRings(mol, rings);
+  v2::MolOps::fastFindRings(mol, rings);
   rank(rings);
 }
 }  // namespace
 
-void rankMolAtoms(const RDMol &mol, std::vector<unsigned int> &res,
+void rankMolAtoms(const v2::RDMol &mol, std::vector<unsigned int> &res,
                   bool breakTies, bool includeChirality, bool includeIsotopes,
                   bool includeAtomMaps, bool includeChiralPresence,
                   bool includeStereoGroups, bool useNonStereoRanks,
@@ -50,7 +50,7 @@ void rankMolAtoms(const RDMol &mol, std::vector<unsigned int> &res,
   });
 }
 
-void rankFragmentAtoms(const RDMol &mol, std::vector<unsigned int> &res,
+void rankFragmentAtoms(const v2::RDMol &mol, std::vector<unsigned int> &res,
                        const boost::dynamic_bitset<> &atomsInPlay,
                        const boost::dynamic_bitset<> &bondsInPlay,
                        const std::vector<std::string> *atomSymbols,
@@ -70,4 +70,4 @@ void rankFragmentAtoms(const RDMol &mol, std::vector<unsigned int> &res,
         includeChiralPresence, includeRingStereo);
   });
 }
-}  // namespace RDKit::v2::Canon
+}  // namespace RDKit::Canon

@@ -567,7 +567,7 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
         atomMapNums[atom.getIdx()] = atom.getAtomMapNum();
         atom.setAtomMapNum(0);
       }
-      atom.updatePropertyCache();
+      atom.updatePropertyCache(false);
     }
 
     // clean up the chirality on any atom that is marked as chiral,
@@ -613,7 +613,7 @@ std::string molToSmiles(const Mol &mol, const SmilesWriteParams &params,
           // TODO(skearnes/rdkit#91): with doKekule, each fragment's copy is
           // kekulized after this, and the donor loses hydrogens or fails to
           // kekulize.
-          bond.getBeginAtom().calcExplicitValence();
+          bond.getBeginAtom().calcExplicitValence(false);
         }
       }
     }
@@ -850,7 +850,7 @@ std::string molFragmentToSmiles(const Mol &mol, const SmilesWriteParams &params,
   }
   if (copy.needsUpdatePropertyCache()) {
     for (auto atom : copy.atoms()) {
-      atom.updatePropertyCache();
+      atom.updatePropertyCache(false);
     }
   }
 

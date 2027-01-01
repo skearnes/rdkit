@@ -12,8 +12,8 @@
 #include <GraphMol/V2/RDMol.h>
 #include <GraphMol/Shared/Atropisomers.h>
 
-namespace RDKit::v2::Atropisomers {
-void cleanupAtropisomerStereoGroups(RDMol &mol) {
+namespace RDKit::Atropisomers {
+void cleanupAtropisomerStereoGroups(v2::RDMol &mol) {
   RDKit::Shared::AtropisomerCleanup::cleanupAtropisomerStereoGroups(mol);
 }
-}  // namespace RDKit::v2::Atropisomers
+}  // namespace RDKit::Atropisomers

@@ -33,6 +33,9 @@
 // #define VERBOSE_CANON 1
 
 namespace RDKit {
+namespace v2 {
+class RDMol;
+}
 namespace Canon {
 struct canon_atom;
 
@@ -559,10 +562,34 @@ RDKIT_GRAPHMOL_EXPORT void rankMolAtoms(
     bool includeAtomMaps = true, bool includeChiralPresence = false,
     bool includeStereoGroups = true, bool useNonStereoRanks = false,
     bool includeRingStereo = true);
+//! \overload
+/*!
+  Ranking writes nothing to the molecule: it reads the molecule's rings when it
+  has any, and otherwise finds them for the call.
+*/
+RDKIT_GRAPHMOL_EXPORT void rankMolAtoms(
+    const v2::RDMol &mol, std::vector<unsigned int> &res, bool breakTies = true,
+    bool includeChirality = true, bool includeIsotopes = true,
+    bool includeAtomMaps = true, bool includeChiralPresence = false,
+    bool includeStereoGroups = true, bool useNonStereoRanks = false,
+    bool includeRingStereo = true);
 
 //! Note that atom maps on dummy atoms will always be used
 RDKIT_GRAPHMOL_EXPORT void rankFragmentAtoms(
     const ROMol &mol, std::vector<unsigned int> &res,
+    const boost::dynamic_bitset<> &atomsInPlay,
+    const boost::dynamic_bitset<> &bondsInPlay,
+    const std::vector<std::string> *atomSymbols,
+    const std::vector<std::string> *bondSymbols, bool breakTies,
+    bool includeChirality, bool includeIsotope, bool includeAtomMaps,
+    bool includeChiralPresence, bool includeRingStereo = true);
+//! \overload
+/*!
+  Reads or finds rings as rankMolAtoms does. Raises Invar::Invariant when a
+  bitset or a symbol vector does not have one entry per atom or bond.
+*/
+RDKIT_GRAPHMOL_EXPORT void rankFragmentAtoms(
+    const v2::RDMol &mol, std::vector<unsigned int> &res,
     const boost::dynamic_bitset<> &atomsInPlay,
     const boost::dynamic_bitset<> &bondsInPlay,
     const std::vector<std::string> *atomSymbols,
@@ -583,6 +610,19 @@ inline void rankFragmentAtoms(
                     breakTies, includeChirality, includeIsotopes,
                     includeAtomMaps, includeChiralPresence, includeRingStereo);
 };
+//! \overload
+inline void rankFragmentAtoms(
+    const v2::RDMol &mol, std::vector<unsigned int> &res,
+    const boost::dynamic_bitset<> &atomsInPlay,
+    const boost::dynamic_bitset<> &bondsInPlay,
+    const std::vector<std::string> *atomSymbols = nullptr,
+    bool breakTies = true, bool includeChirality = true,
+    bool includeIsotopes = true, bool includeAtomMaps = true,
+    bool includeChiralPresence = false, bool includeRingStereo = true) {
+  rankFragmentAtoms(mol, res, atomsInPlay, bondsInPlay, atomSymbols, nullptr,
+                    breakTies, includeChirality, includeIsotopes,
+                    includeAtomMaps, includeChiralPresence, includeRingStereo);
+}
 
 RDKIT_GRAPHMOL_EXPORT void chiralRankMolAtoms(const ROMol &mol,
                                               std::vector<unsigned int> &res);
