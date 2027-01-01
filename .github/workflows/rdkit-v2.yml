@@ -55,17 +55,20 @@ jobs:
           # A wildcard in a pathspec also matches /, so these cover the V2/
           # and Shared/ directories beside every v1 directory.
           files=$(git ls-files 'Code/GraphMol/*V2/*.h' \
-              'Code/GraphMol/*V2/*.cpp' 'Code/GraphMol/*Shared/*.h' |
+              'Code/GraphMol/*V2/*.cpp' 'Code/GraphMol/*Shared/*.h' \
+              Code/GraphMol/Kekulize.cpp |
             grep -vE '/catch_|/RDMolConversion\.cpp$')
           if grep -nwE 'mutable|const_cast' $files; then
             echo "::error::mutable or const_cast in a core v2 file"
             exit 1
           fi
       # v2's files are in V2/ directories and the bodies v1 and v2 share in
-      # Shared/ (skearnes/rdkit#47).
+      # Shared/ (skearnes/rdkit#47), except that Kekulize.cpp holds one body
+      # for both, with both overloads declared in MolOps.h.
       - name: Check that v1 names nothing from v2
         run: |
           v2only='/V2/|^Code/GraphMol/nbWrap/v2/|^Code/Demos/RDKit/Basement/'
+          v2only+='|^Code/GraphMol/(Kekulize\.cpp|MolOps\.h)$'
           names='#include *[<"]([A-Za-z]+/)*V2/|v2::detail'
           names+='|\b(RDMol|AtomEnums|BondEnums)\b'
           found=$(git ls-files 'Code/*.h' 'Code/*.cpp' | grep -vE "$v2only" |

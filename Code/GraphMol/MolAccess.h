@@ -145,6 +145,9 @@ class MolHandle<Mol> {
   BondHandle<Mol> getBondWithIdx(unsigned int bondIdx) const {
     return {mol(), mol().getBondWithIdx(bondIdx)};
   }
+  //! An atom's bonds and neighbors, as handles.
+  static auto atomBonds(AtomHandle<Mol> atom) { return atom.bonds(); }
+  static auto atomNeighbors(AtomHandle<Mol> atom) { return atom.neighbors(); }
   //! The bond between two atoms, or a handle that tests false.
   BondHandle<Mol> getBondBetweenAtoms(unsigned int atom1,
                                       unsigned int atom2) const {
@@ -766,6 +769,13 @@ class AtomHandle<Mol>
     requires(!std::is_const_v<Mol>)
   {
     return descriptor()->calcImplicitValence(false);
+  }
+  //! Drops the atom's stored hydrogens, so that its count is computed.
+  void clearExplicitHs() const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setNoImplicit(false);
+    descriptor()->setNumExplicitHs(0);
   }
   //! Updates the atom's cached valences without checking them.
   void updatePropertyCache() const

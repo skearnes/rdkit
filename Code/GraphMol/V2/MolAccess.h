@@ -72,7 +72,7 @@ inline ConformerView firstConformer(const RDMol &mol) {
 //! index, with what each wedge marks. It finds rings, and sets the direction
 //! of each bond it wedges for an atropisomer, starting the bond at the atom the
 //! wedge starts from. V2/WedgeBonds.cpp builds it.
-RDKIT_GRAPHMOLV2_EXPORT
+RDKIT_GRAPHMOL_EXPORT
 std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
 pickBondsToWedge(RDMol &mol, ConformerView conf);
 
@@ -80,13 +80,13 @@ pickBondsToWedge(RDMol &mol, ConformerView conf);
 //! bond, wedges a neighboring bond where it finds a good one, setting its
 //! direction, and adds it to \c wedgeBonds. It finds rings. V2/WedgeBonds.cpp
 //! builds it.
-RDKIT_GRAPHMOLV2_EXPORT void wedgeBondsFromAtropisomers(
+RDKIT_GRAPHMOL_EXPORT void wedgeBondsFromAtropisomers(
     RDMol &mol, ConformerView conf,
     std::map<int, std::unique_ptr<RDKit::Chirality::WedgeInfoBase>>
         &wedgeBonds);
 
 //! The body of collectJRConstraints. V2/JointRing.cpp builds it.
-RDKIT_GRAPHMOLV2_EXPORT std::vector<JointRingConstraint> collectJRConstraints(
+RDKIT_GRAPHMOL_EXPORT std::vector<JointRingConstraint> collectJRConstraints(
     const RDMol &mol);
 
 //! Whether the atom is a bridgehead, as queryIsAtomBridgehead decides, in
@@ -167,6 +167,9 @@ class MolHandle<Mol> {
   BondHandle<Mol> getBondWithIdx(unsigned int bondIdx) const {
     return {mol(), bondIdx};
   }
+  //! An atom's bonds and neighbors, as handles.
+  static auto atomBonds(AtomHandle<Mol> atom) { return atom.bonds(); }
+  static auto atomNeighbors(AtomHandle<Mol> atom) { return atom.neighbors(); }
   //! The bond between two atoms, or a handle that tests false.
   BondHandle<Mol> getBondBetweenAtoms(unsigned int atom1,
                                       unsigned int atom2) const {
@@ -979,6 +982,12 @@ class AtomHandle<Mol>
     requires(!std::is_const_v<Mol>)
   {
     return mol().calcAtomImplicitValence(descriptor(), false);
+  }
+  //! Makes the atom's hydrogen count computed rather than fixed.
+  void clearExplicitHs() const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().getAtom(descriptor()).setImplicitHsFixed(false);
   }
   //! Updates the atom's cached valences without checking them.
   void updatePropertyCache() const

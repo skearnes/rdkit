@@ -30,7 +30,7 @@ namespace Canon {
 //! or a fuller search found. Otherwise the call finds the rings for itself
 //! and leaves the molecule's ring info as it is, so ranking a const RDMol
 //! writes nothing to it.
-RDKIT_GRAPHMOLV2_EXPORT void rankMolAtoms(
+RDKIT_GRAPHMOL_EXPORT void rankMolAtoms(
     const RDMol &mol, std::vector<unsigned int> &res, bool breakTies = true,
     bool includeChirality = true, bool includeIsotopes = true,
     bool includeAtomMaps = true, bool includeChiralPresence = false,
@@ -43,7 +43,7 @@ RDKIT_GRAPHMOLV2_EXPORT void rankMolAtoms(
 //!
 //! Raises Invar::Invariant when a bitset or a symbol vector does not have
 //! one entry per atom or bond.
-RDKIT_GRAPHMOLV2_EXPORT void rankFragmentAtoms(
+RDKIT_GRAPHMOL_EXPORT void rankFragmentAtoms(
     const RDMol &mol, std::vector<unsigned int> &res,
     const boost::dynamic_bitset<> &atomsInPlay,
     const boost::dynamic_bitset<> &bondsInPlay,

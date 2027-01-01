@@ -25,24 +25,23 @@ class RDMol;
 namespace MolOps {
 //! Finds \c mol's rings as fastFindRings does, into \c ringInfo, leaving
 //! the molecule's own ring info as it is.
-RDKIT_GRAPHMOLV2_EXPORT void fastFindRings(const RDMol &mol,
-                                           RingInfo &ringInfo);
+RDKIT_GRAPHMOL_EXPORT void fastFindRings(const RDMol &mol, RingInfo &ringInfo);
 
 //! Finds \c mol's rings as symmetrizeSSSR does, into \c ringInfo, leaving
 //! the molecule's own ring info as it is.
 /*!
   \return the number of rings found
 */
-RDKIT_GRAPHMOLV2_EXPORT int symmetrizeSSSR(const RDMol &mol, RingInfo &ringInfo,
-                                           bool includeDativeBonds = false,
-                                           bool includeHydrogenBonds = false);
+RDKIT_GRAPHMOL_EXPORT int symmetrizeSSSR(const RDMol &mol, RingInfo &ringInfo,
+                                         bool includeDativeBonds = false,
+                                         bool includeHydrogenBonds = false);
 }  // namespace MolOps
 }  // namespace RDKit::v2
 
 namespace RingUtils {
 //! Converts each ring from atom indices to bond indices, as Rings.h's
 //! overload for ROMol does.
-RDKIT_GRAPHMOLV2_EXPORT void convertToBonds(const VECT_INT_VECT &res,
+RDKIT_GRAPHMOL_EXPORT void convertToBonds(const VECT_INT_VECT &res,
                                           VECT_INT_VECT &brings,
                                           const RDKit::v2::RDMol &mol);
 }  // namespace RingUtils

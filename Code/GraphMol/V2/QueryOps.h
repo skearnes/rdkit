@@ -42,7 +42,7 @@ void copyLabels(const Query &query, Copy &copy) {
 
 //! Matches atoms by a count of rings, or atoms with any rings for a negative
 //! value.
-class RDKIT_GRAPHMOLV2_EXPORT AtomRingQuery
+class RDKIT_GRAPHMOL_EXPORT AtomRingQuery
     : public Queries::EqualityQuery<int, ConstAtomHandle, true> {
  public:
   explicit AtomRingQuery(int value = -1);
@@ -57,7 +57,7 @@ class RDKIT_GRAPHMOLV2_EXPORT AtomRingQuery
   finds them and keeps them for itself, so searches on several threads can
   share a query. Copies share the query molecule, which is const.
 */
-class RDKIT_GRAPHMOLV2_EXPORT RecursiveStructureQuery
+class RDKIT_GRAPHMOL_EXPORT RecursiveStructureQuery
     : public RDMol::QUERYATOM_QUERY {
  public:
   //! \param queryMol      the molecule to match, which must not be null
@@ -176,16 +176,16 @@ namespace detail {
   \throws ValueErrorException if the query has a class or a function that is not
   one of RDKit's.
 */
-RDKIT_GRAPHMOLV2_EXPORT std::unique_ptr<RDMol::QUERYATOM_QUERY> convertQuery(
+RDKIT_GRAPHMOL_EXPORT std::unique_ptr<RDMol::QUERYATOM_QUERY> convertQuery(
     const Atom::QUERYATOM_QUERY &query);
 //! \overload
-RDKIT_GRAPHMOLV2_EXPORT std::unique_ptr<RDMol::QUERYBOND_QUERY> convertQuery(
+RDKIT_GRAPHMOL_EXPORT std::unique_ptr<RDMol::QUERYBOND_QUERY> convertQuery(
     const Bond::QUERYBOND_QUERY &query);
 //! \overload
-RDKIT_GRAPHMOLV2_EXPORT std::unique_ptr<Atom::QUERYATOM_QUERY> convertQuery(
+RDKIT_GRAPHMOL_EXPORT std::unique_ptr<Atom::QUERYATOM_QUERY> convertQuery(
     const RDMol::QUERYATOM_QUERY &query);
 //! \overload
-RDKIT_GRAPHMOLV2_EXPORT std::unique_ptr<Bond::QUERYBOND_QUERY> convertQuery(
+RDKIT_GRAPHMOL_EXPORT std::unique_ptr<Bond::QUERYBOND_QUERY> convertQuery(
     const RDMol::QUERYBOND_QUERY &query);
 }  // namespace detail
 

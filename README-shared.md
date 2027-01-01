@@ -31,7 +31,8 @@ flowchart LR
 - **The handles are v2's public atom API too.** `v2::AtomHandle` and `v2::BondHandle` name `RDMol`'s specializations, so a member added for a shared body becomes available to v2's callers.
 - **An unnamed namespace** around each body lets the compiler inline it into each entry point.
 - **Entry points for other algorithms.** A body that runs another algorithm calls a member of `MolHandle`, such as `molecule.symmetrizeSSSR(...)`, which calls that type's entry point with its checks.
-- **v1 names nothing from v2.** Nothing under `Shared/` includes a `V2/` header or names v2's types, so v1 builds without v2.
+- **Kekulize is a trial of a smaller layout.** Its body is in v1's own `Kekulize.cpp`, as a template over `MolHandle<Mol>` that the file builds for both types, and `MolOps.h` declares an overload for each. Handles dereference to themselves, so the body keeps v1's `bond->getIdx()` and differs from upstream's file only where the types do.
+- **v1 names nothing from v2**, apart from the trial. Nothing under `Shared/` includes a `V2/` header or names v2's types, so v1 builds without v2.
 
 ## Example 1: a small body
 
