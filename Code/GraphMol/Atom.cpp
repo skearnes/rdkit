@@ -726,17 +726,18 @@ void Atom::expandQuery(Atom::QUERYATOM_QUERY *, Queries::CompositeQueryType,
   PRECONDITION(0, "plain atoms have no Query");
 }
 
-bool Atom::Match(Atom const *what) const {
-  PRECONDITION(what, "bad query atom");
-  bool res = getAtomicNum() == what->getAtomicNum();
+//! The body of Atom::Match, for atom pointers or handles.
+template <class AtomPtr>
+static bool atomMatch(AtomPtr atom, AtomPtr what) {
+  bool res = atom->getAtomicNum() == what->getAtomicNum();
 
   // special dummy--dummy match case:
   //   [*] matches [*],[1*],[2*],etc.
   //   [1*] only matches [*] and [1*]
   if (res) {
-    if (!this->getAtomicNum()) {
+    if (!atom->getAtomicNum()) {
       // this is the new behavior, based on the isotopes:
-      int tgt = this->getIsotope();
+      int tgt = atom->getIsotope();
       int test = what->getIsotope();
       if (tgt && test && tgt != test) {
         res = false;
@@ -745,16 +746,25 @@ bool Atom::Match(Atom const *what) const {
       // standard atom-atom match: The general rule here is that if this atom
       // has a property that
       // deviates from the default, then the other atom should match that value.
-      if ((this->getFormalCharge() &&
-           this->getFormalCharge() != what->getFormalCharge()) ||
-          (this->getIsotope() && this->getIsotope() != what->getIsotope()) ||
-          (this->getNumRadicalElectrons() &&
-           this->getNumRadicalElectrons() != what->getNumRadicalElectrons())) {
+      if ((atom->getFormalCharge() &&
+           atom->getFormalCharge() != what->getFormalCharge()) ||
+          (atom->getIsotope() && atom->getIsotope() != what->getIsotope()) ||
+          (atom->getNumRadicalElectrons() &&
+           atom->getNumRadicalElectrons() != what->getNumRadicalElectrons())) {
         res = false;
       }
     }
   }
   return res;
+}
+
+bool Atom::Match(Atom const *what) const {
+  PRECONDITION(what, "bad query atom");
+  return atomMatch(this, what);
+}
+bool detail::atomMatch(RDMol::ConstAtomHandle atom,
+                       RDMol::ConstAtomHandle what) {
+  return RDKit::atomMatch(atom, what);
 }
 void Atom::updatePropertyCache(bool strict) {
   calcExplicitValence(strict);

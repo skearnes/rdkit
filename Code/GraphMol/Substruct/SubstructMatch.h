@@ -35,6 +35,13 @@ class Atom;
 class Bond;
 class ResonanceMolSupplier;
 class MolBundle;
+class RDMol;
+namespace Shared {
+template <class Mol>
+class AtomHandle;
+template <class Mol>
+class BondHandle;
+}  // namespace Shared
 
 //! \brief used to return matches from substructure searching,
 //!   The format is (queryAtomIdx, molAtomIdx)
@@ -90,6 +97,34 @@ struct RDKIT_SUBSTRUCTMATCH_EXPORT SubstructMatchParameters {
   SubstructMatchParameters() {}
 };
 
+#ifndef SWIG
+//! SubstructMatchParameters for searching an RDMol.
+/*!
+  The functions take an RDMol and the handles of its atoms and bonds, in place
+  of SubstructMatchParameters' functions of the same names, which a search of an
+  RDMol does not call.
+*/
+struct RDKIT_SUBSTRUCTMATCH_EXPORT RDMolSubstructMatchParameters
+    : SubstructMatchParameters {
+  //! A function to be called at the end to validate a match.
+  std::function<bool(const RDMol &mol, std::span<const unsigned int> match)>
+      extraFinalCheck;
+  //! A function to be called after other atom comparisons have passed.
+  std::function<bool(const Shared::AtomHandle<const RDMol> &queryAtom,
+                     const Shared::AtomHandle<const RDMol> &molAtom)>
+      extraAtomCheck;
+  //! A function to be called after other bond comparisons have passed.
+  std::function<bool(const Shared::BondHandle<const RDMol> &queryBond,
+                     const Shared::BondHandle<const RDMol> &molBond)>
+      extraBondCheck;
+
+  RDMolSubstructMatchParameters() = default;
+  //! \throws ValueErrorException if \c params has one of the functions, which
+  //! take an ROMol's atoms and bonds.
+  RDMolSubstructMatchParameters(const SubstructMatchParameters &params);
+};
+#endif
+
 RDKIT_SUBSTRUCTMATCH_EXPORT void updateSubstructMatchParamsFromJSON(
     SubstructMatchParameters &params, const std::string &json);
 RDKIT_SUBSTRUCTMATCH_EXPORT std::string substructMatchParamsToJSON(
@@ -121,6 +156,28 @@ RDKIT_SUBSTRUCTMATCH_EXPORT std::vector<MatchVectType> SubstructMatch(
 RDKIT_SUBSTRUCTMATCH_EXPORT unsigned int SubstructMatchCount(
     const ROMol &mol, const ROMol &query,
     const SubstructMatchParameters &params = SubstructMatchParameters());
+
+#ifndef SWIG
+//! \name Substructure search of an RDMol
+/*!
+  These find the matches that the search of an ROMol finds, in the same order,
+  but do not write to \c query, so searches on several threads can share a
+  query with recursive SMARTS.
+
+  \throws ValueErrorException if \c params asks for generic matchers, which
+  RDMol does not have yet.
+*/
+//! @{
+RDKIT_SUBSTRUCTMATCH_EXPORT std::vector<MatchVectType> SubstructMatch(
+    const RDMol &mol, const RDMol &query,
+    const RDMolSubstructMatchParameters &params =
+        RDMolSubstructMatchParameters());
+RDKIT_SUBSTRUCTMATCH_EXPORT unsigned int SubstructMatchCount(
+    const RDMol &mol, const RDMol &query,
+    const RDMolSubstructMatchParameters &params =
+        RDMolSubstructMatchParameters());
+//! @}
+#endif
 
 //! Find all substructure matches for a query in a ResonanceMolSupplier object
 /*!
@@ -260,6 +317,25 @@ inline unsigned int SubstructMatch(ResonanceMolSupplier &resMolSupplier,
   return static_cast<unsigned int>(matchVect.size());
 };
 
+namespace detail {
+//! What the final check of a search's matches keeps between matches.
+struct FinalCheckState {
+  //! The indices of the stereo groups of the molecule's atoms. Atoms in
+  //! absolute groups are left out.
+  std::unordered_map<unsigned int, unsigned int> molStereoGroups;
+  std::vector<JointRingConstraint> jointRingAtoms;
+
+#ifdef RDK_INTERNAL_BITSET_HAS_HASH
+  // Boost 1.71 added support for std::hash with dynamic_bitset.
+  using HashedStorageType = boost::dynamic_bitset<>;
+#else
+  // otherwise we use a less elegant solution
+  using HashedStorageType = std::string;
+#endif
+  std::unordered_set<HashedStorageType> matchesSeen;
+};
+}  // namespace detail
+
 //! Class used as a final step to confirm whether or not a given atom->atom
 //! mapping is a valid substructure match.
 class RDKIT_SUBSTRUCTMATCH_EXPORT MolMatchFinalCheckFunctor {
@@ -273,21 +349,7 @@ class RDKIT_SUBSTRUCTMATCH_EXPORT MolMatchFinalCheckFunctor {
   const ROMol &d_query;
   const ROMol &d_mol;
   const SubstructMatchParameters &d_params;
-  std::unordered_map<unsigned int, StereoGroup const *> d_molStereoGroups;
-
-  std::vector<JointRingConstraint> d_jointRingAtoms;
-
-#ifdef RDK_INTERNAL_BITSET_HAS_HASH
-  // Boost 1.71 added support for std::hash with dynamic_bitset.
-  using HashedStorageType = boost::dynamic_bitset<>;
-#else
-  // otherwise we use a less elegant solution
-  using HashedStorageType = std::string;
-#endif
-  std::unordered_set<HashedStorageType> matchesSeen;
-
-  bool checkJointRings(
-      const std::span<const std::uint32_t> queryToMolAtomIndices);
+  detail::FinalCheckState d_state;
 };
 
 struct RDKIT_SUBSTRUCTMATCH_EXPORT AtomCoordsMatchFunctor {

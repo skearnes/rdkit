@@ -9,6 +9,7 @@
 //
 #include <GraphMol/QueryAtom.h>
 #include <GraphMol/QueryOps.h>
+#include <GraphMol/RDMolAccess.h>
 #include <Query/NullQueryAlgebra.h>
 
 namespace RDKit {
@@ -65,10 +66,12 @@ void QueryAtom::expandQuery(QUERYATOM_QUERY *what,
 }
 
 namespace {
+//! For the queries of Atom pointers or of an RDMol's atom handles.
+template <class AtomPtr>
 struct AtomQueryTraits {
-  using BaseQuery = QueryAtom::QUERYATOM_QUERY;
-  using RangeQuery = ATOM_RANGE_QUERY;
-  using EqQuery = ATOM_EQUALS_QUERY;
+  using BaseQuery = Queries::Query<int, AtomPtr, true>;
+  using RangeQuery = Queries::RangeQuery<int, AtomPtr, true>;
+  using EqQuery = Queries::EqualityQuery<int, AtomPtr, true>;
   static constexpr std::string_view NullDesc = "AtomNull";
   static constexpr std::string_view OrDesc = "AtomOr";
   static constexpr std::string_view AndDesc = "AtomAnd";
@@ -97,8 +100,14 @@ bool QueryAtom::QueryMatch(QueryAtom const *what) const {
   if (!what->hasQuery()) {
     return dp_query->Match(what);
   } else {
-    return QueryOps::queriesMatch<AtomQueryTraits>(dp_query, what->getQuery());
+    return QueryOps::queriesMatch<AtomQueryTraits<Atom const *>>(
+        dp_query, what->getQuery());
   }
+}
+bool detail::queriesMatch(const RDMol::QUERYATOM_QUERY *query,
+                          const RDMol::QUERYATOM_QUERY *what) {
+  return QueryOps::queriesMatch<AtomQueryTraits<RDMol::ConstAtomHandle>>(query,
+                                                                         what);
 }
 
 namespace detail {

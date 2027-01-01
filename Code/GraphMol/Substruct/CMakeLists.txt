@@ -10,3 +10,7 @@ rdkit_headers(SubstructMatch.h
 rdkit_catch_test(testSubstructMatch testSubstructMatch.cpp LINK_LIBRARIES FileParsers SmilesParse SubstructMatch)
 
 rdkit_catch_test(substructTestCatch catch_tests.cpp LINK_LIBRARIES FileParsers SmilesParse SubstructMatch)
+
+
+rdkit_catch_test(rdmolSubstructCatch catch_rdmol_substruct.cpp
+        LINK_LIBRARIES SubstructMatch SmilesParse GraphMol threadsTagCatch)

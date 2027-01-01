@@ -25,10 +25,11 @@ In C++, v1 and v2 differ only in the molecule type, `ROMol` or `RDMol`, so `RDMo
 - `RDMol` (`Code/GraphMol/RDMol.h`): atoms and bonds as records addressed by index, with compressed adjacency lists, conformers in one buffer, and properties stored per property.
 - Handles (`RDMol::AtomHandle` and `RDMol::BondHandle`, in `Code/GraphMol/RDMolAccess.h`): an atom or bond as its molecule and an index, with v1's member names. `RDMol`'s `atoms()`, `bonds()`, `atomNeighbors()`, and `atomBonds()` return them, and the shared bodies read and edit both molecule types through them.
 - `toRDMol` and `toRWMol` (`Code/GraphMol/RDMolConversion.h`): copies between the types that keep atom and bond order, and queries.
-- Ports of v1's ring finding, sanitization, Kekulization, aromaticity, stereo cleanup and perception, hydrogen removal, distance matrices, subgraph enumeration, canonical ranking, CIP labeling, fingerprint generators, and SMILES, CXSMILES, and mol block writers. Each takes v1's arguments and gives v1's results, except that:
+- Ports of v1's ring finding, sanitization, Kekulization, aromaticity, stereo cleanup and perception, hydrogen removal, distance matrices, subgraph enumeration, canonical ranking, CIP labeling, fingerprint generators, substructure search, and SMILES, CXSMILES, and mol block writers. Each takes v1's arguments and gives v1's results, except that:
   - A v2 function never writes to a `const` molecule. What v1 stores on its input, such as the SMILES writers' output order, v2 returns. Where v1 would compute something on its input first, such as the CIP labels that the fingerprints' chirality options read, v2 raises `ValueErrorException`.
   - v2 has no depictor. v1's mol block writers compute 2D coordinates for a molecule without a conformer when `includeStereo` is set; v2's raise `ValueErrorException` instead.
-  - v2 holds query atoms and bonds, which `RDMolFromSmarts` reads, but has no substructure search yet, and its writers raise for a molecule with them.
+  - v2's writers raise for a molecule with query atoms or bonds, which `RDMolFromSmarts` reads.
+  - A v2 substructure search keeps the matches of recursive SMARTS to itself, where v1 stores them in the query behind a lock, so threads can share a query. The atoms' and bonds' own `Match` raises for a recursive query, and `useGenericMatchers` raises until the generic matchers are ported.
 - `rdkit.Chem.v2`: Python bindings ([Python](#python)).
 - `Code/Bench/data`: NVIDIA's curated SMILES sets, on which the v2 tests compare each port with v1.
 
