@@ -10,7 +10,7 @@
 //
 #pragma once
 
-#include <GraphMol/Shared/MolHandles.h>
+#include <GraphMol/MolHandles.h>
 
 #include "Configuration.h"
 

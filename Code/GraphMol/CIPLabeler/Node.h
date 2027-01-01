@@ -13,7 +13,7 @@
 #include <cstdint>
 #include <vector>
 
-#include <GraphMol/Shared/MolHandles.h>
+#include <GraphMol/MolHandles.h>
 
 #include "Descriptor.h"
 #include "Mancude.h"

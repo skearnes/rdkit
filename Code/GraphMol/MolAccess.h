@@ -8,8 +8,8 @@
 //  of the RDKit source tree.
 //
 //! \file MolAccess.h
-//! The handles of ROMol and RWMol, through which a v1 file builds an
-//! algorithm body from Shared/. Shared/MolHandles.h describes the members.
+//! The handles of ROMol and RWMol, through which a v1 file builds a
+//! shared algorithm body. MolHandles.h describes the members.
 #ifndef RD_MOLACCESS_H
 #define RD_MOLACCESS_H
 
@@ -27,7 +27,7 @@
 #include <GraphMol/RWMol.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/Rings.h>
-#include <GraphMol/Shared/MolHandles.h>
+#include <GraphMol/MolHandles.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>
 #include <GraphMol/new_canon.h>

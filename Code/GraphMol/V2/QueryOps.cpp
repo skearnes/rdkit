@@ -11,7 +11,7 @@
 
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/RWMol.h>
-#include <GraphMol/Shared/QueryFunctions.h>
+#include <GraphMol/V2/QueryFunctions.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
@@ -31,7 +31,7 @@ namespace RDKit::v2 {
 AtomRingQuery::AtomRingQuery(int value) {
   setVal(value);
   setDescription("AtomInNRings");
-  setDataFunc(Shared::QueryFunctions::queryIsAtomInNRings<const RDMol>);
+  setDataFunc(QueryFunctions::queryIsAtomInNRings);
 }
 
 bool AtomRingQuery::Match(const ConstAtomHandle what) const {
@@ -72,7 +72,7 @@ RDMol::QUERYATOM_QUERY *RecursiveStructureQuery::copy() const {
 namespace detail {
 namespace {
 
-namespace Functions = Shared::QueryFunctions;
+namespace Functions = QueryFunctions;
 
 template <class Target>
 using Query = Queries::Query<int, Target, true>;
@@ -258,6 +258,10 @@ std::function<int(To)> ringSizeFunction(const Query<From> &query) {
       using namespace Functions;
       if constexpr (isAtom<To>) {
         return queryAtomIsInRingOfSize(target, size);
+      } else if constexpr (isV1<To>) {
+        // QueryOps.h takes this size only as a template argument
+        const auto *rings = target->getOwningMol().getRingInfo();
+        return rings->isBondInRingOfSize(target->getIdx(), size) ? size : 0;
       } else {
         return queryBondIsInRingOfSize(target, size);
       }

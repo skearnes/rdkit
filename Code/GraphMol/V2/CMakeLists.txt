@@ -9,7 +9,6 @@ rdkit_headers(Canon.h
         new_canon.h
         SubstanceGroup.h
         DEST GraphMol/V2)
-rdkit_headers(../Shared/MolHandles.h DEST GraphMol/Shared)
 
 # Linked into every v2 Catch2 suite, where it fails a test case that starts
 # a thread without the [threads] tag.

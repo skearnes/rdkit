@@ -7,7 +7,7 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-//! \file Shared/MolHandles.h
+//! \file MolHandles.h
 //! MolHandle<Mol>, AtomHandle<Mol>, and BondHandle<Mol>: how an algorithm body
 //! reads and edits a molecule of type Mol, so one body builds for ROMol and
 //! for RDMol. An atom or bond handle dereferences to itself, so a body written

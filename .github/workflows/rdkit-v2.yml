@@ -55,12 +55,12 @@ jobs:
       - name: Check for writes behind const
         run: |
           # A wildcard in a pathspec also matches /, so these cover the V2/
-          # and Shared/ directories beside every v1 directory.
+          # directories beside every v1 directory.
           # A v1 file that builds its bodies for RDMol includes
           # V2/MolAccess.h.
           files=$({
             git ls-files 'Code/GraphMol/*V2/*.h' 'Code/GraphMol/*V2/*.cpp' \
-              'Code/GraphMol/*Shared/*.h'
+              'Code/GraphMol/MolHandles.h'
             git grep -lE '#include .*V2/MolAccess\.h' -- 'Code/GraphMol/*.cpp'
           } | sort -u | grep -vE '/catch_|/RDMolConversion\.cpp$')
           if grep -nwE 'mutable|const_cast' $files |

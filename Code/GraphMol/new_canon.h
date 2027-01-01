@@ -16,7 +16,7 @@
 #include <RDGeneral/hanoiSort.h>
 #include <GraphMol/ROMol.h>
 #include <GraphMol/RingInfo.h>
-#include <GraphMol/Shared/MolHandles.h>
+#include <GraphMol/MolHandles.h>
 #include <GraphMol/StereoGroup.h>
 #include <RDGeneral/BoostStartInclude.h>
 #include <cstdint>
