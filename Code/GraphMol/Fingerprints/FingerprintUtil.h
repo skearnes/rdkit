@@ -64,8 +64,8 @@ RDKIT_FINGERPRINTS_EXPORT std::uint32_t getAtomCode(
     const Atom *atom, unsigned int branchSubtract = 0,
     bool includeChirality = false);
 //! \overload
-//! Takes the handle of an atom of an ROMol or an RDMol. With \c
-//! includeChirality, an atom of an RDMol with a chiral tag needs the
+//! Takes the handle of an atom of an ROMol or an RDMol. With
+//! \c includeChirality, an atom of an RDMol with a chiral tag needs the
 //! molecule's CIP labels, and raises ValueErrorException without them.
 template <class Mol>
 RDKIT_FINGERPRINTS_EXPORT std::uint32_t getAtomCode(

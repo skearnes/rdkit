@@ -1966,10 +1966,10 @@ RDKIT_GRAPHMOL_EXPORT bool hasComplexBondTypeQuery(
 //! child of that \c Or that is not an equality query has no order to read,
 //! so it counts as complex. False for a null query.
 RDKIT_GRAPHMOL_EXPORT bool isComplexQuery(const RDMol::QUERYBOND_QUERY *query);
-//! Returns whether an atom query is complex, as ROMol's \c
-//! RDKit::isComplexQuery does for an atom: anything but a null query, an atomic
-//! number or atom type, or an \c And of those with other queries that holds an
-//! atomic number or atom type. False for a null query.
+//! Returns whether an atom query is complex, as ROMol's
+//! \c RDKit::isComplexQuery does for an atom: anything but a null query, an
+//! atomic number or atom type, or an \c And of those with other queries that
+//! holds an atomic number or atom type. False for a null query.
 RDKIT_GRAPHMOL_EXPORT bool isComplexQuery(const RDMol::QUERYATOM_QUERY *query);
 //! Returns whether an atom is a metal by the definition of ROMol's \c M query,
 //! as ROMol's \c RDKit::QueryOps::isMetal does. Dummy atoms are not metals.

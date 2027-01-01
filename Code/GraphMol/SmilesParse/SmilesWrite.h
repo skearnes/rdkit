@@ -247,8 +247,8 @@ RDKIT_SMILESPARSE_EXPORT std::vector<std::string> MolToRandomSmilesVect(
     bool doIsomericSmiles = true, bool doKekule = false,
     bool allBondsExplicit = false, bool allHsExplicit = false);
 //! \overload
-//! Only one thread at a time may call this, as for MolToSmiles with \c
-//! params.doRandom. Throws ValueErrorException if the molecule has query atoms
+//! Only one thread at a time may call this, as for MolToSmiles with
+//! \c params.doRandom. Throws ValueErrorException if the molecule has query atoms
 //! or bonds.
 RDKIT_SMILESPARSE_EXPORT std::vector<std::string> MolToRandomSmilesVect(
     const RDMol &mol, unsigned int numSmiles, unsigned int randomSeed = 0,
