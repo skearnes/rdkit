@@ -8,6 +8,7 @@ The `rdkit-v2` branch of [skearnes/rdkit](https://github.com/skearnes/rdkit) mov
 > - **Raw pointers.** skearnes/rdkit#2 says to "only return unique or shared pointers". Some `RDMol` getters return raw pointers that own nothing, such as `getStereoGroups`, `getAtomMonomerInfo`, `getAtomQuery`, and `getConformerPositions`. Does the rule cover access that owns nothing?
 > - **Legacy modes.** v2 has none (below). Upstream may want them.
 > - **Parameter objects.** v2 takes v1's arguments in C++ and Python, so `MolToSmiles` takes either a `SmilesWriteParams` or v1's separate arguments for its fields, such as `kekuleSmiles=True`. Should v2 take only the object? If not, most Python arguments could become keyword-only, so that `MolToSmiles(mol, False, True)` cannot set flags by position. Either choice is separate from moving to `RDMol`.
+> - **Python default.** When should `rdkit.Chem` become v2, and how long should v1 stay as `rdkit.V1`? `rdkit.V1` needs to be in a release before the switch, so that code can name v1 first.
 
 ## Overview
 
@@ -68,12 +69,12 @@ Bugs found in v1 along the way are filed as issues on the fork.
 'OC1=CC=CC=C1'
 ```
 
-Compared with v1, where `Chem` is `rdkit.Chem` and `ChemV2` is `rdkit.V2.Chem`:
+`rdkit.V1` is another name for `rdkit`, for code that uses both versions: `rdkit.V1.Chem` is `rdkit.Chem`, the same module. Code that says `rdkit.V1` will keep its meaning if `rdkit.Chem` becomes v2. Compared with v1, where `ChemV1` is `rdkit.V1.Chem` and `ChemV2` is `rdkit.V2.Chem`:
 
-- **Molecules come from v1's parser.** `ChemV2.MolFromSmiles` parses as `Chem.MolFromSmiles` does, but perceives stereo with v2, which has no legacy mode. `ChemV2.Mol(mol)` converts a `Chem.Mol`, and `ToV1()` converts back.
+- **Molecules come from v1's parser.** `ChemV2.MolFromSmiles` parses as `ChemV1.MolFromSmiles` does, but perceives stereo with v2, which has no legacy mode. `ChemV2.Mol(mol)` converts a `ChemV1.Mol`, and `ToV1()` converts back.
 - **One hydrogen count.** `GetNumImplicitHs()` counts every hydrogen outside the graph, and `GetNumExplicitHs` and `GetNoImplicit` are gone.
 - **Atoms and bonds are handles.** A `ChemV2.Atom` or `ChemV2.Bond` holds its molecule and an index, so it keeps the molecule alive, and two handles to the same atom or bond compare equal. `IsInRing` raises until the rings are found, where v1 finds them, and `GetRingInfo()` returns a copy that later ring finding leaves as it was.
-- **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types. Each v2 module exports the ones it uses, so `ChemV2.BondType` is `Chem.BondType`.
+- **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types. Each v2 module exports the ones it uses, so `ChemV2.BondType` is `ChemV1.BondType`.
 - **Properties** have v1's methods, conversions, and errors. `_StereochemDone` and `__computedProps` are not among them, since v2 keeps what they hold outside its properties.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them.
 - **Inputs stay unchanged.** Where v1 stores results on a molecule it only reads, v2 leaves the molecule as it is. The SMILES writers' output order comes from `MolToSmilesWithOrder` and its fragment versions.
@@ -100,9 +101,9 @@ Leave these out of pull requests to rdkit/rdkit:
 
 ## Temporary code
 
-Once v1's functions take `RDMol` and `ROMol` is retired, remove the conversions, the tests' comparisons with v1, v1's handle specializations (`Code/GraphMol/MolAccess.h`), and `ROMol`'s versions of types that `RDMol` has its own of, such as `SubstanceGroup`. The shared bodies then need only `RDMol`.
+Once v1's functions take `RDMol` and `ROMol` is retired, remove the conversions, the tests' comparisons with v1, `rdkit.V1`, v1's handle specializations (`Code/GraphMol/MolAccess.h`), and `ROMol`'s versions of types that `RDMol` has its own of, such as `SubstanceGroup`. The shared bodies then need only `RDMol`.
 
 ## Merging
 
-- Pull requests into `rdkit-v2` merge with a merge commit, not a squash, so the commits that copy NVIDIA's code verbatim stay separate from the ones that change it.
-- Bring rdkit/rdkit `master` into `rdkit-v2` through a pull request too.
+- Squash pull requests into `rdkit-v2`, except one that copies more of NVIDIA's code. That one takes a merge commit, so the verbatim copy stays separate from the changes to it.
+- Bring rdkit/rdkit `master` into `rdkit-v2` through a pull request too, with a merge commit. A squash would drop `master`'s history, and the next merge would conflict with the same changes again.
