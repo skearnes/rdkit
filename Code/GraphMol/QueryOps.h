@@ -73,66 +73,84 @@ typedef Queries::Query<int, Atom const *, true> ATOM_NULL_QUERY;
 // -------------------------------------------------
 // common atom queries
 
-static inline int queryAtomAromatic(Atom const *at) {
+//! The bodies of the functions below that read the value a query tests. They
+//! take Atom and Bond pointers or RDMol's handles. The functions outside this
+//! namespace take only the pointers, since code passes them by address.
+namespace QueryFunctions {
+template <class AtomPtr>
+int queryAtomAromatic(AtomPtr at) {
   return at->getIsAromatic();
 };
-static inline int queryAtomAliphatic(Atom const *at) {
+template <class AtomPtr>
+int queryAtomAliphatic(AtomPtr at) {
   return !(at->getIsAromatic());
 };
-static inline int queryAtomExplicitDegree(Atom const *at) {
+template <class AtomPtr>
+int queryAtomExplicitDegree(AtomPtr at) {
   return at->getDegree();
 };
-static inline int queryAtomTotalDegree(Atom const *at) {
+template <class AtomPtr>
+int queryAtomTotalDegree(AtomPtr at) {
   return at->getTotalDegree();
 };
 //! D and T are treated as "non-hydrogen" here
-static inline int queryAtomNonHydrogenDegree(Atom const *at) {
+template <class AtomPtr>
+int queryAtomNonHydrogenDegree(AtomPtr at) {
   int res = 0;
-  for (const auto nbri :
-       boost::make_iterator_range(at->getOwningMol().getAtomNeighbors(at))) {
-    const auto nbr = at->getOwningMol()[nbri];
+  const auto &mol = at->getOwningMol();
+  for (const auto nbr : mol.atomNeighbors(at)) {
     if (nbr->getAtomicNum() != 1 || nbr->getIsotope() > 1) {
       res++;
     }
   }
-
   return res;
 };
 //! D and T are not treated as heavy atoms here
-static inline int queryAtomHeavyAtomDegree(Atom const *at) {
+template <class AtomPtr>
+int queryAtomHeavyAtomDegree(AtomPtr at) {
   int heavyDegree = 0;
-  for (const auto nbri :
-       boost::make_iterator_range(at->getOwningMol().getAtomNeighbors(at))) {
-    const auto nbr = at->getOwningMol()[nbri];
+  const auto &mol = at->getOwningMol();
+  for (const auto nbr : mol.atomNeighbors(at)) {
     if (nbr->getAtomicNum() > 1) {
       heavyDegree++;
     }
   }
-
   return heavyDegree;
 };
-static inline int queryAtomHCount(Atom const *at) {
+template <class AtomPtr>
+int queryAtomHCount(AtomPtr at) {
   return at->getTotalNumHs(true);
 };
-static inline int queryAtomImplicitHCount(Atom const *at) {
+template <class AtomPtr>
+int queryAtomImplicitHCount(AtomPtr at) {
   return at->getTotalNumHs(false);
 };
-static inline int queryAtomHasImplicitH(Atom const *at) {
+template <class AtomPtr>
+int queryAtomHasImplicitH(AtomPtr at) {
   return int(at->getTotalNumHs(false) > 0);
 };
-static inline int queryAtomImplicitValence(Atom const *at) {
+template <class AtomPtr>
+int queryAtomImplicitValence(AtomPtr at) {
   return at->getValence(Atom::ValenceType::IMPLICIT);
 };
-static inline int queryAtomExplicitValence(Atom const *at) {
+template <class AtomPtr>
+int queryAtomExplicitValence(AtomPtr at) {
   return at->getValence(Atom::ValenceType::EXPLICIT) - at->getNumExplicitHs();
 };
-static inline int queryAtomTotalValence(Atom const *at) {
+template <class AtomPtr>
+int queryAtomTotalValence(AtomPtr at) {
   return at->getTotalValence();
 };
-static inline int queryAtomUnsaturated(Atom const *at) {
+template <class AtomPtr>
+int queryAtomUnsaturated(AtomPtr at) {
   return at->getTotalDegree() < at->getTotalValence();
 };
-static inline int queryAtomNum(Atom const *at) { return at->getAtomicNum(); }
+template <class AtomPtr>
+int queryAtomNum(AtomPtr at) {
+  return at->getAtomicNum();
+}
+}  // namespace QueryFunctions
+
 static inline int makeAtomType(int atomic_num, bool aromatic) {
   return atomic_num + 1000 * static_cast<int>(aromatic);
 }
@@ -153,163 +171,186 @@ static inline int getAtomTypeAtomicNum(int val) {
   return val;
 }
 
-static inline int queryAtomType(Atom const *at) {
+namespace QueryFunctions {
+template <class AtomPtr>
+int queryAtomType(AtomPtr at) {
   return makeAtomType(at->getAtomicNum(), at->getIsAromatic());
 };
+}  // namespace QueryFunctions
+
 const int massIntegerConversionFactor = 1000;
-static inline int queryAtomMass(Atom const *at) {
+
+namespace QueryFunctions {
+template <class AtomPtr>
+int queryAtomMass(AtomPtr at) {
   return static_cast<int>(
       std::round(massIntegerConversionFactor * at->getMass()));
 };
-static inline int queryAtomIsotope(Atom const *at) {
+template <class AtomPtr>
+int queryAtomIsotope(AtomPtr at) {
   return static_cast<int>(at->getIsotope());
 };
-static inline int queryAtomFormalCharge(Atom const *at) {
+template <class AtomPtr>
+int queryAtomFormalCharge(AtomPtr at) {
   return static_cast<int>(at->getFormalCharge());
 };
-static inline int queryAtomNegativeFormalCharge(Atom const *at) {
+template <class AtomPtr>
+int queryAtomNegativeFormalCharge(AtomPtr at) {
   return static_cast<int>(-1 * at->getFormalCharge());
 };
-static inline int queryAtomHybridization(Atom const *at) {
+template <class AtomPtr>
+int queryAtomHybridization(AtomPtr at) {
   return at->getHybridization();
 };
-static inline int queryAtomNumRadicalElectrons(Atom const *at) {
+template <class AtomPtr>
+int queryAtomNumRadicalElectrons(AtomPtr at) {
   return at->getNumRadicalElectrons();
 };
-static inline int queryAtomHasChiralTag(Atom const *at) {
+template <class AtomPtr>
+int queryAtomHasChiralTag(AtomPtr at) {
   return at->getChiralTag() != Atom::CHI_UNSPECIFIED;
 };
-static inline int queryAtomMissingChiralTag(Atom const *at) {
+template <class AtomPtr>
+int queryAtomMissingChiralTag(AtomPtr at) {
   return at->getChiralTag() == Atom::CHI_UNSPECIFIED &&
          at->hasProp(common_properties::_ChiralityPossible);
 };
 
-static inline int queryAtomHasHeteroatomNbrs(Atom const *at) {
-  ROMol::ADJ_ITER nbrIdx, endNbrs;
-  boost::tie(nbrIdx, endNbrs) = at->getOwningMol().getAtomNeighbors(at);
-  while (nbrIdx != endNbrs) {
-    const Atom *nbr = at->getOwningMol()[*nbrIdx];
+template <class AtomPtr>
+int queryAtomHasHeteroatomNbrs(AtomPtr at) {
+  const auto &mol = at->getOwningMol();
+  for (const auto nbr : mol.atomNeighbors(at)) {
     if (nbr->getAtomicNum() != 6 && nbr->getAtomicNum() != 1) {
       return 1;
     }
-    ++nbrIdx;
   }
   return 0;
 };
 
-static inline int queryAtomNumHeteroatomNbrs(Atom const *at) {
+template <class AtomPtr>
+int queryAtomNumHeteroatomNbrs(AtomPtr at) {
   int res = 0;
-  ROMol::ADJ_ITER nbrIdx, endNbrs;
-  boost::tie(nbrIdx, endNbrs) = at->getOwningMol().getAtomNeighbors(at);
-  while (nbrIdx != endNbrs) {
-    const Atom *nbr = at->getOwningMol()[*nbrIdx];
+  const auto &mol = at->getOwningMol();
+  for (const auto nbr : mol.atomNeighbors(at)) {
     if (nbr->getAtomicNum() != 6 && nbr->getAtomicNum() != 1) {
       ++res;
     }
-    ++nbrIdx;
   }
   return res;
 };
 
-static inline int queryAtomHasAliphaticHeteroatomNbrs(Atom const *at) {
-  ROMol::ADJ_ITER nbrIdx, endNbrs;
-  boost::tie(nbrIdx, endNbrs) = at->getOwningMol().getAtomNeighbors(at);
-  while (nbrIdx != endNbrs) {
-    const Atom *nbr = at->getOwningMol()[*nbrIdx];
+template <class AtomPtr>
+int queryAtomHasAliphaticHeteroatomNbrs(AtomPtr at) {
+  const auto &mol = at->getOwningMol();
+  for (const auto nbr : mol.atomNeighbors(at)) {
     if ((!nbr->getIsAromatic()) && nbr->getAtomicNum() != 6 &&
         nbr->getAtomicNum() != 1) {
       return 1;
     }
-    ++nbrIdx;
   }
   return 0;
 };
 
-static inline int queryAtomNumAliphaticHeteroatomNbrs(Atom const *at) {
+template <class AtomPtr>
+int queryAtomNumAliphaticHeteroatomNbrs(AtomPtr at) {
   int res = 0;
-  ROMol::ADJ_ITER nbrIdx, endNbrs;
-  boost::tie(nbrIdx, endNbrs) = at->getOwningMol().getAtomNeighbors(at);
-  while (nbrIdx != endNbrs) {
-    const Atom *nbr = at->getOwningMol()[*nbrIdx];
+  const auto &mol = at->getOwningMol();
+  for (const auto nbr : mol.atomNeighbors(at)) {
     if ((!nbr->getIsAromatic()) && nbr->getAtomicNum() != 6 &&
         nbr->getAtomicNum() != 1) {
       ++res;
     }
-    ++nbrIdx;
   }
   return res;
 };
+}  // namespace QueryFunctions
 
 RDKIT_GRAPHMOL_EXPORT unsigned int queryAtomBondProduct(Atom const *at);
 RDKIT_GRAPHMOL_EXPORT unsigned int queryAtomAllBondProduct(Atom const *at);
 
+namespace QueryFunctions {
 // -------------------------------------------------
 // common bond queries
 
-static inline int queryBondOrder(Bond const *bond) {
+template <class BondPtr>
+int queryBondOrder(BondPtr bond) {
   return static_cast<int>(bond->getBondType());
 };
-static inline int queryBondIsSingleOrAromatic(Bond const *bond) {
+template <class BondPtr>
+int queryBondIsSingleOrAromatic(BondPtr bond) {
   return static_cast<int>(bond->getBondType() == Bond::SINGLE ||
                           bond->getBondType() == Bond::AROMATIC);
 };
-static inline int queryBondIsDoubleOrAromatic(Bond const *bond) {
+template <class BondPtr>
+int queryBondIsDoubleOrAromatic(BondPtr bond) {
   return static_cast<int>(bond->getBondType() == Bond::DOUBLE ||
                           bond->getBondType() == Bond::AROMATIC);
 };
-static inline int queryBondIsSingleOrDouble(Bond const *bond) {
+template <class BondPtr>
+int queryBondIsSingleOrDouble(BondPtr bond) {
   return static_cast<int>(bond->getBondType() == Bond::SINGLE ||
                           bond->getBondType() == Bond::DOUBLE);
 };
-static inline int queryBondIsSingleOrDoubleOrAromatic(Bond const *bond) {
+template <class BondPtr>
+int queryBondIsSingleOrDoubleOrAromatic(BondPtr bond) {
   return static_cast<int>(bond->getBondType() == Bond::SINGLE ||
                           bond->getBondType() == Bond::DOUBLE ||
                           bond->getBondType() == Bond::AROMATIC);
 };
-static inline int queryBondDir(Bond const *bond) {
+template <class BondPtr>
+int queryBondDir(BondPtr bond) {
   return static_cast<int>(bond->getBondDir());
 };
-static inline int queryIsBondInNRings(Bond const *at) {
+template <class BondPtr>
+int queryIsBondInNRings(BondPtr at) {
   return at->getOwningMol().getRingInfo()->numBondRings(at->getIdx());
 };
-static inline int queryBondHasStereo(Bond const *bnd) {
+template <class BondPtr>
+int queryBondHasStereo(BondPtr bnd) {
   return bnd->getStereo() > Bond::STEREONONE;
 };
 
 // -------------------------------------------------
 // ring queries
 
-static inline int queryIsAtomInNRings(Atom const *at) {
+template <class AtomPtr>
+int queryIsAtomInNRings(AtomPtr at) {
   return at->getOwningMol().getRingInfo()->numAtomRings(at->getIdx());
 };
-static inline int queryIsAtomInRing(Atom const *at) {
+template <class AtomPtr>
+int queryIsAtomInRing(AtomPtr at) {
   return at->getOwningMol().getRingInfo()->numAtomRings(at->getIdx()) != 0;
 };
-static inline int queryAtomHasRingBond(Atom const *at) {
-  ROMol::OBOND_ITER_PAIR atomBonds = at->getOwningMol().getAtomBonds(at);
-  while (atomBonds.first != atomBonds.second) {
-    unsigned int bondIdx =
-        at->getOwningMol().getTopology()[*atomBonds.first]->getIdx();
-    if (at->getOwningMol().getRingInfo()->numBondRings(bondIdx)) {
+template <class AtomPtr>
+int queryAtomHasRingBond(AtomPtr at) {
+  const auto &mol = at->getOwningMol();
+  for (const auto bond : mol.atomBonds(at)) {
+    if (mol.getRingInfo()->numBondRings(bond->getIdx())) {
       return 1;
     }
-    ++atomBonds.first;
   }
   return 0;
 };
+}  // namespace QueryFunctions
+
 RDKIT_GRAPHMOL_EXPORT int queryIsAtomBridgehead(Atom const *at);
 
-static inline int queryIsBondInRing(Bond const *bond) {
+namespace QueryFunctions {
+template <class BondPtr>
+int queryIsBondInRing(BondPtr bond) {
   return bond->getOwningMol().getRingInfo()->numBondRings(bond->getIdx()) != 0;
 };
-static inline int queryAtomMinRingSize(Atom const *at) {
+template <class AtomPtr>
+int queryAtomMinRingSize(AtomPtr at) {
   return at->getOwningMol().getRingInfo()->minAtomRingSize(at->getIdx());
 };
-static inline int queryBondMinRingSize(Bond const *bond) {
+template <class BondPtr>
+int queryBondMinRingSize(BondPtr bond) {
   return bond->getOwningMol().getRingInfo()->minBondRingSize(bond->getIdx());
 };
 
-static inline int queryAtomRingBondCount(Atom const *at) {
+template <class AtomPtr>
+int queryAtomRingBondCount(AtomPtr at) {
   const auto &mol = at->getOwningMol();
   int res = 0;
   for (const auto bond : mol.atomBonds(at)) {
@@ -320,7 +361,8 @@ static inline int queryAtomRingBondCount(Atom const *at) {
   return res;
 }
 
-static inline int queryAtomIsInRingOfSize(Atom const *at, int tgt) {
+template <class AtomPtr>
+int queryAtomIsInRingOfSize(AtomPtr at, int tgt) {
   if (at->getOwningMol().getRingInfo()->isAtomInRingOfSize(at->getIdx(), tgt)) {
     return tgt;
   } else {
@@ -332,9 +374,9 @@ static inline int queryAtomIsInRingOfSize(Atom const *at, int tgt) {
 //!   range. passing -1 for a bound leaves the range without a limit in that
 //!   direction
 //! always returns a value outside the range for atoms that are not in a ring
-static inline int queryAtomIsInRingOfSize(Atom const *at, int lower, int upper,
-                                          bool lowerOpen = false,
-                                          bool upperOpen = false) {
+template <class AtomPtr>
+int queryAtomIsInRingOfSize(AtomPtr at, int lower, int upper,
+                            bool lowerOpen = false, bool upperOpen = false) {
   const auto ri = at->getOwningMol().getRingInfo();
   const auto atomRings = ri->atomRings();
   for (const auto ringIdx : ri->atomMembers(at->getIdx())) {
@@ -354,22 +396,159 @@ static inline int queryAtomIsInRingOfSize(Atom const *at, int lower, int upper,
     return 0;
   }
 };
-template <int tgt>
-int queryAtomIsInRingOfSize(Atom const *at) {
-  if (at->getOwningMol().getRingInfo()->isAtomInRingOfSize(at->getIdx(), tgt)) {
-    return tgt;
-  } else {
-    return 0;
-  }
-};
-template <int tgt>
-int queryBondIsInRingOfSize(Bond const *bond) {
+template <class BondPtr>
+int queryBondIsInRingOfSize(BondPtr bond, int tgt) {
   if (bond->getOwningMol().getRingInfo()->isBondInRingOfSize(bond->getIdx(),
                                                              tgt)) {
     return tgt;
   } else {
     return 0;
   }
+};
+}  // namespace QueryFunctions
+
+static inline int queryAtomAromatic(Atom const *at) {
+  return QueryFunctions::queryAtomAromatic(at);
+}
+static inline int queryAtomAliphatic(Atom const *at) {
+  return QueryFunctions::queryAtomAliphatic(at);
+}
+static inline int queryAtomExplicitDegree(Atom const *at) {
+  return QueryFunctions::queryAtomExplicitDegree(at);
+}
+static inline int queryAtomTotalDegree(Atom const *at) {
+  return QueryFunctions::queryAtomTotalDegree(at);
+}
+static inline int queryAtomNonHydrogenDegree(Atom const *at) {
+  return QueryFunctions::queryAtomNonHydrogenDegree(at);
+}
+static inline int queryAtomHeavyAtomDegree(Atom const *at) {
+  return QueryFunctions::queryAtomHeavyAtomDegree(at);
+}
+static inline int queryAtomHCount(Atom const *at) {
+  return QueryFunctions::queryAtomHCount(at);
+}
+static inline int queryAtomImplicitHCount(Atom const *at) {
+  return QueryFunctions::queryAtomImplicitHCount(at);
+}
+static inline int queryAtomHasImplicitH(Atom const *at) {
+  return QueryFunctions::queryAtomHasImplicitH(at);
+}
+static inline int queryAtomImplicitValence(Atom const *at) {
+  return QueryFunctions::queryAtomImplicitValence(at);
+}
+static inline int queryAtomExplicitValence(Atom const *at) {
+  return QueryFunctions::queryAtomExplicitValence(at);
+}
+static inline int queryAtomTotalValence(Atom const *at) {
+  return QueryFunctions::queryAtomTotalValence(at);
+}
+static inline int queryAtomUnsaturated(Atom const *at) {
+  return QueryFunctions::queryAtomUnsaturated(at);
+}
+static inline int queryAtomNum(Atom const *at) {
+  return QueryFunctions::queryAtomNum(at);
+}
+static inline int queryAtomType(Atom const *at) {
+  return QueryFunctions::queryAtomType(at);
+}
+static inline int queryAtomMass(Atom const *at) {
+  return QueryFunctions::queryAtomMass(at);
+}
+static inline int queryAtomIsotope(Atom const *at) {
+  return QueryFunctions::queryAtomIsotope(at);
+}
+static inline int queryAtomFormalCharge(Atom const *at) {
+  return QueryFunctions::queryAtomFormalCharge(at);
+}
+static inline int queryAtomNegativeFormalCharge(Atom const *at) {
+  return QueryFunctions::queryAtomNegativeFormalCharge(at);
+}
+static inline int queryAtomHybridization(Atom const *at) {
+  return QueryFunctions::queryAtomHybridization(at);
+}
+static inline int queryAtomNumRadicalElectrons(Atom const *at) {
+  return QueryFunctions::queryAtomNumRadicalElectrons(at);
+}
+static inline int queryAtomHasChiralTag(Atom const *at) {
+  return QueryFunctions::queryAtomHasChiralTag(at);
+}
+static inline int queryAtomMissingChiralTag(Atom const *at) {
+  return QueryFunctions::queryAtomMissingChiralTag(at);
+}
+static inline int queryAtomHasHeteroatomNbrs(Atom const *at) {
+  return QueryFunctions::queryAtomHasHeteroatomNbrs(at);
+}
+static inline int queryAtomNumHeteroatomNbrs(Atom const *at) {
+  return QueryFunctions::queryAtomNumHeteroatomNbrs(at);
+}
+static inline int queryAtomHasAliphaticHeteroatomNbrs(Atom const *at) {
+  return QueryFunctions::queryAtomHasAliphaticHeteroatomNbrs(at);
+}
+static inline int queryAtomNumAliphaticHeteroatomNbrs(Atom const *at) {
+  return QueryFunctions::queryAtomNumAliphaticHeteroatomNbrs(at);
+}
+static inline int queryBondOrder(Bond const *bond) {
+  return QueryFunctions::queryBondOrder(bond);
+}
+static inline int queryBondIsSingleOrAromatic(Bond const *bond) {
+  return QueryFunctions::queryBondIsSingleOrAromatic(bond);
+}
+static inline int queryBondIsDoubleOrAromatic(Bond const *bond) {
+  return QueryFunctions::queryBondIsDoubleOrAromatic(bond);
+}
+static inline int queryBondIsSingleOrDouble(Bond const *bond) {
+  return QueryFunctions::queryBondIsSingleOrDouble(bond);
+}
+static inline int queryBondIsSingleOrDoubleOrAromatic(Bond const *bond) {
+  return QueryFunctions::queryBondIsSingleOrDoubleOrAromatic(bond);
+}
+static inline int queryBondDir(Bond const *bond) {
+  return QueryFunctions::queryBondDir(bond);
+}
+static inline int queryIsBondInNRings(Bond const *at) {
+  return QueryFunctions::queryIsBondInNRings(at);
+}
+static inline int queryBondHasStereo(Bond const *bnd) {
+  return QueryFunctions::queryBondHasStereo(bnd);
+}
+static inline int queryIsAtomInNRings(Atom const *at) {
+  return QueryFunctions::queryIsAtomInNRings(at);
+}
+static inline int queryIsAtomInRing(Atom const *at) {
+  return QueryFunctions::queryIsAtomInRing(at);
+}
+static inline int queryAtomHasRingBond(Atom const *at) {
+  return QueryFunctions::queryAtomHasRingBond(at);
+}
+static inline int queryIsBondInRing(Bond const *bond) {
+  return QueryFunctions::queryIsBondInRing(bond);
+}
+static inline int queryAtomMinRingSize(Atom const *at) {
+  return QueryFunctions::queryAtomMinRingSize(at);
+}
+static inline int queryBondMinRingSize(Bond const *bond) {
+  return QueryFunctions::queryBondMinRingSize(bond);
+}
+static inline int queryAtomRingBondCount(Atom const *at) {
+  return QueryFunctions::queryAtomRingBondCount(at);
+}
+static inline int queryAtomIsInRingOfSize(Atom const *at, int tgt) {
+  return QueryFunctions::queryAtomIsInRingOfSize(at, tgt);
+}
+static inline int queryAtomIsInRingOfSize(Atom const *at, int lower, int upper,
+                                          bool lowerOpen = false,
+                                          bool upperOpen = false) {
+  return QueryFunctions::queryAtomIsInRingOfSize(at, lower, upper, lowerOpen,
+                                                 upperOpen);
+}
+template <int tgt>
+int queryAtomIsInRingOfSize(Atom const *at) {
+  return QueryFunctions::queryAtomIsInRingOfSize(at, tgt);
+};
+template <int tgt>
+int queryBondIsInRingOfSize(Bond const *bond) {
+  return QueryFunctions::queryBondIsInRingOfSize(bond, tgt);
 };
 
 template <class T>

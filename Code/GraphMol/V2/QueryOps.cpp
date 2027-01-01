@@ -11,7 +11,7 @@
 
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/RWMol.h>
-#include <GraphMol/V2/QueryFunctions.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/V2/RDMolConversion.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
@@ -31,7 +31,7 @@ namespace RDKit::v2 {
 AtomRingQuery::AtomRingQuery(int value) {
   setVal(value);
   setDescription("AtomInNRings");
-  setDataFunc(QueryFunctions::queryIsAtomInNRings);
+  setDataFunc(QueryFunctions::queryIsAtomInNRings<ConstAtomHandle>);
 }
 
 bool AtomRingQuery::Match(const ConstAtomHandle what) const {
@@ -101,7 +101,7 @@ using PropWithValueQueryFor =
     std::conditional_t<isV1<Target>, RDKit::HasPropWithValueQuery<Target, T>,
                        HasPropWithValueQuery<Target, T>>;
 
-int isAtomBridgeheadIn(const ConstAtomHandle &at) {
+int isAtomBridgeheadIn(ConstAtomHandle at) {
   if (at.getDegree() < 3 || Functions::queryAtomRingBondCount(at) < 3) {
     return 0;
   }
@@ -119,7 +119,7 @@ template <class V1, class V2>
 struct DataFunction {
   std::string_view description;
   int (*v1)(V1);
-  int (*v2)(const V2 &);
+  int (*v2)(V2);
 };
 
 constexpr auto atomFunctions = std::to_array<
@@ -258,10 +258,6 @@ std::function<int(To)> ringSizeFunction(const Query<From> &query) {
       using namespace Functions;
       if constexpr (isAtom<To>) {
         return queryAtomIsInRingOfSize(target, size);
-      } else if constexpr (isV1<To>) {
-        // QueryOps.h takes this size only as a template argument
-        const auto *rings = target->getOwningMol().getRingInfo();
-        return rings->isBondInRingOfSize(target->getIdx(), size) ? size : 0;
       } else {
         return queryBondIsInRingOfSize(target, size);
       }

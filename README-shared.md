@@ -14,7 +14,7 @@ flowchart LR
   body -->|"Mol = RDMol"| v2acc["handles for RDMol<br/>V2/MolAccess.h"]
 ```
 
-The exception is the functions that read the value a query tests, such as `queryAtomAromatic`. v1's stay inline in `QueryOps.h`, as upstream has them, and v2 has its own in `V2/QueryFunctions.h`. Most are one line, so sharing them would take more code than it saves, and a test compares each pair.
+The functions that read the value a query tests, such as `queryAtomAromatic`, are templates in `QueryOps.h`, in the namespace `QueryFunctions`. The functions that take `Atom` and `Bond` pointers forward to them under the same names: code passes those by address, which an overload for `RDMol` would make ambiguous.
 
 ## Why one body
 
