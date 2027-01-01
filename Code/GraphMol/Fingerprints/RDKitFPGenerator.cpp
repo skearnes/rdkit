@@ -351,6 +351,9 @@ getRDKitFPGenerator(const RDKitFPArguments &, AtomInvariantsGenerator *, bool);
 template RDKIT_FINGERPRINTS_EXPORT FingerprintGenerator<std::uint64_t> *
 getRDKitFPGenerator(const RDKitFPArguments &, AtomInvariantsGenerator *, bool);
 
+template class RDKIT_FINGERPRINTS_EXPORT RDKitFPEnvGenerator<std::uint32_t>;
+template class RDKIT_FINGERPRINTS_EXPORT RDKitFPEnvGenerator<std::uint64_t>;
+
 }  // namespace RDKitFP
 
 }  // namespace RDKit

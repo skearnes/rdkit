@@ -724,5 +724,8 @@ getMorganGenerator(unsigned int radius, bool countSimulation,
                    std::uint32_t fpSize, std::vector<std::uint32_t> countBounds,
                    bool ownsAtomInvGen, bool ownsBondInvGen);
 
+template class RDKIT_FINGERPRINTS_EXPORT MorganEnvGenerator<std::uint32_t>;
+template class RDKIT_FINGERPRINTS_EXPORT MorganEnvGenerator<std::uint64_t>;
+
 }  // namespace MorganFingerprint
 }  // namespace RDKit

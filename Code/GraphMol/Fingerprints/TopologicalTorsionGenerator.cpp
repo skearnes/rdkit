@@ -291,5 +291,8 @@ template RDKIT_FINGERPRINTS_EXPORT FingerprintGenerator<std::uint64_t> *
 getTopologicalTorsionGenerator(const TopologicalTorsionArguments &,
                                AtomInvariantsGenerator *, const bool);
 
+template class RDKIT_FINGERPRINTS_EXPORT
+    TopologicalTorsionEnvGenerator<std::uint64_t>;
+
 }  // namespace TopologicalTorsion
 }  // namespace RDKit

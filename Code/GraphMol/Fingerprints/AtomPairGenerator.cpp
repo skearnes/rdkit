@@ -363,5 +363,9 @@ getAtomPairGenerator(const unsigned int minDistance,
                      const bool useCountSimulation, const std::uint32_t fpSize,
                      const std::vector<std::uint32_t> countBounds,
                      const bool ownsAtomInvGen);
+
+template class RDKIT_FINGERPRINTS_EXPORT AtomPairEnvGenerator<std::uint32_t>;
+template class RDKIT_FINGERPRINTS_EXPORT AtomPairEnvGenerator<std::uint64_t>;
+
 }  // namespace AtomPair
 }  // namespace RDKit
