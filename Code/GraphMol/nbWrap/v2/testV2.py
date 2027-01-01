@@ -24,8 +24,11 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from rdkit import Chem, DataStructs, RDConfig, rdBase
-from rdkit.Chem import rdCIPLabeler, rdDepictor, rdFingerprintGenerator
+from rdkit import DataStructs, RDConfig, rdBase
+from rdkit.V1 import Chem as ChemV1
+from rdkit.V1.Chem import rdDepictor
+from rdkit.V1.Chem import rdCIPLabeler as rdCIPLabelerV1
+from rdkit.V1.Chem import rdFingerprintGenerator as rdFingerprintGeneratorV1
 from rdkit.V2 import Chem as ChemV2
 from rdkit.V2.Chem import rdCIPLabeler as rdCIPLabelerV2
 from rdkit.V2.Chem import rdFingerprintGenerator as rdFingerprintGeneratorV2
@@ -59,16 +62,16 @@ class TestMol(unittest.TestCase):
   def test_round_trip(self):
     for smi in SMILES:
       with self.subTest(smiles=smi):
-        v1 = Chem.MolFromSmiles(smi)
-        self.assertEqual(Chem.MolToSmiles(ChemV2.Mol(v1).ToV1()), Chem.MolToSmiles(v1))
+        v1 = ChemV1.MolFromSmiles(smi)
+        self.assertEqual(ChemV1.MolToSmiles(ChemV2.Mol(v1).ToV1()), ChemV1.MolToSmiles(v1))
 
   def test_copy(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("c1ccccc1O"))
-    self.assertEqual(Chem.MolToSmiles(ChemV2.Mol(mol).ToV1()), "Oc1ccccc1")
-    self.assertIsInstance(mol.ToV1(), Chem.Mol)
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("c1ccccc1O"))
+    self.assertEqual(ChemV1.MolToSmiles(ChemV2.Mol(mol).ToV1()), "Oc1ccccc1")
+    self.assertIsInstance(mol.ToV1(), ChemV1.Mol)
 
   def test_copy_module(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("CO"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("CO"))
     for copied in (copy.copy(mol), copy.deepcopy(mol)):
       self.assertIsInstance(copied, ChemV2.Mol)
       self.assertIsNot(copied, mol)
@@ -80,13 +83,13 @@ class TestMol(unittest.TestCase):
     self.assertIsNot(first, mol)
 
   def test_counts(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("CCO"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("CCO"))
     self.assertEqual((mol.GetNumAtoms(), mol.GetNumAtoms(onlyExplicit=False)), (3, 9))
     self.assertEqual((mol.GetNumBonds(), mol.GetNumBonds(onlyHeavy=False)), (2, 8))
     self.assertEqual(mol.GetNumConformers(), 0)
-    for v1 in (Chem.MolFromSmiles("CCO"), Chem.AddHs(Chem.MolFromSmiles("CCO")),
-               Chem.MolFromSmiles("[2H]C*")):
-      with self.subTest(smiles=Chem.MolToSmiles(v1)):
+    for v1 in (ChemV1.MolFromSmiles("CCO"), ChemV1.AddHs(ChemV1.MolFromSmiles("CCO")),
+               ChemV1.MolFromSmiles("[2H]C*")):
+      with self.subTest(smiles=ChemV1.MolToSmiles(v1)):
         self.assertEqual(ChemV2.Mol(v1).GetNumHeavyAtoms(), v1.GetNumHeavyAtoms())
 
 
@@ -116,14 +119,14 @@ class TestAtomsAndBonds(unittest.TestCase):
         sorted(bond.GetIdx() for bond in atom.GetBonds()),
       )
 
-    molecules = [Chem.MolFromSmiles(smi) for smi in SMILES]
-    molecules.append(Chem.AddHs(Chem.MolFromSmiles("CO")))
-    molecules.append(Chem.MolFromSmiles("[CH3:1][OH:12]"))
-    labeled = Chem.MolFromSmiles("*C*")
+    molecules = [ChemV1.MolFromSmiles(smi) for smi in SMILES]
+    molecules.append(ChemV1.AddHs(ChemV1.MolFromSmiles("CO")))
+    molecules.append(ChemV1.MolFromSmiles("[CH3:1][OH:12]"))
+    labeled = ChemV1.MolFromSmiles("*C*")
     labeled.GetAtomWithIdx(0).SetProp("dummyLabel", "R1")
     molecules.append(labeled)
     for v1 in molecules:
-      with self.subTest(smiles=Chem.MolToSmiles(v1)):
+      with self.subTest(smiles=ChemV1.MolToSmiles(v1)):
         mol = ChemV2.Mol(v1)
         self.assertEqual([describe(a) for a in mol.GetAtoms()],
                          [describe(a) for a in v1.GetAtoms()])
@@ -145,7 +148,7 @@ class TestAtomsAndBonds(unittest.TestCase):
 
     for smi in SMILES:
       with self.subTest(smiles=smi):
-        v1 = Chem.MolFromSmiles(smi)
+        v1 = ChemV1.MolFromSmiles(smi)
         mol = ChemV2.Mol(v1)
         self.assertEqual([describe(b) for b in mol.GetBonds()],
                          [describe(b) for b in v1.GetBonds()])
@@ -159,16 +162,16 @@ class TestAtomsAndBonds(unittest.TestCase):
               self.assertEqual(actual.GetIdx(), expected.GetIdx())
 
   def test_enums_are_v1s(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("C[C@H](F)/C=C/Cl"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("C[C@H](F)/C=C/Cl"))
     atom, bond = mol.GetAtomWithIdx(1), mol.GetBondWithIdx(3)
-    self.assertIs(atom.GetHybridization(), Chem.HybridizationType.SP3)
-    self.assertIs(atom.GetChiralTag(), Chem.ChiralType.CHI_TETRAHEDRAL_CCW)
-    self.assertIs(bond.GetBondType(), Chem.BondType.DOUBLE)
-    self.assertIs(bond.GetBondDir(), Chem.BondDir.NONE)
-    self.assertIs(bond.GetStereo(), Chem.BondStereo.STEREOE)
+    self.assertIs(atom.GetHybridization(), ChemV1.HybridizationType.SP3)
+    self.assertIs(atom.GetChiralTag(), ChemV1.ChiralType.CHI_TETRAHEDRAL_CCW)
+    self.assertIs(bond.GetBondType(), ChemV1.BondType.DOUBLE)
+    self.assertIs(bond.GetBondDir(), ChemV1.BondDir.NONE)
+    self.assertIs(bond.GetStereo(), ChemV1.BondStereo.STEREOE)
 
   def test_hydrogen_model(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("[CH3]C"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("[CH3]C"))
     fixed, computed = mol.GetAtomWithIdx(0), mol.GetAtomWithIdx(1)
     self.assertEqual((fixed.GetImplicitHsFixed(), fixed.GetNumImplicitHs()), (True, 3))
     self.assertEqual((computed.GetImplicitHsFixed(), computed.GetNumImplicitHs()), (False, 3))
@@ -180,19 +183,19 @@ class TestAtomsAndBonds(unittest.TestCase):
       self.assertFalse(hasattr(fixed, name))
 
   def test_uncomputed_hydrogens_raise(self):
-    atom = ChemV2.Mol(Chem.MolFromSmiles("CC", sanitize=False)).GetAtomWithIdx(0)
+    atom = ChemV2.Mol(ChemV1.MolFromSmiles("CC", sanitize=False)).GetAtomWithIdx(0)
     with self.assertRaisesRegex(RuntimeError, "without preceding call"):
       atom.GetNumImplicitHs()
 
   def test_handle_keeps_mol_alive(self):
-    atom = ChemV2.Mol(Chem.MolFromSmiles("CO")).GetAtomWithIdx(1)
-    bond = ChemV2.Mol(Chem.MolFromSmiles("CO")).GetBondWithIdx(0)
+    atom = ChemV2.Mol(ChemV1.MolFromSmiles("CO")).GetAtomWithIdx(1)
+    bond = ChemV2.Mol(ChemV1.MolFromSmiles("CO")).GetBondWithIdx(0)
     gc.collect()
     self.assertEqual(atom.GetAtomicNum(), 8)
     self.assertEqual(bond.GetEndAtomIdx(), 1)
 
   def test_index_errors(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("CO"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("CO"))
     with self.assertRaisesRegex(RuntimeError, "Range Error"):
       mol.GetAtomWithIdx(2)
     with self.assertRaisesRegex(RuntimeError, "Range Error"):
@@ -200,7 +203,7 @@ class TestAtomsAndBonds(unittest.TestCase):
     self.assertIsNone(mol.GetBondBetweenAtoms(0, 0))
 
   def test_handles_compare_by_mol_and_index(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("C1CC1O"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("C1CC1O"))
     atom, bond = mol.GetAtomWithIdx(0), mol.GetBondWithIdx(0)
     self.assertEqual(atom, mol.GetAtomWithIdx(0))
     self.assertFalse(atom != mol.GetAtomWithIdx(0))
@@ -219,26 +222,26 @@ class TestAtomsAndBonds(unittest.TestCase):
     self.assertEqual(len(set(mol.GetAtoms()) | set(mol.GetAtoms())), 4)
 
   def test_owning_mol(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("CO"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("CO"))
     self.assertIs(mol.GetAtomWithIdx(1).GetOwningMol(), mol)
     self.assertIs(mol.GetBondWithIdx(0).GetOwningMol(), mol)
 
   def test_is_in_ring_reads_found_rings(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("C1CC1C", sanitize=False))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("C1CC1C", sanitize=False))
     for handle in (mol.GetAtomWithIdx(0), mol.GetBondWithIdx(0)):
       with self.assertRaisesRegex(RuntimeError, "RingInfo not initialized"):
         handle.IsInRing()
     ChemV2.FastFindRings(mol)
-    v1 = Chem.MolFromSmiles("C1CC1C")
+    v1 = ChemV1.MolFromSmiles("C1CC1C")
     self.assertEqual([atom.IsInRing() for atom in mol.GetAtoms()],
                      [atom.IsInRing() for atom in v1.GetAtoms()])
     self.assertEqual([bond.IsInRing() for bond in mol.GetBonds()],
                      [bond.IsInRing() for bond in v1.GetBonds()])
 
   def test_ring_info_is_a_copy(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("c1ccccc1C1CC1"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("c1ccccc1C1CC1"))
     rings = mol.GetRingInfo()
-    self.assertIsInstance(rings, Chem.RingInfo)
+    self.assertIsInstance(rings, ChemV1.RingInfo)
     self.assertEqual(rings.NumRings(), 2)
 
 
@@ -256,34 +259,42 @@ def describe(mol):
   return atoms, bonds, ring_atoms
 
 
-def unsanitized(smi, skipped=Chem.SanitizeFlags.SANITIZE_ALL):
+def unsanitized(smi, skipped=ChemV1.SanitizeFlags.SANITIZE_ALL):
   """Returns a v1 molecule sanitized with every step except those in skipped."""
-  mol = Chem.RWMol(Chem.MolFromSmiles(smi, sanitize=False))
-  if skipped != Chem.SanitizeFlags.SANITIZE_ALL:
-    Chem.SanitizeMol(mol, Chem.SanitizeFlags.SANITIZE_ALL ^ skipped)
+  mol = ChemV1.RWMol(ChemV1.MolFromSmiles(smi, sanitize=False))
+  if skipped != ChemV1.SanitizeFlags.SANITIZE_ALL:
+    ChemV1.SanitizeMol(mol, ChemV1.SanitizeFlags.SANITIZE_ALL ^ skipped)
   return mol
 
 
 # Each row names a function, its keyword arguments, and how to make its input:
 # the sanitization steps to skip, or None for a fully sanitized molecule.
 FUNCTIONS = [
-  ("SanitizeMol", {}, Chem.SanitizeFlags.SANITIZE_ALL),
+  ("SanitizeMol", {}, ChemV1.SanitizeFlags.SANITIZE_ALL),
   ("Kekulize", {}, None),
-  ("Kekulize", {"clearAromaticFlags": True}, None),
-  ("Kekulize", {"canonical": False}, None),
+  ("Kekulize", {
+    "clearAromaticFlags": True
+  }, None),
+  ("Kekulize", {
+    "canonical": False
+  }, None),
   ("KekulizeIfPossible", {}, None),
-  ("KekulizeIfPossible", {"clearAromaticFlags": True, "canonical": False}, None),
-  ("SetAromaticity", {}, Chem.SanitizeFlags.SANITIZE_SETAROMATICITY),
-  ("SetAromaticity", {"model": Chem.AromaticityModel.AROMATICITY_MDL},
-   Chem.SanitizeFlags.SANITIZE_SETAROMATICITY),
-  ("Cleanup", {}, Chem.SanitizeFlags.SANITIZE_CLEANUP),
-  ("CleanupOrganometallics", {}, Chem.SanitizeFlags.SANITIZE_CLEANUP_ORGANOMETALLICS),
-  ("AssignRadicals", {}, Chem.SanitizeFlags.SANITIZE_FINDRADICALS),
-  ("SetConjugation", {}, Chem.SanitizeFlags.SANITIZE_SETCONJUGATION),
-  ("SetHybridization", {}, Chem.SanitizeFlags.SANITIZE_SETHYBRIDIZATION),
-  ("CleanupChirality", {}, Chem.SanitizeFlags.SANITIZE_CLEANUPCHIRALITY),
-  ("CleanupAtropisomers", {}, Chem.SanitizeFlags.SANITIZE_CLEANUPATROPISOMERS),
-  ("FastFindRings", {}, Chem.SanitizeFlags.SANITIZE_SYMMRINGS),
+  ("KekulizeIfPossible", {
+    "clearAromaticFlags": True,
+    "canonical": False
+  }, None),
+  ("SetAromaticity", {}, ChemV1.SanitizeFlags.SANITIZE_SETAROMATICITY),
+  ("SetAromaticity", {
+    "model": ChemV1.AromaticityModel.AROMATICITY_MDL
+  }, ChemV1.SanitizeFlags.SANITIZE_SETAROMATICITY),
+  ("Cleanup", {}, ChemV1.SanitizeFlags.SANITIZE_CLEANUP),
+  ("CleanupOrganometallics", {}, ChemV1.SanitizeFlags.SANITIZE_CLEANUP_ORGANOMETALLICS),
+  ("AssignRadicals", {}, ChemV1.SanitizeFlags.SANITIZE_FINDRADICALS),
+  ("SetConjugation", {}, ChemV1.SanitizeFlags.SANITIZE_SETCONJUGATION),
+  ("SetHybridization", {}, ChemV1.SanitizeFlags.SANITIZE_SETHYBRIDIZATION),
+  ("CleanupChirality", {}, ChemV1.SanitizeFlags.SANITIZE_CLEANUPCHIRALITY),
+  ("CleanupAtropisomers", {}, ChemV1.SanitizeFlags.SANITIZE_CLEANUPATROPISOMERS),
+  ("FastFindRings", {}, ChemV1.SanitizeFlags.SANITIZE_SYMMRINGS),
 ]
 
 
@@ -294,45 +305,45 @@ class TestMolOps(unittest.TestCase):
       for smi in SMILES:
         with self.subTest(function=name, kwargs=kwargs, smiles=smi):
           if skipped is None:
-            expected = Chem.RWMol(Chem.MolFromSmiles(smi))
+            expected = ChemV1.RWMol(ChemV1.MolFromSmiles(smi))
           else:
             expected = unsanitized(smi, skipped)
           mol = ChemV2.Mol(expected)
-          getattr(Chem, name)(expected, **kwargs)
+          getattr(ChemV1, name)(expected, **kwargs)
           getattr(ChemV2, name)(mol, **kwargs)
           self.assertEqual(describe(mol), describe(expected))
 
   def test_ring_functions_match_v1(self):
     for smi in SMILES:
       with self.subTest(smiles=smi):
-        v1 = Chem.MolFromSmiles(smi)
+        v1 = ChemV1.MolFromSmiles(smi)
         mol = ChemV2.Mol(v1)
         for name in ("GetSSSR", "GetSymmSSSR"):
           self.assertEqual(sorted(sorted(ring) for ring in getattr(ChemV2, name)(mol)),
-                           sorted(sorted(ring) for ring in getattr(Chem, name)(v1)))
-        expected = unsanitized(smi, Chem.SanitizeFlags.SANITIZE_SYMMRINGS)
+                           sorted(sorted(ring) for ring in getattr(ChemV1, name)(v1)))
+        expected = unsanitized(smi, ChemV1.SanitizeFlags.SANITIZE_SYMMRINGS)
         mol = ChemV2.Mol(expected)
-        Chem.FindRingFamilies(expected)
+        ChemV1.FindRingFamilies(expected)
         ChemV2.FindRingFamilies(mol)
         self.assertEqual(mol.GetRingInfo().NumRingFamilies(),
                          expected.GetRingInfo().NumRingFamilies())
 
   def test_symm_sssr_has_no_legacy_mode(self):
     # Hexaprismane, where legacy ring finding and RDL find different rings.
-    v1 = Chem.MolFromSmiles("C12C3C4C5C6C1C1C2C3C4C5C61")
-    legacy = Chem.GetUseLegacyRingFinding()
+    v1 = ChemV1.MolFromSmiles("C12C3C4C5C6C1C1C2C3C4C5C61")
+    legacy = ChemV1.GetUseLegacyRingFinding()
     try:
-      Chem.SetUseLegacyRingFinding(False)
-      expected = sorted(sorted(ring) for ring in Chem.GetSymmSSSR(Chem.Mol(v1)))
-      Chem.SetUseLegacyRingFinding(True)
-      self.assertNotEqual(sorted(sorted(ring) for ring in Chem.GetSymmSSSR(Chem.Mol(v1))),
+      ChemV1.SetUseLegacyRingFinding(False)
+      expected = sorted(sorted(ring) for ring in ChemV1.GetSymmSSSR(ChemV1.Mol(v1)))
+      ChemV1.SetUseLegacyRingFinding(True)
+      self.assertNotEqual(sorted(sorted(ring) for ring in ChemV1.GetSymmSSSR(ChemV1.Mol(v1))),
                           expected)
       self.assertEqual(sorted(sorted(ring) for ring in ChemV2.GetSymmSSSR(ChemV2.Mol(v1))),
                        expected)
     finally:
-      Chem.SetUseLegacyRingFinding(legacy)
+      ChemV1.SetUseLegacyRingFinding(legacy)
     with self.assertRaisesRegex(ValueError, "no legacy ring finding"):
-      ChemV2.GetSymmSSSR(ChemV2.Mol(v1), algorithm=Chem.SymmetrizeSSSRAlgorithm.LEGACY)
+      ChemV2.GetSymmSSSR(ChemV2.Mol(v1), algorithm=ChemV1.SymmetrizeSSSRAlgorithm.LEGACY)
 
   RANKING_SMILES = SMILES + [
     "C12C3C4C1C5C2C3C45",
@@ -347,17 +358,17 @@ class TestMolOps(unittest.TestCase):
 
   def test_canonical_rank_atoms_matches_v1(self):
     for smi in self.RANKING_SMILES:
-      v1 = Chem.MolFromSmiles(smi)
+      v1 = ChemV1.MolFromSmiles(smi)
       mol = ChemV2.Mol(v1)
       for values in itertools.product((False, True), repeat=len(self.RANKING_FLAGS)):
         kwargs = dict(zip(self.RANKING_FLAGS, values))
         with self.subTest(smiles=smi, kwargs=kwargs):
           self.assertEqual(list(ChemV2.CanonicalRankAtoms(mol, **kwargs)),
-                           list(Chem.CanonicalRankAtoms(v1, **kwargs)))
+                           list(ChemV1.CanonicalRankAtoms(v1, **kwargs)))
 
   def test_canonical_rank_atoms_in_fragment_matches_v1(self):
     for smi in self.RANKING_SMILES:
-      v1 = Chem.MolFromSmiles(smi)
+      v1 = ChemV1.MolFromSmiles(smi)
       mol = ChemV2.Mol(v1)
       even = range(0, v1.GetNumAtoms(), 2)
       between = [
@@ -376,10 +387,10 @@ class TestMolOps(unittest.TestCase):
           kwargs = dict(fragment, **dict(zip(self.RANKING_FLAGS, values)))
           with self.subTest(smiles=smi, kwargs=kwargs):
             self.assertEqual(list(ChemV2.CanonicalRankAtomsInFragment(mol, **kwargs)),
-                             list(Chem.CanonicalRankAtomsInFragment(v1, **kwargs)))
+                             list(ChemV1.CanonicalRankAtomsInFragment(v1, **kwargs)))
 
   def test_canonical_rank_atoms_in_fragment_errors_match_v1(self):
-    v1 = Chem.MolFromSmiles("CCO")
+    v1 = ChemV1.MolFromSmiles("CCO")
     mol = ChemV2.Mol(v1)
     cases = [
       (dict(atomsToUse=[]), "atomsToUse must not be empty"),
@@ -390,107 +401,112 @@ class TestMolOps(unittest.TestCase):
     for kwargs, message in cases:
       with self.subTest(kwargs=kwargs):
         with self.assertRaisesRegex(ValueError, re.escape(message)):
-          Chem.CanonicalRankAtomsInFragment(v1, **kwargs)
+          ChemV1.CanonicalRankAtomsInFragment(v1, **kwargs)
         with self.assertRaisesRegex(ValueError, re.escape(message)):
           ChemV2.CanonicalRankAtomsInFragment(mol, **kwargs)
 
   def test_canonical_rank_atoms_in_fragment_rejects_negative_indices(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("CCO"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("CCO"))
     with self.assertRaisesRegex(ValueError, "list element is negative"):
       ChemV2.CanonicalRankAtomsInFragment(mol, atomsToUse=[0, -1])
     with self.assertRaisesRegex(ValueError, "list element is negative"):
       ChemV2.CanonicalRankAtomsInFragment(mol, atomsToUse=[0, 1], bondsToUse=[-1])
 
   def test_remove_hs_matches_v1(self):
-    params = Chem.SmilesParserParams()
+    params = ChemV1.SmilesParserParams()
     params.removeHs = False
     # AddHs marks the hydrogens it adds as implicit; the SMILES hydrogens are not.
-    molecules = (Chem.AddHs(Chem.MolFromSmiles("CO")),
-                 Chem.MolFromSmiles("[H]C([H])([H])O", params))
-    implicit_only = Chem.RemoveHsParameters()
+    molecules = (ChemV1.AddHs(ChemV1.MolFromSmiles("CO")),
+                 ChemV1.MolFromSmiles("[H]C([H])([H])O", params))
+    implicit_only = ChemV1.RemoveHsParameters()
     implicit_only.removeNonimplicit = False
-    update_count = Chem.RemoveHsParameters()
+    update_count = ChemV1.RemoveHsParameters()
     update_count.updateExplicitCount = True
     options = [
       ((), {}),
-      ((), {"implicitOnly": True}),
-      ((), {"updateExplicitCount": True}),
-      ((), {"sanitize": False}),
+      ((), {
+        "implicitOnly": True
+      }),
+      ((), {
+        "updateExplicitCount": True
+      }),
+      ((), {
+        "sanitize": False
+      }),
       ((True, True, False), {}),
-      ((Chem.RemoveHsParameters(), ), {}),
+      ((ChemV1.RemoveHsParameters(), ), {}),
       ((implicit_only, ), {}),
       ((update_count, False), {}),
     ]
     for v1 in molecules:
       for args, kwargs in options:
-        with self.subTest(smiles=Chem.MolToSmiles(v1), args=args, kwargs=kwargs):
+        with self.subTest(smiles=ChemV1.MolToSmiles(v1), args=args, kwargs=kwargs):
           actual = ChemV2.RemoveHs(ChemV2.Mol(v1), *args, **kwargs).ToV1()
-          self.assertEqual(Chem.MolToSmiles(actual),
-                           Chem.MolToSmiles(Chem.RemoveHs(v1, *args, **kwargs)))
-      self.assertEqual(Chem.MolToSmiles(ChemV2.RemoveAllHs(ChemV2.Mol(v1)).ToV1()),
-                       Chem.MolToSmiles(Chem.RemoveAllHs(v1)))
+          self.assertEqual(ChemV1.MolToSmiles(actual),
+                           ChemV1.MolToSmiles(ChemV1.RemoveHs(v1, *args, **kwargs)))
+      self.assertEqual(ChemV1.MolToSmiles(ChemV2.RemoveAllHs(ChemV2.Mol(v1)).ToV1()),
+                       ChemV1.MolToSmiles(ChemV1.RemoveAllHs(v1)))
 
   def test_remove_hs_returns_new_mol(self):
-    mol = ChemV2.Mol(Chem.AddHs(Chem.MolFromSmiles("CO")))
+    mol = ChemV2.Mol(ChemV1.AddHs(ChemV1.MolFromSmiles("CO")))
     stripped = ChemV2.RemoveHs(mol)
     self.assertEqual((mol.GetNumAtoms(), stripped.GetNumAtoms()), (6, 2))
-    self.assertEqual(ChemV2.RemoveHs(mol, Chem.RemoveHsParameters()).GetNumAtoms(), 2)
+    self.assertEqual(ChemV2.RemoveHs(mol, ChemV1.RemoveHsParameters()).GetNumAtoms(), 2)
 
   def test_failures_raise_v1_exceptions(self):
-    bad_ring = ChemV2.Mol(Chem.MolFromSmiles("c1cccc1", sanitize=False))
-    with self.assertRaisesRegex(Chem.KekulizeException, "Can't kekulize mol"):
+    bad_ring = ChemV2.Mol(ChemV1.MolFromSmiles("c1cccc1", sanitize=False))
+    with self.assertRaisesRegex(ChemV1.KekulizeException, "Can't kekulize mol"):
       ChemV2.SanitizeMol(bad_ring)
-    bad_valence = ChemV2.Mol(Chem.MolFromSmiles("C(C)(C)(C)(C)C", sanitize=False))
-    with self.assertRaisesRegex(Chem.AtomValenceException,
+    bad_valence = ChemV2.Mol(ChemV1.MolFromSmiles("C(C)(C)(C)(C)C", sanitize=False))
+    with self.assertRaisesRegex(ChemV1.AtomValenceException,
                                 "Explicit valence for atom # 0 C, 5, is greater than permitted"):
       ChemV2.SanitizeMol(bad_valence)
 
   def test_sanitize_catch_errors(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("c1cccc1", sanitize=False))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("c1cccc1", sanitize=False))
     self.assertEqual(ChemV2.SanitizeMol(mol, catchErrors=True),
-                     Chem.SanitizeFlags.SANITIZE_KEKULIZE)
-    good = ChemV2.Mol(Chem.MolFromSmiles("c1ccccc1", sanitize=False))
-    self.assertEqual(ChemV2.SanitizeMol(good), Chem.SanitizeFlags.SANITIZE_NONE)
+                     ChemV1.SanitizeFlags.SANITIZE_KEKULIZE)
+    good = ChemV2.Mol(ChemV1.MolFromSmiles("c1ccccc1", sanitize=False))
+    self.assertEqual(ChemV2.SanitizeMol(good), ChemV1.SanitizeFlags.SANITIZE_NONE)
 
   def test_sanitize_computes_hydrogens(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("[CH3]C"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("[CH3]C"))
     mol.GetAtomWithIdx(1).SetNumImplicitHs(1)
     mol.GetAtomWithIdx(1).SetImplicitHsFixed(False)
     ChemV2.SanitizeMol(mol)
     self.assertEqual(mol.GetAtomWithIdx(1).GetNumImplicitHs(), 3)
 
   def test_ring_info_survives_ring_finding(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("c1ccccc1C1CC1"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("c1ccccc1C1CC1"))
     rings = mol.GetRingInfo()
     ChemV2.FastFindRings(mol)
     self.assertEqual(rings.NumRings(), 2)
 
   def test_distance_matrix_matches_v1(self):
     for smi in SMILES:
-      v1 = Chem.MolFromSmiles(smi)
+      v1 = ChemV1.MolFromSmiles(smi)
       mol = ChemV2.Mol(v1)
       for useBO in (False, True):
         for useAtomWts in (False, True):
           with self.subTest(smiles=smi, useBO=useBO, useAtomWts=useAtomWts):
             actual = ChemV2.GetDistanceMatrix(mol, useBO=useBO, useAtomWts=useAtomWts)
-            expected = Chem.GetDistanceMatrix(v1, useBO=useBO, useAtomWts=useAtomWts,
-                                              force=True)
+            expected = ChemV1.GetDistanceMatrix(v1, useBO=useBO, useAtomWts=useAtomWts, force=True)
             self.assertEqual(actual.dtype, np.float64)
             np.testing.assert_array_equal(actual, expected)
 
   def test_distance_matrix_takes_v1s_caching_arguments(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("CCO"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("CCO"))
     np.testing.assert_array_equal(
       ChemV2.GetDistanceMatrix(mol, useBO=True, force=True, prefix="v1"),
       ChemV2.GetDistanceMatrix(mol, useBO=True))
 
   def test_distance_matrix_is_a_new_array(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("CCO"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("CCO"))
     distances = ChemV2.GetDistanceMatrix(mol)
     self.assertTrue(distances.flags.writeable)
     distances[0, 2] = 0
     self.assertEqual(ChemV2.GetDistanceMatrix(mol)[0, 2], 2)
-    self.assertEqual(ChemV2.GetDistanceMatrix(ChemV2.Mol(Chem.Mol())).shape, (0, 0))
+    self.assertEqual(ChemV2.GetDistanceMatrix(ChemV2.Mol(ChemV1.Mol())).shape, (0, 0))
 
 
 # Stereo inputs that the molecules in SMILES lack: ring stereo, a center whose
@@ -515,17 +531,17 @@ STEREO_PROPS = ("_CIPCode", "_ChiralityPossible", "_ChiralAtomRank", "_ringStere
 @contextlib.contextmanager
 def legacy_stereo(value):
   """Sets whether v1 uses legacy stereo perception, restoring the setting on exit."""
-  previous = Chem.GetUseLegacyStereoPerception()
-  Chem.SetUseLegacyStereoPerception(value)
+  previous = ChemV1.GetUseLegacyStereoPerception()
+  ChemV1.SetUseLegacyStereoPerception(value)
   try:
     yield
   finally:
-    Chem.SetUseLegacyStereoPerception(previous)
+    ChemV1.SetUseLegacyStereoPerception(previous)
 
 
 def parsed(smi):
   """Returns a v1 molecule parsed from smi, with its stereochemistry assigned."""
-  return Chem.RWMol(Chem.MolFromSmiles(smi))
+  return ChemV1.RWMol(ChemV1.MolFromSmiles(smi))
 
 
 def stereo_unassigned(smi):
@@ -537,8 +553,8 @@ def stereo_unassigned(smi):
   mol = parsed(smi)
   mol.ClearProp("_StereochemDone")
   for bond in mol.GetBonds():
-    if bond.GetBondType() == Chem.BondType.DOUBLE:
-      bond.SetStereo(Chem.BondStereo.STEREONONE)
+    if bond.GetBondType() == ChemV1.BondType.DOUBLE:
+      bond.SetStereo(ChemV1.BondStereo.STEREONONE)
   return mol
 
 
@@ -579,7 +595,7 @@ class TestStereo(unittest.TestCase):
           expected = prepare(smi)
           mol = ChemV2.Mol(expected)
           with legacy_stereo(False):
-            Chem.AssignStereochemistry(expected, **kwargs)
+            ChemV1.AssignStereochemistry(expected, **kwargs)
           ChemV2.AssignStereochemistry(mol, **kwargs)
           self.assertEqual(describe_stereo(mol.ToV1()), describe_stereo(expected))
 
@@ -592,7 +608,7 @@ class TestStereo(unittest.TestCase):
           expected = stereo_unassigned(smi)
           mol = ChemV2.Mol(expected)
           with legacy_stereo(legacy):
-            Chem.AssignStereochemistry(expected, cleanIt=True, force=True)
+            ChemV1.AssignStereochemistry(expected, cleanIt=True, force=True)
             ChemV2.AssignStereochemistry(mol, cleanIt=True, force=True)
           results.append((describe_stereo(mol.ToV1()), describe_stereo(expected)))
         self.assertEqual(results[1][0], results[0][0])
@@ -607,7 +623,7 @@ class TestStereo(unittest.TestCase):
       with self.subTest(smiles=smi):
         expected = stereo_unassigned(smi)
         mol = ChemV2.Mol(expected)
-        Chem.SetBondStereoFromDirections(expected)
+        ChemV1.SetBondStereoFromDirections(expected)
         ChemV2.SetBondStereoFromDirections(mol)
         self.assertEqual(describe_stereo(mol.ToV1()), describe_stereo(expected))
 
@@ -619,9 +635,9 @@ class TestStereo(unittest.TestCase):
           expected = prepare(smi)
           mol = ChemV2.Mol(expected)
           infos = ChemV2.FindPotentialStereo(mol, **kwargs)
-          self.assertTrue(all(isinstance(info, Chem.StereoInfo) for info in infos))
+          self.assertTrue(all(isinstance(info, ChemV1.StereoInfo) for info in infos))
           self.assertEqual(describe_stereo_info(infos),
-                           describe_stereo_info(Chem.FindPotentialStereo(expected, **kwargs)))
+                           describe_stereo_info(ChemV1.FindPotentialStereo(expected, **kwargs)))
           if clean_it:
             self.assertEqual(describe_stereo(mol.ToV1()), describe_stereo(expected))
 
@@ -641,12 +657,12 @@ class TestStereo(unittest.TestCase):
 
 def with_conformers(smi, ids, add_hs=False, sanitize=True):
   """Returns a v1 molecule with one conformer per ID, each with distinct positions."""
-  mol = Chem.MolFromSmiles(smi, sanitize=sanitize)
+  mol = ChemV1.MolFromSmiles(smi, sanitize=sanitize)
   if add_hs:
-    mol = Chem.AddHs(mol)
+    mol = ChemV1.AddHs(mol)
   n = mol.GetNumAtoms()
   for k, conf_id in enumerate(ids):
-    conf = Chem.Conformer(n)
+    conf = ChemV1.Conformer(n)
     conf.SetId(conf_id)
     conf.SetPositions(np.arange(3 * n, dtype=np.float64).reshape(n, 3) + 100.0 * k)
     mol.AddConformer(conf, assignId=False)
@@ -658,7 +674,7 @@ class TestArrays(unittest.TestCase):
   def test_adjacency(self):
     for smi in SMILES + [""]:
       with self.subTest(smiles=smi):
-        mol = ChemV2.Mol(Chem.MolFromSmiles(smi))
+        mol = ChemV2.Mol(ChemV1.MolFromSmiles(smi))
         starts, neighbors, bonds = mol.GetAdjacency()
         self.assertEqual((starts.dtype, neighbors.dtype, bonds.dtype), (np.uint32,) * 3)
         self.assertEqual(starts.shape, (mol.GetNumAtoms() + 1,))
@@ -674,7 +690,7 @@ class TestArrays(unittest.TestCase):
     mol = ChemV2.Mol(with_conformers("CCO", [0, 1]))
     arrays = [*mol.GetAdjacency(), mol.GetConformerPositions(1), mol.GetAllConformerPositions()]
     before = [array.tolist() for array in arrays]
-    mol.AddBond(2, mol.AddAtom(ChemV2.Atom(6)), Chem.BondType.SINGLE)
+    mol.AddBond(2, mol.AddAtom(ChemV2.Atom(6)), ChemV1.BondType.SINGLE)
     mol.RemoveAtom(0)
     self.assertEqual([array.tolist() for array in arrays], before)
     arrays[-1][:] = 0.0
@@ -694,13 +710,13 @@ class TestArrays(unittest.TestCase):
       np.testing.assert_array_equal(mol.GetConformerPositions(conf_id), expected)
       np.testing.assert_array_equal(every[k], expected)
     np.testing.assert_array_equal(mol.GetConformerPositions(), v1.GetConformer().GetPositions())
-    with self.assertRaisesRegex(Chem.ConformerException, "Can't find conformation with ID: 5"):
+    with self.assertRaisesRegex(ChemV1.ConformerException, "Can't find conformation with ID: 5"):
       mol.GetConformerPositions(5)
 
   def test_positions_after_remove_hs(self):
     v1 = with_conformers("CCO", [0, 1], add_hs=True)
     mol = ChemV2.RemoveHs(ChemV2.Mol(v1))
-    expected = Chem.RemoveHs(v1)
+    expected = ChemV1.RemoveHs(v1)
     every = mol.GetAllConformerPositions()
     self.assertEqual(every.shape, (2, 3, 3))
     for k in range(2):
@@ -708,10 +724,10 @@ class TestArrays(unittest.TestCase):
       np.testing.assert_array_equal(mol.GetConformerPositions(k), every[k])
 
   def test_no_conformers(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("CO"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("CO"))
     for method in (mol.GetConformerPositions, mol.GetAllConformerPositions):
       with self.subTest(method=method.__name__):
-        with self.assertRaisesRegex(Chem.ConformerException, "No conformations available"):
+        with self.assertRaisesRegex(ChemV1.ConformerException, "No conformations available"):
           method()
     with self.assertRaisesRegex(RuntimeError, "Range Error"):
       mol.GetConformerId(0)
@@ -719,7 +735,7 @@ class TestArrays(unittest.TestCase):
   def test_copied_arrays(self):
     for smi in SMILES:
       with self.subTest(smiles=smi):
-        mol = ChemV2.Mol(Chem.MolFromSmiles(smi))
+        mol = ChemV2.Mol(ChemV1.MolFromSmiles(smi))
         atoms, bonds = mol.GetAtoms(), mol.GetBonds()
         arrays = {
           "GetAtomicNums": (np.uint8, [a.GetAtomicNum() for a in atoms]),
@@ -733,7 +749,7 @@ class TestArrays(unittest.TestCase):
           self.assertEqual(array.dtype, dtype, name)
           self.assertEqual(array.tolist(), expected, name)
           self.assertTrue(array.flags.writeable, name)
-    mol = ChemV2.Mol(Chem.MolFromSmiles("CO"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("CO"))
     self.assertEqual(mol.GetBondAtomIndices().shape, (1, 2))
     atomic_nums = mol.GetAtomicNums()
     atomic_nums[0] = 7
@@ -751,7 +767,7 @@ class TestParsing(unittest.TestCase):
   ]
 
   def test_matches_v1(self):
-    without_hs = Chem.SmilesParserParams()
+    without_hs = ChemV1.SmilesParserParams()
     without_hs.removeHs = False
     for smi in SMILES + self.CXSMILES + ["[H]C([H])C"]:
       for args in ((), (False, ), (without_hs, )):
@@ -759,20 +775,20 @@ class TestParsing(unittest.TestCase):
           mol = ChemV2.MolFromSmiles(smi, *args)
           self.assertIsInstance(mol, ChemV2.Mol)
           with legacy_stereo(False):
-            expected = Chem.MolFromSmiles(smi, *args)
-          self.assertEqual(Chem.MolToCXSmiles(mol.ToV1()), Chem.MolToCXSmiles(expected))
+            expected = ChemV1.MolFromSmiles(smi, *args)
+          self.assertEqual(ChemV1.MolToCXSmiles(mol.ToV1()), ChemV1.MolToCXSmiles(expected))
           if args != (False, ):  # unsanitized atoms have no hydrogen counts
             self.assertEqual(describe(mol), describe(expected))
 
   def test_stereo_has_no_legacy_mode(self):
     """v2 perceives stereo as v1 does without legacy mode, whatever v1's switch says."""
-    without_hs = Chem.SmilesParserParams()
+    without_hs = ChemV1.SmilesParserParams()
     without_hs.removeHs = False
     for smi in STEREO_SMILES + SMILES + self.CXSMILES + ["C[C@H](N)C(=O)O"]:
       for args in ((), (without_hs, )):
         with self.subTest(smiles=smi, args=args):
           with legacy_stereo(False):
-            expected = Chem.MolFromSmiles(smi, *args)
+            expected = ChemV1.MolFromSmiles(smi, *args)
           for legacy in (False, True):
             with self.subTest(legacy=legacy):
               with legacy_stereo(legacy):
@@ -791,15 +807,15 @@ class TestParsing(unittest.TestCase):
     with rdBase.BlockLogs():
       for field, value, smi in cases:
         with self.subTest(field=field, smiles=smi):
-          params = Chem.SmilesParserParams()
+          params = ChemV1.SmilesParserParams()
           setattr(params, field, value)
-          expected = Chem.MolFromSmiles(smi, params)
+          expected = ChemV1.MolFromSmiles(smi, params)
           mol = ChemV2.MolFromSmiles(smi, params)
           if expected is None:
             self.assertIsNone(mol)
             continue
           v1 = mol.ToV1()
-          self.assertEqual(Chem.MolToCXSmiles(v1), Chem.MolToCXSmiles(expected))
+          self.assertEqual(ChemV1.MolToCXSmiles(v1), ChemV1.MolToCXSmiles(expected))
           self.assertEqual(v1.GetPropsAsDict(includePrivate=True),
                            expected.GetPropsAsDict(includePrivate=True))
           self.assertEqual(v1.GetNumConformers(), expected.GetNumConformers())
@@ -807,10 +823,10 @@ class TestParsing(unittest.TestCase):
   def test_name_and_replacements(self):
     self.assertEqual(ChemV2.MolFromSmiles("CCO ethanol").ToV1().GetProp("_Name"), "ethanol")
     mol = ChemV2.MolFromSmiles("CC{Q}C", replacements={"{Q}": "OCCO"})
-    self.assertEqual(Chem.MolToSmiles(mol.ToV1()), "CCOCCOC")
+    self.assertEqual(ChemV1.MolToSmiles(mol.ToV1()), "CCOCCOC")
 
   def test_failures_return_none(self):
-    params = Chem.SmilesParserParams()
+    params = ChemV1.SmilesParserParams()
     params.strictCXSMILES = False
     with rdBase.BlockLogs():
       for smi in ("C1CC", "c1cccc1", "CN(C)(C)C", "CC |foo|"):
@@ -821,8 +837,8 @@ class TestParsing(unittest.TestCase):
   def test_queries(self):
     for smi in ("C~C", "CO* |$;;star_e$|", "CC* |$;;Q_e$|"):
       with self.subTest(smiles=smi):
-        self.assertEqual(Chem.MolToCXSmarts(ChemV2.MolFromSmiles(smi).ToV1()),
-                         Chem.MolToCXSmarts(Chem.MolFromSmiles(smi)))
+        self.assertEqual(ChemV1.MolToCXSmarts(ChemV2.MolFromSmiles(smi).ToV1()),
+                         ChemV1.MolToCXSmarts(ChemV1.MolFromSmiles(smi)))
 
 
 SMARTS = [
@@ -845,8 +861,8 @@ SEARCH_METHODS = ("HasSubstructMatch", "GetSubstructMatch", "GetSubstructMatches
 
 
 def search_params(**fields):
-  """Returns a Chem.SubstructMatchParameters with the fields given."""
-  params = Chem.SubstructMatchParameters()
+  """Returns a ChemV1.SubstructMatchParameters with the fields given."""
+  params = ChemV1.SubstructMatchParameters()
   for field, value in fields.items():
     setattr(params, field, value)
   return params
@@ -867,18 +883,18 @@ class TestSubstructure(unittest.TestCase):
       with self.subTest(smarts=sma):
         mol = ChemV2.MolFromSmarts(sma)
         self.assertIsInstance(mol, ChemV2.Mol)
-        expected = Chem.MolFromSmarts(sma)
-        self.assertEqual(Chem.MolToCXSmarts(mol.ToV1()), Chem.MolToCXSmarts(expected))
+        expected = ChemV1.MolFromSmarts(sma)
+        self.assertEqual(ChemV1.MolToCXSmarts(mol.ToV1()), ChemV1.MolToCXSmarts(expected))
         self.assertEqual(mol.ToV1().GetPropsAsDict(True), expected.GetPropsAsDict(True))
 
   def test_mol_from_smarts_arguments_match_v1(self):
-    merge_hs = Chem.SmartsParserParams()
+    merge_hs = ChemV1.SmartsParserParams()
     merge_hs.mergeHs = True
-    without_name = Chem.SmartsParserParams()
+    without_name = ChemV1.SmartsParserParams()
     without_name.parseName = False
-    without_cxsmiles = Chem.SmartsParserParams()
+    without_cxsmiles = ChemV1.SmartsParserParams()
     without_cxsmiles.allowCXSMILES = False
-    lenient = Chem.SmartsParserParams()
+    lenient = ChemV1.SmartsParserParams()
     lenient.strictCXSMILES = False
     cases = [
       ("[H]CO", (True, ), {}),
@@ -893,26 +909,26 @@ class TestSubstructure(unittest.TestCase):
       for sma, args, kwargs in cases:
         with self.subTest(smarts=sma, args=args, kwargs=kwargs):
           mol = ChemV2.MolFromSmarts(sma, *args, **kwargs).ToV1()
-          expected = Chem.MolFromSmarts(sma, *args, **kwargs)
-          self.assertEqual(Chem.MolToCXSmarts(mol), Chem.MolToCXSmarts(expected))
+          expected = ChemV1.MolFromSmarts(sma, *args, **kwargs)
+          self.assertEqual(ChemV1.MolToCXSmarts(mol), ChemV1.MolToCXSmarts(expected))
           self.assertEqual(mol.GetPropsAsDict(True), expected.GetPropsAsDict(True))
 
   def test_mol_from_smarts_failures_return_none(self):
-    without_name = Chem.SmartsParserParams()
+    without_name = ChemV1.SmartsParserParams()
     without_name.parseName = False
     with rdBase.BlockLogs():
       for args in (("C(", ), ("[C", ), ("CC |foo|", ), ("CO name", without_name)):
         with self.subTest(args=args):
-          self.assertIsNone(Chem.MolFromSmarts(*args))
+          self.assertIsNone(ChemV1.MolFromSmarts(*args))
           self.assertIsNone(ChemV2.MolFromSmarts(*args))
 
   def test_searches_match_v1(self):
     num_matches = dict.fromkeys(SMARTS, 0)
     for smi in SMILES:
-      mol = Chem.MolFromSmiles(smi)
+      mol = ChemV1.MolFromSmiles(smi)
       for sma in SMARTS:
         with self.subTest(smiles=smi, smarts=sma):
-          num_matches[sma] += len(self.assert_matches_v1(mol, Chem.MolFromSmarts(sma)))
+          num_matches[sma] += len(self.assert_matches_v1(mol, ChemV1.MolFromSmarts(sma)))
     self.assertEqual([sma for sma, num in num_matches.items() if not num], ["[Xe]"])
 
   def test_search_parameters_match_v1(self):
@@ -931,17 +947,24 @@ class TestSubstructure(unittest.TestCase):
       ("CCO", "CO", {}, {"atomProperties": ["label"]}),
       ("CCO", "CO", {}, {"bondProperties": ["label"]}),
     ]
-    cases = [(Chem.MolFromSmiles(mol), Chem.MolFromSmiles(query, sanitize=False), start, added)
+    cases = [(ChemV1.MolFromSmiles(mol), ChemV1.MolFromSmiles(query, sanitize=False), start, added)
              for mol, query, start, added in cases]
-    mol = Chem.MolFromSmiles("CCN")
+    mol = ChemV1.MolFromSmiles("CCN")
     cases += [
-      (mol, Chem.MolFromSmarts("[$(C~*)]N"), {}, {"recursionPossible": False}),
-      (mol, Chem.MolFromSmarts("[$(C~*)]N"), {"maxMatches": 1}, {"maxRecursiveMatches": 1}),
-      (Chem.MolFromSmarts("[C,N]OC"), Chem.MolFromSmarts("[N,C]O"), {},
-       {"useQueryQueryMatches": True}),
+      (mol, ChemV1.MolFromSmarts("[$(C~*)]N"), {}, {
+        "recursionPossible": False
+      }),
+      (mol, ChemV1.MolFromSmarts("[$(C~*)]N"), {
+        "maxMatches": 1
+      }, {
+        "maxRecursiveMatches": 1
+      }),
+      (ChemV1.MolFromSmarts("[C,N]OC"), ChemV1.MolFromSmarts("[N,C]O"), {}, {
+        "useQueryQueryMatches": True
+      }),
     ]
     for mol, query, start, added in cases:
-      with self.subTest(query=Chem.MolToSmarts(query), start=start, added=added):
+      with self.subTest(query=ChemV1.MolToSmarts(query), start=start, added=added):
         for item in (mol.GetAtomWithIdx(2), mol.GetBondWithIdx(1)):
           item.SetProp("label", "x")
         params = search_params(**start, **added)
@@ -950,14 +973,14 @@ class TestSubstructure(unittest.TestCase):
         self.assertNotEqual(self.assert_matches_v1(mol, query, search_params(**start)), changed)
 
   def test_num_threads_matches_v1(self):
-    mol, query = Chem.MolFromSmiles("C" * 40), Chem.MolFromSmarts("[$(CC)]CC")
+    mol, query = ChemV1.MolFromSmiles("C" * 40), ChemV1.MolFromSmarts("[$(CC)]CC")
     self.assertEqual(
       len(self.assert_matches_v1(mol, query, search_params(numThreads=4, uniquify=False))), 76)
 
   def test_search_arguments_match_v1(self):
-    mol = Chem.MolFromSmiles("C[C@H](N)C(=O)O.C[C@@H](N)C(=O)O")
-    chiral = Chem.MolFromSmiles("C[C@H](N)C(=O)O")
-    recursive = Chem.MolFromSmarts("[$(CO)]")
+    mol = ChemV1.MolFromSmiles("C[C@H](N)C(=O)O.C[C@@H](N)C(=O)O")
+    chiral = ChemV1.MolFromSmiles("C[C@H](N)C(=O)O")
+    recursive = ChemV1.MolFromSmarts("[$(CO)]")
     v2_mol, v2_chiral, v2_recursive = ChemV2.Mol(mol), ChemV2.Mol(chiral), ChemV2.Mol(recursive)
     for args in ((), (False, ), (True, True), (True, True, False)):
       with self.subTest(args=args):
@@ -978,7 +1001,7 @@ class TestSubstructure(unittest.TestCase):
     """v1's callbacks take v1's atoms, bonds, and molecules, so v2 refuses them."""
     mol, query = ChemV2.MolFromSmiles("CCO"), ChemV2.MolFromSmarts("CO")
     for setter in ("setExtraFinalCheck", "setExtraAtomCheckFunc", "setExtraBondCheckFunc"):
-      params = Chem.SubstructMatchParameters()
+      params = ChemV1.SubstructMatchParameters()
       getattr(params, setter)(lambda first, second: True)
       for method in SEARCH_METHODS:
         with self.subTest(setter=setter, method=method):
@@ -987,12 +1010,12 @@ class TestSubstructure(unittest.TestCase):
 
   def test_generic_matchers_match_v1(self):
     params = search_params(useGenericMatchers=True)
-    query = Chem.MolFromSmarts("[CH3]* |$;ARY_p$|")
-    mols = [Chem.MolFromSmiles(smi) for smi in ("Cc1ccccc1", "CC1CCCCC1")]
+    query = ChemV1.MolFromSmarts("[CH3]* |$;ARY_p$|")
+    mols = [ChemV1.MolFromSmiles(smi) for smi in ("Cc1ccccc1", "CC1CCCCC1")]
     self.assertEqual([self.assert_matches_v1(mol, query, params) for mol in mols],
                      [[[0, 1]], [[0, 1]]])
     v2_query = ChemV2.Mol(query)
-    Chem.SetGenericQueriesFromProperties(query)
+    ChemV1.SetGenericQueriesFromProperties(query)
     ChemV2.SetGenericQueriesFromProperties(v2_query)
     self.assertEqual([self.assert_matches_v1(mol, query, params) for mol in mols], [[[0, 1]], []])
     self.assertEqual([ChemV2.Mol(mol).GetSubstructMatches(v2_query, params) for mol in mols],
@@ -1005,27 +1028,27 @@ class TestSubstructure(unittest.TestCase):
   def test_generic_queries_from_properties_matches_v1(self):
     for args in ((), (False, ), (True, False)):
       with self.subTest(args=args):
-        query = Chem.MolFromSmarts("C* |$;ARY_p$|")
+        query = ChemV1.MolFromSmarts("C* |$;ARY_p$|")
         v2_query = ChemV2.Mol(query)
-        Chem.SetGenericQueriesFromProperties(query, *args)
+        ChemV1.SetGenericQueriesFromProperties(query, *args)
         ChemV2.SetGenericQueriesFromProperties(v2_query, *args)
         self.assertEqual(atom_props(v2_query.ToV1()), atom_props(query))
 
   def test_generic_queries_from_substance_groups_matches_v1(self):
     for args in ((), (True, False), (False, True)):
       with self.subTest(args=args):
-        query = Chem.MolFromSmarts("C*")
+        query = ChemV1.MolFromSmarts("C*")
         for label in ("ARY", "Other"):
-          group = Chem.CreateMolSubstanceGroup(query, "SUP")
+          group = ChemV1.CreateMolSubstanceGroup(query, "SUP")
           group.SetProp("LABEL", label)
           group.AddAtomWithIdx(1)
         v2_query = ChemV2.Mol(query)
-        Chem.SetGenericQueriesFromProperties(query, *args)
+        ChemV1.SetGenericQueriesFromProperties(query, *args)
         ChemV2.SetGenericQueriesFromProperties(v2_query, *args)
         res = v2_query.ToV1()
         self.assertEqual(atom_props(res), atom_props(query))
-        self.assertEqual([group.GetProp("LABEL") for group in Chem.GetMolSubstanceGroups(res)],
-                         [group.GetProp("LABEL") for group in Chem.GetMolSubstanceGroups(query)])
+        self.assertEqual([group.GetProp("LABEL") for group in ChemV1.GetMolSubstanceGroups(res)],
+                         [group.GetProp("LABEL") for group in ChemV1.GetMolSubstanceGroups(query)])
 
   def test_molecule_matches_itself(self):
     mol = ChemV2.MolFromSmiles("CC(=O)Oc1ccccc1C(=O)O")
@@ -1033,12 +1056,12 @@ class TestSubstructure(unittest.TestCase):
 
   def test_atoms_and_bonds_match_as_in_v1(self):
     """HasQuery and Match give v1's answer for each pair of atoms and of bonds."""
-    queries = [Chem.MolFromSmarts(sma) for sma in SMARTS if "$(" not in sma]
-    mols = [Chem.MolFromSmiles(smi) for smi in SMILES]
+    queries = [ChemV1.MolFromSmarts(sma) for sma in SMARTS if "$(" not in sma]
+    mols = [ChemV1.MolFromSmiles(smi) for smi in SMILES]
     for first, second in itertools.product(queries + mols[:4], mols + queries[1:3]):
       v2_first, v2_second = ChemV2.Mol(first), ChemV2.Mol(second)
       for getter in ("GetAtoms", "GetBonds"):
-        smarts = Chem.MolToSmarts(first), Chem.MolToSmarts(second)
+        smarts = ChemV1.MolToSmarts(first), ChemV1.MolToSmarts(second)
         # a ring query raises for an atom of a molecule whose rings are not known
         with self.subTest(smarts=smarts, getter=getter), rdBase.BlockLogs():
           self.assertEqual([item.HasQuery() for item in getattr(v2_first, getter)()],
@@ -1092,9 +1115,9 @@ def writing_mols():
 
   One molecule has explicit hydrogens, some of them on a double bond's atoms.
   """
-  labeled = [(smi, Chem.MolFromSmiles(smi)) for smi in SMILES + STEREO_SMILES + WRITING_SMILES]
+  labeled = [(smi, ChemV1.MolFromSmiles(smi)) for smi in SMILES + STEREO_SMILES + WRITING_SMILES]
   hydrogens = "C[C@H](F)/C=C/C with explicit hydrogens"
-  labeled.append((hydrogens, Chem.AddHs(Chem.MolFromSmiles("C[C@H](F)/C=C/C"))))
+  labeled.append((hydrogens, ChemV1.AddHs(ChemV1.MolFromSmiles("C[C@H](F)/C=C/C"))))
   return [(label, v1, ChemV2.Mol(v1)) for label, v1 in labeled]
 
 
@@ -1146,16 +1169,16 @@ CX_MOL_FILES = [
 
 def cx_writing_mols():
   """Returns (label, v1 molecule, v2 copy) for each input of the CXSMILES writers' tests."""
-  labeled = [(smi, Chem.MolFromSmiles(smi)) for smi in CX_SMILES]
+  labeled = [(smi, ChemV1.MolFromSmiles(smi)) for smi in CX_SMILES]
   for parts in CX_MOL_FILES:
     path = os.path.join(RDConfig.RDBaseDir, "Code", "GraphMol", *parts)
-    labeled.append((parts[-1], Chem.MolFromMolFile(path)))
+    labeled.append((parts[-1], ChemV1.MolFromMolFile(path)))
   return [(label, v1, ChemV2.Mol(v1)) for label, v1 in labeled]
 
 
 def seed_random_smiles(mol):
   """Seeds the generator that random SMILES draw from, through v1's MolToRandomSmilesVect."""
-  Chem.MolToRandomSmilesVect(mol, 1, randomSeed=42)
+  ChemV1.MolToRandomSmilesVect(mol, 1, randomSeed=42)
 
 
 def v1_output_order(mol):
@@ -1187,77 +1210,77 @@ class TestWriting(unittest.TestCase):
         for values in itertools.product((False, True), repeat=len(self.KEYWORDS)):
           kwargs = dict(zip(self.KEYWORDS, values), rootedAtAtom=rootedAtAtom)
           with self.subTest(smiles=label, kwargs=kwargs):
-            self.assertEqual(ChemV2.MolToSmiles(mol, **kwargs), Chem.MolToSmiles(v1, **kwargs))
+            self.assertEqual(ChemV2.MolToSmiles(mol, **kwargs), ChemV1.MolToSmiles(v1, **kwargs))
 
   def test_params_match_v1(self):
     for label, v1, mol in writing_mols():
       atoms = range(v1.GetNumAtoms())
       for field, value in self.PARAMS:
-        params = Chem.SmilesWriteParams()
+        params = ChemV1.SmilesWriteParams()
         setattr(params, field, value)
         with self.subTest(smiles=label, field=field):
-          self.assertEqual(ChemV2.MolToSmiles(mol, params), Chem.MolToSmiles(v1, params))
+          self.assertEqual(ChemV2.MolToSmiles(mol, params), ChemV1.MolToSmiles(v1, params))
           self.assertEqual(written(ChemV2.MolFragmentToSmiles, mol, params, atoms),
-                           written(Chem.MolFragmentToSmiles, v1, params, atoms))
+                           written(ChemV1.MolFragmentToSmiles, v1, params, atoms))
 
   def test_positional_arguments_match_v1(self):
-    v1 = Chem.MolFromSmiles("[CH3:1]/C=C/c1ccccc1")
+    v1 = ChemV1.MolFromSmiles("[CH3:1]/C=C/c1ccccc1")
     mol = ChemV2.Mol(v1)
     args = (False, True, 2, False, True, True, False, True)
-    self.assertEqual(ChemV2.MolToSmiles(mol, *args), Chem.MolToSmiles(v1, *args))
+    self.assertEqual(ChemV2.MolToSmiles(mol, *args), ChemV1.MolToSmiles(v1, *args))
     args = ([0, 1, 2, 3], [0, 1, 2], None, None, False, True, 2, False, True, True)
-    self.assertEqual(ChemV2.MolFragmentToSmiles(mol, *args), Chem.MolFragmentToSmiles(v1, *args))
+    self.assertEqual(ChemV2.MolFragmentToSmiles(mol, *args), ChemV1.MolFragmentToSmiles(v1, *args))
 
   def test_with_order_takes_the_writers_arguments(self):
-    v1 = Chem.MolFromSmiles("[CH3:1]/C=C/c1ccccc1")
+    v1 = ChemV1.MolFromSmiles("[CH3:1]/C=C/c1ccccc1")
     mol = ChemV2.Mol(v1)
     for args, kwargs in (((False, True, 2, False, True, True, False, True), {}),
                          ((), {"kekuleSmiles": True, "rootedAtAtom": 3})):
       with self.subTest(args=args, kwargs=kwargs):
-        smiles = Chem.MolToSmiles(v1, *args, **kwargs)
+        smiles = ChemV1.MolToSmiles(v1, *args, **kwargs)
         self.assertEqual(ChemV2.MolToSmilesWithOrder(mol, *args, **kwargs),
                          (smiles, *v1_output_order(v1)))
     for args, kwargs in ((([0, 1, 2, 3], [0, 1, 2], None, None, False, True, 2), {}),
                          (([0, 1, 2], ), {"kekuleSmiles": True, "canonical": False})):
       with self.subTest(args=args, kwargs=kwargs):
-        smiles = Chem.MolFragmentToSmiles(v1, *args, **kwargs)
+        smiles = ChemV1.MolFragmentToSmiles(v1, *args, **kwargs)
         self.assertEqual(ChemV2.MolFragmentToSmilesWithOrder(mol, *args, **kwargs),
                          (smiles, *v1_output_order(v1)))
-        written_on = Chem.Mol(v1)
-        smiles = Chem.MolFragmentToCXSmiles(written_on, *args, **kwargs)
+        written_on = ChemV1.Mol(v1)
+        smiles = ChemV1.MolFragmentToCXSmiles(written_on, *args, **kwargs)
         self.assertEqual(ChemV2.MolFragmentToCXSmilesWithOrder(mol, *args, **kwargs),
                          (smiles, *v1_output_order(written_on)))
 
   def test_random_smiles_match_v1(self):
-    params = Chem.SmilesWriteParams()
+    params = ChemV1.SmilesWriteParams()
     params.doRandom = True
     for label, v1, mol in writing_mols():
       atoms = range(v1.GetNumAtoms())
       with self.subTest(smiles=label):
         seed_random_smiles(v1)
-        expected = [Chem.MolToSmiles(v1, doRandom=True) for _ in range(5)]
-        expected += [Chem.MolFragmentToSmiles(v1, params, atoms) for _ in range(5)]
+        expected = [ChemV1.MolToSmiles(v1, doRandom=True) for _ in range(5)]
+        expected += [ChemV1.MolFragmentToSmiles(v1, params, atoms) for _ in range(5)]
         seed_random_smiles(v1)
         actual = [ChemV2.MolToSmiles(mol, doRandom=True) for _ in range(5)]
         actual += [ChemV2.MolFragmentToSmiles(mol, params, atoms) for _ in range(5)]
         self.assertEqual(actual, expected)
 
   def test_output_order_matches_v1(self):
-    params = Chem.SmilesWriteParams()
+    params = ChemV1.SmilesWriteParams()
     for label, v1, mol in writing_mols():
       even = list(range(0, v1.GetNumAtoms(), 2))
       with self.subTest(smiles=label):
-        smiles = Chem.MolToSmiles(v1, params)
+        smiles = ChemV1.MolToSmiles(v1, params)
         self.assertEqual(ChemV2.MolToSmilesWithOrder(mol, params), (smiles, *v1_output_order(v1)))
-        smiles = Chem.MolFragmentToSmiles(v1, params, even)
+        smiles = ChemV1.MolFragmentToSmiles(v1, params, even)
         self.assertEqual(ChemV2.MolFragmentToSmilesWithOrder(mol, params, even),
                          (smiles, *v1_output_order(v1)))
-    self.assertEqual(ChemV2.MolToSmilesWithOrder(ChemV2.Mol(Chem.MolFromSmiles("OCC"))),
+    self.assertEqual(ChemV2.MolToSmilesWithOrder(ChemV2.Mol(ChemV1.MolFromSmiles("OCC"))),
                      ("CCO", [2, 1, 0], [1, 0]))
-    self.assertEqual(ChemV2.MolToSmilesWithOrder(ChemV2.Mol(Chem.Mol())), ("", [], []))
+    self.assertEqual(ChemV2.MolToSmilesWithOrder(ChemV2.Mol(ChemV1.Mol())), ("", [], []))
 
   def test_random_output_order_matches_v1(self):
-    params = Chem.SmilesWriteParams()
+    params = ChemV1.SmilesWriteParams()
     params.doRandom = True
     for label, v1, mol in writing_mols():
       atoms = list(range(v1.GetNumAtoms()))
@@ -1265,8 +1288,8 @@ class TestWriting(unittest.TestCase):
         seed_random_smiles(v1)
         expected = []
         for _ in range(3):
-          expected.append((Chem.MolToSmiles(v1, params), *v1_output_order(v1)))
-          expected.append((Chem.MolFragmentToSmiles(v1, params, atoms), *v1_output_order(v1)))
+          expected.append((ChemV1.MolToSmiles(v1, params), *v1_output_order(v1)))
+          expected.append((ChemV1.MolFragmentToSmiles(v1, params, atoms), *v1_output_order(v1)))
         seed_random_smiles(v1)
         actual = []
         for _ in range(3):
@@ -1296,10 +1319,10 @@ class TestWriting(unittest.TestCase):
           kwargs = dict(fragment, **dict(zip(self.FRAGMENT_KEYWORDS, values)))
           with self.subTest(smiles=label, kwargs=kwargs):
             self.assertEqual(written(ChemV2.MolFragmentToSmiles, mol, **kwargs),
-                             written(Chem.MolFragmentToSmiles, v1, **kwargs))
+                             written(ChemV1.MolFragmentToSmiles, v1, **kwargs))
 
   def test_mol_fragment_to_smiles_errors_match_v1(self):
-    v1 = Chem.MolFromSmiles("CCO")
+    v1 = ChemV1.MolFromSmiles("CCO")
     mol = ChemV2.Mol(v1)
     cases = [
       (dict(atomsToUse=[]), "atomsToUse must not be empty"),
@@ -1311,19 +1334,19 @@ class TestWriting(unittest.TestCase):
     for kwargs, message in cases:
       with self.subTest(kwargs=kwargs):
         with self.assertRaisesRegex(ValueError, re.escape(message)):
-          Chem.MolFragmentToSmiles(v1, **kwargs)
+          ChemV1.MolFragmentToSmiles(v1, **kwargs)
         with self.assertRaisesRegex(ValueError, re.escape(message)):
           ChemV2.MolFragmentToSmiles(mol, **kwargs)
 
   def test_mol_fragment_to_smiles_rejects_negative_indices(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("CCO"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("CCO"))
     with self.assertRaisesRegex(ValueError, "list element is negative"):
       ChemV2.MolFragmentToSmiles(mol, atomsToUse=[0, -1])
     with self.assertRaisesRegex(ValueError, "list element is negative"):
       ChemV2.MolFragmentToSmiles(mol, atomsToUse=[0, 1], bondsToUse=[-1])
 
   def test_rooted_errors_match_v1(self):
-    v1 = Chem.MolFromSmiles("CC.O")
+    v1 = ChemV1.MolFromSmiles("CC.O")
     mol = ChemV2.Mol(v1)
     cases = [
       ("MolToSmiles", (), "rootedAtAtom must be less than the number of atoms", 3),
@@ -1336,7 +1359,7 @@ class TestWriting(unittest.TestCase):
     for name, args, message, rootedAtAtom in cases:
       with self.subTest(name=name, rootedAtAtom=rootedAtAtom):
         with self.assertRaisesRegex(RuntimeError, re.escape(message)):
-          getattr(Chem, name)(v1, *args, rootedAtAtom=rootedAtAtom)
+          getattr(ChemV1, name)(v1, *args, rootedAtAtom=rootedAtAtom)
         with self.assertRaisesRegex(RuntimeError, re.escape(message)):
           getattr(ChemV2, name)(mol, *args, rootedAtAtom=rootedAtAtom)
 
@@ -1347,21 +1370,21 @@ class TestCXSmilesWriting(unittest.TestCase):
 
   def setUp(self):
     # v2's cleanStereo perceives stereo with the new algorithm only.
-    previous = Chem.GetUseLegacyStereoPerception()
-    Chem.SetUseLegacyStereoPerception(False)
-    self.addCleanup(Chem.SetUseLegacyStereoPerception, previous)
+    previous = ChemV1.GetUseLegacyStereoPerception()
+    ChemV1.SetUseLegacyStereoPerception(False)
+    self.addCleanup(ChemV1.SetUseLegacyStereoPerception, previous)
 
   def test_fields_match_v1(self):
-    params = Chem.SmilesWriteParams()
+    params = ChemV1.SmilesWriteParams()
     for label, v1, mol in cx_writing_mols():
-      for flags in Chem.CXSmilesFields:
-        for restore in Chem.RestoreBondDirOption:
+      for flags in ChemV1.CXSmilesFields:
+        for restore in ChemV1.RestoreBondDirOption:
           with self.subTest(smiles=label, flags=flags, restoreBondDirs=restore):
             self.assertEqual(ChemV2.MolToCXSmiles(mol, params, flags, restore),
-                             Chem.MolToCXSmiles(v1, params, flags, restore))
+                             ChemV1.MolToCXSmiles(v1, params, flags, restore))
             self.assertEqual(
               ChemV2.MolToCXSmiles(mol, params, flags=flags, restoreBondDirs=restore),
-              Chem.MolToCXSmiles(v1, params, flags=flags, restoreBondDirs=restore))
+              ChemV1.MolToCXSmiles(v1, params, flags=flags, restoreBondDirs=restore))
 
   def test_keywords_match_v1(self):
     for label, v1, mol in cx_writing_mols():
@@ -1370,50 +1393,50 @@ class TestCXSmilesWriting(unittest.TestCase):
           kwargs = dict(zip(self.KEYWORDS, values), rootedAtAtom=rootedAtAtom)
           with self.subTest(smiles=label, kwargs=kwargs):
             self.assertEqual(written(ChemV2.MolToCXSmiles, mol, **kwargs),
-                             written(Chem.MolToCXSmiles, v1, **kwargs))
+                             written(ChemV1.MolToCXSmiles, v1, **kwargs))
 
   def test_params_match_v1(self):
     for label, v1, mol in cx_writing_mols():
       atoms = range(v1.GetNumAtoms())
       for field, value in TestWriting.PARAMS:
-        params = Chem.SmilesWriteParams()
+        params = ChemV1.SmilesWriteParams()
         setattr(params, field, value)
         with self.subTest(smiles=label, field=field):
           self.assertEqual(written(ChemV2.MolToCXSmiles, mol, params),
-                           written(Chem.MolToCXSmiles, v1, params))
+                           written(ChemV1.MolToCXSmiles, v1, params))
           self.assertEqual(written(ChemV2.MolFragmentToCXSmiles, mol, params, atoms),
-                           written(Chem.MolFragmentToCXSmiles, Chem.Mol(v1), params, atoms))
+                           written(ChemV1.MolFragmentToCXSmiles, ChemV1.Mol(v1), params, atoms))
 
   def test_positional_arguments_match_v1(self):
-    v1 = Chem.MolFromSmiles("C[C@H](F)/C=C/c1ccccc1 |a:1|")
+    v1 = ChemV1.MolFromSmiles("C[C@H](F)/C=C/c1ccccc1 |a:1|")
     mol = ChemV2.Mol(v1)
     args = (False, True, 2, False, True, True, False)
-    self.assertEqual(ChemV2.MolToCXSmiles(mol, *args), Chem.MolToCXSmiles(v1, *args))
+    self.assertEqual(ChemV2.MolToCXSmiles(mol, *args), ChemV1.MolToCXSmiles(v1, *args))
     args = ([0, 1, 2, 3], [0, 1, 2], None, None, False, True, 2, False, True, True)
     self.assertEqual(ChemV2.MolFragmentToCXSmiles(mol, *args),
-                     Chem.MolFragmentToCXSmiles(v1, *args))
+                     ChemV1.MolFragmentToCXSmiles(v1, *args))
 
   def test_random_cx_smiles_match_v1(self):
-    params = Chem.SmilesWriteParams()
+    params = ChemV1.SmilesWriteParams()
     params.doRandom = True
     for label, v1, mol in cx_writing_mols():
       atoms = range(v1.GetNumAtoms())
       with self.subTest(smiles=label):
         seed_random_smiles(v1)
-        expected = [Chem.MolToCXSmiles(v1, doRandom=True) for _ in range(5)]
-        expected += [Chem.MolFragmentToCXSmiles(Chem.Mol(v1), params, atoms) for _ in range(5)]
+        expected = [ChemV1.MolToCXSmiles(v1, doRandom=True) for _ in range(5)]
+        expected += [ChemV1.MolFragmentToCXSmiles(ChemV1.Mol(v1), params, atoms) for _ in range(5)]
         seed_random_smiles(v1)
         actual = [ChemV2.MolToCXSmiles(mol, doRandom=True) for _ in range(5)]
         actual += [ChemV2.MolFragmentToCXSmiles(mol, params, atoms) for _ in range(5)]
         self.assertEqual(actual, expected)
 
   def test_fragment_output_order_matches_v1(self):
-    params = Chem.SmilesWriteParams()
+    params = ChemV1.SmilesWriteParams()
     for label, v1, mol in cx_writing_mols():
       for atoms in (list(range(v1.GetNumAtoms())), list(range(0, v1.GetNumAtoms(), 2))):
         with self.subTest(smiles=label, atoms=atoms):
-          written_on = Chem.Mol(v1)
-          smiles = Chem.MolFragmentToCXSmiles(written_on, params, atoms)
+          written_on = ChemV1.Mol(v1)
+          smiles = ChemV1.MolFragmentToCXSmiles(written_on, params, atoms)
           self.assertEqual(ChemV2.MolFragmentToCXSmilesWithOrder(mol, params, atoms),
                            (smiles, *v1_output_order(written_on)))
 
@@ -1437,10 +1460,10 @@ class TestCXSmilesWriting(unittest.TestCase):
           kwargs = dict(fragment, **dict(zip(self.KEYWORDS, values)))
           with self.subTest(smiles=label, kwargs=kwargs):
             self.assertEqual(written(ChemV2.MolFragmentToCXSmiles, mol, **kwargs),
-                             written(Chem.MolFragmentToCXSmiles, Chem.Mol(v1), **kwargs))
+                             written(ChemV1.MolFragmentToCXSmiles, ChemV1.Mol(v1), **kwargs))
 
   def test_mol_fragment_to_cx_smiles_errors_match_v1(self):
-    v1 = Chem.MolFromSmiles("CCO")
+    v1 = ChemV1.MolFromSmiles("CCO")
     mol = ChemV2.Mol(v1)
     cases = [
       (dict(atomsToUse=[]), "atomsToUse must not be empty"),
@@ -1452,7 +1475,7 @@ class TestCXSmilesWriting(unittest.TestCase):
     for kwargs, message in cases:
       with self.subTest(kwargs=kwargs):
         with self.assertRaisesRegex(ValueError, re.escape(message)):
-          Chem.MolFragmentToCXSmiles(v1, **kwargs)
+          ChemV1.MolFragmentToCXSmiles(v1, **kwargs)
         with self.assertRaisesRegex(ValueError, re.escape(message)):
           ChemV2.MolFragmentToCXSmiles(mol, **kwargs)
     with self.assertRaisesRegex(ValueError, "list element is negative"):
@@ -1462,20 +1485,20 @@ class TestCXSmilesWriting(unittest.TestCase):
     # v1's MolFragmentToCXSmiles wedges an atropisomer on its input
     # (skearnes/rdkit#104); v2's wedges a copy.
     path = os.path.join(RDConfig.RDBaseDir, "Code", "GraphMol", *CX_MOL_FILES[0])
-    v1 = Chem.MolFromMolFile(path)
-    Chem.WedgeMolBonds(v1, v1.GetConformer())
+    v1 = ChemV1.MolFromMolFile(path)
+    ChemV1.WedgeMolBonds(v1, v1.GetConformer())
     for bond in v1.GetBonds():
-      bond.SetBondDir(Chem.BondDir.NONE)
+      bond.SetBondDir(ChemV1.BondDir.NONE)
     mol = ChemV2.Mol(v1)
-    before = Chem.MolToMolBlock(mol.ToV1())
+    before = ChemV1.MolToMolBlock(mol.ToV1())
     atoms = range(v1.GetNumAtoms())
     ChemV2.MolToCXSmiles(mol)
-    ChemV2.MolToCXSmiles(mol, Chem.SmilesWriteParams(),
-                         restoreBondDirs=Chem.RestoreBondDirOption.RestoreBondDirOptionTrue)
+    ChemV2.MolToCXSmiles(mol, ChemV1.SmilesWriteParams(),
+                         restoreBondDirs=ChemV1.RestoreBondDirOption.RestoreBondDirOptionTrue)
     self.assertEqual(ChemV2.MolFragmentToCXSmiles(mol, atoms),
-                     Chem.MolFragmentToCXSmiles(v1, atoms))
-    self.assertEqual(Chem.MolToMolBlock(mol.ToV1()), before)
-    self.assertNotEqual(Chem.MolToMolBlock(v1), before)
+                     ChemV1.MolFragmentToCXSmiles(v1, atoms))
+    self.assertEqual(ChemV1.MolToMolBlock(mol.ToV1()), before)
+    self.assertNotEqual(ChemV1.MolToMolBlock(v1), before)
 
 
 def mol_block_writing_mols():
@@ -1494,7 +1517,7 @@ def mol_block_writing_mols():
 
 def mol_writer_params(mask):
   """Returns a MolWriterParams with each field whose bit is set in mask changed from its default."""
-  params = Chem.MolWriterParams()
+  params = ChemV1.MolWriterParams()
   params.includeStereo = not mask & 1
   params.kekulize = not mask & 2
   params.forceV3000 = bool(mask & 4)
@@ -1512,9 +1535,9 @@ class TestMolBlockWriting(unittest.TestCase):
   def setUp(self):
     # v2's writers read the atom ranks of the new stereo perception, not legacy
     # perception's _CIPRank, to tell whether a double bond is crossed.
-    previous = Chem.GetUseLegacyStereoPerception()
-    Chem.SetUseLegacyStereoPerception(False)
-    self.addCleanup(Chem.SetUseLegacyStereoPerception, previous)
+    previous = ChemV1.GetUseLegacyStereoPerception()
+    ChemV1.SetUseLegacyStereoPerception(False)
+    self.addCleanup(ChemV1.SetUseLegacyStereoPerception, previous)
 
   def test_writers_match_v1(self):
     for label, v1, mol in mol_block_writing_mols():
@@ -1523,15 +1546,15 @@ class TestMolBlockWriting(unittest.TestCase):
         for name in self.WRITERS:
           with self.subTest(mol=label, mask=mask, writer=name):
             self.assertEqual(written(getattr(ChemV2, name), mol, params),
-                             written(getattr(Chem, name), v1, params))
+                             written(getattr(ChemV1, name), v1, params))
 
   def test_defaults_match_v1(self):
     for label, v1, mol in mol_block_writing_mols():
       for name in self.WRITERS:
         with self.subTest(mol=label, writer=name):
-          self.assertEqual(getattr(ChemV2, name)(mol), getattr(Chem, name)(v1))
+          self.assertEqual(getattr(ChemV2, name)(mol), getattr(ChemV1, name)(v1))
       with self.subTest(mol=label, writer="MolToV2KMolBlock"):
-        self.assertEqual(ChemV2.MolToV2KMolBlock(mol, None), Chem.MolToV2KMolBlock(v1, None))
+        self.assertEqual(ChemV2.MolToV2KMolBlock(mol, None), ChemV1.MolToV2KMolBlock(v1, None))
 
   def test_keywords_match_v1(self):
     """The writers take v1's keywords, and v1's arguments in order."""
@@ -1545,13 +1568,13 @@ class TestMolBlockWriting(unittest.TestCase):
           kwargs = dict(zip(names, values))
           with self.subTest(mol=label, writer=name, kwargs=kwargs):
             self.assertEqual(written(getattr(ChemV2, name), mol, **kwargs),
-                             written(getattr(Chem, name), v1, **kwargs))
+                             written(getattr(ChemV1, name), v1, **kwargs))
     v1 = with_conformers("C[C@H](N)C(=O)O", [0, 5])
     mol = ChemV2.Mol(v1)
     for name, args in (("MolToMolBlock", (True, 5, False, True)), ("MolToV3KMolBlock",
                                                                     (False, 5, False))):
       with self.subTest(writer=name, args=args):
-        self.assertEqual(getattr(ChemV2, name)(mol, *args), getattr(Chem, name)(v1, *args))
+        self.assertEqual(getattr(ChemV2, name)(mol, *args), getattr(ChemV1, name)(v1, *args))
 
   def test_conformers_match_v1(self):
     v1 = with_conformers("C[C@H](N)C(=O)O", [0, 5])
@@ -1559,8 +1582,8 @@ class TestMolBlockWriting(unittest.TestCase):
     for conf_id in (-1, 0, 5):
       for name in self.WRITERS:
         with self.subTest(confId=conf_id, writer=name):
-          expected = getattr(Chem, name)(v1, Chem.MolWriterParams(), conf_id)
-          self.assertEqual(getattr(ChemV2, name)(mol, Chem.MolWriterParams(), conf_id), expected)
+          expected = getattr(ChemV1, name)(v1, ChemV1.MolWriterParams(), conf_id)
+          self.assertEqual(getattr(ChemV2, name)(mol, ChemV1.MolWriterParams(), conf_id), expected)
           self.assertEqual(getattr(ChemV2, name)(mol, confId=conf_id), expected)
 
   def test_missing_conformer_raises(self):
@@ -1568,32 +1591,32 @@ class TestMolBlockWriting(unittest.TestCase):
     mol = ChemV2.Mol(v1)
     for name in self.WRITERS:
       with self.subTest(writer=name):
-        for module, molecule in ((Chem, v1), (ChemV2, mol)):
-          with self.assertRaisesRegex(Chem.ConformerException,
+        for module, molecule in ((ChemV1, v1), (ChemV2, mol)):
+          with self.assertRaisesRegex(ChemV1.ConformerException,
                                       "^Can't find conformation with ID: 7$"):
-            getattr(module, name)(molecule, Chem.MolWriterParams(), 7)
+            getattr(module, name)(molecule, ChemV1.MolWriterParams(), 7)
 
   def test_without_a_conformer(self):
     # v1 computes 2D coordinates to write stereo; v2 has no depictor.
-    v1 = Chem.MolFromSmiles("C[C@H](N)C(=O)O")
+    v1 = ChemV1.MolFromSmiles("C[C@H](N)C(=O)O")
     mol = ChemV2.Mol(v1)
-    params = Chem.MolWriterParams()
+    params = ChemV1.MolWriterParams()
     params.includeStereo = False
     for name in self.WRITERS:
       with self.subTest(writer=name):
         with self.assertRaisesRegex(ValueError, re.escape(self.NO_COORDINATES)):
           getattr(ChemV2, name)(mol)
-        self.assertEqual(getattr(ChemV2, name)(mol, params), getattr(Chem, name)(v1, params))
+        self.assertEqual(getattr(ChemV2, name)(mol, params), getattr(ChemV1, name)(v1, params))
 
   def test_more_than_999_atoms(self):
-    v1 = Chem.MolFromSmiles("C" * 1000)
+    v1 = ChemV1.MolFromSmiles("C" * 1000)
     mol = ChemV2.Mol(v1)
-    params = Chem.MolWriterParams()
+    params = ChemV1.MolWriterParams()
     params.includeStereo = False
     for name in self.WRITERS:
       with self.subTest(writer=name):
         self.assertEqual(written(getattr(ChemV2, name), mol, params),
-                         written(getattr(Chem, name), v1, params))
+                         written(getattr(ChemV1, name), v1, params))
     with self.assertRaisesRegex(ValueError, "V2000 format does not support more than 999 atoms"):
       ChemV2.MolToV2KMolBlock(mol, params)
 
@@ -1606,14 +1629,14 @@ class TestMolBlockWriting(unittest.TestCase):
           params = mol_writer_params(mask)
           for name in self.FILE_WRITERS:
             with self.subTest(mol=label, mask=mask, writer=name):
-              getattr(Chem, name)(v1, expected_path, params)
+              getattr(ChemV1, name)(v1, expected_path, params)
               getattr(ChemV2, name)(mol, actual_path, params)
               with open(expected_path) as expected, open(actual_path) as actual:
                 self.assertEqual(actual.read(), expected.read())
         for name, kwargs in (("MolToMolFile", {"kekulize": False, "forceV3000": True}),
                              ("MolToV3KMolFile", {"includeStereo": False, "kekulize": False})):
           with self.subTest(mol=label, writer=name, kwargs=kwargs):
-            getattr(Chem, name)(v1, expected_path, **kwargs)
+            getattr(ChemV1, name)(v1, expected_path, **kwargs)
             getattr(ChemV2, name)(mol, actual_path, **kwargs)
             with open(expected_path) as expected, open(actual_path) as actual:
               self.assertEqual(actual.read(), expected.read())
@@ -1625,21 +1648,21 @@ class TestMolBlockWriting(unittest.TestCase):
       missing = os.path.join(directory, "missing", "out.mol")
       for name in self.FILE_WRITERS:
         with self.subTest(writer=name):
-          for module, molecule in ((Chem, v1), (ChemV2, mol)):
-            with self.assertRaisesRegex(Chem.BadFileException,
+          for module, molecule in ((ChemV1, v1), (ChemV2, mol)):
+            with self.assertRaisesRegex(ChemV1.BadFileException,
                                         re.escape(f"Bad output file {missing}")):
               getattr(module, name)(molecule, missing)
           # v2 writes the block before it opens the file; v1 opens the file first.
           path = os.path.join(directory, f"{name}.mol")
-          with self.assertRaisesRegex(Chem.ConformerException, "Can't find conformation"):
+          with self.assertRaisesRegex(ChemV1.ConformerException, "Can't find conformation"):
             getattr(ChemV2, name)(mol, path, confId=7)
           self.assertFalse(os.path.exists(path))
-          with self.assertRaisesRegex(Chem.ConformerException, "Can't find conformation"):
-            getattr(Chem, name)(v1, path, Chem.MolWriterParams(), 7)
+          with self.assertRaisesRegex(ChemV1.ConformerException, "Can't find conformation"):
+            getattr(ChemV1, name)(v1, path, ChemV1.MolWriterParams(), 7)
           self.assertEqual(os.path.getsize(path), 0)
 
   def test_writing_leaves_the_molecule_unchanged(self):
-    v1 = Chem.MolFromSmiles("c1ccccc1C[C@H](F)/C=C/C")
+    v1 = ChemV1.MolFromSmiles("c1ccccc1C[C@H](F)/C=C/C")
     rdDepictor.Compute2DCoords(v1)
     mol = ChemV2.Mol(v1)
     before = describe(mol)
@@ -1700,7 +1723,7 @@ class TestProperties(unittest.TestCase):
 
   def pairs(self, smiles="CCO"):
     """Yields v1's and v2's molecule, second atom, and second bond."""
-    v1 = Chem.MolFromSmiles(smiles)
+    v1 = ChemV1.MolFromSmiles(smiles)
     mol = ChemV2.Mol(v1)
     yield "mol", v1, mol
     yield "atom", v1.GetAtomWithIdx(1), mol.GetAtomWithIdx(1)
@@ -1817,8 +1840,8 @@ class TestProperties(unittest.TestCase):
             target.SetProp("", "text")
 
   def test_vectors_match_v1(self):
-    v1 = Chem.MolFromSmiles("OCC")
-    Chem.MolToSmiles(v1)
+    v1 = ChemV1.MolFromSmiles("OCC")
+    ChemV1.MolToSmiles(v1)
     mol = ChemV2.Mol(v1)
     name = "_smilesAtomOutputOrder"
     expected = list(v1.GetPropsAsDict(True, True)[name])
@@ -1843,7 +1866,7 @@ class TestProperties(unittest.TestCase):
     self.assertEqual(v1.GetProp("mol"), "a")
     self.assertEqual(v1.GetAtomWithIdx(1).GetProp("atomNote"), "b")
     self.assertEqual(v1.GetBondWithIdx(1).GetDoubleProp("bond"), 1.5)
-    self.assertEqual(ChemV2.MolToCXSmiles(mol), Chem.MolToCXSmiles(v1))
+    self.assertEqual(ChemV2.MolToCXSmiles(mol), ChemV1.MolToCXSmiles(v1))
     self.assertIn("atomNote", ChemV2.MolToCXSmiles(mol))
 
 
@@ -1890,15 +1913,15 @@ class TestEditing(unittest.TestCase):
     self.assertEqual((mol.GetNumAtoms(), mol.GetNumBonds()), (0, 0))
     for i, number in enumerate((6, 6, 8)):
       self.assertEqual(mol.AddAtom(ChemV2.Atom(number)), i)
-    self.assertEqual(mol.AddBond(0, 1, Chem.BondType.SINGLE), 1)
-    self.assertEqual(mol.AddBond(1, 2, Chem.BondType.DOUBLE), 2)
+    self.assertEqual(mol.AddBond(0, 1, ChemV1.BondType.SINGLE), 1)
+    self.assertEqual(mol.AddBond(1, 2, ChemV1.BondType.DOUBLE), 2)
     ChemV2.SanitizeMol(mol)
     self.assertEqual(ChemV2.MolToSmiles(mol), "CC=O")
 
   def test_new_atoms(self):
     for what in (6, 0, 118, "C", "Cl", "*"):
       with self.subTest(what=what):
-        expected, actual = Chem.Atom(what), ChemV2.Atom(what)
+        expected, actual = ChemV1.Atom(what), ChemV2.Atom(what)
         self.assertEqual(actual.GetAtomicNum(), expected.GetAtomicNum())
         self.assertEqual(actual.GetIdx(), 0)
         self.assertTrue(actual.NeedsUpdatePropertyCache())
@@ -1923,13 +1946,13 @@ class TestEditing(unittest.TestCase):
     self.assertEqual(mol.GetAtomWithIdx(index).GetProp("key"), "text")
 
   def test_add_atom_copies_everything(self):
-    v1 = Chem.RWMol(with_conformers("[13CH3:5][N+](C)(C)[C@H](F)Cl", [0, 4]))
+    v1 = ChemV1.RWMol(with_conformers("[13CH3:5][N+](C)(C)[C@H](F)Cl", [0, 4]))
     v1.GetAtomWithIdx(0).SetProp("text", "a")
     v1.GetAtomWithIdx(0).SetDoubleProp("mixed", 1.5)
     v1.GetAtomWithIdx(1).SetIntProp("mixed", 2)
     v1.GetAtomWithIdx(0).SetMonomerInfo(
-      Chem.AtomPDBResidueInfo(" CA ", residueName="ALA", residueNumber=3))
-    donor = Chem.MolFromSmiles("[CH2]O")
+      ChemV1.AtomPDBResidueInfo(" CA ", residueName="ALA", residueNumber=3))
+    donor = ChemV1.MolFromSmiles("[CH2]O")
     donor.GetAtomWithIdx(0).SetBoolProp("mixed", True)
     donor.GetAtomWithIdx(0).SetProp("new", "b")
     mol, v2_donor = ChemV2.Mol(v1), ChemV2.Mol(donor)
@@ -1945,11 +1968,11 @@ class TestEditing(unittest.TestCase):
     self.assertEqual((info.GetResidueName(), info.GetResidueNumber()), ("ALA", 3))
 
   def test_random_edits_match_v1(self):
-    orders = (Chem.BondType.SINGLE, Chem.BondType.DOUBLE, Chem.BondType.AROMATIC,
-              Chem.BondType.DATIVE)
+    orders = (ChemV1.BondType.SINGLE, ChemV1.BondType.DOUBLE, ChemV1.BondType.AROMATIC,
+              ChemV1.BondType.DATIVE)
     for seed, smiles in enumerate(SMILES * 4):
       rng = random.Random(seed)
-      v1 = Chem.RWMol(with_conformers(smiles, [0, 1]))
+      v1 = ChemV1.RWMol(with_conformers(smiles, [0, 1]))
       for atom in v1.GetAtoms():
         atom.SetIntProp("index", atom.GetIdx())
       for bond in v1.GetBonds():
@@ -1969,7 +1992,7 @@ class TestEditing(unittest.TestCase):
         with self.subTest(smiles=smiles, seed=seed, step=step, edit=name, batch=batch):
           if name == "AddAtom":
             number = rng.choice((6, 7, 8))
-            expected, actual = v1.AddAtom(Chem.Atom(number)), mol.AddAtom(ChemV2.Atom(number))
+            expected, actual = v1.AddAtom(ChemV1.Atom(number)), mol.AddAtom(ChemV2.Atom(number))
           else:
             expected = outcome(getattr(v1, name), *edits[name])
             actual = outcome(getattr(mol, name), *edits[name])
@@ -1990,7 +2013,7 @@ class TestEditing(unittest.TestCase):
     pairs = list(itertools.product(smiles, repeat=2))
     for first, second in random.Random(0).sample(pairs, 300):
       with self.subTest(first=first, second=second):
-        v1, other = Chem.RWMol(Chem.MolFromSmiles(first)), Chem.MolFromSmiles(second)
+        v1, other = ChemV1.RWMol(ChemV1.MolFromSmiles(first)), ChemV1.MolFromSmiles(second)
         mol, v2_other = ChemV2.Mol(v1), ChemV2.Mol(other)
         before = ChemV2.MolToCXSmiles(v2_other)
         v1.InsertMol(other)
@@ -2000,13 +2023,13 @@ class TestEditing(unittest.TestCase):
                          [{key: value for key, value in atom.GetPropsAsDict().items()
                            if key != "__computedProps"} for atom in v1.GetAtoms()])
         self.assertEqual(stereo_groups(mol.ToV1()), stereo_groups(v1))
-        self.assertEqual(ChemV2.MolToCXSmiles(mol), Chem.MolToCXSmiles(v1))
+        self.assertEqual(ChemV2.MolToCXSmiles(mol), ChemV1.MolToCXSmiles(v1))
         self.assertEqual(ChemV2.MolToCXSmiles(v2_other), before)
 
   def test_insert_mol_conformers_match_v1(self):
     for ids, other_ids in itertools.product(([], [0], [3], [0, 1], [2, 5]), repeat=2):
       with self.subTest(ids=ids, other_ids=other_ids):
-        v1 = Chem.RWMol(with_conformers("CO", ids))
+        v1 = ChemV1.RWMol(with_conformers("CO", ids))
         other = with_conformers("CCN", other_ids)
         mol = ChemV2.Mol(v1)
         v1.InsertMol(other)
@@ -2018,12 +2041,12 @@ class TestEditing(unittest.TestCase):
   def test_insert_mol_into_itself(self):
     for smiles in CX_SMILES:
       with self.subTest(smiles=smiles):
-        v1 = Chem.RWMol(Chem.MolFromSmiles(smiles))
+        v1 = ChemV1.RWMol(ChemV1.MolFromSmiles(smiles))
         mol = ChemV2.Mol(v1)
-        v1.InsertMol(Chem.Mol(v1))
+        v1.InsertMol(ChemV1.Mol(v1))
         mol.InsertMol(mol)
         self.assert_same_mol(v1, mol)
-        self.assertEqual(ChemV2.MolToCXSmiles(mol), Chem.MolToCXSmiles(v1))
+        self.assertEqual(ChemV2.MolToCXSmiles(mol), ChemV1.MolToCXSmiles(v1))
 
   def test_insert_mol_keeps_handles(self):
     mol = ChemV2.MolFromSmiles("CO")
@@ -2034,12 +2057,12 @@ class TestEditing(unittest.TestCase):
 
   def test_replace_atom_matches_v1(self):
     for smiles in SMILES + CX_SMILES:
-      v1 = Chem.RWMol(with_conformers(smiles, [0]))
+      v1 = ChemV1.RWMol(with_conformers(smiles, [0]))
       v1.GetAtomWithIdx(0).SetProp("old", "text")
       mol = ChemV2.Mol(v1)
       with self.subTest(smiles=smiles):
         for index in range(v1.GetNumAtoms()):
-          new_atom, v2_new_atom = Chem.Atom(7), ChemV2.Atom(7)
+          new_atom, v2_new_atom = ChemV1.Atom(7), ChemV2.Atom(7)
           for atom in (new_atom, v2_new_atom):
             atom.SetIntProp("new", index)
             atom.SetFormalCharge(1)
@@ -2055,14 +2078,14 @@ class TestEditing(unittest.TestCase):
           self.assert_same_mol(v1, mol)
 
   def test_replace_bond_matches_v1(self):
-    donor = Chem.MolFromSmiles("CC=CC#CC:C->[Fe]", sanitize=False)
+    donor = ChemV1.MolFromSmiles("CC=CC#CC:C->[Fe]", sanitize=False)
     for bond in donor.GetBonds():
       bond.SetIntProp("new", bond.GetIdx())
     v2_donor = ChemV2.Mol(donor)
     for smiles in SMILES + CX_SMILES + ["[CH3][CH2][NH]O"]:
       for new_index in range(donor.GetNumBonds()):
         for keep_groups in (True, False):
-          v1 = Chem.RWMol(Chem.MolFromSmiles(smiles))
+          v1 = ChemV1.RWMol(ChemV1.MolFromSmiles(smiles))
           # v2's fixed count, which v1 would add computed hydrogens to.
           for atom in v1.GetAtoms():
             if atom.GetNumExplicitHs():
@@ -2072,8 +2095,8 @@ class TestEditing(unittest.TestCase):
             with self.subTest(smiles=smiles, index=index, new=new_index, keep=keep_groups):
               v1.ReplaceBond(index, donor.GetBondWithIdx(new_index), keepSGroups=keep_groups)
               mol.ReplaceBond(index, v2_donor.GetBondWithIdx(new_index), keepSGroups=keep_groups)
-              v1_groups = Chem.GetMolSubstanceGroups(v1)
-              v2_groups = Chem.GetMolSubstanceGroups(mol.ToV1())
+              v1_groups = ChemV1.GetMolSubstanceGroups(v1)
+              v2_groups = ChemV1.GetMolSubstanceGroups(mol.ToV1())
               self.assertEqual([list(group.GetBonds()) for group in v2_groups],
                                [list(group.GetBonds()) for group in v1_groups])
               self.assertEqual([bond_state(bond) for bond in mol.GetBonds()],
@@ -2087,16 +2110,16 @@ class TestEditing(unittest.TestCase):
     cis, trans = (ChemV2.MolFromSmiles(smiles) for smiles in ("F/C=C\\F", "F/C=C/F"))
     for mol in (cis, trans):
       bond = mol.GetBondWithIdx(1)
-      bond.SetStereo(Chem.BondStereo.STEREOCIS if mol is cis else Chem.BondStereo.STEREOTRANS)
+      bond.SetStereo(ChemV1.BondStereo.STEREOCIS if mol is cis else ChemV1.BondStereo.STEREOTRANS)
     cis.ReplaceBond(1, trans.GetBondWithIdx(1))
     bond = cis.GetBondWithIdx(1)
     self.assertEqual((bond.GetStereo(), bond.GetStereoAtoms()),
-                     (Chem.BondStereo.STEREOTRANS, [0, 3]))
+                     (ChemV1.BondStereo.STEREOTRANS, [0, 3]))
     mol = ChemV2.MolFromSmiles("CCCCC=C")
     mol.ReplaceBond(4, trans.GetBondWithIdx(1))
     bond = mol.GetBondWithIdx(4)
     self.assertEqual((bond.GetBondType(), bond.GetStereo(), bond.GetStereoAtoms()),
-                     (Chem.BondType.DOUBLE, Chem.BondStereo.STEREONONE, []))
+                     (ChemV1.BondType.DOUBLE, ChemV1.BondStereo.STEREONONE, []))
 
   def test_replace_preserving_props(self):
     # v1 drops the new atom's and bond's properties (skearnes/rdkit#159).
@@ -2131,7 +2154,7 @@ class TestEditing(unittest.TestCase):
 
   def test_add_bond_clears_the_cached_valences(self):
     mol = ChemV2.MolFromSmiles("C.C.C")
-    mol.AddBond(0, 1, Chem.BondType.SINGLE)
+    mol.AddBond(0, 1, ChemV1.BondType.SINGLE)
     self.assertEqual([atom.NeedsUpdatePropertyCache() for atom in mol.GetAtoms()],
                      [True, True, False])
     self.assertTrue(mol.NeedsUpdatePropertyCache())
@@ -2145,10 +2168,10 @@ class TestEditing(unittest.TestCase):
     self.assertTrue(mol.GetAtomWithIdx(2).NeedsUpdatePropertyCache())
 
   def test_strict_property_cache_matches_v1(self):
-    v1 = Chem.MolFromSmiles("C(C)(C)(C)(C)C", sanitize=False)
+    v1 = ChemV1.MolFromSmiles("C(C)(C)(C)(C)C", sanitize=False)
     mol = ChemV2.Mol(v1)
     for update in (mol.UpdatePropertyCache, mol.GetAtomWithIdx(0).UpdatePropertyCache):
-      with self.assertRaisesRegex(Chem.AtomValenceException, "Explicit valence for atom # 0 C"):
+      with self.assertRaisesRegex(ChemV1.AtomValenceException, "Explicit valence for atom # 0 C"):
         update()
       update(strict=False)
 
@@ -2179,14 +2202,24 @@ class TestEditing(unittest.TestCase):
     self.assertEqual(copied.GetNumAtoms(), 2)
 
   def test_atom_setters_match_v1(self):
-    v1 = Chem.MolFromSmiles("C[C@H](F)Cl")
+    v1 = ChemV1.MolFromSmiles("C[C@H](F)Cl")
     mol = ChemV2.Mol(v1)
-    edits = (("SetAtomicNum", 7), ("SetFormalCharge", -2), ("SetIsotope", 15),
-             ("SetNumRadicalElectrons", 2), ("SetIsAromatic", True),
-             ("SetHybridization", Chem.HybridizationType.SP2D), ("InvertChirality", ),
-             ("SetChiralTag", Chem.ChiralType.CHI_SQUAREPLANAR), ("InvertChirality", ),
-             ("SetAtomMapNum", 3), ("SetAtomMapNum", 2000), ("SetAtomMapNum", 0),
-             ("SetAtomMapNum", 2000, True), ("SetAtomMapNum", -1, True))
+    edits = (
+      ("SetAtomicNum", 7),
+      ("SetFormalCharge", -2),
+      ("SetIsotope", 15),
+      ("SetNumRadicalElectrons", 2),
+      ("SetIsAromatic", True),
+      ("SetHybridization", ChemV1.HybridizationType.SP2D),
+      ("InvertChirality", ),
+      ("SetChiralTag", ChemV1.ChiralType.CHI_SQUAREPLANAR),
+      ("InvertChirality", ),
+      ("SetAtomMapNum", 3),
+      ("SetAtomMapNum", 2000),
+      ("SetAtomMapNum", 0),
+      ("SetAtomMapNum", 2000, True),
+      ("SetAtomMapNum", -1, True),
+    )
     for name, *args in edits:
       with self.subTest(edit=name, args=args):
         expected = outcome(getattr(v1.GetAtomWithIdx(1), name), *args)
@@ -2206,13 +2239,20 @@ class TestEditing(unittest.TestCase):
           getattr(atom, name)(value)
 
   def test_bond_setters_match_v1(self):
-    v1 = Chem.MolFromSmiles("CC(F)=C(Cl)C")
+    v1 = ChemV1.MolFromSmiles("CC(F)=C(Cl)C")
     mol = ChemV2.Mol(v1)
-    edits = (("SetStereo", Chem.BondStereo.STEREOCIS), ("SetStereoAtoms", 5, 0),
-             ("SetStereoAtoms", 0, 1), ("SetStereoAtoms", 0, 4),
-             ("SetStereo", Chem.BondStereo.STEREOCIS), ("SetBondDir", Chem.BondDir.EITHERDOUBLE),
-             ("SetIsAromatic", True), ("SetIsConjugated", True),
-             ("SetBondType", Chem.BondType.TRIPLE), ("SetStereo", Chem.BondStereo.STEREONONE))
+    edits = (
+      ("SetStereo", ChemV1.BondStereo.STEREOCIS),
+      ("SetStereoAtoms", 5, 0),
+      ("SetStereoAtoms", 0, 1),
+      ("SetStereoAtoms", 0, 4),
+      ("SetStereo", ChemV1.BondStereo.STEREOCIS),
+      ("SetBondDir", ChemV1.BondDir.EITHERDOUBLE),
+      ("SetIsAromatic", True),
+      ("SetIsConjugated", True),
+      ("SetBondType", ChemV1.BondType.TRIPLE),
+      ("SetStereo", ChemV1.BondStereo.STEREONONE),
+    )
     for name, *args in edits:
       with self.subTest(edit=name, args=args):
         expected = outcome(getattr(v1.GetBondWithIdx(2), name), *args)
@@ -2224,7 +2264,7 @@ class TestEditing(unittest.TestCase):
     message = "Get it from the molecule again"
     mol = ChemV2.MolFromSmiles("CCCC")
     atom, bond = mol.GetAtomWithIdx(3), mol.GetBondWithIdx(2)
-    mol.AddBond(3, mol.AddAtom(ChemV2.Atom(8)), Chem.BondType.SINGLE)
+    mol.AddBond(3, mol.AddAtom(ChemV2.Atom(8)), ChemV1.BondType.SINGLE)
     self.assertEqual((atom.GetIdx(), bond.GetIdx()), (3, 2))
 
     # Removing a bond leaves atoms' indices as they are.
@@ -2279,9 +2319,9 @@ class TestEditing(unittest.TestCase):
 class TestSignatures(unittest.TestCase):
 
   MODULES = (
-    (Chem, ChemV2),
-    (rdFingerprintGenerator, rdFingerprintGeneratorV2),
-    (rdCIPLabeler, rdCIPLabelerV2),
+    (ChemV1, ChemV2),
+    (rdFingerprintGeneratorV1, rdFingerprintGeneratorV2),
+    (rdCIPLabelerV1, rdCIPLabelerV2),
   )
   # v1 overloads that v2 binds differently, with the reason.
   EXCEPTIONS = {
@@ -2291,7 +2331,7 @@ class TestSignatures(unittest.TestCase):
 
   def test_takes_v1s_arguments(self):
     """Each v2 function binds every overload of its v1 namesake, with v1's names and defaults."""
-    if not hasattr(Chem.MolToSmiles, "__nb_signature__"):
+    if not hasattr(ChemV1.MolToSmiles, "__nb_signature__"):
       self.skipTest("v1's bindings are not nanobind's")
     for v1_module, v2_module in self.MODULES:
       for name in dir(v2_module):
@@ -2342,20 +2382,20 @@ class TestSignatures(unittest.TestCase):
                    "RDKitFingerprintOptions", "TopologicalTorsionFingerprintOptions"))
     for module, name in sorted(used):
       with self.subTest(module=module, name=name):
-        expected = getattr(importlib.import_module(f"rdkit.Chem.{module}"), name)
+        expected = getattr(importlib.import_module(f"rdkit.V1.Chem.{module}"), name)
         self.assertIs(getattr(importlib.import_module(f"rdkit.V2.Chem.{module}"), name, None),
                       expected)
-        if hasattr(Chem, name):
+        if hasattr(ChemV1, name):
           self.assertIs(getattr(ChemV2, name, None), expected)
 
   def test_methods_take_v1s_arguments(self):
     """Each method v2 shares with v1 binds v1's overloads, with v1's names and defaults."""
-    if not hasattr(Chem.Mol.SetProp, "__nb_signature__"):
+    if not hasattr(ChemV1.Mol.SetProp, "__nb_signature__"):
       self.skipTest("v1's bindings are not nanobind's")
     classes = (
-      (Chem.RWMol, ChemV2.Mol),
-      (Chem.Atom, ChemV2.Atom),
-      (Chem.Bond, ChemV2.Bond),
+      (ChemV1.RWMol, ChemV2.Mol),
+      (ChemV1.Atom, ChemV2.Atom),
+      (ChemV1.Bond, ChemV2.Bond),
     )
     for v1_class, v2_class in classes:
       for name in dir(v2_class):
@@ -2386,42 +2426,42 @@ class TestThreads(unittest.TestCase):
   def test_concurrent_parsing(self):
 
     def parse():
-      return [Chem.MolToSmiles(ChemV2.MolFromSmiles(smi).ToV1()) for smi in SMILES * 10]
+      return [ChemV1.MolToSmiles(ChemV2.MolFromSmiles(smi).ToV1()) for smi in SMILES * 10]
 
-    expected = [Chem.MolToSmiles(Chem.MolFromSmiles(smi)) for smi in SMILES * 10]
+    expected = [ChemV1.MolToSmiles(ChemV1.MolFromSmiles(smi)) for smi in SMILES * 10]
     for result in self.run_threads(*[parse] * 8):
       self.assertEqual(result, expected)
 
   def test_concurrent_reads(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("c1ccc2ccccc2c1"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("c1ccc2ccccc2c1"))
 
     def copy_and_convert():
-      return {Chem.MolToSmiles(ChemV2.Mol(mol).ToV1()) for _ in range(100)}
+      return {ChemV1.MolToSmiles(ChemV2.Mol(mol).ToV1()) for _ in range(100)}
 
     results = self.run_threads(*[copy_and_convert] * 8)
     self.assertEqual(set().union(*results), {"c1ccc2ccccc2c1"})
 
   def test_concurrent_writing(self):
-    v1 = Chem.MolFromSmiles("C[C@H](N)C(=O)O.c1ccc2ccccc2c1")
+    v1 = ChemV1.MolFromSmiles("C[C@H](N)C(=O)O.c1ccc2ccccc2c1")
     mol = ChemV2.Mol(v1)
-    params = Chem.SmilesWriteParams()
+    params = ChemV1.SmilesWriteParams()
     params.doKekule = True
 
     def write():
       return [(ChemV2.MolToSmiles(mol), ChemV2.MolToSmiles(mol, params),
                ChemV2.MolFragmentToSmiles(mol, [0, 1, 2, 3])) for _ in range(100)]
 
-    expected = [(Chem.MolToSmiles(v1), Chem.MolToSmiles(v1, params),
-                 Chem.MolFragmentToSmiles(v1, [0, 1, 2, 3]))] * 100
+    expected = [(ChemV1.MolToSmiles(v1), ChemV1.MolToSmiles(
+      v1, params), ChemV1.MolFragmentToSmiles(v1, [0, 1, 2, 3]))] * 100
     for result in self.run_threads(*[write] * 8):
       self.assertEqual(result, expected)
 
   def test_concurrent_cx_writing(self):
-    v1 = Chem.MolFromSmiles("C[C@H](F)Cl.C[C@@H](F)Br |(-1.3,0,;0,0,;0.75,1.3,;0.75,-1.3,;"
-                            "3,0,;4,0,;4.75,1.3,;4.75,-1.3,),&1:1,o1:5,atomProp:0.p.v|")
+    v1 = ChemV1.MolFromSmiles("C[C@H](F)Cl.C[C@@H](F)Br |(-1.3,0,;0,0,;0.75,1.3,;0.75,-1.3,;"
+                              "3,0,;4,0,;4.75,1.3,;4.75,-1.3,),&1:1,o1:5,atomProp:0.p.v|")
     mol = ChemV2.Mol(v1)
-    params = Chem.SmilesWriteParams()
-    restore = Chem.RestoreBondDirOption.RestoreBondDirOptionTrue
+    params = ChemV1.SmilesWriteParams()
+    restore = ChemV1.RestoreBondDirOption.RestoreBondDirOptionTrue
 
     def write():
       return [(
@@ -2430,19 +2470,20 @@ class TestThreads(unittest.TestCase):
         ChemV2.MolFragmentToCXSmiles(mol, [0, 1, 2, 3]),
       ) for _ in range(100)]
 
-    expected = [(Chem.MolToCXSmiles(v1), Chem.MolToCXSmiles(v1, params, restoreBondDirs=restore),
-                 Chem.MolFragmentToCXSmiles(Chem.Mol(v1), [0, 1, 2, 3]))] * 100
+    expected = [(ChemV1.MolToCXSmiles(v1), ChemV1.MolToCXSmiles(
+      v1, params,
+      restoreBondDirs=restore), ChemV1.MolFragmentToCXSmiles(ChemV1.Mol(v1), [0, 1, 2, 3]))] * 100
     for result in self.run_threads(*[write] * 8):
       self.assertEqual(result, expected)
 
   def test_concurrent_mol_block_writing(self):
-    params = Chem.MolWriterParams()
+    params = ChemV1.MolWriterParams()
     params.kekulize = False
     with legacy_stereo(False):
-      v1 = Chem.MolFromSmiles("C[C@H](N)C(=O)O.c1ccc2ccccc2c1")
+      v1 = ChemV1.MolFromSmiles("C[C@H](N)C(=O)O.c1ccc2ccccc2c1")
       rdDepictor.Compute2DCoords(v1)
-      expected = [(Chem.MolToMolBlock(v1), Chem.MolToV2KMolBlock(v1, params),
-                   Chem.MolToV3KMolBlock(v1))] * 100
+      expected = [(ChemV1.MolToMolBlock(v1), ChemV1.MolToV2KMolBlock(
+        v1, params), ChemV1.MolToV3KMolBlock(v1))] * 100
     mol = ChemV2.Mol(v1)
 
     def write():
@@ -2453,10 +2494,10 @@ class TestThreads(unittest.TestCase):
       self.assertEqual(result, expected)
 
   def test_concurrent_random_writing(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("C[C@H](N)C(=O)O.c1ccc2ccccc2c1"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("C[C@H](N)C(=O)O.c1ccc2ccccc2c1"))
 
     def write():
-      return {Chem.CanonSmiles(ChemV2.MolToSmiles(mol, doRandom=True)) for _ in range(100)}
+      return {ChemV1.CanonSmiles(ChemV2.MolToSmiles(mol, doRandom=True)) for _ in range(100)}
 
     results = self.run_threads(*[write] * 8)
     self.assertEqual(set().union(*results), {ChemV2.MolToSmiles(mol)})
@@ -2479,14 +2520,14 @@ class TestThreads(unittest.TestCase):
         edited.GetAtomWithIdx(0).SetIsotope(13)
         edited.GetAtomWithIdx(0).SetIsotope(0)
 
-    v1_query = Chem.MolFromSmarts("[$([#6]~[#8]),$([#6]~[#7])]")
-    expected = [Chem.MolFromSmiles(smi).GetSubstructMatches(v1_query) for smi in SMILES]
+    v1_query = ChemV1.MolFromSmarts("[$([#6]~[#8]),$([#6]~[#7])]")
+    expected = [ChemV1.MolFromSmiles(smi).GetSubstructMatches(v1_query) for smi in SMILES]
     results = self.run_threads(*[search] * 4, match, match, write)
     self.assertEqual(results[:4], [[expected] * 50] * 4)
     self.assertEqual(results[4:6], [{(True, True)}] * 2)
 
   def test_reads_during_writes(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("c1ccc2ccccc2c1"))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("c1ccc2ccccc2c1"))
 
     def write():
       for _ in range(200):
@@ -2496,7 +2537,7 @@ class TestThreads(unittest.TestCase):
     def read():
       seen = set()
       for _ in range(200):
-        seen.add(Chem.MolToSmiles(ChemV2.Mol(mol).ToV1()))
+        seen.add(ChemV1.MolToSmiles(ChemV2.Mol(mol).ToV1()))
         mol.GetAtomWithIdx(0).GetIsAromatic()
       return seen
 
@@ -2504,11 +2545,11 @@ class TestThreads(unittest.TestCase):
     self.assertLessEqual(set().union(*results[1:]), {"c1ccc2ccccc2c1", "C1=CC=C2C=CC=CC2=C1"})
 
   def test_concurrent_edits(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("C" * 20))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("C" * 20))
 
     def edit():
       for _ in range(300):
-        mol.AddBond(0, mol.AddAtom(ChemV2.Atom(8)), Chem.BondType.SINGLE)
+        mol.AddBond(0, mol.AddAtom(ChemV2.Atom(8)), ChemV1.BondType.SINGLE)
         mol.RemoveAtom(20)
 
     def read():
@@ -2547,7 +2588,7 @@ class TestThreads(unittest.TestCase):
     self.assertGreaterEqual(second.GetNumAtoms(), 503)
 
   def test_concurrent_properties(self):
-    mol = ChemV2.Mol(Chem.MolFromSmiles("C" * 20))
+    mol = ChemV2.Mol(ChemV1.MolFromSmiles("C" * 20))
 
     def write(name):
       for i in range(500):
@@ -2575,7 +2616,7 @@ class TestThreads(unittest.TestCase):
     propagate, logger.propagate = logger.propagate, False
     rdBase.LogToPythonLogger()
     try:
-      mol = ChemV2.Mol(Chem.MolFromSmiles("c1cccc1", sanitize=False))
+      mol = ChemV2.Mol(ChemV1.MolFromSmiles("c1cccc1", sanitize=False))
 
       def write():
         for _ in range(100):
