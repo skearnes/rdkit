@@ -14,7 +14,7 @@ flowchart LR
   body -->|"Mol = RDMol"| v2acc["handles for RDMol<br/>V2/MolAccess.h"]
 ```
 
-The exception is the query functions that v1's `QueryOps.h` keeps inline: their bodies are in `Code/GraphMol/Shared/QueryFunctions.h`, so v1's header needs none of v2's.
+The exception is the functions that read the value a query tests, such as `queryAtomAromatic`: their bodies are in `Code/GraphMol/Shared/QueryFunctions.h`, which `QueryOps.cpp` and `V2/QueryOps.cpp` each build for one type.
 
 ## Why one body
 
