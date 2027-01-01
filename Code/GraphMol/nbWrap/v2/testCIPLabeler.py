@@ -5,9 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 from rdkit import Chem
 from rdkit.Chem import rdCIPLabeler, rdFingerprintGenerator
-from rdkit.v2 import Chem as v2
-from rdkit.v2.Chem import rdCIPLabeler as v2CIPLabeler
-from rdkit.v2.Chem import rdFingerprintGenerator as v2FingerprintGenerator
+from rdkit.v2 import Chem as ChemV2
+from rdkit.v2.Chem import rdCIPLabeler as rdCIPLabelerV2
+from rdkit.v2.Chem import rdFingerprintGenerator as rdFingerprintGeneratorV2
 
 SMILES = [
   "C[C@H](N)C(=O)O",
@@ -36,8 +36,8 @@ class TestCIPLabeler(unittest.TestCase):
     for smi in SMILES:
       with self.subTest(smiles=smi):
         mol = Chem.MolFromSmiles(smi)
-        v2_mol = v2.Mol(mol)
-        self.assertIsNone(v2CIPLabeler.AssignCIPLabels(v2_mol))
+        v2_mol = ChemV2.Mol(mol)
+        self.assertIsNone(rdCIPLabelerV2.AssignCIPLabels(v2_mol))
         rdCIPLabeler.AssignCIPLabels(mol)
         atoms, bonds, computed = labels(v2_mol.ToV1())
         self.assertEqual((atoms, bonds, computed), labels(mol))
@@ -52,33 +52,33 @@ class TestCIPLabeler(unittest.TestCase):
     for atoms, bonds in (([3], None), (None, [5]), ([1, 3], [5]), ([], [])):
       with self.subTest(atomsToLabel=atoms, bondsToLabel=bonds):
         mol = Chem.MolFromSmiles(smi)
-        v2_mol = v2.Mol(mol)
-        v2CIPLabeler.AssignCIPLabels(v2_mol, atomsToLabel=atoms, bondsToLabel=bonds)
+        v2_mol = ChemV2.Mol(mol)
+        rdCIPLabelerV2.AssignCIPLabels(v2_mol, atomsToLabel=atoms, bondsToLabel=bonds)
         rdCIPLabeler.AssignCIPLabels(mol, atomsToLabel=atoms, bondsToLabel=bonds)
         v2_labels = labels(v2_mol.ToV1())
         self.assertEqual(v2_labels, labels(mol))
         self.assertFalse(v2_labels[2])
-    v2_mol = v2.Mol(Chem.MolFromSmiles(smi))
-    v2CIPLabeler.AssignCIPLabels(v2_mol, atomsToLabel=(i for i in [3]), bondsToLabel=None)
+    v2_mol = ChemV2.Mol(Chem.MolFromSmiles(smi))
+    rdCIPLabelerV2.AssignCIPLabels(v2_mol, atomsToLabel=(i for i in [3]), bondsToLabel=None)
     self.assertEqual(labels(v2_mol.ToV1())[0][3], "S")
 
   def test_errors(self):
-    self.assertIs(v2CIPLabeler.MaxIterationsExceeded, rdCIPLabeler.MaxIterationsExceeded)
-    v2_mol = v2.Mol(Chem.MolFromSmiles("C[C@H](F)Cl"))
+    self.assertIs(rdCIPLabelerV2.MaxIterationsExceeded, rdCIPLabeler.MaxIterationsExceeded)
+    v2_mol = ChemV2.Mol(Chem.MolFromSmiles("C[C@H](F)Cl"))
     with self.assertRaisesRegex(rdCIPLabeler.MaxIterationsExceeded, "Max Iterations Exceeded"):
-      v2CIPLabeler.AssignCIPLabels(v2_mol, maxRecursiveIterations=1)
+      rdCIPLabelerV2.AssignCIPLabels(v2_mol, maxRecursiveIterations=1)
     self.assertFalse(v2_mol.ToV1().HasProp("_CIPComputed"))
     with self.assertRaisesRegex(IndexError, "atomsToLabel holds 4, but the molecule has 4 atoms"):
-      v2CIPLabeler.AssignCIPLabels(v2_mol, atomsToLabel=[4])
+      rdCIPLabelerV2.AssignCIPLabels(v2_mol, atomsToLabel=[4])
     with self.assertRaisesRegex(IndexError, "bondsToLabel holds 9, but the molecule has 3 bonds"):
-      v2CIPLabeler.AssignCIPLabels(v2_mol, bondsToLabel=[9])
+      rdCIPLabelerV2.AssignCIPLabels(v2_mol, bondsToLabel=[9])
     with self.assertRaisesRegex(TypeError, "atomsToLabel must hold non-negative integers"):
-      v2CIPLabeler.AssignCIPLabels(v2_mol, atomsToLabel=[-1])
+      rdCIPLabelerV2.AssignCIPLabels(v2_mol, atomsToLabel=[-1])
     with self.assertRaisesRegex(TypeError, "bondsToLabel must hold non-negative integers"):
-      v2CIPLabeler.AssignCIPLabels(v2_mol, bondsToLabel=["0"])
+      rdCIPLabelerV2.AssignCIPLabels(v2_mol, bondsToLabel=["0"])
     with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
-      v2CIPLabeler.AssignCIPLabels(Chem.MolFromSmiles("C[C@H](F)Cl"))
-    v2CIPLabeler.AssignCIPLabels(v2_mol)
+      rdCIPLabelerV2.AssignCIPLabels(Chem.MolFromSmiles("C[C@H](F)Cl"))
+    rdCIPLabelerV2.AssignCIPLabels(v2_mol)
     self.assertEqual(labels(v2_mol.ToV1())[0][1], "R")
 
   def test_fingerprints(self):
@@ -89,8 +89,8 @@ class TestCIPLabeler(unittest.TestCase):
       for smi in SMILES:
         with self.subTest(smiles=smi):
           mol = Chem.MolFromSmiles(smi)
-          v2_mol = v2.Mol(mol)
-          generator = v2FingerprintGenerator.GetMorganGenerator(includeChirality=True)
+          v2_mol = ChemV2.Mol(mol)
+          generator = rdFingerprintGeneratorV2.GetMorganGenerator(includeChirality=True)
           v1_generator = rdFingerprintGenerator.GetMorganGenerator(includeChirality=True)
           expected = v1_generator.GetSparseCountFingerprint(Chem.Mol(mol)).GetNonzeroElements()
           has_stereo = (any(atom.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED
@@ -103,7 +103,7 @@ class TestCIPLabeler(unittest.TestCase):
           else:
             self.assertEqual(generator.GetSparseCountFingerprint(v2_mol).GetNonzeroElements(),
                              expected)
-          v2CIPLabeler.AssignCIPLabels(v2_mol)
+          rdCIPLabelerV2.AssignCIPLabels(v2_mol)
           self.assertEqual(generator.GetSparseCountFingerprint(v2_mol).GetNonzeroElements(),
                            expected)
     finally:
@@ -116,13 +116,13 @@ class TestCIPLabeler(unittest.TestCase):
       mol = Chem.MolFromSmiles(smi)
       rdCIPLabeler.AssignCIPLabels(mol)
       expected[smi] = labels(mol)
-    shared = v2.Mol(Chem.MolFromSmiles(SMILES[3]))
+    shared = ChemV2.Mol(Chem.MolFromSmiles(SMILES[3]))
 
     def label(i):
       smi = SMILES[i % len(SMILES)]
-      v2_mol = v2.Mol(Chem.MolFromSmiles(smi))
-      v2CIPLabeler.AssignCIPLabels(v2_mol)
-      v2CIPLabeler.AssignCIPLabels(shared)
+      v2_mol = ChemV2.Mol(Chem.MolFromSmiles(smi))
+      rdCIPLabelerV2.AssignCIPLabels(v2_mol)
+      rdCIPLabelerV2.AssignCIPLabels(shared)
       return smi, labels(v2_mol.ToV1())
 
     with ThreadPoolExecutor(max_workers=8) as executor:

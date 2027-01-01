@@ -68,17 +68,17 @@ Bugs found in v1 along the way are filed as issues on the fork.
 'OC1=CC=CC=C1'
 ```
 
-Compared with v1, where `Chem` is `rdkit.Chem` and `v2` is `rdkit.v2.Chem`:
+Compared with v1, where `Chem` is `rdkit.Chem` and `ChemV2` is `rdkit.v2.Chem`:
 
-- **Molecules come from v1's parser.** `v2.MolFromSmiles` parses as `Chem.MolFromSmiles` does, but perceives stereo with v2, which has no legacy mode. `v2.Mol(mol)` converts a `Chem.Mol`, and `ToV1()` converts back.
+- **Molecules come from v1's parser.** `ChemV2.MolFromSmiles` parses as `Chem.MolFromSmiles` does, but perceives stereo with v2, which has no legacy mode. `ChemV2.Mol(mol)` converts a `Chem.Mol`, and `ToV1()` converts back.
 - **One hydrogen count.** `GetNumImplicitHs()` counts every hydrogen outside the graph, and `GetNumExplicitHs` and `GetNoImplicit` are gone.
-- **Atoms and bonds are handles.** A `v2.Atom` or `v2.Bond` holds its molecule and an index, so it keeps the molecule alive, and two handles to the same atom or bond compare equal. `IsInRing` raises until the rings are found, where v1 finds them, and `GetRingInfo()` returns a copy that later ring finding leaves as it was.
-- **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types. Each v2 module exports the ones it uses, so `v2.BondType` is `Chem.BondType`.
+- **Atoms and bonds are handles.** A `ChemV2.Atom` or `ChemV2.Bond` holds its molecule and an index, so it keeps the molecule alive, and two handles to the same atom or bond compare equal. `IsInRing` raises until the rings are found, where v1 finds them, and `GetRingInfo()` returns a copy that later ring finding leaves as it was.
+- **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types. Each v2 module exports the ones it uses, so `ChemV2.BondType` is `Chem.BondType`.
 - **Properties** have v1's methods, conversions, and errors. `_StereochemDone` and `__computedProps` are not among them, since v2 keeps what they hold outside its properties.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them.
 - **Inputs stay unchanged.** Where v1 stores results on a molecule it only reads, v2 leaves the molecule as it is. The SMILES writers' output order comes from `MolToSmilesWithOrder` and its fragment versions.
-- **Arrays.** A `v2.Mol` returns its adjacency lists, conformer positions, and per-atom and per-bond fields as new numpy arrays, which later edits to the molecule leave as they are.
-- **Editing.** `v2.Mol` has `RWMol`'s methods for adding, replacing, and removing atoms and bonds, and `v2.Atom(6)` makes an atom to add. Removing an atom or bond shifts the indices of others, so an atom obtained before an atom was removed, or a bond obtained before either was, raises `RuntimeError` when used. A batch edit removes atoms and bonds when it ends.
+- **Arrays.** A `ChemV2.Mol` returns its adjacency lists, conformer positions, and per-atom and per-bond fields as new numpy arrays, which later edits to the molecule leave as they are.
+- **Editing.** `ChemV2.Mol` has `RWMol`'s methods for adding, replacing, and removing atoms and bonds, and `ChemV2.Atom(6)` makes an atom to add. Removing an atom or bond shifts the indices of others, so an atom obtained before an atom was removed, or a bond obtained before either was, raises `RuntimeError` when used. A batch edit removes atoms and bonds when it ends.
 - **Field values are checked.** Setting a charge, isotope, or other field to a number it cannot hold raises `TypeError`, where v1 stores a different number.
 - **Not bound yet:** conformer objects, stereo and substance groups, pickling, and everything outside the ported functions. Use `ToV1()` for these.
 
