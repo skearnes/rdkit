@@ -1,7 +1,7 @@
 rdkit_library(FingerprintsV2 FingerprintGenerator.cpp MorganGenerator.cpp
               RDKitFPGenerator.cpp AtomPairGenerator.cpp
               TopologicalTorsionGenerator.cpp
-              LINK_LIBRARIES Fingerprints CIPLabelerV2 SubgraphsV2 GraphMol RDGeneral)
+              LINK_LIBRARIES Fingerprints CIPLabelerV2 Subgraphs GraphMol RDGeneral)
 target_compile_definitions(FingerprintsV2 PRIVATE RDKIT_FINGERPRINTSV2_BUILD)
 rdkit_headers(FingerprintGenerator.h MorganGenerator.h RDKitFPGenerator.h
               AtomPairGenerator.h TopologicalTorsionGenerator.h

@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2002-2021 Greg Landrum and T5 Informatics GmbH
+//  Copyright (C) 2002-2018 Greg Landrum and T5 Informatics GmbH
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -7,82 +7,28 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
-//! \file FileParsers/Shared/MolSGroupWrite.h
-//! The V2000 and V3000 substance-group writers of the mol block writer, as
-//! templates over the molecule type and its substance-group type.
-//! FileParsers/Shared/MolFileWrite.h calls them.
-#ifndef RD_SHARED_MOLSGROUPWRITE_H
-#define RD_SHARED_MOLSGROUPWRITE_H
-
-#include <GraphMol/Shared/MolHandles.h>
-#include <GraphMol/SubstanceGroup.h>
-#include <RDGeneral/types.h>
 
 #include <RDGeneral/BoostStartInclude.h>
-#include <boost/algorithm/string/trim.hpp>
-#include <boost/format.hpp>
+#include <boost/algorithm/string/join.hpp>
 #include <RDGeneral/BoostEndInclude.h>
 
-#include <algorithm>
-#include <iomanip>
-#include <sstream>
-#include <string>
-#include <vector>
+#include "FileParsers.h"
+#include "MolSGroupWriting.h"
+#include <GraphMol/V2/MolAccess.h>
 
-namespace RDKit::Shared::SGroupWriting {
-// Internal linkage, as for a function local to the file that includes this
-// header, lets the compiler inline each body into its caller.
-namespace {
+namespace RDKit {
+namespace SGroupWriting {
 
-/* ------------------ Formatters ------------------ */
-
-inline std::string FormatV2000IntField(int value) {
-  auto fmt = boost::format(" %3d") % value;
-  return fmt.str();
-}
-
-inline std::string FormatV2000NumEntriesField(int value) {
-  auto fmt = boost::format(" %2d") % value;
-  return fmt.str();
-}
-
-inline std::string FormatV2000DoubleField(double value) {
-  auto fmt = boost::format("%10.4f") % value;
-  return fmt.str();
-}
-
-inline std::string FormatV2000StringField(const std::string &value,
-                                          unsigned int fieldSize, bool pad,
-                                          bool addSeparator) {
-  std::ostringstream os;
-  if (addSeparator) {
-    os << ' ';
-  }
-  if (value.size() >= fieldSize) {
-    os << value.substr(0, fieldSize);
-  } else if (pad) {
-    os << std::setw(fieldSize) << std::left << value;
-  } else {
-    os << value;
-  }
-  return os.str();
-}
-
-inline std::string FormatV3000DoubleField(double value) {
-  return boost::trim_copy(FormatV2000DoubleField(value));
-}
-
-/* ------------------ V2000 ------------------ */
+/* ------------------ V2000 Utils  ------------------ */
 
 template <class Mol>
-std::string BuildV2000STYLines(const Mol &mol) {
-  const MolHandle molecule(mol);
+std::string BuildV2000STYLines(MolHandle<Mol> mol) {
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
 
-  const auto &sgroups = molecule.getSubstanceGroups();
+  const auto &sgroups = getSubstanceGroups(mol);
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     temp << FormatV2000IntField(1 + (sg - sgroups.begin()))
          << FormatV2000StringField(sg->template getProp<std::string>("TYPE"), 3,
@@ -102,16 +48,15 @@ std::string BuildV2000STYLines(const Mol &mol) {
 
 template <class Mol>
 std::string BuildV2000StringPropLines(const unsigned int entriesPerLine,
-                                      const Mol &mol,
+                                      MolHandle<Mol> mol,
                                       const std::string &propName,
                                       const std::string &propCode,
                                       const unsigned int fieldWitdh) {
-  const MolHandle molecule(mol);
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = molecule.getSubstanceGroups();
+  const auto &sgroups = getSubstanceGroups(mol);
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     std::string propValue;
     // Write field only if defined
@@ -135,13 +80,12 @@ std::string BuildV2000StringPropLines(const unsigned int entriesPerLine,
 }
 
 template <class Mol>
-std::string BuildV2000SLBLines(const Mol &mol) {
-  const MolHandle molecule(mol);
+std::string BuildV2000SLBLines(MolHandle<Mol> mol) {
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = molecule.getSubstanceGroups();
+  const auto &sgroups = getSubstanceGroups(mol);
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     unsigned int id;
     // Write value if assigned, else 0
@@ -163,13 +107,12 @@ std::string BuildV2000SLBLines(const Mol &mol) {
 }
 
 template <class Mol>
-std::string BuildV2000SDSLines(const Mol &mol) {
-  const MolHandle molecule(mol);
+std::string BuildV2000SDSLines(MolHandle<Mol> mol) {
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = molecule.getSubstanceGroups();
+  const auto &sgroups = getSubstanceGroups(mol);
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     // Write field only if defined
     std::string eState;
@@ -192,13 +135,12 @@ std::string BuildV2000SDSLines(const Mol &mol) {
 }
 
 template <class Mol>
-std::string BuildV2000SPLLines(const Mol &mol) {
-  const MolHandle molecule(mol);
+std::string BuildV2000SPLLines(MolHandle<Mol> mol) {
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = molecule.getSubstanceGroups();
+  const auto &sgroups = getSubstanceGroups(mol);
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     // Write field only if a parent is defined
     unsigned int parentIdx = -1;
@@ -220,13 +162,12 @@ std::string BuildV2000SPLLines(const Mol &mol) {
 }
 
 template <class Mol>
-std::string BuildV2000SNCLines(const Mol &mol) {
-  const MolHandle molecule(mol);
+std::string BuildV2000SNCLines(MolHandle<Mol> mol) {
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = molecule.getSubstanceGroups();
+  const auto &sgroups = getSubstanceGroups(mol);
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     unsigned int compno;
     // Write field only if compno is set
@@ -248,13 +189,12 @@ std::string BuildV2000SNCLines(const Mol &mol) {
 }
 
 template <class Mol>
-std::string BuildV2000SBTLines(const Mol &mol) {
-  const MolHandle molecule(mol);
+std::string BuildV2000SBTLines(MolHandle<Mol> mol) {
   std::ostringstream ret;
   std::ostringstream temp;
 
   unsigned int count = 0;
-  const auto &sgroups = molecule.getSubstanceGroups();
+  const auto &sgroups = getSubstanceGroups(mol);
   for (auto sg = sgroups.begin(); sg != sgroups.end(); ++sg) {
     std::string bracketType;
     if (sg->getPropIfPresent("BRKTYP", bracketType)) {
@@ -308,8 +248,8 @@ std::string BuildV2000IdxVectorDataLines(const unsigned int entriesPerLine,
   return ret.str();
 }
 
-template <class SubstanceGroupT>
-std::string BuildV2000SMTLine(const int idx, const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string BuildV2000SMTLine(const int idx, const Group &sgroup) {
   std::ostringstream ret;
 
   std::string smtValue;
@@ -322,11 +262,13 @@ std::string BuildV2000SMTLine(const int idx, const SubstanceGroupT &sgroup) {
   return ret.str();
 }
 
-template <class SubstanceGroupT>
-std::string BuildV2000SDILine(const int idx, const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string BuildV2000SDILine(const int idx, const Group &sgroup) {
   std::ostringstream ret;
 
-  for (const auto &bracket : sgroup.getBrackets()) {
+  const auto brackets = sgroup.getBrackets();
+
+  for (const auto &bracket : brackets) {
     ret << "M  SDI" << FormatV2000IntField(idx)
         << FormatV2000NumEntriesField(4);
 
@@ -340,8 +282,8 @@ std::string BuildV2000SDILine(const int idx, const SubstanceGroupT &sgroup) {
   return ret.str();
 }
 
-template <class SubstanceGroupT>
-std::string BuildV2000SBVLine(const int idx, const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string BuildV2000SBVLine(const int idx, const Group &sgroup) {
   std::ostringstream ret;
 
   for (const auto &cstate : sgroup.getCStates()) {
@@ -357,8 +299,8 @@ std::string BuildV2000SBVLine(const int idx, const SubstanceGroupT &sgroup) {
   return ret.str();
 }
 
-template <class SubstanceGroupT>
-std::string BuildV2000SDTLine(const int idx, const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string BuildV2000SDTLine(const int idx, const Group &sgroup) {
   std::ostringstream ret;
 
   std::string sdtValue;
@@ -388,8 +330,8 @@ std::string BuildV2000SDTLine(const int idx, const SubstanceGroupT &sgroup) {
   return ret.str();
 }
 
-template <class SubstanceGroupT>
-std::string BuildV2000SDDLine(const int idx, const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string BuildV2000SDDLine(const int idx, const Group &sgroup) {
   std::ostringstream ret;
 
   std::string sddValue;
@@ -402,9 +344,8 @@ std::string BuildV2000SDDLine(const int idx, const SubstanceGroupT &sgroup) {
   return ret.str();
 }
 
-template <class SubstanceGroupT>
-std::string BuildV2000SCDSEDLines(const int idx,
-                                  const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string BuildV2000SCDSEDLines(const int idx, const Group &sgroup) {
   std::ostringstream ret;
 
   STR_VECT dataFields;
@@ -433,14 +374,16 @@ std::string BuildV2000SCDSEDLines(const int idx,
   return ret.str();
 }
 
-template <class SubstanceGroupT>
-std::string BuildV2000SAPLines(const int idx, const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string BuildV2000SAPLines(const int idx, const Group &sgroup) {
   std::ostringstream ret;
   std::ostringstream temp;
 
+  const auto saps = sgroup.getAttachPoints();
+
   unsigned int count = 0;
   unsigned int entriesPerLine = 6;
-  for (const auto &sap : sgroup.getAttachPoints()) {
+  for (const auto &sap : saps) {
     temp << FormatV2000IntField(1 + sap.aIdx);
 
     // lvIdx == -1 will turn into 0, which is right (see spec)
@@ -461,8 +404,8 @@ std::string BuildV2000SAPLines(const int idx, const SubstanceGroupT &sgroup) {
   return ret.str();
 }
 
-template <class SubstanceGroupT>
-std::string BuildV2000SCLLine(const int idx, const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string BuildV2000SCLLine(const int idx, const Group &sgroup) {
   std::ostringstream ret;
 
   std::string sclValue;
@@ -475,10 +418,8 @@ std::string BuildV2000SCLLine(const int idx, const SubstanceGroupT &sgroup) {
   return ret.str();
 }
 
-//! The V2000 property lines for the molecule's substance groups.
 template <class Mol>
-std::string GetMolFileSGroupInfo(const Mol &mol) {
-  const MolHandle molecule(mol);
+const std::string GetMolFileSGroupInfo(MolHandle<Mol> mol) {
   std::ostringstream ret;
 
   // multiple group per line properties
@@ -493,7 +434,7 @@ std::string GetMolFileSGroupInfo(const Mol &mol) {
 
   // single group per line properties
   unsigned int idx = 0;
-  for (const auto &sgroup : molecule.getSubstanceGroups()) {
+  for (const auto &sgroup : getSubstanceGroups(mol)) {
     ++idx;
     ret << BuildV2000IdxVectorDataLines(15, idx, "SAL", sgroup.getAtoms());
 
@@ -519,7 +460,14 @@ std::string GetMolFileSGroupInfo(const Mol &mol) {
   return ret.str();
 }
 
-/* ------------------ V3000 ------------------ */
+/* ------------------ V3000 Utils  ------------------ */
+
+template <class T>
+std::string BuildV3000IdxVectorDataBlock(const std::string &key,
+                                         const std::vector<T> &dataVector) {
+  return BuildV3000IdxVectorDataBlock(key, dataVector.begin(),
+                                      dataVector.end());
+}
 
 template <class Iterator>
 std::string BuildV3000IdxVectorDataBlock(const std::string &key,
@@ -537,21 +485,12 @@ std::string BuildV3000IdxVectorDataBlock(const std::string &key,
   return ret.str();
 }
 
-template <class T>
-std::string BuildV3000IdxVectorDataBlock(const std::string &key,
-                                         const std::vector<T> &dataVector) {
-  return BuildV3000IdxVectorDataBlock(key, dataVector.begin(),
-                                      dataVector.end());
-}
-
-//! The XBONDS and CBONDS blocks, from a copy of the group's bonds that it
-//! partitions, and the XBHEAD and XBCORR blocks.
-template <class SubstanceGroupT>
-std::string BuildV3000BondsBlock(const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string BuildV3000BondsBlock(const Group &sgroup) {
   std::ostringstream ret;
 
   auto isXBond = [&sgroup](unsigned int bondIdx) {
-    return SubstanceGroupT::BondType::XBOND == sgroup.getBondType(bondIdx);
+    return Group::BondType::XBOND == sgroup.getBondType(bondIdx);
   };
 
   auto bonds = sgroup.getBonds();
@@ -572,9 +511,9 @@ std::string BuildV3000BondsBlock(const SubstanceGroupT &sgroup) {
   return ret.str();
 }
 
-template <class SubstanceGroupT>
+template <class Group>
 std::string FormatV3000StringPropertyBlock(const std::string &prop,
-                                           const SubstanceGroupT &sgroup) {
+                                           const Group &sgroup) {
   std::ostringstream ret;
 
   std::string propValue;
@@ -612,8 +551,8 @@ std::string FormatV3000StringPropertyBlock(const std::string &prop,
   return ret.str();
 }
 
-template <class SubstanceGroupT>
-std::string FormatV3000ParentBlock(const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string FormatV3000ParentBlock(const Group &sgroup) {
   std::ostringstream ret;
 
   unsigned int parentIdx = -1;
@@ -624,8 +563,8 @@ std::string FormatV3000ParentBlock(const SubstanceGroupT &sgroup) {
   return ret.str();
 }
 
-template <class SubstanceGroupT>
-std::string FormatV3000CompNoBlock(const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string FormatV3000CompNoBlock(const Group &sgroup) {
   std::ostringstream ret;
 
   unsigned int compno;
@@ -638,7 +577,7 @@ std::string FormatV3000CompNoBlock(const SubstanceGroupT &sgroup) {
 }
 
 template <class Bracket>
-std::string FormatV3000BracketBlock(const std::vector<Bracket> &brackets) {
+std::string FormatV3000BracketBlock(const std::vector<Bracket> brackets) {
   std::ostringstream ret;
 
   for (const auto &bracket : brackets) {
@@ -655,8 +594,8 @@ std::string FormatV3000BracketBlock(const std::vector<Bracket> &brackets) {
   return ret.str();
 }
 
-template <class SubstanceGroupT>
-std::string FormatV3000FieldDataBlock(const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string FormatV3000FieldDataBlock(const Group &sgroup) {
   std::ostringstream ret;
 
   STR_VECT dataFields;
@@ -669,8 +608,8 @@ std::string FormatV3000FieldDataBlock(const SubstanceGroupT &sgroup) {
   return ret.str();
 }
 
-template <class SubstanceGroupT>
-std::string FormatV3000CStateBlock(const SubstanceGroupT &sgroup) {
+template <class Group>
+std::string FormatV3000CStateBlock(const Group &sgroup) {
   std::ostringstream ret;
 
   for (const auto &cstate : sgroup.getCStates()) {
@@ -710,8 +649,9 @@ std::string FormatV3000AttachPointBlock(const std::vector<AttachPoint> &saps) {
   return ret.str();
 }
 
-inline void addBlockToSGroupString(std::string block, std::string &currentLine,
-                                   std::ostringstream &os) {
+namespace {
+void addBlockToSGroupString(std::string block, std::string &currentLine,
+                            std::ostringstream &os) {
   if (block.empty()) {
     return;
   }
@@ -739,12 +679,12 @@ inline void addBlockToSGroupString(std::string block, std::string &currentLine,
     }
   }
 }
+}  // namespace
 
-//! The V3000 lines for one substance group, numbered \c idx. The order of the
-//! labels is defined in the spec.
-template <class SubstanceGroupT>
-std::string GetV3000MolFileSGroupLines(const unsigned int idx,
-                                       const SubstanceGroupT &sgroup) {
+//! Write a SGroup line. The order of the labels is defined in the spec.
+template <class Group>
+const std::string GetV3000MolFileSGroupLines(const unsigned int idx,
+                                             const Group &sgroup) {
   std::ostringstream os;
 
   unsigned int id = 0;
@@ -805,7 +745,14 @@ std::string GetV3000MolFileSGroupLines(const unsigned int idx,
   }
   return res;
 }
-}  // namespace
-}  // namespace RDKit::Shared::SGroupWriting
 
-#endif
+#define INSTANTIATE(Mol, Group)                                             \
+  template const std::string GetMolFileSGroupInfo(MolHandle<Mol>);          \
+  template const std::string GetV3000MolFileSGroupLines(const unsigned int, \
+                                                        const Group &);
+INSTANTIATE(const ROMol, SubstanceGroup)
+INSTANTIATE(v2::RDMol, v2::SubstanceGroup)
+#undef INSTANTIATE
+
+}  // namespace SGroupWriting
+}  // namespace RDKit

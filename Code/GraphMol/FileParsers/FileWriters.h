@@ -16,6 +16,9 @@
 #include <string>
 
 namespace RDKit {
+namespace v2 {
+class RDMol;
+}
 
 struct RDKIT_FILEPARSERS_EXPORT MolWriterParams {
   bool includeStereo = true;  /**< toggles inclusion of stereochemistry
@@ -39,6 +42,18 @@ struct RDKIT_FILEPARSERS_EXPORT MolWriterParams {
  */
 RDKIT_FILEPARSERS_EXPORT std::string MolToMolBlock(
     const ROMol &mol, const MolWriterParams &params, int confId = -1);
+//! \overload
+/*!
+  The writer works on a copy, so the molecule is unchanged, and several
+  threads may write one molecule at once.
+
+  \throws ValueErrorException if the molecule has query atoms or bonds, or if
+  \c params.includeStereo is set and the molecule has no conformer, since the
+  writer cannot compute coordinates for an RDMol.
+  \throws ConformerException if there is no conformer with \c confId.
+*/
+RDKIT_FILEPARSERS_EXPORT std::string MolToMolBlock(
+    const v2::RDMol &mol, const MolWriterParams &params, int confId = -1);
 
 // \brief generates an MDL mol block for a molecule
 /*!
@@ -104,6 +119,11 @@ inline std::string MolToV3KMolBlock(const ROMol &mol, bool includeStereo = true,
 RDKIT_FILEPARSERS_EXPORT std::string MolToV2KMolBlock(
     const ROMol &mol, const MolWriterParams &params = MolWriterParams(),
     int confId = -1);
+//! \overload
+//! Throws as MolToMolBlock does.
+RDKIT_FILEPARSERS_EXPORT std::string MolToV2KMolBlock(
+    const v2::RDMol &mol, const MolWriterParams &params = MolWriterParams(),
+    int confId = -1);
 
 // \brief Writes a molecule to an MDL mol file
 /*!
@@ -113,6 +133,13 @@ RDKIT_FILEPARSERS_EXPORT std::string MolToV2KMolBlock(
  *   \param confId          - selects the conformer to be used
  */
 RDKIT_FILEPARSERS_EXPORT void MolToMolFile(const ROMol &mol,
+                                           const std::string &fName,
+                                           const MolWriterParams &params,
+                                           int confId = -1);
+//! \overload
+//! Throws as MolToMolBlock does, before it opens the file, so a molecule that
+//! cannot be written leaves no file.
+RDKIT_FILEPARSERS_EXPORT void MolToMolFile(const v2::RDMol &mol,
                                            const std::string &fName,
                                            const MolWriterParams &params,
                                            int confId = -1);

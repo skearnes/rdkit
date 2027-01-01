@@ -24,6 +24,9 @@ namespace RDKit {
 class Atom;
 class Bond;
 class ROMol;
+namespace v2 {
+class RDMol;
+}
 
 typedef std::vector<boost::shared_ptr<ROMol>> MOL_SPTR_VECT;
 
@@ -52,6 +55,14 @@ struct RDKIT_SMILESPARSE_EXPORT SmilesWriteParams {
                                         when canonicalizing the molecule */
 };
 
+//! The order in which a SMILES writer wrote a molecule's atoms and bonds, by
+//! index: what the writers store on an ROMol as _smilesAtomOutputOrder and
+//! _smilesBondOutputOrder.
+struct SmilesOutputOrder {
+  std::vector<unsigned int> atoms;
+  std::vector<unsigned int> bonds;
+};
+
 namespace SmilesWrite {
 
 BETTER_ENUM(CXSmilesFields, uint32_t,  // clang-format off
@@ -78,6 +89,16 @@ BETTER_ENUM(CXSmilesFields, uint32_t,  // clang-format off
 //! \brief returns the cxsmiles data for a molecule
 RDKIT_SMILESPARSE_EXPORT std::string getCXExtensions(
     const ROMol &mol, std::uint32_t flags = CXSmilesFields::CX_ALL);
+//! \overload
+//! Takes the output order from \c order.
+RDKIT_SMILESPARSE_EXPORT std::string getCXExtensions(
+    const ROMol &mol, const SmilesOutputOrder &order,
+    std::uint32_t flags = CXSmilesFields::CX_ALL);
+//! \overload
+//! Picking the bonds to wedge finds rings and can set bond directions.
+RDKIT_SMILESPARSE_EXPORT std::string getCXExtensions(
+    v2::RDMol &mol, const SmilesOutputOrder &order,
+    std::uint32_t flags = CXSmilesFields::CX_ALL);
 
 //! \brief returns the cxsmiles data for a vector of molecules
 RDKIT_SMILESPARSE_EXPORT std::string getCXExtensions(
@@ -155,6 +176,20 @@ RDKIT_SMILESPARSE_EXPORT std::string MolToSmiles(
 //! \brief returns canonical SMILES for a molecule
 RDKIT_SMILESPARSE_EXPORT std::string MolToSmiles(
     const ROMol &mol, const SmilesWriteParams &params);
+//! \overload
+/*!
+  The writer works on a copy, so the molecule is unchanged, and several
+  threads may write one molecule at once. With \c params.doRandom, the writer
+  draws from the random number generator that all of RDKit shares
+  (getRandomGenerator), so only one thread at a time may write that way.
+
+  \param order if not null, receives the output order.
+
+  \throws ValueErrorException if the molecule has query atoms or bonds.
+*/
+RDKIT_SMILESPARSE_EXPORT std::string MolToSmiles(
+    const v2::RDMol &mol, const SmilesWriteParams &params,
+    SmilesOutputOrder *order = nullptr);
 
 //! \brief returns SMILES for a molecule, canonical by default
 /*!
@@ -213,6 +248,14 @@ RDKIT_SMILESPARSE_EXPORT std::vector<std::string> MolToRandomSmilesVect(
     const ROMol &mol, unsigned int numSmiles, unsigned int randomSeed = 0,
     bool doIsomericSmiles = true, bool doKekule = false,
     bool allBondsExplicit = false, bool allHsExplicit = false);
+//! \overload
+//! Only one thread at a time may call this, as for MolToSmiles with \c
+//! params.doRandom. Throws ValueErrorException if the molecule has query atoms
+//! or bonds.
+RDKIT_SMILESPARSE_EXPORT std::vector<std::string> MolToRandomSmilesVect(
+    const v2::RDMol &mol, unsigned int numSmiles, unsigned int randomSeed = 0,
+    bool doIsomericSmiles = true, bool doKekule = false,
+    bool allBondsExplicit = false, bool allHsExplicit = false);
 
 //! \brief returns canonical SMILES for part of a molecule
 RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToSmiles(
@@ -221,6 +264,20 @@ RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToSmiles(
     const std::vector<int> *bondsToUse = nullptr,
     const std::vector<std::string> *atomSymbols = nullptr,
     const std::vector<std::string> *bondSymbols = nullptr);
+//! \overload
+/*!
+  \param order if not null, receives the output order.
+
+  \throws ValueErrorException if the molecule has query atoms or bonds.
+  \throws Invar::Invariant if an atom or bond index is out of range.
+*/
+RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToSmiles(
+    const v2::RDMol &mol, const SmilesWriteParams &params,
+    const std::vector<int> &atomsToUse,
+    const std::vector<int> *bondsToUse = nullptr,
+    const std::vector<std::string> *atomSymbols = nullptr,
+    const std::vector<std::string> *bondSymbols = nullptr,
+    SmilesOutputOrder *order = nullptr);
 
 //! \brief returns canonical SMILES for part of a molecule
 /*!
@@ -277,6 +334,14 @@ RDKIT_SMILESPARSE_EXPORT std::string MolToCXSmiles(
     std::uint32_t flags = SmilesWrite::CXSmilesFields::CX_ALL,
     RestoreBondDirOption restoreBondDirs =
         RestoreBondDirOption::RestoreBondDirOptionClear);
+//! \overload
+//! Writes from a copy, as MolToSmiles does, with the same limit on threads.
+//! Throws ValueErrorException if the molecule has query atoms or bonds.
+RDKIT_SMILESPARSE_EXPORT std::string MolToCXSmiles(
+    const v2::RDMol &mol, const SmilesWriteParams &ps,
+    std::uint32_t flags = SmilesWrite::CXSmilesFields::CX_ALL,
+    RestoreBondDirOption restoreBondDirs =
+        RestoreBondDirOption::RestoreBondDirOptionClear);
 
 //! \brief returns canonical CXSMILES for a molecule
 /*!
@@ -318,6 +383,20 @@ RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToCXSmiles(
     const std::vector<int> *bondsToUse = nullptr,
     const std::vector<std::string> *atomSymbols = nullptr,
     const std::vector<std::string> *bondSymbols = nullptr);
+//! \overload
+/*!
+  \param order if not null, receives the output order.
+
+  \throws ValueErrorException if the molecule has query atoms or bonds.
+  \throws Invar::Invariant if an atom or bond index is out of range.
+*/
+RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToCXSmiles(
+    const v2::RDMol &mol, const SmilesWriteParams &params,
+    const std::vector<int> &atomsToUse,
+    const std::vector<int> *bondsToUse = nullptr,
+    const std::vector<std::string> *atomSymbols = nullptr,
+    const std::vector<std::string> *bondSymbols = nullptr,
+    SmilesOutputOrder *order = nullptr);
 
 //! \brief returns canonical CXSMILES for part of a molecule
 /*!

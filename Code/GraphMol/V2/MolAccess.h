@@ -141,6 +141,10 @@ class MolHandle<Mol> {
   //! The molecule, so that a template can pass its handle to a function with
   //! an overload for each molecule type.
   operator Mol &() const { return *d_mol; }
+  //! A handle dereferences to itself, so a template reads the same as code on
+  //! an ROMol pointer.
+  const MolHandle *operator->() const { return this; }
+  const MolHandle &operator*() const { return *this; }
 
   // Atoms and bonds.
   unsigned int getNumAtoms() const { return constMol().getNumAtoms(); }
@@ -184,10 +188,6 @@ class MolHandle<Mol> {
   static BondDescriptor noBond() {
     return std::numeric_limits<std::uint32_t>::max();
   }
-  //! Atoms always belong to a molecule in v2.
-  static bool atomHasOwningMol(atomindex_t) { return true; }
-  //! Bonds always belong to a molecule in v2.
-  static bool bondHasOwningMol(std::uint32_t) { return true; }
 
   // Rings.
   //! The ring information, const for a const molecule.
@@ -243,22 +243,6 @@ class MolHandle<Mol> {
   }
   unsigned int stereoGroupWriteId(unsigned int groupIdx) const {
     return constMol().getStereoGroups()->getWriteID(groupIdx);
-  }
-  //! Assigns write IDs, as StereoGroups::assignStereoGroupIds does, to groups
-  //! of the given types whose write IDs are \c writeIds, in that order: a
-  //! duplicate ID or a zero gets the next free one.
-  static void assignStereoGroupWriteIds(
-      const std::vector<StereoGroupType> &types,
-      std::vector<unsigned int> &writeIds) {
-    v2::StereoGroups groups;
-    for (unsigned int i = 0; i < types.size(); ++i) {
-      groups.addGroup(types[i], {}, {});
-      groups.setWriteID(i, writeIds[i]);
-    }
-    groups.assignStereoGroupIds();
-    for (unsigned int i = 0; i < types.size(); ++i) {
-      writeIds[i] = groups.getWriteID(i);
-    }
   }
   std::span<const std::uint32_t> stereoGroupAtoms(unsigned int groupIdx) const {
     auto [begin, end] = constMol().getStereoGroups()->getAtoms(groupIdx);
@@ -662,6 +646,8 @@ class AtomHandle<Mol>
   explicit operator bool() const {
     return descriptor() != std::numeric_limits<atomindex_t>::max();
   }
+  //! Atoms always belong to a molecule in v2.
+  static bool hasOwningMol() { return true; }
 
   unsigned int getIdx() const { return descriptor(); }
 
@@ -1025,6 +1011,8 @@ class BondHandle<Mol>
   explicit operator bool() const {
     return descriptor() != std::numeric_limits<std::uint32_t>::max();
   }
+  //! Bonds always belong to a molecule in v2.
+  static bool hasOwningMol() { return true; }
 
   unsigned int getIdx() const { return descriptor(); }
 
@@ -1086,6 +1074,7 @@ class BondHandle<Mol>
   }
 
   // Queries.
+  bool hasQuery() const { return constMol().hasBondQuery(descriptor()); }
   //! Whether the bond has a query that matches on bond type.
   bool hasBondTypeQuery() const {
     return v2::QueryOps::hasBondTypeQuery(
