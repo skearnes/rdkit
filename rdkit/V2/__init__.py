@@ -7,4 +7,4 @@
 #  which is included in the file license.txt, found at the root
 #  of the RDKit source tree.
 #
-"""RDKit v2, in modules named as in v1: rdkit.v2.Chem stands in for rdkit.Chem."""
+"""RDKit v2, in modules named as in v1: rdkit.V2.Chem stands in for rdkit.Chem."""

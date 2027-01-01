@@ -22,9 +22,9 @@ except ImportError:  # not built
   collect_ignore.append('Chem/DASHTree')
 
 try:
-  from rdkit.v2.Chem import rdchem
+  from rdkit.V2.Chem import rdchem
 except ImportError:  # not built
-  collect_ignore.append('v2')
+  collect_ignore.append('V2')
 
 try:
   import IPython

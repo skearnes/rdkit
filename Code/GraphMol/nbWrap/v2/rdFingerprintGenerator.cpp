@@ -712,10 +712,10 @@ NB_MODULE(rdFingerprintGenerator, m) {
       "perception; v2 ignores that setting. v1 assigns what a molecule "
       "lacks: its stereochemistry, on a copy, and its labels. v2 raises "
       "ValueError there: run v1's AssignStereochemistry on the v1 molecule "
-      "before converting it, and rdkit.v2.Chem.rdCIPLabeler.AssignCIPLabels "
+      "before converting it, and rdkit.V2.Chem.rdCIPLabeler.AssignCIPLabels "
       "on the v2 molecule.";
   // register v2's Mol and v1's fingerprints
-  nb::module_::import_("rdkit.v2.Chem.rdchem");
+  nb::module_::import_("rdkit.V2.Chem.rdchem");
   nb::module_::import_("rdkit.DataStructs.cDataStructs");
   RDKit::python::addV1Types(
       m, "rdkit.Chem.rdFingerprintGenerator",

@@ -8,33 +8,33 @@ rdkit_nanobind_extension(v2rdchem
                          Arrays.cpp
                          AtomBond.cpp
                          Substruct.cpp
-                         DEST v2/Chem
+                         DEST V2/Chem
                          LINK_LIBRARIES SubstructMatch GraphMol)
 set_target_properties(v2rdchem PROPERTIES OUTPUT_NAME rdchem)
 
 rdkit_nanobind_extension(v2rdmolops
                          rdmolops.cpp
-                         DEST v2/Chem
+                         DEST V2/Chem
                          LINK_LIBRARIES GenericGroups GraphMol)
 set_target_properties(v2rdmolops PROPERTIES OUTPUT_NAME rdmolops)
 
 rdkit_nanobind_extension(v2rdmolfiles
                          rdmolfiles.cpp
-                         DEST v2/Chem
+                         DEST V2/Chem
                          LINK_LIBRARIES FileParsers SmilesParse
                          GraphMol)
 set_target_properties(v2rdmolfiles PROPERTIES OUTPUT_NAME rdmolfiles)
 
 rdkit_nanobind_extension(v2rdFingerprintGenerator
                          rdFingerprintGenerator.cpp
-                         DEST v2/Chem
+                         DEST V2/Chem
                          LINK_LIBRARIES Fingerprints GraphMol)
 set_target_properties(v2rdFingerprintGenerator PROPERTIES
                       OUTPUT_NAME rdFingerprintGenerator)
 
 rdkit_nanobind_extension(v2rdCIPLabeler
                          rdCIPLabeler.cpp
-                         DEST v2/Chem
+                         DEST V2/Chem
                          LINK_LIBRARIES CIPLabeler GraphMol)
 set_target_properties(v2rdCIPLabeler PROPERTIES OUTPUT_NAME rdCIPLabeler)
 
