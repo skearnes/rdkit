@@ -386,11 +386,9 @@ bool FinalCheck<Mol>::operator()(const std::uint32_t q_c[],
   if (d_params.extraFinalCheck || d_params.useGenericMatchers ||
       d_state.jointRingAtoms.size()) {
     const std::span<const std::uint32_t> aids(m_c, d_query.getNumAtoms());
-    if constexpr (std::is_same_v<Mol, ROMol>) {
-      if (d_params.useGenericMatchers &&
-          !GenericGroups::genericAtomMatcher(d_mol, d_query, aids)) {
-        return false;
-      }
+    if (d_params.useGenericMatchers &&
+        !GenericGroups::genericAtomMatcher(d_mol, d_query, aids)) {
+      return false;
     }
     if (d_params.extraFinalCheck && !d_params.extraFinalCheck(d_mol, aids)) {
       return false;
@@ -770,14 +768,6 @@ bool findMatches(const Mol &mol, const Mol &query,
                         matchChecker, pms, params.maxMatches);
 }
 
-void checkParameters(const RDMolSubstructMatchParameters &params) {
-  if (params.useGenericMatchers) {
-    throw ValueErrorException(
-        "useGenericMatchers needs the generic group matchers, which RDMol does "
-        "not have yet");
-  }
-}
-
 //! Converts the matches of a query with \c nQueryAtoms atoms.
 std::vector<MatchVectType> toMatchVects(const std::vector<ssPairType> &pms,
                                         unsigned int nQueryAtoms) {
@@ -871,7 +861,6 @@ std::vector<MatchVectType> SubstructMatch(
     const RDMolSubstructMatchParameters &params) {
   std::vector<MatchVectType> matches;
   const auto qNumAtoms = query.getNumAtoms();
-  detail::checkParameters(params);
   if (!mol.getNumAtoms() || !qNumAtoms || qNumAtoms > mol.getNumAtoms()) {
     return matches;
   }
@@ -887,7 +876,6 @@ std::vector<MatchVectType> SubstructMatch(
 
 unsigned int SubstructMatchCount(const RDMol &mol, const RDMol &query,
                                  const RDMolSubstructMatchParameters &params) {
-  detail::checkParameters(params);
   if (!mol.getNumAtoms() || !query.getNumAtoms()) {
     return 0;
   }

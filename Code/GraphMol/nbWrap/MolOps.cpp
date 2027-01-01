@@ -3212,8 +3212,10 @@ A note on the flags controlling which atoms/bonds are modified:
     m.def("DetectChemistryProblems", detectChemistryProblemsHelper, "mol"_a,
           "sanitizeOps"_a = MolOps::SANITIZE_ALL, docString.c_str());
     m.def("SetGenericQueriesFromProperties",
-          GenericGroups::setGenericQueriesFromProperties, "mol"_a,
-          "useAtomLabels"_a = true, "useSGroups"_a = true, "documentation");
+          (void (*)(ROMol &, bool,
+                    bool))&GenericGroups::setGenericQueriesFromProperties,
+          "mol"_a, "useAtomLabels"_a = true, "useSGroups"_a = true,
+          "documentation");
     m.def("ConvertGenericQueriesToSubstanceGroups",
           (void (*)(
               ROMol &))&GenericGroups::convertGenericQueriesToSubstanceGroups,

@@ -3368,7 +3368,8 @@ A note on the flags controlling which atoms/bonds are modified:
         (python::arg("mol"), python::arg("sanitizeOps") = MolOps::SANITIZE_ALL),
         docString.c_str());
     python::def("SetGenericQueriesFromProperties",
-                GenericGroups::setGenericQueriesFromProperties,
+                (void (*)(ROMol &, bool,
+                          bool))&GenericGroups::setGenericQueriesFromProperties,
                 (python::arg("mol"), python::arg("useAtomLabels") = true,
                  python::arg("useSGroups") = true),
                 "documentation");
