@@ -7,8 +7,4 @@
 #  which is included in the file license.txt, found at the root
 #  of the RDKit source tree.
 #
-"""RDKit v2 molecules, stored as flat arrays and named as in v1's Python API."""
-
-from rdkit.Chem.v2.rdchem import *
-from rdkit.Chem.v2.rdmolops import *
-from rdkit.Chem.v2.rdmolfiles import *
+"""RDKit v2, in modules named as in v1: rdkit.v2.Chem stands in for rdkit.Chem."""

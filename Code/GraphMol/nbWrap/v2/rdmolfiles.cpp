@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "MolHolder.h"
+#include "V1Types.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -87,12 +88,12 @@ v2::SmilesParse::SmilesParserParams fromV1(
 }
 
 const char *molFromSmilesDoc =
-    R"DOC(Returns a v2.Mol parsed from a SMILES, or None on failure.
+    R"DOC(Returns a v2 Mol parsed from a SMILES, or None on failure.
 
-Takes Chem.MolFromSmiles's arguments: a Chem.SmilesParserParams, or sanitize
-and replacements. The SMILES is parsed as Chem.MolFromSmiles parses it, so the
+Takes v1's MolFromSmiles arguments: a Chem.SmilesParserParams, or sanitize
+and replacements. The SMILES is parsed as v1's MolFromSmiles parses it, so the
 result is None wherever v1's is, but the stereo is perceived without legacy
-mode, whatever Chem.SetUseLegacyStereoPerception says.)DOC";
+mode, whatever v1's SetUseLegacyStereoPerception says.)DOC";
 
 void defineSmiles(nb::module_ &m) {
   m.def(
@@ -136,10 +137,10 @@ MolHolder *molFromSmarts(Parse &&parse) {
 }
 
 const char *molFromSmartsDoc =
-    R"DOC(Returns a v2.Mol parsed from a SMARTS, or None on failure.
+    R"DOC(Returns a v2 Mol parsed from a SMARTS, or None on failure.
 
-Takes Chem.MolFromSmarts's arguments: a Chem.SmartsParserParams, or mergeHs and
-replacements. The SMARTS is parsed as Chem.MolFromSmarts parses it, so the
+Takes v1's MolFromSmarts arguments: a Chem.SmartsParserParams, or mergeHs and
+replacements. The SMARTS is parsed as v1's MolFromSmarts parses it, so the
 result is None wherever v1's is.)DOC";
 
 void defineSmarts(nb::module_ &m) {
@@ -260,7 +261,7 @@ void defineRanking(nb::module_ &m) {
       "mol"_a, "breakTies"_a = true, "includeChirality"_a = true,
       "includeIsotopes"_a = true, "includeAtomMaps"_a = true,
       "includeChiralPresence"_a = false,
-      "Returns each atom's canonical rank, as Chem.CanonicalRankAtoms does.\n\n"
+      "Returns each atom's canonical rank, as v1's CanonicalRankAtoms does.\n\n"
       "Without breakTies, atoms the molecular graph cannot tell apart share a "
       "rank. The molecule's rings are found for the call if it has none, and "
       "not stored.");
@@ -270,7 +271,7 @@ void defineRanking(nb::module_ &m) {
         "includeChirality"_a = true, "includeIsotopes"_a = true,
         "includeAtomMaps"_a = true, "includeChiralPresence"_a = false,
         "Returns the canonical rank of each atom in a fragment, and -1 for "
-        "the others, as Chem.CanonicalRankAtomsInFragment does.\n\n"
+        "the others, as v1's CanonicalRankAtomsInFragment does.\n\n"
         "The fragment is the atoms in atomsToUse and the bonds in bondsToUse, "
         "or no bonds without it. atomSymbols holds a symbol for each atom, "
         "which ranking compares in place of the atom's element and the "
@@ -397,17 +398,17 @@ SmilesWithOrder molFragmentToSmilesWithOrder(MolHolder &holder,
 }
 
 const char *molToSmilesDoc =
-    R"DOC(Returns a v2.Mol's SMILES, as Chem.MolToSmiles does.
+    R"DOC(Returns a v2 Mol's SMILES, as v1's MolToSmiles does.
 
-Takes Chem.MolToSmiles's arguments, or a Chem.SmilesWriteParams. Other Python
+Takes v1's MolToSmiles arguments, or a Chem.SmilesWriteParams. Other Python
 threads run while it writes, except while it writes random SMILES (doRandom):
 those draw from the generator that v1's writers share, so they are written
 with the GIL held.)DOC";
 
 const char *molFragmentToSmilesDoc =
-    R"DOC(Returns a fragment's SMILES, as Chem.MolFragmentToSmiles does.
+    R"DOC(Returns a fragment's SMILES, as v1's MolFragmentToSmiles does.
 
-Takes Chem.MolFragmentToSmiles's arguments, or a Chem.SmilesWriteParams
+Takes v1's MolFragmentToSmiles arguments, or a Chem.SmilesWriteParams
 before the fragment's. The fragment is the atoms in atomsToUse and the bonds in
 bondsToUse, or without it the bonds between those atoms. atomSymbols and
 bondSymbols hold a symbol for each of the molecule's atoms and bonds, written
@@ -415,25 +416,25 @@ in place of its own. A negative index raises ValueError. Random SMILES are
 written with the GIL held, as for MolToSmiles.)DOC";
 
 const char *molToCXSmilesDoc =
-    R"DOC(Returns a v2.Mol's CXSMILES, as Chem.MolToCXSmiles does.
+    R"DOC(Returns a v2 Mol's CXSMILES, as v1's MolToCXSmiles does.
 
-Takes Chem.MolToCXSmiles's arguments, or a Chem.SmilesWriteParams with the
+Takes v1's MolToCXSmiles arguments, or a Chem.SmilesWriteParams with the
 extensions to write (Chem.CXSmilesFields) and whether to restore the bond
 directions from a mol block's wedging or clear them
 (Chem.RestoreBondDirOption). It writes from a copy and leaves the molecule as
 it is. Random CXSMILES are written with the GIL held, as for MolToSmiles.)DOC";
 
 const char *molFragmentToCXSmilesDoc =
-    R"DOC(Returns a fragment's CXSMILES, as Chem.MolFragmentToCXSmiles does.
+    R"DOC(Returns a fragment's CXSMILES, as v1's MolFragmentToCXSmiles does.
 
-Takes Chem.MolFragmentToCXSmiles's arguments, or a Chem.SmilesWriteParams
+Takes v1's MolFragmentToCXSmiles arguments, or a Chem.SmilesWriteParams
 before the fragment's, and writes every CXSMILES extension. It picks the
 wedges on a copy and leaves the molecule as it is, where v1 wedges the
 molecule's bonds. A negative index raises ValueError. Random CXSMILES are
 written with the GIL held, as for MolToSmiles.)DOC";
 
 const char *molToSmilesWithOrderDoc =
-    R"DOC(Returns a v2.Mol's SMILES and the order it writes atoms and bonds in.
+    R"DOC(Returns a v2 Mol's SMILES and the order it writes atoms and bonds in.
 
 Returns (smiles, atomOrder, bondOrder): the SMILES that MolToSmiles writes,
 and the atom and bond indices in the order the SMILES writes them, which v1's
@@ -557,28 +558,28 @@ void molFile(MolHolder &holder, const std::string &filename,
 }
 
 const char *molToMolBlockDoc =
-    R"DOC(Returns a v2.Mol's mol block, as Chem.MolToMolBlock does.
+    R"DOC(Returns a v2 Mol's mol block, as v1's MolToMolBlock does.
 
-Takes Chem.MolToMolBlock's arguments: a Chem.MolWriterParams or v1's keywords
+Takes v1's MolToMolBlock arguments: a Chem.MolWriterParams or v1's keywords
 for its fields, and the ID of the conformer to write, or -1 for the first.
 With includeStereo set, a molecule without a conformer raises ValueError,
 where v1 computes 2D coordinates. A missing conformer raises
 Chem.ConformerException. Other Python threads run while it writes.)DOC";
 
 const char *molToV2KMolBlockDoc =
-    R"DOC(Returns a v2.Mol's V2000 mol block, as Chem.MolToV2KMolBlock does.
+    R"DOC(Returns a v2 Mol's V2000 mol block, as v1's MolToV2KMolBlock does.
 
-Takes Chem.MolToV2KMolBlock's arguments: a Chem.MolWriterParams, or None for
+Takes v1's MolToV2KMolBlock arguments: a Chem.MolWriterParams, or None for
 its defaults, and a conformer ID. More than 999 atoms, bonds, or substance
 groups raise ValueError.)DOC";
 
 const char *molToV3KMolBlockDoc =
-    R"DOC(Returns a v2.Mol's V3000 mol block, as Chem.MolToV3KMolBlock does.
+    R"DOC(Returns a v2 Mol's V3000 mol block, as v1's MolToV3KMolBlock does.
 
 Takes the arguments MolToMolBlock does, but forceV3000.)DOC";
 
 const char *molToMolFileDoc =
-    R"DOC(Writes a v2.Mol's mol block to a file, as Chem.MolToMolFile does.
+    R"DOC(Writes a v2 Mol's mol block to a file, as v1's MolToMolFile does.
 
 Takes the arguments MolToMolBlock does, after the file's name. A file that
 cannot be opened raises Chem.BadFileException. The block is written before
@@ -586,7 +587,7 @@ the file is opened, so a molecule that cannot be written leaves no file,
 where v1 leaves an empty one.)DOC";
 
 const char *molToV3KMolFileDoc =
-    R"DOC(Writes a V3000 mol block to a file, as Chem.MolToV3KMolFile does.
+    R"DOC(Writes a V3000 mol block to a file, as v1's MolToV3KMolFile does.
 
 Takes the arguments MolToMolFile does, but forceV3000.)DOC";
 
@@ -645,10 +646,13 @@ NB_MODULE(rdmolfiles, m) {
   m.doc() =
       "RDKit v2's molecule parsers, SMILES and mol block writers, and "
       "canonical ranking, with v1's Python names.";
-  // v2.Mol, and v1's SmilesParserParams, SmilesWriteParams, and
-  // MolWriterParams.
-  nb::module_::import_("rdkit.Chem.v2.rdchem");
-  nb::module_::import_("rdkit.Chem.rdmolfiles");
+  // registers v2's Mol
+  nb::module_::import_("rdkit.v2.Chem.rdchem");
+  RDKit::python::addV1Types(
+      m, "rdkit.Chem.rdmolfiles",
+      {"BadFileException", "CXSmilesFields", "MolWriterParams",
+       "RestoreBondDirOption", "SmartsParserParams", "SmilesParserParams",
+       "SmilesWriteParams"});
   RDKit::python::defineSmiles(m);
   RDKit::python::defineSmarts(m);
   RDKit::python::defineRanking(m);

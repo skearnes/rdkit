@@ -160,7 +160,7 @@ RDMol copyAtom(AtomHandle &atom) {
   });
 }
 
-//! Makes \c self the only atom of a new v2.Mol.
+//! Makes \c self the only atom of a new v2 Mol.
 void initAtom(AtomHandle *self, RDMol &&mol) {
   auto holder = std::make_unique<MolHolder>(std::move(mol));
   auto owner = nb::cast(holder.get(), nb::rv_policy::take_ownership);
@@ -174,10 +174,10 @@ void initAtomFromNumber(AtomHandle *self, uint8_t num) {
   initAtom(self, std::move(mol));
 }
 
-const char *atomDoc = R"DOC(An atom of a v2.Mol, which it keeps alive.
+const char *atomDoc = R"DOC(An atom of a v2 Mol, which it keeps alive.
 
 Constructed from an atomic number, an element symbol, or another atom, which
-is copied, it is the only atom of a molecule of its own, for v2.Mol.AddAtom to
+is copied, it is the only atom of a molecule of its own, for Mol.AddAtom to
 copy. Using an atom raises RuntimeError once atoms have been removed from its
 molecule, since that changes the indices of others.
 
@@ -404,7 +404,7 @@ void defineAtom(nb::module_ &m) {
   defineBitVectProperties(atomClass);
 }
 
-const char *bondDoc = R"DOC(A bond of a v2.Mol, which it keeps alive.
+const char *bondDoc = R"DOC(A bond of a v2 Mol, which it keeps alive.
 
 Using a bond raises RuntimeError once atoms or bonds have been removed from
 its molecule, since that changes the indices of others.)DOC";

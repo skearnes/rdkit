@@ -24,6 +24,7 @@
 #include "MolHolder.h"
 #include "Properties.h"
 #include "Substruct.h"
+#include "V1Types.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -33,8 +34,8 @@ namespace {
 
 const char *molDoc = R"DOC(A molecule stored as RDKit v2's flat arrays.
 
-Constructed empty, from a v1 Chem.Mol, which is converted, or from another
-v2.Mol, which is copied. It has the methods of v1's Chem.RWMol that add and
+Constructed empty, from a v1 Mol, which is converted, or from another
+v2 Mol, which is copied. It has the methods of v1's RWMol that add and
 remove atoms and bonds. As a context manager, it makes the removals in the
 block together when the block ends, or none of them if it raises. Calls that
 only read a molecule may run on it from several threads at once; a call that
@@ -64,13 +65,13 @@ nb::class_<MolHolder> defineMol(nb::module_ &m) {
           [](MolHolder *self, const ROMol &mol) {
             new (self) MolHolder(toRDMol(mol));
           },
-          "mol"_a, "Converts a v1 Chem.Mol.")
+          "mol"_a, "Converts a v1 Mol.")
       .def(
           "__init__",
           [](MolHolder *self, MolHolder &other) {
             new (self) MolHolder(copyOf(other));
           },
-          "mol"_a, "Copies a v2.Mol.")
+          "mol"_a, "Copies a v2 Mol.")
       .def(
           "__copy__",
           [](MolHolder &self) { return new MolHolder(copyOf(self)); },
@@ -86,7 +87,7 @@ nb::class_<MolHolder> defineMol(nb::module_ &m) {
                 readMol(self, [](const RDMol &mol) { return toRWMol(mol); }));
           },
           nb::rv_policy::take_ownership,
-          "Returns a v1 Chem.Mol converted from this molecule.")
+          "Returns a v1 Mol converted from this molecule.")
       .def(
           "GetNumAtoms",
           [](MolHolder &self, bool onlyExplicit) {
@@ -162,7 +163,7 @@ nb::class_<MolHolder> defineMol(nb::module_ &m) {
           "includeRings is True.");
 }
 
-// v1's Chem.RWMol methods. A short call holds the GIL, as in MolHolder.h.
+// v1's RWMol methods. A short call holds the GIL, as in MolHolder.h.
 void defineEditing(nb::class_<MolHolder> &mol) {
   mol.def(
          "AddBond",
@@ -281,10 +282,15 @@ void defineEditing(nb::class_<MolHolder> &mol) {
 
 NB_MODULE(rdchem, m) {
   m.doc() = "RDKit v2's molecule, with v1's Python names.";
-  // Registers the v1 types these bindings take and return (Mol, RingInfo,
-  // SubstructMatchParameters, and the atom and bond enums) and v1's exception
-  // translators, which v2's shared C++ exceptions go through.
-  nb::module_::import_("rdkit.Chem.rdchem");
+  // This also registers v1's Mol, which v2's converts to and from, and v1's
+  // exception translators, which v2's shared C++ exceptions go through.
+  RDKit::python::addV1Types(
+      m, "rdkit.Chem.rdchem",
+      {"AtomKekulizeException", "AtomSanitizeException", "AtomValenceException",
+       "BondDir", "BondStereo", "BondType", "ChiralType", "ConformerException",
+       "HybridizationType", "KekulizeException", "MolSanitizeException",
+       "RingInfo", "StereoDescriptor", "StereoInfo", "StereoSpecified",
+       "StereoType", "SubstructMatchParameters"});
   auto mol = RDKit::python::defineMol(m);
   RDKit::python::defineAtomsAndBonds(m, mol);
   RDKit::python::defineEditing(mol);

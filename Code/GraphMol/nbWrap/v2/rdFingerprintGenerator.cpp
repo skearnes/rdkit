@@ -32,6 +32,7 @@
 
 #include "Arrays.h"
 #include "MolHolder.h"
+#include "V1Types.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -148,7 +149,7 @@ auto fingerprint(MolHolder &holder, nb::handle fromAtoms,
 constexpr const char *fingerprintArguments = R"DOC(
 
 ARGUMENTS:
-    - mol: the v2.Mol to fingerprint
+    - mol: the v2 Mol to fingerprint
     - fromAtoms: if given, the atoms environments may start from
     - ignoreAtoms: if given, atoms that environments skip; Morgan
       fingerprints ignore it
@@ -197,7 +198,7 @@ std::vector<MolHolder *> toHolders(const nb::list &molList, const char *name) {
     MolHolder *holder = nullptr;
     if (!item.is_none() && !nb::try_cast(item, holder)) {
       throw nb::type_error(
-          (std::string(name) + " must hold v2.Mol or None").c_str());
+          (std::string(name) + " must hold v2 Mols or None").c_str());
     }
     holders.push_back(holder);
   }
@@ -347,7 +348,7 @@ void defineGenerator(nb::module_ &m, const char *name) {
   constexpr const char *manyArguments = R"DOC(
 
 ARGUMENTS:
-    - mols: a sequence of v2.Mol, in which None gets None
+    - mols: a sequence of v2 Mols, in which None gets None
     - numThreads: the number of threads; 0 or a negative number means the
       number of CPUs plus numThreads)DOC";
   cls.def("GetFingerprints",
@@ -710,16 +711,18 @@ NB_MODULE(rdFingerprintGenerator, m) {
       "rdCIPLabeler.AssignCIPLabels stores, as v1's do without legacy stereo "
       "perception; v2 ignores that setting. v1 assigns what a molecule "
       "lacks: its stereochemistry, on a copy, and its labels. v2 raises "
-      "ValueError there: run Chem.AssignStereochemistry on the v1 molecule "
-      "before converting it, and rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels "
+      "ValueError there: run v1's AssignStereochemistry on the v1 molecule "
+      "before converting it, and rdkit.v2.Chem.rdCIPLabeler.AssignCIPLabels "
       "on the v2 molecule.";
-  // v2.Mol; v1's fingerprint types; and v1's AdditionalOutput, options, and
-  // invariants generators, which v2 shares.
-  nb::module_::import_("rdkit.Chem.v2.rdchem");
+  // register v2's Mol and v1's fingerprints
+  nb::module_::import_("rdkit.v2.Chem.rdchem");
   nb::module_::import_("rdkit.DataStructs.cDataStructs");
-  const auto v1 = nb::module_::import_("rdkit.Chem.rdFingerprintGenerator");
-  m.attr("AtomInvariantsGenerator") = v1.attr("AtomInvariantsGenerator");
-  m.attr("BondInvariantsGenerator") = v1.attr("BondInvariantsGenerator");
+  RDKit::python::addV1Types(
+      m, "rdkit.Chem.rdFingerprintGenerator",
+      {"AdditionalOutput", "AtomInvariantsGenerator",
+       "AtomPairFingerprintOptions", "BondInvariantsGenerator", "FPType",
+       "FingerprintOptions", "MorganFingerprintOptions",
+       "RDKitFingerprintOptions", "TopologicalTorsionFingerprintOptions"});
   RDKit::python::defineGenerator<std::uint32_t>(m, "FingerprintGenerator32");
   RDKit::python::defineGenerator<std::uint64_t>(m, "FingerprintGenerator64");
   RDKit::python::defineMorgan(m);

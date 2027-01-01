@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "MolHolder.h"
+#include "V1Types.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -93,11 +94,10 @@ NB_MODULE(rdCIPLabeler, m) {
   m.doc() =
       "RDKit v2's CIP labeler, with v1's Python names. It assigns the labels "
       "rdCIPLabeler does, to v2 molecules.";
-  // v2.Mol, and v1's MaxIterationsExceeded, which v2 raises.
-  nb::module_::import_("rdkit.Chem.v2.rdchem");
-  m.attr("MaxIterationsExceeded") =
-      nb::module_::import_("rdkit.Chem.rdCIPLabeler")
-          .attr("MaxIterationsExceeded");
+  // registers v2's Mol
+  nb::module_::import_("rdkit.v2.Chem.rdchem");
+  RDKit::python::addV1Types(m, "rdkit.Chem.rdCIPLabeler",
+                            {"MaxIterationsExceeded"});
 
   m.def("AssignCIPLabels", &RDKit::python::assignCIPLabels, "mol"_a,
         "atomsToLabel"_a = nb::none(), "bondsToLabel"_a = nb::none(),
@@ -107,7 +107,7 @@ NB_MODULE(rdCIPLabeler, m) {
         "Each labeled atom and bond gets a _CIPCode property, and the "
         "molecule gets _CIPComputed when every atom and bond is labeled.\n\n"
         "Args:\n"
-        "    mol: the v2.Mol to label, in place.\n"
+        "    mol: the v2 Mol to label, in place.\n"
         "    atomsToLabel: indices of the atoms to label. With bondsToLabel "
         "also None, every atom and bond is labeled; otherwise None selects "
         "no atoms.\n"

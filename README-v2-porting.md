@@ -1,22 +1,42 @@
 # Porting Python code to RDKit v2
 
-This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdkit.Chem.v2`. v2 binds only part of v1's API so far, so a port converts at the edges: build a v2 molecule, run the v2 functions, and convert back for anything else. The examples run in CI, in order.
+This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdkit.v2.Chem`. v2 binds only part of v1's API so far, so a port converts at the edges: build a v2 molecule, run the v2 functions, and convert back for anything else. The examples run in CI, in order.
 
 ## Checklist
 
-1. Parse with `v2.MolFromSmiles(smiles)`, or convert a v1 molecule with `v2.Mol(mol)`.
-2. Replace `Chem.F(mol, ...)` with `v2.F(mol, ...)` for each function v2 binds. Arguments, keywords, and defaults are unchanged.
-3. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
-4. Convert back with `mol.ToV1()` for everything else, such as writing SMARTS.
+1. Import `rdkit.v2.Chem` ([Imports](#imports)).
+2. Parse with `ChemV2.MolFromSmiles(smiles)`, or convert a v1 molecule with `ChemV2.Mol(mol)`.
+3. Replace `Chem.F(mol, ...)` with `ChemV2.F(mol, ...)` for each function v2 binds. Arguments, keywords, and defaults are unchanged.
+4. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
+5. Convert back with `mol.ToV1()` for everything else, such as writing SMARTS.
 
-## Molecules
+## Imports
 
-`v2.MolFromSmiles` parses with v1's parser, converts, and perceives stereo without legacy mode, whatever `Chem.SetUseLegacyStereoPerception` says. `v2.Mol` converts a `Chem.Mol` or copies a `v2.Mol`, and `ToV1()` returns a new `Chem.Mol`. Atoms and bonds bind part of v1's getters, under v1's names:
+Code that needs only what v2 binds changes its imports and keeps its calls, apart from those for explicit [hydrogens](#hydrogens). `rdkit.v2.Chem` and its modules have v1's names, and export the v1 types that their functions use, such as `BondType` and `SmilesWriteParams`:
+
+```pycon
+>>> from rdkit.v2 import Chem
+>>> from rdkit.v2.Chem import rdFingerprintGenerator
+>>> mol = Chem.MolFromSmiles("c1ccccc1O")
+>>> params = Chem.SmilesWriteParams()
+>>> params.doKekule = True
+>>> Chem.MolToSmiles(mol, params)
+'OC1=CC=CC=C1'
+```
+
+Code that needs both versions gives v2 another name. In the rest of this guide, `Chem` is v1 and `ChemV2` is v2:
 
 ```pycon
 >>> from rdkit import Chem
->>> from rdkit.Chem import v2
->>> mol = v2.MolFromSmiles("c1ccccc1O")
+>>> from rdkit.v2 import Chem as ChemV2
+```
+
+## Molecules
+
+`ChemV2.MolFromSmiles` parses with v1's parser, converts, and perceives stereo without legacy mode, whatever `Chem.SetUseLegacyStereoPerception` says. `ChemV2.Mol` converts a `Chem.Mol` or copies a `ChemV2.Mol`, and `ToV1()` returns a new `Chem.Mol`. Atoms and bonds bind part of v1's getters, under v1's names:
+
+```pycon
+>>> mol = ChemV2.MolFromSmiles("c1ccccc1O")
 >>> [atom.GetAtomicNum() for atom in mol.GetAtoms()]
 [6, 6, 6, 6, 6, 6, 8]
 >>> mol.GetBondBetweenAtoms(5, 6).GetIdx()
@@ -30,13 +50,13 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 v2 binds v1's sanitization, Kekulization, aromaticity, ring-finding, stereo, and hydrogen-removal functions under v1's names. Those that change the molecule do so in place, as v1's do; `RemoveHs` and `RemoveAllHs` return a new one. Failures raise v1's exceptions.
 
 ```pycon
->>> mol = v2.Mol(Chem.MolFromSmiles("c1ccccc1C1CC1", sanitize=False))
->>> v2.SanitizeMol(mol)
+>>> mol = ChemV2.Mol(Chem.MolFromSmiles("c1ccccc1C1CC1", sanitize=False))
+>>> ChemV2.SanitizeMol(mol)
 SanitizeFlags.SANITIZE_NONE
->>> v2.GetSSSR(mol)
+>>> ChemV2.GetSSSR(mol)
 [[6, 7, 8], [0, 1, 2, 3, 4, 5]]
->>> with_hs = v2.Mol(Chem.AddHs(Chem.MolFromSmiles("CO")))
->>> v2.RemoveHs(with_hs).GetNumAtoms()
+>>> with_hs = ChemV2.Mol(Chem.AddHs(Chem.MolFromSmiles("CO")))
+>>> ChemV2.RemoveHs(with_hs).GetNumAtoms()
 2
 ```
 
@@ -58,7 +78,7 @@ v1 gives an atom two hydrogen counts, explicit (stored) and implicit (computed),
 >>> v1 = Chem.MolFromSmiles("[CH3]C")
 >>> [(a.GetNumExplicitHs(), a.GetNumImplicitHs(), a.GetNoImplicit()) for a in v1.GetAtoms()]
 [(3, 0, True), (0, 3, False)]
->>> [(a.GetNumImplicitHs(), a.GetImplicitHsFixed()) for a in v2.Mol(v1).GetAtoms()]
+>>> [(a.GetNumImplicitHs(), a.GetImplicitHsFixed()) for a in ChemV2.Mol(v1).GetAtoms()]
 [(3, True), (3, False)]
 ```
 
@@ -72,7 +92,7 @@ A loop over atoms or bonds that reads one field becomes one call that returns a 
 >>> conf = Chem.Conformer(3)
 >>> conf.SetPositions(np.array([[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [2.0, 1.4, 0.0]]))
 >>> conf_id = ethanol.AddConformer(conf)
->>> mol = v2.Mol(ethanol)
+>>> mol = ChemV2.Mol(ethanol)
 >>> mol.GetConformerPositions(conf_id)[2]
 array([2. , 1.4, 0. ])
 >>> mol.GetAtomicNums()
@@ -83,19 +103,19 @@ array([6, 6, 8], dtype=uint8)
 
 ## Editing
 
-`v2.Mol` stands in for both `Chem.Mol` and `Chem.RWMol`, and `v2.Atom` for `Chem.Atom`:
+`ChemV2.Mol` stands in for both `Chem.Mol` and `Chem.RWMol`, and `ChemV2.Atom` for `Chem.Atom`:
 
 ```pycon
->>> mol = v2.MolFromSmiles("CCO")
->>> mol.AddBond(1, mol.AddAtom(v2.Atom("N")), Chem.BondType.SINGLE)
+>>> mol = ChemV2.MolFromSmiles("CCO")
+>>> mol.AddBond(1, mol.AddAtom(ChemV2.Atom("N")), Chem.BondType.SINGLE)
 3
->>> v2.SanitizeMol(mol)
+>>> ChemV2.SanitizeMol(mol)
 SanitizeFlags.SANITIZE_NONE
->>> v2.MolToSmiles(mol)
+>>> ChemV2.MolToSmiles(mol)
 'CC(N)O'
 ```
 
-There is no `GetMol()`, since the molecule needs no conversion. Drop the call, or use `v2.Mol(mol)` where the copy matters.
+There is no `GetMol()`, since the molecule needs no conversion. Drop the call, or use `ChemV2.Mol(mol)` where the copy matters.
 
 An atom or bond obtained before a removal raises when used after it, since its index may have changed. Remove in a batch edit to keep using them until it ends:
 
@@ -105,7 +125,7 @@ An atom or bond obtained before a removal raises when used after it, since its i
 ...     for neighbor in mol.GetAtomWithIdx(1).GetNeighbors():
 ...         if neighbor.GetAtomicNum() != 6:
 ...             mol.RemoveAtom(neighbor.GetIdx())
->>> v2.MolToSmiles(mol)
+>>> ChemV2.MolToSmiles(mol)
 'CC'
 >>> atom.GetSymbol()
 Traceback (most recent call last):
@@ -120,19 +140,19 @@ RuntimeError: Atoms or bonds have been removed from the molecule since this atom
 The SMILES and CXSMILES writers and the canonical ranking functions take v1's arguments and give v1's results. They leave the molecule as it is, where v1 stores the output order on it; `MolToSmilesWithOrder`, `MolFragmentToSmilesWithOrder`, and `MolFragmentToCXSmilesWithOrder` return the order with the SMILES instead.
 
 ```pycon
->>> serine = v2.MolFromSmiles("N[C@@H](CO)C(=O)O")
->>> v2.MolToSmiles(serine, isomericSmiles=False)
+>>> serine = ChemV2.MolFromSmiles("N[C@@H](CO)C(=O)O")
+>>> ChemV2.MolToSmiles(serine, isomericSmiles=False)
 'NC(CO)C(=O)O'
->>> v2.MolToCXSmiles(v2.MolFromSmiles("C[C@H](O)C(=O)O |&1:1|"))
+>>> ChemV2.MolToCXSmiles(ChemV2.MolFromSmiles("C[C@H](O)C(=O)O |&1:1|"))
 'C[C@H](O)C(=O)O |&1:1|'
->>> list(v2.CanonicalRankAtoms(v2.MolFromSmiles("OCCO")))
+>>> list(ChemV2.CanonicalRankAtoms(ChemV2.MolFromSmiles("OCCO")))
 [0, 2, 3, 1]
 >>> ethanol = Chem.MolFromSmiles("OCC")
 >>> Chem.MolToSmiles(ethanol)
 'CCO'
 >>> list(ethanol.GetPropsAsDict(True, True)["_smilesAtomOutputOrder"])
 [2, 1, 0]
->>> v2.MolToSmilesWithOrder(v2.Mol(ethanol))
+>>> ChemV2.MolToSmilesWithOrder(ChemV2.Mol(ethanol))
 ('CCO', [2, 1, 0], [1, 0])
 ```
 
@@ -143,74 +163,73 @@ The SMILES and CXSMILES writers and the canonical ranking functions take v1's ar
 ```pycon
 >>> from rdkit.Chem import rdDepictor
 >>> ethanol = Chem.MolFromSmiles("CCO")
->>> v2.MolToMolBlock(v2.Mol(ethanol))
+>>> ChemV2.MolToMolBlock(ChemV2.Mol(ethanol))
 Traceback (most recent call last):
     ...
 rdkit.rdBase.ValueErrorException: RDMol's mol block writer cannot compute coordinates: the molecule needs a conformer, or includeStereo false
 >>> rdDepictor.Compute2DCoords(ethanol)
 0
->>> v2.MolToMolBlock(v2.Mol(ethanol), forceV3000=True) == Chem.MolToMolBlock(ethanol, forceV3000=True)
+>>> ChemV2.MolToMolBlock(ChemV2.Mol(ethanol), forceV3000=True) == Chem.MolToMolBlock(ethanol, forceV3000=True)
 True
 ```
 
-v2 tells whether an unspecified double bond is crossed from the atom ranks of stereo perception without legacy mode, which `v2.MolFromSmiles` runs. A v1 molecule parsed with legacy perception on, v1's default, lacks those ranks, so v2 may cross a double bond in `v2.Mol(mol)` that v1 does not; turn it off with `Chem.SetUseLegacyStereoPerception(False)` before parsing to match v1.
+v2 tells whether an unspecified double bond is crossed from the atom ranks of stereo perception without legacy mode, which `ChemV2.MolFromSmiles` runs. A v1 molecule parsed with legacy perception on, v1's default, lacks those ranks, so v2 may cross a double bond in `ChemV2.Mol(mol)` that v1 does not; turn it off with `Chem.SetUseLegacyStereoPerception(False)` before parsing to match v1.
 
 ## Substructure search
 
 `MolFromSmarts`, `HasSubstructMatch`, `GetSubstructMatch`, and `GetSubstructMatches` take v1's arguments, either a `Chem.SubstructMatchParameters` or the separate ones, and give v1's matches in v1's order:
 
 ```pycon
->>> mol = v2.MolFromSmiles("CC(=O)Oc1ccccc1C(=O)O")
->>> mol.GetSubstructMatches(v2.MolFromSmarts("[$(C=O)]O"))
+>>> mol = ChemV2.MolFromSmiles("CC(=O)Oc1ccccc1C(=O)O")
+>>> mol.GetSubstructMatches(ChemV2.MolFromSmarts("[$(C=O)]O"))
 [[1, 3], [10, 12]]
 >>> params = Chem.SubstructMatchParameters()
 >>> params.maxMatches = 1
->>> mol.GetSubstructMatches(v2.MolFromSmarts("[$(C=O)]O"), params)
+>>> mol.GetSubstructMatches(ChemV2.MolFromSmarts("[$(C=O)]O"), params)
 [[1, 3]]
 ```
 
 Three cases raise `ValueError` where v1 gives an answer:
 
 - The parameters have a Python function, such as one from `setExtraFinalCheck`. Search `mol.ToV1()` instead.
-- `useGenericMatchers` is set and a generic atom needs rings that have not been found. Call `v2.FastFindRings(mol)` first.
+- `useGenericMatchers` is set and a generic atom needs rings that have not been found. Call `ChemV2.FastFindRings(mol)` first.
 - `Match` is called on an atom with a recursive query, for which v1 returns `False`. Search for the query instead.
 
 ## Stereo and CIP labels
 
-`AssignStereochemistry`, `SetBondStereoFromDirections`, and `FindPotentialStereo` run v1's perception without legacy stereo perception, whatever `Chem.SetUseLegacyStereoPerception` says. `rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels` stores v1's CIP labels as properties:
+`AssignStereochemistry`, `SetBondStereoFromDirections`, and `FindPotentialStereo` run v1's perception without legacy stereo perception, whatever `Chem.SetUseLegacyStereoPerception` says. `AssignCIPLabels`, also in `rdkit.v2.Chem.rdCIPLabeler`, stores v1's CIP labels as properties:
 
 ```pycon
->>> from rdkit.Chem.v2 import rdCIPLabeler as v2CIPLabeler
->>> v2_mol = v2.MolFromSmiles("C/C=C/[C@@H](F)Cl")
->>> v2CIPLabeler.AssignCIPLabels(v2_mol)
+>>> v2_mol = ChemV2.MolFromSmiles("C/C=C/[C@@H](F)Cl")
+>>> ChemV2.AssignCIPLabels(v2_mol)
 >>> [(atom.GetIdx(), atom.GetProp("_CIPCode")) for atom in v2_mol.GetAtoms() if atom.HasProp("_CIPCode")]
 [(3, 'S')]
 ```
 
 ## Fingerprints
 
-`rdkit.Chem.v2.rdFingerprintGenerator` has v1's Morgan, RDKit, atom-pair, and topological torsion generators under v1's names. They take v2 molecules and return v1's fingerprint types:
+`rdkit.v2.Chem.rdFingerprintGenerator` has v1's Morgan, RDKit, atom-pair, and topological torsion generators under v1's names. They take v2 molecules and return v1's fingerprint types:
 
 ```pycon
 >>> from rdkit.Chem import rdFingerprintGenerator
->>> from rdkit.Chem.v2 import rdFingerprintGenerator as v2FingerprintGenerator
+>>> from rdkit.v2.Chem import rdFingerprintGenerator as rdFingerprintGeneratorV2
 >>> aspirin = Chem.MolFromSmiles("CC(=O)Oc1ccccc1C(=O)O")
 >>> generator = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=1024)
->>> v2_generator = v2FingerprintGenerator.GetMorganGenerator(radius=2, fpSize=1024)
->>> v2_generator.GetFingerprint(v2.Mol(aspirin)) == generator.GetFingerprint(aspirin)
+>>> v2_generator = rdFingerprintGeneratorV2.GetMorganGenerator(radius=2, fpSize=1024)
+>>> v2_generator.GetFingerprint(ChemV2.Mol(aspirin)) == generator.GetFingerprint(aspirin)
 True
 ```
 
 The chirality options read the CIP labels of stereo centers and double bonds. Where the molecule lacks them, v1 adds them to it and v2 raises `ValueError` on reaching one, so label the v2 molecule first:
 
 ```pycon
->>> alanine = v2.MolFromSmiles("C[C@H](N)C(=O)O")
->>> chiral = v2FingerprintGenerator.GetMorganGenerator(includeChirality=True)
+>>> alanine = ChemV2.MolFromSmiles("C[C@H](N)C(=O)O")
+>>> chiral = rdFingerprintGeneratorV2.GetMorganGenerator(includeChirality=True)
 >>> chiral.GetFingerprint(alanine)
 Traceback (most recent call last):
     ...
 rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels: assign them first with CIPLabeler
->>> v2CIPLabeler.AssignCIPLabels(alanine)
+>>> ChemV2.AssignCIPLabels(alanine)
 >>> fp = chiral.GetFingerprint(alanine)
 ```
 
@@ -220,11 +239,11 @@ v1's MolOps functions hold the GIL. v2's release it: calls that only read a mole
 
 ```pycon
 >>> from concurrent.futures import ThreadPoolExecutor
->>> shared = v2.Mol(Chem.MolFromSmiles("c1ccc2ccccc2c1"))
+>>> shared = ChemV2.Mol(Chem.MolFromSmiles("c1ccc2ccccc2c1"))
 >>> def kekulized_copy(_):
-...     copy = v2.Mol(shared)
-...     v2.Kekulize(copy, clearAromaticFlags=True)
-...     return v2.MolToSmiles(copy)
+...     copy = ChemV2.Mol(shared)
+...     ChemV2.Kekulize(copy, clearAromaticFlags=True)
+...     return ChemV2.MolToSmiles(copy)
 >>> with ThreadPoolExecutor(8) as pool:
 ...     sorted(set(pool.map(kekulized_copy, range(100))))
 ['C1=CC=C2C=CC=CC2=C1']

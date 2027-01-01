@@ -9,7 +9,7 @@
 //
 /*! \file Substruct.h
 
-  \brief Python methods that search a v2.Mol for a substructure.
+  \brief Python methods that search a v2 Mol for a substructure.
 */
 #ifndef RD_V2_PYTHON_SUBSTRUCT_H
 #define RD_V2_PYTHON_SUBSTRUCT_H
@@ -20,7 +20,7 @@
 
 namespace RDKit::python {
 
-//! Adds the search methods to v2.Mol.
+//! Adds the search methods to v2's Mol.
 void defineSubstructureSearch(nanobind::class_<MolHolder> &mol);
 
 }  // namespace RDKit::python
