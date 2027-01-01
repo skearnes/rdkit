@@ -1132,8 +1132,10 @@ NB_MODULE(rdMolDescriptors, m) {
                           })
       .def("__setattr__", &safeSetattr);
 
-  m.def("GetAtomPairAtomCode", RDKit::AtomPairs::getAtomCode, "atom"_a,
-        "branchSubtract"_a = 0, "includeChirality"_a = false,
+  m.def("GetAtomPairAtomCode",
+        (std::uint32_t (*)(const RDKit::Atom *, unsigned int,
+                           bool))&RDKit::AtomPairs::getAtomCode,
+        "atom"_a, "branchSubtract"_a = 0, "includeChirality"_a = false,
         "Returns the atom code (hash) for an atom");
 
   m.def(

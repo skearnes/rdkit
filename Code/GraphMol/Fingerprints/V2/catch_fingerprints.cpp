@@ -547,11 +547,10 @@ std::vector<TorsionOptions> torsionOptionSets() {
 }
 
 void checkTorsion(const TorsionOptions &options) {
-  INFO("torsionAtomCount " << options.torsionAtomCount
-                           << ", onlyShortestPaths "
-                           << options.onlyShortestPaths
-                           << ", countSimulation " << options.countSimulation
-                           << ", fpSize " << options.fpSize);
+  INFO("torsionAtomCount " << options.torsionAtomCount << ", onlyShortestPaths "
+                           << options.onlyShortestPaths << ", countSimulation "
+                           << options.countSimulation << ", fpSize "
+                           << options.fpSize);
   v1Torsion::TopologicalTorsionArguments arguments(
       false, options.torsionAtomCount, options.countSimulation, {1, 2, 4, 8},
       options.fpSize);
@@ -680,7 +679,8 @@ TEST_CASE("Morgan fingerprints of an empty molecule") {
   const RDMol empty;
   auto generator = v2Morgan::getMorganGenerator<std::uint32_t>(2);
   CHECK(generator->getFingerprint(empty)->getNumOnBits() == 0);
-  CHECK(generator->getSparseCountFingerprint(empty)->getNonzeroElements()
+  CHECK(generator->getSparseCountFingerprint(empty)
+            ->getNonzeroElements()
             .empty());
 }
 
@@ -844,8 +844,8 @@ TEST_CASE("RDKit fingerprints skip paths through complex queries as v1 does") {
 
 TEST_CASE("RDKit environments raise for another generator's arguments") {
   const v2::FingerprintGenerator<std::uint32_t> generator(
-      std::make_unique<v2RDKitFP::RDKitFPEnvGenerator<std::uint32_t>>(),
-      std::make_unique<v1Morgan::MorganArguments>(2));
+      new v2RDKitFP::RDKitFPEnvGenerator<std::uint32_t>(),
+      new v1Morgan::MorganArguments(2));
   const RDMol rdmol = toRDMol(*testMolecules().front());
   CHECK_THROWS_WITH(generator.getFingerprint(rdmol),
                     ContainsSubstring("bad arguments type"));
@@ -855,7 +855,8 @@ TEST_CASE("RDKit fingerprints of an empty molecule") {
   const RDMol empty;
   auto generator = v2RDKitFP::getRDKitFPGenerator<std::uint32_t>();
   CHECK(generator->getFingerprint(empty)->getNumOnBits() == 0);
-  CHECK(generator->getSparseCountFingerprint(empty)->getNonzeroElements()
+  CHECK(generator->getSparseCountFingerprint(empty)
+            ->getNonzeroElements()
             .empty());
 }
 
@@ -923,12 +924,13 @@ TEST_CASE("Atom-pair invariants match v1") {
     v1AtomPair::AtomPairAtomInvGenerator v1Atoms(false, correction);
     const v2AtomPair::AtomPairAtomInvGenerator v2Atoms(false, correction);
     CHECK(v2Atoms.infoString() == v1Atoms.infoString());
-    CHECK(v2Atoms.clone()->infoString() == v2Atoms.infoString());
+    const std::unique_ptr<AtomInvariantsGenerator> clone(v2Atoms.clone());
+    CHECK(clone->infoString() == v2Atoms.infoString());
     for (const auto &mol : testMolecules()) {
       INFO(MolToSmiles(*mol));
       std::unique_ptr<std::vector<std::uint32_t>> expected(
           v1Atoms.getAtomInvariants(*mol));
-      CHECK(v2Atoms.getAtomInvariants(toRDMol(*mol)) == *expected);
+      CHECK(*v2Atoms.getAtomInvariants(toRDMol(*mol)) == *expected);
     }
   }
 }
@@ -955,8 +957,8 @@ TEST_CASE(
   std::unique_ptr<V1Generator<std::uint64_t>> v1(
       v1Torsion::getTopologicalTorsionGenerator<std::uint64_t>(arguments,
                                                                &v1Atoms));
-  auto v2 = v2Torsion::getTopologicalTorsionGenerator<std::uint64_t>(
-      arguments, &v2Atoms);
+  auto v2 = v2Torsion::getTopologicalTorsionGenerator<std::uint64_t>(arguments,
+                                                                     &v2Atoms);
   CHECK(v2->infoString() == v1->infoString());
   checkFingerprints(*v1, *v2);
 }
@@ -991,7 +993,7 @@ TEST_CASE("Atom-pair invariants with chirality match v1") {
     INFO(MolToSmiles(*mol));
     std::unique_ptr<std::vector<std::uint32_t>> expected(
         v1Atoms.getAtomInvariants(*mol));
-    CHECK(v2Atoms.getAtomInvariants(toRDMol(*mol)) == *expected);
+    CHECK(*v2Atoms.getAtomInvariants(toRDMol(*mol)) == *expected);
   }
   std::unique_ptr<ROMol> chiral(SmilesToMol("C[C@H](F)Cl"));
   CHECK_THROWS_WITH(v2Atoms.getAtomInvariants(toRDMol(*chiral)),
@@ -999,22 +1001,21 @@ TEST_CASE("Atom-pair invariants with chirality match v1") {
   std::unique_ptr<ROMol> achiral(SmilesToMol("CC(F)Cl"));
   std::unique_ptr<std::vector<std::uint32_t>> expected(
       v1Atoms.getAtomInvariants(*achiral));
-  CHECK(v2Atoms.getAtomInvariants(toRDMol(*achiral)) == *expected);
+  CHECK(*v2Atoms.getAtomInvariants(toRDMol(*achiral)) == *expected);
 }
 
 TEST_CASE("Atom-pair and torsion environments raise for other arguments") {
   const RDMol rdmol = toRDMol(*testMolecules().front());
   const v2::FingerprintGenerator<std::uint64_t> pairs(
-      std::make_unique<v2AtomPair::AtomPairEnvGenerator<std::uint64_t>>(),
-      std::make_unique<v1Morgan::MorganArguments>(2),
-      std::make_unique<v2AtomPair::AtomPairAtomInvGenerator>());
+      new v2AtomPair::AtomPairEnvGenerator<std::uint64_t>(),
+      new v1Morgan::MorganArguments(2),
+      new v2AtomPair::AtomPairAtomInvGenerator(), nullptr, true);
   CHECK_THROWS_WITH(pairs.getSparseCountFingerprint(rdmol),
                     ContainsSubstring("bad arguments type"));
   const v2::FingerprintGenerator<std::uint64_t> torsions(
-      std::make_unique<
-          v2Torsion::TopologicalTorsionEnvGenerator<std::uint64_t>>(),
-      std::make_unique<v1Morgan::MorganArguments>(2),
-      std::make_unique<v2AtomPair::AtomPairAtomInvGenerator>(false, true));
+      new v2Torsion::TopologicalTorsionEnvGenerator<std::uint64_t>(),
+      new v1Morgan::MorganArguments(2),
+      new v2AtomPair::AtomPairAtomInvGenerator(false, true), nullptr, true);
   CHECK_THROWS_WITH(torsions.getSparseCountFingerprint(rdmol),
                     ContainsSubstring("bad arguments type"));
   const v1Morgan::MorganArguments morganArguments(2);
@@ -1031,9 +1032,72 @@ TEST_CASE("Atom-pair and torsion fingerprints of an empty molecule") {
   CHECK(pairs->getSparseCountFingerprint(empty)->getNonzeroElements().empty());
   auto torsions = v2Torsion::getTopologicalTorsionGenerator<std::uint64_t>();
   CHECK(torsions->getFingerprint(empty)->getNumOnBits() == 0);
-  CHECK(torsions->getSparseCountFingerprint(empty)
-            ->getNonzeroElements()
-            .empty());
+  CHECK(
+      torsions->getSparseCountFingerprint(empty)->getNonzeroElements().empty());
+}
+
+namespace {
+//! Generators that take only an ROMol, as one written against v1 does.
+class ROMolEnvironments : public AtomEnvironmentGenerator<std::uint32_t> {
+ public:
+  using AtomEnvironmentGenerator<std::uint32_t>::getEnvironments;
+  std::vector<AtomEnvironment<std::uint32_t> *> getEnvironments(
+      const ROMol &, FingerprintArguments *, const std::vector<std::uint32_t> *,
+      const std::vector<std::uint32_t> *, const int, const AdditionalOutput *,
+      const std::vector<std::uint32_t> *, const std::vector<std::uint32_t> *,
+      const bool) const override {
+    return {};
+  }
+  std::string infoString() const override { return "ROMolEnvironments"; }
+  std::uint32_t getResultSize() const override { return 1; }
+};
+class ROMolAtomInvariants : public AtomInvariantsGenerator {
+ public:
+  using AtomInvariantsGenerator::getAtomInvariants;
+  std::vector<std::uint32_t> *getAtomInvariants(
+      const ROMol &mol) const override {
+    return new std::vector<std::uint32_t>(mol.getNumAtoms());
+  }
+  std::string infoString() const override { return "ROMolAtomInvariants"; }
+  ROMolAtomInvariants *clone() const override {
+    return new ROMolAtomInvariants;
+  }
+};
+class ROMolBondInvariants : public BondInvariantsGenerator {
+ public:
+  using BondInvariantsGenerator::getBondInvariants;
+  std::vector<std::uint32_t> *getBondInvariants(
+      const ROMol &mol) const override {
+    return new std::vector<std::uint32_t>(mol.getNumBonds());
+  }
+  std::string infoString() const override { return "ROMolBondInvariants"; }
+  ROMolBondInvariants *clone() const override {
+    return new ROMolBondInvariants;
+  }
+};
+}  // namespace
+
+TEST_CASE("Generators that do not take an RDMol raise for one") {
+  const auto &mol = *testMolecules().front();
+  const RDMol rdmol = toRDMol(mol);
+  const ROMolAtomInvariants atoms;
+  const ROMolBondInvariants bonds;
+  const auto withAtoms = v2Morgan::getMorganGenerator<std::uint32_t>(
+      2, false, false, true, false, false, &atoms);
+  CHECK(std::unique_ptr<ExplicitBitVect>(withAtoms->getFingerprint(mol)));
+  CHECK_THROWS_WITH(
+      withAtoms->getFingerprint(rdmol),
+      ContainsSubstring("atom invariants generator does not take an RDMol"));
+  const auto withBonds = v2Morgan::getMorganGenerator<std::uint32_t>(
+      2, false, false, true, false, false, nullptr, &bonds);
+  CHECK_THROWS_WITH(
+      withBonds->getFingerprint(rdmol),
+      ContainsSubstring("bond invariants generator does not take an RDMol"));
+  const v2::FingerprintGenerator<std::uint32_t> environments(
+      new ROMolEnvironments, new v1Morgan::MorganArguments(2));
+  CHECK_THROWS_WITH(
+      environments.getFingerprint(rdmol),
+      ContainsSubstring("atom environment generator does not take an RDMol"));
 }
 
 TEST_CASE("v2 reads generators' JSON as v1 does") {
@@ -1079,13 +1143,14 @@ TEST_CASE("v2 reads generators' JSON as v1 does") {
     std::unique_ptr<V1Generator<std::uint64_t>> withFeatures(
         v1Morgan::getMorganGenerator<std::uint64_t>(2, false, false, true,
                                                     false, false, &features));
+    const auto read =
+        RDKit::v2::generatorFromJSON(RDKit::generatorToJSON(*withFeatures));
+    const RDMol rdmol = toRDMol(*testMolecules().front());
     CHECK_THROWS_WITH(
-        RDKit::v2::generatorFromJSON(RDKit::generatorToJSON(*withFeatures)),
+        read->getFingerprint(rdmol),
         ContainsSubstring("feature invariants need substructure matching"));
   }
   SECTION("JSON without arguments or an environment generator") {
-    // v1 dereferences the missing part (skearnes/rdkit#70), so only v2 reads
-    // this JSON.
     CHECK_THROWS_WITH(
         RDKit::v2::generatorFromJSON(
             R"({"atomEnvironmentGenerator":{"type":"MorganEnvGenerator"}})"),
@@ -1114,9 +1179,8 @@ TEST_CASE("Default generators' fingerprints match v1") {
   for (const auto &rdmol : rdmols) {
     mols.push_back(&rdmol);
   }
-  for (const FPType fpType :
-       {FPType::AtomPairFP, FPType::MorganFP, FPType::RDKitFP,
-        FPType::TopologicalTorsionFP}) {
+  for (const FPType fpType : {FPType::AtomPairFP, FPType::MorganFP,
+                              FPType::RDKitFP, FPType::TopologicalTorsionFP}) {
     INFO("fpType " << static_cast<int>(fpType));
     const auto v1SparseCounts = owned(getSparseCountFPBulk(v1Mols, fpType));
     const auto v1Sparse = owned(getSparseFPBulk(v1Mols, fpType));
@@ -1146,9 +1210,9 @@ TEST_CASE("Default generators' fingerprints match v1") {
   }
   const auto unknown = static_cast<FPType>(99);
   CHECK_THROWS_WITH(v2::getFP(rdmols.front(), unknown),
-                    "Fingerprint type not implemented for getFP");
+                    "Fingerprint type not implemented");
   CHECK_THROWS_WITH(v2::getSparseCountFPBulk(mols, unknown),
-                    "Fingerprint type not implemented for getSparseCountFP");
+                    "Fingerprint type not implemented");
 }
 
 TEST_CASE("Morgan fingerprints of many molecules", "[threads]") {

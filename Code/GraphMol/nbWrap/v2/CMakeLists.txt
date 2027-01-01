@@ -27,14 +27,14 @@ set_target_properties(v2rdmolfiles PROPERTIES OUTPUT_NAME rdmolfiles)
 rdkit_nanobind_extension(v2rdFingerprintGenerator
                          rdFingerprintGenerator.cpp
                          DEST Chem/v2
-                         LINK_LIBRARIES FingerprintsV2 Fingerprints GraphMol)
+                         LINK_LIBRARIES Fingerprints GraphMol)
 set_target_properties(v2rdFingerprintGenerator PROPERTIES
                       OUTPUT_NAME rdFingerprintGenerator)
 
 rdkit_nanobind_extension(v2rdCIPLabeler
                          rdCIPLabeler.cpp
                          DEST Chem/v2
-                         LINK_LIBRARIES CIPLabelerV2 CIPLabeler GraphMol)
+                         LINK_LIBRARIES CIPLabeler GraphMol)
 set_target_properties(v2rdCIPLabeler PROPERTIES OUTPUT_NAME rdCIPLabeler)
 
 # The v2 bindings compile without warnings, and these settings keep them so.

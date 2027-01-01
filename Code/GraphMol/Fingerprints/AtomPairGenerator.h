@@ -38,6 +38,8 @@ class RDKIT_FINGERPRINTS_EXPORT AtomPairAtomInvGenerator
 
   std::vector<std::uint32_t> *getAtomInvariants(
       const ROMol &mol) const override;
+  std::unique_ptr<std::vector<std::uint32_t>> getAtomInvariants(
+      const v2::RDMol &mol) const override;
 
   std::string infoString() const override;
   void toJSON(boost::property_tree::ptree &pt) const override;
@@ -131,6 +133,14 @@ class RDKIT_FINGERPRINTS_EXPORT AtomPairEnvGenerator
  public:
   std::vector<AtomEnvironment<OutputType> *> getEnvironments(
       const ROMol &mol, FingerprintArguments *arguments,
+      const std::vector<std::uint32_t> *fromAtoms,
+      const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
+      const AdditionalOutput *additionalOutput,
+      const std::vector<std::uint32_t> *atomInvariants,
+      const std::vector<std::uint32_t> *bondInvariants,
+      const bool hashResults = false) const override;
+  std::vector<std::unique_ptr<AtomEnvironment<OutputType>>> getEnvironments(
+      const v2::RDMol &mol, FingerprintArguments *arguments,
       const std::vector<std::uint32_t> *fromAtoms,
       const std::vector<std::uint32_t> *ignoreAtoms, const int confId,
       const AdditionalOutput *additionalOutput,

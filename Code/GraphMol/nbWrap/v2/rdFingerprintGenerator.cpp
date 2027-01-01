@@ -39,6 +39,14 @@ using namespace nb::literals;
 namespace RDKit::v2::python {
 namespace {
 
+//! The C++ type behind v2's Python generator classes. nanobind gives each C++
+//! type one Python class, and v1's module has those of FingerprintGenerator.
+template <typename OutputType>
+struct GeneratorHolder {
+  std::unique_ptr<FingerprintGenerator<OutputType>> generator;
+};
+using Generator64 = GeneratorHolder<std::uint64_t>;
+
 using Indices = std::unique_ptr<std::vector<std::uint32_t>>;
 
 //! Returns the integers in \c values, or null for None or an empty sequence,
@@ -167,9 +175,8 @@ void defineFingerprintMethod(Class &cls, const char *name, F &&f,
 //! args) runs the generator's method.
 template <typename OutputType, class Method>
 auto fingerprintMethod(Method method) {
-  return [method](const FingerprintGenerator<OutputType> &self,
-                  MolHolder &holder, nb::handle fromAtoms,
-                  nb::handle ignoreAtoms, int confId,
+  return [method](const GeneratorHolder<OutputType> &self, MolHolder &holder,
+                  nb::handle fromAtoms, nb::handle ignoreAtoms, int confId,
                   nb::handle customAtomInvariants,
                   nb::handle customBondInvariants,
                   nb::handle additionalOutput) {
@@ -177,7 +184,7 @@ auto fingerprintMethod(Method method) {
                        customAtomInvariants, customBondInvariants,
                        additionalOutput,
                        [&](const RDMol &mol, FingerprintFuncArguments &args) {
-                         return method(self, mol, args);
+                         return method(*self.generator, mol, args);
                        });
   };
 }
@@ -211,15 +218,15 @@ nb::list toList(Fingerprints &fingerprints) {
 //! mols, numThreads) runs the generator's method.
 template <typename OutputType, class Method>
 auto fingerprintsMethod(Method method) {
-  return [method](const FingerprintGenerator<OutputType> &self,
-                  nb::handle mols, int numThreads) {
+  return [method](const GeneratorHolder<OutputType> &self, nb::handle mols,
+                  int numThreads) {
     // The list keeps molecules that a generator yields alive.
     const nb::list molList(mols);
-    auto fingerprints = readMols(
-        toHolders(molList, "mols"),
-        [&](const std::vector<const RDMol *> &rdmols) {
-          return method(self, rdmols, numThreads);
-        });
+    auto fingerprints =
+        readMols(toHolders(molList, "mols"),
+                 [&](const std::vector<const RDMol *> &rdmols) {
+                   return method(*self.generator, rdmols, numThreads);
+                 });
     return nb::tuple(toList(fingerprints));
   };
 }
@@ -244,7 +251,8 @@ auto defaultFingerprints(Function function) {
 template <typename OutputType>
 void defineGenerator(nb::module_ &m, const char *name) {
   using Generator = FingerprintGenerator<OutputType>;
-  nb::class_<Generator> cls(
+  using Holder = GeneratorHolder<OutputType>;
+  nb::class_<Holder> cls(
       m, name,
       "Generates one style of fingerprint for v2 molecules, as "
       "rdFingerprintGenerator's generators do. Its options are v1's, and "
@@ -293,14 +301,14 @@ void defineGenerator(nb::module_ &m, const char *name) {
 
   defineFingerprintMethod(
       cls, "GetFingerprintAsNumPy",
-      [](const Generator &self, MolHolder &holder, nb::handle fromAtoms,
+      [](const Holder &self, MolHolder &holder, nb::handle fromAtoms,
          nb::handle ignoreAtoms, int confId, nb::handle customAtomInvariants,
          nb::handle customBondInvariants, nb::handle additionalOutput) {
         auto bits = fingerprint(
             holder, fromAtoms, ignoreAtoms, confId, customAtomInvariants,
             customBondInvariants, additionalOutput,
             [&self](const RDMol &mol, FingerprintFuncArguments &args) {
-              const auto fp = self.getFingerprint(mol, args);
+              const auto fp = self.generator->getFingerprint(mol, args);
               std::vector<std::uint8_t> values(fp->getNumBits());
               for (unsigned int i = 0; i < fp->getNumBits(); ++i) {
                 values[i] = fp->getBit(i) ? 1 : 0;
@@ -315,14 +323,14 @@ void defineGenerator(nb::module_ &m, const char *name) {
           fingerprintArguments);
   defineFingerprintMethod(
       cls, "GetCountFingerprintAsNumPy",
-      [](const Generator &self, MolHolder &holder, nb::handle fromAtoms,
+      [](const Holder &self, MolHolder &holder, nb::handle fromAtoms,
          nb::handle ignoreAtoms, int confId, nb::handle customAtomInvariants,
          nb::handle customBondInvariants, nb::handle additionalOutput) {
         auto counts = fingerprint(
             holder, fromAtoms, ignoreAtoms, confId, customAtomInvariants,
             customBondInvariants, additionalOutput,
             [&self](const RDMol &mol, FingerprintFuncArguments &args) {
-              const auto fp = self.getCountFingerprint(mol, args);
+              const auto fp = self.generator->getCountFingerprint(mol, args);
               std::vector<std::uint32_t> values(fp->getLength());
               for (const auto &[index, count] : fp->getNonzeroElements()) {
                 values[index] = count;
@@ -387,16 +395,18 @@ ARGUMENTS:
            manyArguments)
               .c_str());
 
-  cls.def("GetInfoString", &Generator::infoString,
-          "Returns a description of the generator and its settings.");
   cls.def(
-      "ToJSON", [](const Generator &self) { return generatorToJSON(self); },
+      "GetInfoString",
+      [](const Holder &self) { return self.generator->infoString(); },
+      "Returns a description of the generator and its settings.");
+  cls.def(
+      "ToJSON",
+      [](const Holder &self) { return generatorToJSON(*self.generator); },
       "Returns the generator as JSON. The text is what "
       "rdFingerprintGenerator's ToJSON returns for the same generator, so "
       "v1's and v2's FingerprintGeneratorFromJSON both read it.");
   cls.def(
-      "GetOptions",
-      [](Generator &self) { return self.getOptions(); },
+      "GetOptions", [](Holder &self) { return self.generator->getOptions(); },
       nb::rv_policy::reference_internal,
       "Returns the generator's options, as rdFingerprintGenerator's "
       "FingerprintOptions or the subclass for its fingerprint. Changes to "
@@ -431,10 +441,10 @@ void defineMorgan(nb::module_ &m) {
             radius, countSimulation, includeChirality, onlyNonzeroInvariants,
             toCountBounds(countBounds), fpSize, includeRedundantEnvironments,
             useBondTypes);
-        return MorganFingerprint::getMorganGenerator<std::uint64_t>(
+        return Generator64{MorganFingerprint::getMorganGenerator<std::uint64_t>(
             arguments,
             atomInvariantsGenerator ? atomInvariantsGenerator : &ringAtoms,
-            bondInvariantsGenerator);
+            bondInvariantsGenerator)};
       },
       "radius"_a = 3, "countSimulation"_a = false,
       "includeChirality"_a = false, "useBondTypes"_a = true,
@@ -518,8 +528,8 @@ void defineRDKitFP(nb::module_ &m) {
             minPath, maxPath, useHs, branchedPaths, useBondOrder,
             countSimulation, toCountBounds(countBounds), fpSize,
             numBitsPerFeature);
-        return RDKitFP::getRDKitFPGenerator<std::uint64_t>(
-            arguments, atomInvariantsGenerator);
+        return Generator64{RDKitFP::getRDKitFPGenerator<std::uint64_t>(
+            arguments, atomInvariantsGenerator)};
       },
       "minPath"_a = 1, "maxPath"_a = 7, "useHs"_a = true,
       "branchedPaths"_a = true, "useBondOrder"_a = true,
@@ -566,8 +576,8 @@ void defineAtomPair(nb::module_ &m) {
         const AtomPair::AtomPairArguments arguments(
             countSimulation, includeChirality, use2D, minDistance, maxDistance,
             toCountBounds(countBounds), fpSize);
-        return AtomPair::getAtomPairGenerator<std::uint64_t>(
-            arguments, atomInvariantsGenerator);
+        return Generator64{AtomPair::getAtomPairGenerator<std::uint64_t>(
+            arguments, atomInvariantsGenerator)};
       },
       "minDistance"_a = 1, "maxDistance"_a = RDKit::AtomPairs::maxPathLen - 1,
       "includeChirality"_a = false, "use2D"_a = true,
@@ -615,8 +625,9 @@ void defineTopologicalTorsion(nb::module_ &m) {
         const TopologicalTorsion::TopologicalTorsionArguments arguments(
             includeChirality, torsionAtomCount, countSimulation,
             toCountBounds(countBounds), fpSize);
-        return TopologicalTorsion::getTopologicalTorsionGenerator<
-            std::uint64_t>(arguments, atomInvariantsGenerator);
+        return Generator64{
+            TopologicalTorsion::getTopologicalTorsionGenerator<std::uint64_t>(
+                arguments, atomInvariantsGenerator)};
       },
       "includeChirality"_a = false, "torsionAtomCount"_a = 4,
       "countSimulation"_a = true, "countBounds"_a = nb::none(),
@@ -651,28 +662,38 @@ std::string defaultFingerprintsDoc(const char *kind, const char *v1Name) {
 void defineJSON(nb::module_ &m) {
   m.def(
       "FingerprintGeneratorFromJSON",
-      [](const std::string &json) { return generatorFromJSON(json); },
+      [](const std::string &json) {
+        return Generator64{generatorFromJSON(json)};
+      },
       "jsonString"_a,
       "Returns the generator that JSON from v1's or v2's ToJSON describes, "
       "with 64-bit bit IDs, as rdFingerprintGenerator's "
       "FingerprintGeneratorFromJSON does. Raises ValueError for JSON without "
-      "arguments or an environment generator, for a part with no type or an "
-      "unknown one, and for Morgan's feature invariants, which need "
-      "substructure matching.");
+      "arguments or an environment generator, and for a part with no type or "
+      "an unknown one.");
 }
 
 void defineDefaultFingerprints(nb::module_ &m) {
   m.def("GetSparseCountFPs",
-        defaultFingerprints(&RDKit::v2::getSparseCountFPBulk),
+        defaultFingerprints([](const auto &mols, FPType fpType) {
+          return getSparseCountFPBulk(mols, fpType);
+        }),
         "molecules"_a = nb::none(), "fpType"_a = FPType::MorganFP,
         defaultFingerprintsDoc("sparse count", "GetSparseCountFPs").c_str());
-  m.def("GetSparseFPs", defaultFingerprints(&RDKit::v2::getSparseFPBulk),
+  m.def("GetSparseFPs",
+        defaultFingerprints([](const auto &mols, FPType fpType) {
+          return getSparseFPBulk(mols, fpType);
+        }),
         "molecules"_a = nb::none(), "fpType"_a = FPType::MorganFP,
         defaultFingerprintsDoc("sparse bit", "GetSparseFPs").c_str());
-  m.def("GetCountFPs", defaultFingerprints(&RDKit::v2::getCountFPBulk),
+  m.def("GetCountFPs", defaultFingerprints([](const auto &mols, FPType fpType) {
+          return getCountFPBulk(mols, fpType);
+        }),
         "molecules"_a = nb::none(), "fpType"_a = FPType::MorganFP,
         defaultFingerprintsDoc("count", "GetCountFPs").c_str());
-  m.def("GetFPs", defaultFingerprints(&RDKit::v2::getFPBulk),
+  m.def("GetFPs", defaultFingerprints([](const auto &mols, FPType fpType) {
+          return getFPBulk(mols, fpType);
+        }),
         "molecules"_a = nb::none(), "fpType"_a = FPType::MorganFP,
         defaultFingerprintsDoc("bit", "GetFPs").c_str());
 }
@@ -691,17 +712,13 @@ NB_MODULE(rdFingerprintGenerator, m) {
       "ValueError there: run Chem.AssignStereochemistry on the v1 molecule "
       "before converting it, and rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels "
       "on the v2 molecule.";
-  // v2.Mol; v1's fingerprint types; and v1's AdditionalOutput and options,
-  // which v2 shares.
+  // v2.Mol; v1's fingerprint types; and v1's AdditionalOutput, options, and
+  // invariants generators, which v2 shares.
   nb::module_::import_("rdkit.Chem.v2.rdchem");
   nb::module_::import_("rdkit.DataStructs.cDataStructs");
-  nb::module_::import_("rdkit.Chem.rdFingerprintGenerator");
-  nb::class_<RDKit::v2::AtomInvariantsGenerator>(
-      m, "AtomInvariantsGenerator",
-      "Computes an invariant for each atom of a v2 molecule.");
-  nb::class_<RDKit::v2::BondInvariantsGenerator>(
-      m, "BondInvariantsGenerator",
-      "Computes an invariant for each bond of a v2 molecule.");
+  const auto v1 = nb::module_::import_("rdkit.Chem.rdFingerprintGenerator");
+  m.attr("AtomInvariantsGenerator") = v1.attr("AtomInvariantsGenerator");
+  m.attr("BondInvariantsGenerator") = v1.attr("BondInvariantsGenerator");
   RDKit::v2::python::defineGenerator<std::uint32_t>(m,
                                                     "FingerprintGenerator32");
   RDKit::v2::python::defineGenerator<std::uint64_t>(m,

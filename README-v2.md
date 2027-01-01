@@ -21,7 +21,7 @@ v1's molecule, `ROMol` (and `RWMol`), is a graph of `Atom` and `Bond` objects. v
 
 ## What v2 adds
 
-v2's code is in the `RDKit::v2` namespace, in `V2/` directories beside v1's (`Code/GraphMol/V2/`, `Code/GraphMol/SmilesParse/V2/`, and so on). The `GraphMol` library includes `Code/GraphMol/V2/`; the others build libraries on top of v1's.
+v2's code is in the `RDKit::v2` namespace, in `V2/` directories beside v1's (`Code/GraphMol/V2/`, `Code/GraphMol/SmilesParse/V2/`, and so on). The `GraphMol` library includes `Code/GraphMol/V2/`. Most of the others hold only headers, which name the `RDMol` overloads in v1's libraries.
 
 - `RDMol` (`Code/GraphMol/V2/RDMol.h`): atoms and bonds as records addressed by index, with compressed adjacency lists, conformers in one buffer, and properties stored per property.
 - Handles (`AtomHandle` and `BondHandle` in `Code/GraphMol/V2/MolAccess.h`): an atom or bond as its molecule and an index, with v1's member names. `RDMol`'s `atoms()`, `bonds()`, `atomNeighbors()`, and `atomBonds()` return them, and the shared bodies read and edit both molecule types through them.

@@ -19,6 +19,9 @@
 namespace RDKit {
 
 class ROMol;
+namespace v2 {
+class RDMol;
+}
 
 namespace CIPLabeler_detail {
 RDKIT_CIPLABELER_EXPORT bool decrementRemainingCallCountAndCheck();
@@ -67,6 +70,9 @@ class RDKIT_CIPLABELER_EXPORT MaxIterationsExceeded
  */
 RDKIT_CIPLABELER_EXPORT void assignCIPLabels(
     ROMol &mol, unsigned int maxRecursiveIterations = 0);
+//! \overload
+RDKIT_CIPLABELER_EXPORT void assignCIPLabels(
+    v2::RDMol &mol, unsigned int maxRecursiveIterations = 0);
 
 /**
  * Overload that allows selecting which atoms and/or bonds will be labeled.
@@ -96,6 +102,11 @@ RDKIT_CIPLABELER_EXPORT void assignCIPLabels(
  */
 RDKIT_CIPLABELER_EXPORT void assignCIPLabels(
     ROMol &mol, const boost::dynamic_bitset<> &atoms,
+    const boost::dynamic_bitset<> &bonds,
+    unsigned int maxRecursiveIterations = 0);
+//! \overload
+RDKIT_CIPLABELER_EXPORT void assignCIPLabels(
+    v2::RDMol &mol, const boost::dynamic_bitset<> &atoms,
     const boost::dynamic_bitset<> &bonds,
     unsigned int maxRecursiveIterations = 0);
 

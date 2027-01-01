@@ -41,41 +41,36 @@
 #include <GraphMol/MolAccess.h>
 
 #include "CIPLabeler.h"
-#include "TooManyNodesException.h"
+#include "Digraph.h"
 #include "rules/Pairlist.h"
-#include "Shared/CIPLabeler.h"
+#include "rules/Rule1a.h"
+#include "rules/Rule2.h"
+#include "rules/Rule6.h"
+#include "rules/Rules.h"
+
+#include "CIPMol.h"
 
 using namespace RDKit;
 using namespace RDKit::CIPLabeler;
 
-// The labeler's internals, built for ROMol as CIPLabeler.cpp builds them.
-using CIPMol = Shared::CIPLabeling::CIPMol<ROMol>;
-using Digraph = Shared::CIPLabeling::Digraph<ROMol>;
-using Edge = Shared::CIPLabeling::Edge<ROMol>;
-using Node = Shared::CIPLabeling::Node<ROMol>;
-using Rule1a = Shared::CIPLabeling::Rule1a<ROMol>;
-using Rule2 = Shared::CIPLabeling::Rule2<ROMol>;
-using Rule6 = Shared::CIPLabeling::Rule6<ROMol>;
-using Rules = Shared::CIPLabeling::Rules<ROMol>;
-using SequenceRule = Shared::CIPLabeling::SequenceRule<ROMol>;
-using Sort = Shared::CIPLabeling::Sort<ROMol>;
-
-// The digraph keeps a reference to the molecule it expands, which it edits.
-static_assert(std::is_constructible_v<Digraph, CIPMol &, Atom *>);
-static_assert(!std::is_constructible_v<Digraph, const CIPMol &, Atom *>);
-static_assert(!std::is_constructible_v<Digraph, CIPMol &&, Atom *>);
+static_assert(std::is_constructible_v<Digraph<ROMol>, CIPMol<ROMol> &,
+                                      AtomHandle<ROMol>>);
+static_assert(!std::is_constructible_v<Digraph<ROMol>, CIPMol<ROMol> &&,
+                                       AtomHandle<ROMol>>);
+static_assert(!std::is_constructible_v<Digraph<ROMol>, const CIPMol<ROMol> &&,
+                                       AtomHandle<ROMol>>);
 
 TEST_CASE("Rules eagerly initializes its composite sorter", "[accurateCIP]") {
-  const Rule1a standaloneRule;
+  const Rule1a<ROMol> standaloneRule;
   REQUIRE(standaloneRule.getSorter());
   CHECK(standaloneRule.getSorter()->getRules() ==
-        std::vector<const SequenceRule *>{&standaloneRule});
+        std::vector<const SequenceRule<ROMol> *>{&standaloneRule});
 
-  const Rules rules({new Rule1a});
+  const Rules<ROMol> rules({new Rule1a<ROMol>});
 
   REQUIRE(rules.getSorter());
   CHECK(rules.getSorter()->getRules() ==
-        std::vector<const SequenceRule *>{&rules});
+        std::vector<const SequenceRule<ROMol> *>{&rules});
 }
 
 TEST_CASE("Descriptor lists", "[accurateCIP]") {
@@ -121,16 +116,16 @@ TEST_CASE("Iteration limit includes the preliminary pass",
   // standalone rule comparisons on the same thread.
   auto comparisonMol = "COC"_smiles;
   REQUIRE(comparisonMol);
-  CIPMol cipmol(*comparisonMol);
+  CIPLabeler::CIPMol<ROMol> cipmol(*comparisonMol);
   Digraph digraph(cipmol, cipmol.getAtom(1));
   auto origin = digraph.getOriginalRoot();
   auto edges = origin->getEdges();
-  Rule1a rule;
+  Rule1a<ROMol> rule;
   CHECK_NOTHROW(rule.getSorter()->prioritize(origin, edges));
 }
 
-void check_incoming_edge_count(Node *root) {
-  auto queue = std::list<Node *>({root});
+void check_incoming_edge_count(Node<ROMol> *root) {
+  auto queue = std::list<Node<ROMol> *>({root});
 
   for (const auto &node : queue) {
     int incoming_edges = 0;
@@ -153,8 +148,8 @@ void check_incoming_edge_count(Node *root) {
   }
 }
 
-void expandAll(Digraph &g) {
-  auto queue = std::list<Node *>({g.getOriginalRoot()});
+void expandAll(Digraph<ROMol> &g) {
+  auto queue = std::list<Node<ROMol> *>({g.getOriginalRoot()});
 
   for (const auto &node : queue) {
     for (const auto &e : node->getEdges()) {
@@ -171,7 +166,7 @@ void expandAll(Digraph &g) {
 TEST_CASE("Digraph", "[accurateCIP]") {
   auto mol =
       R"(CC1(OC2=C(C=3NC[C@@]4(C3C=C2)C([C@@H]5C[C@@]67C(N([C@]5(C4)CN6CC[C@@]7(C)O)C)=O)(C)C)OC=C1)C)"_smiles;  // VS040
-  CIPMol cipmol(*mol);
+  CIPLabeler::CIPMol<ROMol> cipmol(*mol);
 
   auto initial_root_idx = 1u;
   auto initial_root_atom = cipmol.getAtom(initial_root_idx);
@@ -190,7 +185,7 @@ TEST_CASE("Digraph", "[accurateCIP]") {
   auto new_root_nodes = g.getNodes(new_root_atom);
   CHECK(new_root_nodes.size() == 104);
 
-  Node *new_root_node = *new_root_nodes.begin();
+  Node<ROMol> *new_root_node = *new_root_nodes.begin();
   for (const auto &node : new_root_nodes) {
     if (!node->isDuplicate() &&
         node->getDistance() > new_root_node->getDistance()) {
@@ -221,7 +216,7 @@ TEST_CASE("Digraph safety limits", "[accurateCIP]") {
       }
     }
 
-    CIPMol cipmol(mol);
+    CIPLabeler::CIPMol<ROMol> cipmol(mol);
     Digraph graph(cipmol, cipmol.getAtom(0));
     expandAll(graph);
 
@@ -234,17 +229,17 @@ TEST_CASE("Digraph safety limits", "[accurateCIP]") {
 
   SECTION("node cap applies to each insertion") {
     auto mol = "C"_smiles;
-    CIPMol cipmol(*mol);
+    CIPLabeler::CIPMol<ROMol> cipmol(*mol);
     Digraph graph(cipmol, cipmol.getAtom(0));
 
     constexpr auto max_node_count = 100000;
     for (auto i = 1; i < max_node_count; ++i) {
       graph.addNode({}, nullptr, boost::rational<int>(1), 1,
-                    Node::IMPL_HYDROGEN);
+                    Node<ROMol>::IMPL_HYDROGEN);
     }
     CHECK(graph.getNumNodes() == max_node_count);
     CHECK_THROWS_AS(graph.addNode({}, nullptr, boost::rational<int>(1), 1,
-                                  Node::IMPL_HYDROGEN),
+                                  Node<ROMol>::IMPL_HYDROGEN),
                     TooManyNodesException);
     CHECK(graph.getNumNodes() == max_node_count);
   }
@@ -253,9 +248,9 @@ TEST_CASE("Digraph safety limits", "[accurateCIP]") {
 TEST_CASE("Mancude fractional atomic numbers", "[accurateCIP]") {
   SECTION("negative resonance component gets one final fraction") {
     auto mol = "[CH-]1C=CC=C1"_smiles;
-    CIPMol cipmol(*mol);
+    CIPLabeler::CIPMol<ROMol> cipmol(*mol);
 
-    for (const auto atom : mol->atoms()) {
+    for (const auto atom : cipmol.atoms()) {
       const auto &frac = cipmol.getFractionalAtomicNum(atom);
       CHECK(frac.numerator() == 24);
       CHECK(frac.denominator() == 5);
@@ -266,9 +261,9 @@ TEST_CASE("Mancude fractional atomic numbers", "[accurateCIP]") {
 
   SECTION("unreduced denominator remains available to graph expansion") {
     auto mol = "[CH-]1C=C1"_smiles;
-    CIPMol cipmol(*mol);
+    CIPLabeler::CIPMol<ROMol> cipmol(*mol);
 
-    for (const auto atom : mol->atoms()) {
+    for (const auto atom : cipmol.atoms()) {
       const auto &frac = cipmol.getFractionalAtomicNum(atom);
       CHECK(frac.numerator() == 12);
       CHECK(frac.denominator() == 3);
@@ -277,7 +272,7 @@ TEST_CASE("Mancude fractional atomic numbers", "[accurateCIP]") {
     }
 
     Digraph graph(cipmol, cipmol.getAtom(1));
-    Node *negative_node = nullptr;
+    Node<ROMol> *negative_node = nullptr;
     for (const auto edge : graph.getOriginalRoot()->getEdges()) {
       if (edge->isBeg(graph.getOriginalRoot()) &&
           edge->getEnd()->getAtom() == cipmol.getAtom(0) &&
@@ -291,7 +286,8 @@ TEST_CASE("Mancude fractional atomic numbers", "[accurateCIP]") {
     int bond_duplicates = 0;
     for (const auto edge : negative_node->getEdges()) {
       const auto end = edge->getEnd();
-      if (edge->isBeg(negative_node) && end->isSet(Node::BOND_DUPLICATE)) {
+      if (edge->isBeg(negative_node) &&
+          end->isSet(Node<ROMol>::BOND_DUPLICATE)) {
         ++bond_duplicates;
         CHECK(end->getAtomicNumFraction() == boost::rational<int>(4, 1));
       }
@@ -301,7 +297,7 @@ TEST_CASE("Mancude fractional atomic numbers", "[accurateCIP]") {
 
   SECTION("typed atom outside the ring two-core is relaxed") {
     auto mol = "[N-]1CCC1"_smiles;
-    CIPMol cipmol(*mol);
+    CIPLabeler::CIPMol<ROMol> cipmol(*mol);
 
     const auto &frac = cipmol.getFractionalAtomicNum(cipmol.getAtom(0));
     CHECK(frac.numerator() == 7);
@@ -314,7 +310,7 @@ TEST_CASE("Mancude fractional atomic numbers", "[accurateCIP]") {
 TEST_CASE("Rule1a", "[accurateCIP]") {
   SECTION("Compare equal") {
     auto mol = "COC"_smiles;
-    CIPMol cipmol(*mol);
+    CIPLabeler::CIPMol<ROMol> cipmol(*mol);
     Digraph g(cipmol, cipmol.getAtom(1));
     auto origin = g.getOriginalRoot();
 
@@ -322,7 +318,7 @@ TEST_CASE("Rule1a", "[accurateCIP]") {
     REQUIRE(frac.numerator() == 8);
     REQUIRE(frac.denominator() == 1);
 
-    Rule1a rule;
+    Rule1a<ROMol> rule;
 
     auto edges = origin->getEdges();
     REQUIRE(edges.size() == 2);
@@ -335,7 +331,7 @@ TEST_CASE("Rule1a", "[accurateCIP]") {
 
   SECTION("Compare different") {
     auto mol = "CON"_smiles;
-    CIPMol cipmol(*mol);
+    CIPLabeler::CIPMol<ROMol> cipmol(*mol);
     Digraph g(cipmol, cipmol.getAtom(1));
     auto origin = g.getOriginalRoot();
 
@@ -343,7 +339,7 @@ TEST_CASE("Rule1a", "[accurateCIP]") {
     REQUIRE(frac.numerator() == 8);
     REQUIRE(frac.denominator() == 1);
 
-    Rule1a rule;
+    Rule1a<ROMol> rule;
 
     auto edges = origin->getEdges();
     REQUIRE(edges.size() == 2);
@@ -367,7 +363,7 @@ TEST_CASE("Rule1a", "[accurateCIP]") {
 TEST_CASE("Rule2", "[accurateCIP]") {
   SECTION("Compare equal") {
     auto mol = "COC"_smiles;
-    CIPMol cipmol(*mol);
+    CIPLabeler::CIPMol<ROMol> cipmol(*mol);
     Digraph g(cipmol, cipmol.getAtom(1));
     auto origin = g.getOriginalRoot();
 
@@ -375,7 +371,7 @@ TEST_CASE("Rule2", "[accurateCIP]") {
     REQUIRE(frac.numerator() == 8);
     REQUIRE(frac.denominator() == 1);
 
-    Rule2 rule;
+    Rule2<ROMol> rule;
 
     auto edges = origin->getEdges();
     REQUIRE(edges.size() == 2);
@@ -388,7 +384,7 @@ TEST_CASE("Rule2", "[accurateCIP]") {
 
   SECTION("Compare different: Zero Mass Num") {
     auto mol = "CO[13C]"_smiles;
-    CIPMol cipmol(*mol);
+    CIPLabeler::CIPMol<ROMol> cipmol(*mol);
     Digraph g(cipmol, cipmol.getAtom(1));
     auto origin = g.getOriginalRoot();
 
@@ -396,7 +392,7 @@ TEST_CASE("Rule2", "[accurateCIP]") {
     REQUIRE(frac.numerator() == 8);
     REQUIRE(frac.denominator() == 1);
 
-    Rule2 rule;
+    Rule2<ROMol> rule;
 
     auto edges = origin->getEdges();
     REQUIRE(edges.size() == 2);
@@ -413,7 +409,7 @@ TEST_CASE("Rule2", "[accurateCIP]") {
 
   SECTION("Compare different: Non-Zero Mass Num") {
     auto mol = "[13C]O[14C]"_smiles;
-    CIPMol cipmol(*mol);
+    CIPLabeler::CIPMol<ROMol> cipmol(*mol);
     Digraph g(cipmol, cipmol.getAtom(1));
     auto origin = g.getOriginalRoot();
 
@@ -421,7 +417,7 @@ TEST_CASE("Rule2", "[accurateCIP]") {
     REQUIRE(frac.numerator() == 8);
     REQUIRE(frac.denominator() == 1);
 
-    Rule2 rule;
+    Rule2<ROMol> rule;
 
     auto edges = origin->getEdges();
     REQUIRE(edges.size() == 2);
@@ -438,14 +434,14 @@ TEST_CASE("Rule2", "[accurateCIP]") {
 
   SECTION("Unknown isotope falls back to its mass number") {
     auto mol = "[999C]O[14C]"_smiles;
-    CIPMol cipmol(*mol);
+    CIPLabeler::CIPMol<ROMol> cipmol(*mol);
     Digraph g(cipmol, cipmol.getAtom(1));
     auto origin = g.getOriginalRoot();
     auto edges = origin->getEdges();
     REQUIRE(edges.size() == 2);
 
-    Edge *unknown = nullptr;
-    Edge *known = nullptr;
+    Edge<ROMol> *unknown = nullptr;
+    Edge<ROMol> *known = nullptr;
     for (auto edge : edges) {
       if (edge->getEnd()->getMassNum() == 999) {
         unknown = edge;
@@ -457,7 +453,7 @@ TEST_CASE("Rule2", "[accurateCIP]") {
     REQUIRE(known);
     CHECK(unknown->getEnd()->getAtomicMass() == Catch::Approx(999.0));
 
-    Rule2 rule;
+    Rule2<ROMol> rule;
     CHECK(rule.compare(unknown, known) > 0);
     CHECK(rule.compare(known, unknown) < 0);
   }
@@ -1877,13 +1873,13 @@ TEST_CASE("GitHub #9516: update return values for Rule 6") {
   auto mol = "C(C)(F)Cl"_smiles;
   REQUIRE(mol);
 
-  CIPMol cipmol(*mol);
-  Digraph digraph(cipmol, mol->getAtomWithIdx(0));
+  CIPMol<ROMol> cipmol(*mol);
+  Digraph<ROMol> digraph(cipmol, cipmol.getAtom(0));
   auto root = digraph.getCurrentRoot();
   auto edges = root->getEdges();
 
-  const auto findEdgeTo = [&mol, &edges](unsigned int atomIdx) {
-    const auto atom = mol->getAtomWithIdx(atomIdx);
+  const auto findEdgeTo = [&cipmol, &edges](unsigned int atomIdx) {
+    const auto atom = cipmol.getAtom(atomIdx);
     const auto iter = std::ranges::find_if(
         edges, [atom](auto edge) { return edge->getEnd()->getAtom() == atom; });
     REQUIRE(iter != edges.end());
@@ -1893,14 +1889,14 @@ TEST_CASE("GitHub #9516: update return values for Rule 6") {
   const auto otherEdge = findEdgeTo(2);
   digraph.setRule6Ref(refEdge->getEnd()->getAtom());
 
-  const Rule6 rule;
+  const Rule6<ROMol> rule;
   CHECK(rule.compare(refEdge, otherEdge) == +2);
   CHECK(rule.compare(otherEdge, refEdge) == -2);
 
-  Sort sorter(&rule);
-  std::vector<Edge *> toSort{otherEdge, refEdge};
+  Sort<ROMol> sorter(&rule);
+  std::vector<Edge<ROMol> *> toSort{otherEdge, refEdge};
   const auto priority = sorter.prioritize(root, toSort, false);
   CHECK(priority.isUnique());
   CHECK(priority.isPseudoAsymetric());
-  CHECK(toSort == std::vector<Edge *>{refEdge, otherEdge});
+  CHECK(toSort == std::vector<Edge<ROMol> *>{refEdge, otherEdge});
 }

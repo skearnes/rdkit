@@ -10,10 +10,8 @@
 
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolAccess.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/Fingerprints/FingerprintUtil.h>
-#include <GraphMol/Fingerprints/Shared/AtomPairGenerator.h>
-#include <GraphMol/Fingerprints/Shared/FingerprintUtil.h>
-#include <GraphMol/Fingerprints/Shared/RDKitFPGenerator.h>
 #include <GraphMol/Subgraphs/Subgraphs.h>
 #include <RDGeneral/hash/hash.hpp>
 #include <boost/dynamic_bitset.hpp>
@@ -21,7 +19,7 @@
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
 #include <GraphMol/Chirality.h>
-#include <GraphMol/CIPLabeler/CIPLabeler.h>
+#include <GraphMol/Fingerprints/CIPLabels.h>
 #include <algorithm>
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/flyweight.hpp>
@@ -43,27 +41,84 @@
 #include <RDGeneral/types.h>
 
 namespace RDKit {
+using Shared::AtomHandle;
+using Shared::BondHandle;
+using Shared::MolHandle;
+
 namespace AtomPairs {
+namespace {
+unsigned int piElectrons(AtomHandle<const ROMol> atom) {
+  return numPiElectrons(*atom.descriptor());
+}
+unsigned int piElectrons(AtomHandle<const v2::RDMol> atom) {
+  return v2::numPiElectrons(atom.mol(), atom.getIdx());
+}
+}  // namespace
+
+template <class Mol>
+std::uint32_t getAtomCode(AtomHandle<Mol> atom, unsigned int branchSubtract,
+                          bool includeChirality) {
+  PRECONDITION(atom, "no atom");
+  std::uint32_t code;
+
+  unsigned int numBranches = 0;
+  if (atom->getDegree() > branchSubtract) {
+    numBranches = atom->getDegree() - branchSubtract;
+  }
+
+  code = numBranches % maxNumBranches;
+  unsigned int nPi = piElectrons(atom) % maxNumPi;
+  code |= nPi << numBranchBits;
+
+  unsigned int typeIdx = 0;
+  unsigned int nTypes = 1 << numTypeBits;
+  while (typeIdx < nTypes) {
+    if (atomNumberTypes[typeIdx] ==
+        static_cast<unsigned int>(atom->getAtomicNum())) {
+      break;
+    } else if (atomNumberTypes[typeIdx] >
+               static_cast<unsigned int>(atom->getAtomicNum())) {
+      typeIdx = nTypes;
+      break;
+    }
+    ++typeIdx;
+  }
+  if (typeIdx == nTypes) {
+    --typeIdx;
+  }
+  code |= typeIdx << (numBranchBits + numPiBits);
+  if (includeChirality) {
+    // if we aren't using legacy stereo, we need to compute the CIP codes
+    if (detail::usesCIPLabeler(atom->mol()) &&
+        atom->getChiralTag() != Atom::CHI_UNSPECIFIED) {
+      detail::ensureCIPLabels(atom->mol());
+    }
+    std::string cipCode;
+    if (atom->getPropIfPresent(common_properties::_CIPCode, cipCode)) {
+      std::uint32_t offset = numBranchBits + numPiBits + numTypeBits;
+      if (cipCode == "R") {
+        code |= 1 << offset;
+      } else if (cipCode == "S") {
+        code |= 2 << offset;
+      }
+    }
+  }
+  POSTCONDITION(code < static_cast<std::uint32_t>(
+                           1 << (codeSize + (includeChirality ? 2 : 0))),
+                "code exceeds number of bits");
+  return code;
+};
+template std::uint32_t getAtomCode(AtomHandle<const ROMol>, unsigned int, bool);
+template std::uint32_t getAtomCode(AtomHandle<const v2::RDMol>, unsigned int,
+                                   bool);
 
 std::uint32_t getAtomCode(const Atom *atom, unsigned int branchSubtract,
                           bool includeChirality) {
   PRECONDITION(atom, "no atom");
-  const unsigned int degree = atom->getDegree();
-  const unsigned int numPi = numPiElectrons(*atom);
-  std::string cipCode;
-  if (includeChirality) {
-    // if we aren't using legacy stereo, we need to compute the CIP codes
-    if (!Chirality::getUseLegacyStereoPerception() &&
-        atom->getChiralTag() != Atom::CHI_UNSPECIFIED &&
-        !atom->getOwningMol().hasProp(common_properties::_CIPComputed)) {
-      CIPLabeler::assignCIPLabels(atom->getOwningMol());
-    }
-    atom->getPropIfPresent(common_properties::_CIPCode, cipCode);
-  }
-  return Shared::AtomPairFingerprint::atomCode(
-      degree, numPi, static_cast<unsigned int>(atom->getAtomicNum()),
-      branchSubtract, includeChirality, cipCode);
-};
+  return getAtomCode(
+      AtomHandle<const ROMol>{Shared::detail::owningMolOrEmpty(atom), atom},
+      branchSubtract, includeChirality);
+}
 
 std::uint32_t getAtomPairCode(std::uint32_t codeI, std::uint32_t codeJ,
                               unsigned int dist, bool includeChirality) {
@@ -219,10 +274,43 @@ void getFeatureInvariants(const ROMol &mol, std::vector<uint32_t> &invars,
   }
 }  // end of getFeatureInvariants()
 
+namespace {
+template <class Mol>
+void getConnectivityInvariants(MolHandle<Mol> mol,
+                               std::vector<uint32_t> &invars,
+                               bool includeRingMembership) {
+  unsigned int nAtoms = mol.getNumAtoms();
+  PRECONDITION(invars.size() >= nAtoms, "vector too small");
+  gboost::hash<std::vector<uint32_t>> vectHasher;
+  for (unsigned int i = 0; i < nAtoms; ++i) {
+    const auto atom = mol.getAtomWithIdx(i);
+    std::vector<uint32_t> components;
+    components.push_back(atom->getAtomicNum());
+    components.push_back(atom->getTotalDegree());
+    components.push_back(atom->getTotalNumHs(true));
+    components.push_back(atom->getFormalCharge());
+    int deltaMass = static_cast<int>(
+        atom->getMass() -
+        PeriodicTable::getTable()->getAtomicWeight(atom->getAtomicNum()));
+    components.push_back(deltaMass);
+
+    if (includeRingMembership &&
+        mol.getRingInfo()->numAtomRings(atom->getIdx())) {
+      components.push_back(1);
+    }
+    invars[i] = vectHasher(components);
+  }
+}  // end of getConnectivityInvariants()
+}  // namespace
+
 void getConnectivityInvariants(const ROMol &mol, std::vector<uint32_t> &invars,
                                bool includeRingMembership) {
-  Shared::FingerprintUtil::getConnectivityInvariants(mol, invars,
-                                                     includeRingMembership);
+  getConnectivityInvariants(MolHandle(mol), invars, includeRingMembership);
+}
+void getConnectivityInvariants(const v2::RDMol &mol,
+                               std::vector<uint32_t> &invars,
+                               bool includeRingMembership) {
+  getConnectivityInvariants(MolHandle(mol), invars, includeRingMembership);
 }
 
 }  // namespace MorganFingerprints
@@ -231,22 +319,211 @@ namespace RDKitFPUtils {
 
 void buildDefaultRDKitFingerprintAtomInvariants(
     const ROMol &mol, std::vector<std::uint32_t> &lAtomInvariants) {
-  Shared::RDKitFingerprint::defaultAtomInvariants(mol, lAtomInvariants);
+  lAtomInvariants.clear();
+  lAtomInvariants.reserve(mol.getNumAtoms());
+  for (const auto atom : mol.atoms()) {
+    unsigned int aHash = (atom->getAtomicNum() % 128) << 1 |
+                         static_cast<unsigned int>(atom->getIsAromatic());
+    lAtomInvariants.push_back(aHash);
+  }
 }
+
+namespace {
+template <class Mol>
+void findPaths(const Mol &mol, INT_PATH_LIST_MAP &allPaths,
+               const std::vector<std::uint32_t> *fromAtoms, bool branchedPaths,
+               bool useHs, unsigned int minPath, unsigned int maxPath,
+               boost::dynamic_bitset<> *ignoreAtoms) {
+  PRECONDITION(!ignoreAtoms || ignoreAtoms->size() == mol.getNumAtoms(),
+               "bad ignoreAtoms size");
+  if (!fromAtoms) {
+    if (branchedPaths) {
+      int rootedAtAtom = -1;
+      allPaths = findAllSubgraphsOfLengthsMtoN(mol, minPath, maxPath, useHs,
+                                               rootedAtAtom, ignoreAtoms);
+    } else {
+      bool useBonds = true;
+      int rootedAtAtom = -1;
+      bool onlyShortestPaths = false;
+      allPaths = findAllPathsOfLengthsMtoN(mol, minPath, maxPath, useBonds,
+                                           useHs, rootedAtAtom,
+                                           onlyShortestPaths, ignoreAtoms);
+    }
+  } else {
+    for (auto aidx : *fromAtoms) {
+      INT_PATH_LIST_MAP tPaths;
+      if (branchedPaths) {
+        tPaths = findAllSubgraphsOfLengthsMtoN(mol, minPath, maxPath, useHs,
+                                               aidx, ignoreAtoms);
+      } else {
+        bool useBonds = true;
+        bool onlyShortestPaths = false;
+        tPaths =
+            findAllPathsOfLengthsMtoN(mol, minPath, maxPath, useBonds, useHs,
+                                      aidx, onlyShortestPaths, ignoreAtoms);
+      }
+      for (INT_PATH_LIST_MAP::const_iterator tpit = tPaths.begin();
+           tpit != tPaths.end(); ++tpit) {
+#ifdef VERBOSE_FINGERPRINTING
+        std::cerr << "paths from " << aidx << " size: " << tpit->first
+                  << std::endl;
+        for (auto path : tpit->second) {
+          std::cerr << " path: ";
+          std::copy(path.begin(), path.end(),
+                    std::ostream_iterator<int>(std::cerr, ", "));
+          std::cerr << std::endl;
+        }
+#endif
+
+        allPaths[tpit->first].insert(allPaths[tpit->first].begin(),
+                                     tpit->second.begin(), tpit->second.end());
+      }
+    }
+  }
+}
+
+const Bond *cached(BondHandle<const ROMol> bond) { return bond.descriptor(); }
+BondHandle<const v2::RDMol> cached(BondHandle<const v2::RDMol> bond) {
+  return bond;
+}
+
+template <class Mol, class CachedBond>
+void findQueryBonds(MolHandle<Mol> mol, std::vector<CachedBond> &bondCache,
+                    std::vector<short> &isQueryBond) {
+  bondCache.resize(mol.getNumBonds());
+  for (const auto bond : mol.bonds()) {
+    isQueryBond[bond->getIdx()] = 0x0;
+    bondCache[bond->getIdx()] = cached(bond);
+    if (bond->isComplexQuery()) {
+      isQueryBond[bond->getIdx()] = 0x1;
+    }
+    if (bond->getBeginAtom()->isComplexQuery()) {
+      isQueryBond[bond->getIdx()] |= 0x2;
+    }
+    if (bond->getEndAtom()->isComplexQuery()) {
+      isQueryBond[bond->getIdx()] |= 0x4;
+    }
+  }
+}
+
+template <class Mol, class CachedBond>
+std::vector<unsigned int> hashBonds(
+    const Mol &mol, boost::dynamic_bitset<> &atomsInPath,
+    const std::vector<CachedBond> &bondCache,
+    const std::vector<short> &isQueryBond, const PATH_TYPE &path,
+    bool useBondOrder, const std::vector<std::uint32_t> *atomInvariants) {
+  PRECONDITION(!atomInvariants || atomInvariants->size() >= mol.getNumAtoms(),
+               "bad atomInvariants size");
+
+  std::vector<unsigned int> bondHashes;
+  atomsInPath.reset();
+  bool queryInPath = false;
+  std::vector<unsigned int> atomDegrees(mol.getNumAtoms(), 0);
+  for (unsigned int i = 0; i < path.size() && !queryInPath; ++i) {
+    const auto &bi = bondCache[path[i]];
+    CHECK_INVARIANT(bi, "bond not in cache");
+    atomDegrees[bi->getBeginAtomIdx()]++;
+    atomDegrees[bi->getEndAtomIdx()]++;
+    atomsInPath.set(bi->getBeginAtomIdx());
+    atomsInPath.set(bi->getEndAtomIdx());
+    if (isQueryBond[path[i]]) {
+      queryInPath = true;
+    }
+  }
+  if (queryInPath) {
+    return bondHashes;
+  }
+
+  // -----------------
+  // calculate the bond hashes:
+  std::vector<unsigned int> bondNbrs(path.size(), 0);
+  bondHashes.reserve(path.size() + 1);
+
+  for (unsigned int i = 0; i < path.size(); ++i) {
+    const auto &bi = bondCache[path[i]];
+#ifdef REPORT_FP_STATS
+    if (std::find(atomsToUse.begin(), atomsToUse.end(),
+                  bi->getBeginAtomIdx()) == atomsToUse.end()) {
+      atomsToUse.push_back(bi->getBeginAtomIdx());
+    }
+    if (std::find(atomsToUse.begin(), atomsToUse.end(), bi->getEndAtomIdx()) ==
+        atomsToUse.end()) {
+      atomsToUse.push_back(bi->getEndAtomIdx());
+    }
+#endif
+    for (unsigned int j = i + 1; j < path.size(); ++j) {
+      const auto &bj = bondCache[path[j]];
+      if (bi->getBeginAtomIdx() == bj->getBeginAtomIdx() ||
+          bi->getBeginAtomIdx() == bj->getEndAtomIdx() ||
+          bi->getEndAtomIdx() == bj->getBeginAtomIdx() ||
+          bi->getEndAtomIdx() == bj->getEndAtomIdx()) {
+        ++bondNbrs[i];
+        ++bondNbrs[j];
+      }
+    }
+#ifdef VERBOSE_FINGERPRINTING
+    std::cerr << "   bond(" << i << "):" << bondNbrs[i] << std::endl;
+#endif
+    // we have the count of neighbors for bond bi, compute its hash:
+    unsigned int a1Hash = (*atomInvariants)[bi->getBeginAtomIdx()];
+    unsigned int a2Hash = (*atomInvariants)[bi->getEndAtomIdx()];
+    unsigned int deg1 = atomDegrees[bi->getBeginAtomIdx()];
+    unsigned int deg2 = atomDegrees[bi->getEndAtomIdx()];
+    if (a1Hash < a2Hash) {
+      std::swap(a1Hash, a2Hash);
+      std::swap(deg1, deg2);
+    } else if (a1Hash == a2Hash && deg1 < deg2) {
+      std::swap(deg1, deg2);
+    }
+    unsigned int bondHash = 1;
+    if (useBondOrder) {
+      if (bi->getIsAromatic() || bi->getBondType() == Bond::AROMATIC) {
+        // makes sure aromatic bonds always hash as aromatic
+        bondHash = Bond::AROMATIC;
+      } else {
+        bondHash = bi->getBondType();
+      }
+    }
+    std::uint32_t ourHash = bondNbrs[i];
+    gboost::hash_combine(ourHash, bondHash);
+    gboost::hash_combine(ourHash, a1Hash);
+    gboost::hash_combine(ourHash, deg1);
+    gboost::hash_combine(ourHash, a2Hash);
+    gboost::hash_combine(ourHash, deg2);
+    bondHashes.push_back(ourHash);
+    // std::cerr<<"    "<<bi->getIdx()<<"
+    // "<<a1Hash<<"("<<deg1<<")"<<"-"<<a2Hash<<"("<<deg2<<")"<<" "<<bondHash<<"
+    // -> "<<ourHash<<std::endl;
+  }
+  return bondHashes;
+}
+}  // namespace
 
 void enumerateAllPaths(const ROMol &mol, INT_PATH_LIST_MAP &allPaths,
                        const std::vector<std::uint32_t> *fromAtoms,
                        bool branchedPaths, bool useHs, unsigned int minPath,
                        unsigned int maxPath,
                        boost::dynamic_bitset<> *ignoreAtoms) {
-  Shared::RDKitFingerprint::enumerateAllPaths(mol, allPaths, fromAtoms,
-                                              branchedPaths, useHs, minPath,
-                                              maxPath, ignoreAtoms);
+  findPaths(mol, allPaths, fromAtoms, branchedPaths, useHs, minPath, maxPath,
+            ignoreAtoms);
+}
+void enumerateAllPaths(const v2::RDMol &mol, INT_PATH_LIST_MAP &allPaths,
+                       const std::vector<std::uint32_t> *fromAtoms,
+                       bool branchedPaths, bool useHs, unsigned int minPath,
+                       unsigned int maxPath,
+                       boost::dynamic_bitset<> *ignoreAtoms) {
+  findPaths(mol, allPaths, fromAtoms, branchedPaths, useHs, minPath, maxPath,
+            ignoreAtoms);
 }
 
 void identifyQueryBonds(const ROMol &mol, std::vector<const Bond *> &bondCache,
                         std::vector<short> &isQueryBond) {
-  Shared::RDKitFingerprint::identifyQueryBonds(mol, bondCache, isQueryBond);
+  findQueryBonds(MolHandle(mol), bondCache, isQueryBond);
+}
+void identifyQueryBonds(const v2::RDMol &mol,
+                        std::vector<BondHandle<const v2::RDMol>> &bondCache,
+                        std::vector<short> &isQueryBond) {
+  findQueryBonds(MolHandle(mol), bondCache, isQueryBond);
 }
 
 std::vector<unsigned int> generateBondHashes(
@@ -254,9 +531,16 @@ std::vector<unsigned int> generateBondHashes(
     const std::vector<const Bond *> &bondCache,
     const std::vector<short> &isQueryBond, const PATH_TYPE &path,
     bool useBondOrder, const std::vector<std::uint32_t> *atomInvariants) {
-  return Shared::RDKitFingerprint::generateBondHashes(
-      mol, atomsInPath, bondCache, isQueryBond, path, useBondOrder,
-      atomInvariants);
+  return hashBonds(mol, atomsInPath, bondCache, isQueryBond, path, useBondOrder,
+                   atomInvariants);
+}
+std::vector<unsigned int> generateBondHashes(
+    const v2::RDMol &mol, boost::dynamic_bitset<> &atomsInPath,
+    const std::vector<BondHandle<const v2::RDMol>> &bondCache,
+    const std::vector<short> &isQueryBond, const PATH_TYPE &path,
+    bool useBondOrder, const std::vector<std::uint32_t> *atomInvariants) {
+  return hashBonds(mol, atomsInPath, bondCache, isQueryBond, path, useBondOrder,
+                   atomInvariants);
 }
 
 }  // namespace RDKitFPUtils
