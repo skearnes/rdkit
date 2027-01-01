@@ -596,8 +596,7 @@ int BondGetMolFileSymbol(const Mol &mol, BondRef bondDescriptor) {
 }
 
 template <class Queries, class Mol, class BondRef, class ConfRef>
-std::string GetMolFileBondLine(const Mol &mol, const RingInfo &rings,
-                               BondRef bondDescriptor,
+std::string GetMolFileBondLine(const Mol &mol, BondRef bondDescriptor,
                                const WedgeInfoMap &wedgeBonds, ConfRef conf,
                                bool wasAromatic) {
   const BondHandle<const Mol> bond(mol, bondDescriptor);
@@ -904,8 +903,7 @@ void moveAdditionalPropertiesToSGroups(Mol &mol) {
 }
 
 template <class Queries, class Mol, class BondRef, class ConfRef>
-std::string GetV3000MolFileBondLine(const Mol &mol, const RingInfo &rings,
-                                    BondRef bondDescriptor,
+std::string GetV3000MolFileBondLine(const Mol &mol, BondRef bondDescriptor,
                                     const WedgeInfoMap &wedgeBonds,
                                     ConfRef conf, bool wasAromatic) {
   const BondHandle<const Mol> bond(mol, bondDescriptor);
@@ -1055,13 +1053,11 @@ std::string getV3000CTAB(Mol &mol, const boost::dynamic_bitset<> &wasAromatic,
 
   auto wedgeBonds = Chirality::pickBondsToWedge(mol, nullptr, conf);
   if (nBonds) {
-    const RingInfo &rings = *molecule.getRingInfo();
     res += "M  V30 BEGIN BOND\n";
 
     for (const auto bond : molecule.bonds()) {
-      res += GetV3000MolFileBondLine<Queries>(mol, rings, bond.descriptor(),
-                                              wedgeBonds, conf,
-                                              wasAromatic[bond.getIdx()]);
+      res += GetV3000MolFileBondLine<Queries>(
+          mol, bond.descriptor(), wedgeBonds, conf, wasAromatic[bond.getIdx()]);
       res += "\n";
     }
     res += "M  V30 END BOND\n";
@@ -1243,11 +1239,9 @@ std::string outputMolToMolBlock(Mol &mol, int confId, MolFileFormat whichFormat,
 
     auto wedgeBonds = Chirality::pickBondsToWedge(mol, nullptr, conf);
 
-    const RingInfo &rings = *molecule.getRingInfo();
     for (const auto bond : molecule.bonds()) {
-      res +=
-          GetMolFileBondLine<Queries>(mol, rings, bond.descriptor(), wedgeBonds,
-                                      conf, aromaticBonds[bond.getIdx()]);
+      res += GetMolFileBondLine<Queries>(mol, bond.descriptor(), wedgeBonds,
+                                         conf, aromaticBonds[bond.getIdx()]);
       res += "\n";
     }
 
