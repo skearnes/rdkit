@@ -9,6 +9,7 @@
 //
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
+#include <GraphMol/RDMolAccess.h>
 #include <Query/NullQueryAlgebra.h>
 
 namespace RDKit {
@@ -109,10 +110,12 @@ void QueryBond::expandQuery(QUERYBOND_QUERY *what,
 }
 
 namespace {
+//! For the queries of Bond pointers or of an RDMol's bond handles.
+template <class BondPtr>
 struct BondQueryTraits {
-  using BaseQuery = QueryBond::QUERYBOND_QUERY;
-  using RangeQuery = BOND_RANGE_QUERY;
-  using EqQuery = BOND_EQUALS_QUERY;
+  using BaseQuery = Queries::Query<int, BondPtr, true>;
+  using RangeQuery = Queries::RangeQuery<int, BondPtr, true>;
+  using EqQuery = Queries::EqualityQuery<int, BondPtr, true>;
   static constexpr std::string_view NullDesc = "BondNull";
   static constexpr std::string_view OrDesc = "BondOr";
   static constexpr std::string_view AndDesc = "BondAnd";
@@ -137,8 +140,14 @@ bool QueryBond::QueryMatch(QueryBond const *what) const {
   if (!what->hasQuery()) {
     return dp_query->Match(what);
   } else {
-    return QueryOps::queriesMatch<BondQueryTraits>(dp_query, what->getQuery());
+    return QueryOps::queriesMatch<BondQueryTraits<Bond const *>>(
+        dp_query, what->getQuery());
   }
+}
+bool detail::queriesMatch(const RDMol::QUERYBOND_QUERY *query,
+                          const RDMol::QUERYBOND_QUERY *what) {
+  return QueryOps::queriesMatch<BondQueryTraits<RDMol::ConstBondHandle>>(query,
+                                                                         what);
 }
 
 double QueryBond::getValenceContrib(const Atom *atom) const {

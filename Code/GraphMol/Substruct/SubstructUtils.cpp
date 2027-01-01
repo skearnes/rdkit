@@ -7,6 +7,7 @@
 //  of the RDKit source tree.
 //
 #include "SubstructUtils.h"
+#include "RDMolRecursiveMatches.h"
 #include <set>
 #include <RDGeneral/utils.h>
 #include <GraphMol/RDKitBase.h>
@@ -101,16 +102,18 @@ class ScoreMatchesByDegreeOfCoreSubstitution {
 };
 }  // namespace detail
 
-bool propertyCompat(const RDProps *r1, const RDProps *r2,
-                    const std::vector<std::string> &properties) {
+//! The body of propertyCompat, for pointers or handles.
+template <class PropsPtr>
+static bool propertyCompat(PropsPtr r1, PropsPtr r2,
+                           const std::vector<std::string> &properties) {
   PRECONDITION(r1, "bad RDProps");
   PRECONDITION(r2, "bad RDProps");
 
   for (const auto &prop : properties) {
     std::string prop1;
-    bool hasprop1 = r1->getPropIfPresent<std::string>(prop, prop1);
+    bool hasprop1 = r1->getPropIfPresent(prop, prop1);
     std::string prop2;
-    bool hasprop2 = r2->getPropIfPresent<std::string>(prop, prop2);
+    bool hasprop2 = r2->getPropIfPresent(prop, prop2);
     if (hasprop1 && hasprop2) {
       if (prop1 != prop2) {
         return false;
@@ -123,8 +126,31 @@ bool propertyCompat(const RDProps *r1, const RDProps *r2,
   return true;
 }
 
-bool atomCompat(const Atom *a1, const Atom *a2,
-                const SubstructMatchParameters &ps) {
+bool propertyCompat(const RDProps *r1, const RDProps *r2,
+                    const std::vector<std::string> &properties) {
+  return propertyCompat<const RDProps *>(r1, r2, properties);
+}
+
+static bool queryMatch(const Atom *a1, const Atom *a2) {
+  return static_cast<const QueryAtom *>(a1)->QueryMatch(
+      static_cast<const QueryAtom *>(a2));
+}
+static bool queryMatch(const Bond *b1, const Bond *b2) {
+  return static_cast<const QueryBond *>(b1)->QueryMatch(
+      static_cast<const QueryBond *>(b2));
+}
+static bool queryMatch(RDMol::ConstAtomHandle a1, RDMol::ConstAtomHandle a2) {
+  return a1->QueryMatch(a2);
+}
+static bool queryMatch(RDMol::ConstBondHandle b1, RDMol::ConstBondHandle b2) {
+  return b1->QueryMatch(b2);
+}
+
+//! The body of atomCompat, for atom pointers or handles. \c atomMatch says
+//! whether a query atom matches an atom of the molecule.
+template <class AtomPtr, class Parameters, class AtomMatch>
+static bool atomCompat(AtomPtr a1, AtomPtr a2, const Parameters &ps,
+                       const AtomMatch &atomMatch) {
   PRECONDITION(a1, "bad atom");
   PRECONDITION(a2, "bad atom");
   // std::cerr << "\t\tatomCompat: "<< a1 << " " << a1->getIdx() << "-" << a2 <<
@@ -135,10 +161,9 @@ bool atomCompat(const Atom *a1, const Atom *a2,
   }
   bool res;
   if (ps.useQueryQueryMatches && a1->hasQuery() && a2->hasQuery()) {
-    res = static_cast<const QueryAtom *>(a1)->QueryMatch(
-        static_cast<const QueryAtom *>(a2));
+    res = queryMatch(a1, a2);
   } else {
-    res = a1->Match(a2);
+    res = atomMatch(a1, a2);
   }
   if (!res) {
     return false;
@@ -153,6 +178,19 @@ bool atomCompat(const Atom *a1, const Atom *a2,
   }
 
   return res;
+}
+
+//! Atom::Match, as the atomMatch of atomCompat and bondCompat.
+static bool matchAtoms(const Atom *a1, const Atom *a2) { return a1->Match(a2); }
+
+bool atomCompat(const Atom *a1, const Atom *a2,
+                const SubstructMatchParameters &ps) {
+  return atomCompat(a1, a2, ps, matchAtoms);
+}
+bool detail::atomCompat(RDMol::ConstAtomHandle a1, RDMol::ConstAtomHandle a2,
+                        const RDMolSubstructMatchParameters &ps,
+                        const RDMolRecursiveMatches &recursiveMatches) {
+  return RDKit::atomCompat(a1, a2, ps, recursiveMatches);
 }
 
 bool chiralAtomCompat(const Atom *&a1, const Atom *&a2) {
@@ -174,8 +212,11 @@ bool chiralAtomCompat(const Atom *&a1, const Atom *&a2) {
   return res;
 }
 
-bool bondCompat(const Bond *b1, const Bond *b2,
-                const SubstructMatchParameters &ps) {
+//! The body of bondCompat, for bond pointers or handles. \c atomMatch says
+//! whether a query atom matches an atom of the molecule.
+template <class BondPtr, class Parameters, class AtomMatch>
+static bool bondCompat(BondPtr b1, BondPtr b2, const Parameters &ps,
+                       const AtomMatch &atomMatch) {
   PRECONDITION(b1, "bad bond");
   PRECONDITION(b2, "bad bond");
 
@@ -185,18 +226,17 @@ bool bondCompat(const Bond *b1, const Bond *b2,
 
   bool res;
 
-  auto isConjugatedSingleOrDoubleBond([](const Bond *bond) {
+  auto isConjugatedSingleOrDoubleBond([](BondPtr bond) {
     return bond->getIsConjugated() && (bond->getBondType() == Bond::SINGLE ||
                                        bond->getBondType() == Bond::DOUBLE);
   });
-  auto isSingleOrDoubleBond([](const Bond *bond) {
+  auto isSingleOrDoubleBond([](BondPtr bond) {
     return (bond->getBondType() == Bond::SINGLE ||
             bond->getBondType() == Bond::DOUBLE);
   });
 
   if (ps.useQueryQueryMatches && b1->hasQuery() && b2->hasQuery()) {
-    res = static_cast<const QueryBond *>(b1)->QueryMatch(
-        static_cast<const QueryBond *>(b2));
+    res = queryMatch(b1, b2);
   } else if (ps.aromaticMatchesConjugated && !b1->hasQuery() &&
              !b2->hasQuery() &&
              ((b1->getBondType() == Bond::AROMATIC &&
@@ -223,8 +263,8 @@ bool bondCompat(const Bond *b1, const Bond *b2,
   }
   if (b1->getBondType() == Bond::DATIVE && b2->getBondType() == Bond::DATIVE) {
     // for dative bonds we need to make sure that the direction also matches:
-    if (!b1->getBeginAtom()->Match(b2->getBeginAtom()) ||
-        !b1->getEndAtom()->Match(b2->getEndAtom())) {
+    if (!atomMatch(b1->getBeginAtom(), b2->getBeginAtom()) ||
+        !atomMatch(b1->getEndAtom(), b2->getEndAtom())) {
       return false;
     }
   }
@@ -238,6 +278,16 @@ bool bondCompat(const Bond *b1, const Bond *b2,
   }
 
   return res;
+}
+
+bool bondCompat(const Bond *b1, const Bond *b2,
+                const SubstructMatchParameters &ps) {
+  return bondCompat(b1, b2, ps, matchAtoms);
+}
+bool detail::bondCompat(RDMol::ConstBondHandle b1, RDMol::ConstBondHandle b2,
+                        const RDMolSubstructMatchParameters &ps,
+                        const RDMolRecursiveMatches &recursiveMatches) {
+  return RDKit::bondCompat(b1, b2, ps, recursiveMatches);
 }
 
 void removeDuplicates(std::vector<MatchVectType> &matches,

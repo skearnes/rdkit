@@ -74,7 +74,7 @@ From lightest to heaviest:
 2. **A trait** tested with `if constexpr`. v2 has no legacy modes, so `MolHandle<Mol>::hasLegacyModes` is `true` for `ROMol` and `false` for `RDMol`, and `RDMol`'s entry point raises when asked for a legacy algorithm. Static members such as `useLegacyRingFinding()` read v1's switch for `ROMol` and are `false` for `RDMol`.
 3. **Work in the entry point** before or after the body, such as the fingerprint generator's `assignStereo`, which labels an `RDMol`'s copy.
 4. **A class template** that the body calls and the file specializes for `RDMol`, such as `HydrogenCounts` for `removeHs`, or a pair of overloads, such as `ensureCIPLabels`, where v1 assigns missing CIP labels to its `const` input and v2 raises.
-5. **Separate code in a file named after `RDMol`** that calls shared pieces, such as `RDMolQueries.h`'s query classes.
+5. **Separate code in a file named after `RDMol`** that calls shared pieces, such as `RDMolQueries.h`'s query classes and `RDMolRecursiveMatches.h`, which holds a search's matches of recursive SMARTS.
 
 Sharing pays while the types differ at a few call sites of a long body. It stops paying where each type would keep more of its own code than it shares, which is level 5.
 

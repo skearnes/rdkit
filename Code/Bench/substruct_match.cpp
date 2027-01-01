@@ -3,9 +3,12 @@
 #include <vector>
 #include <istream>
 #include <filesystem>
+#include <future>
 
 #include "bench_common.hpp"
 
+#include <GraphMol/RDMol.h>
+#include <GraphMol/RDMolConversion.h>
 #include <GraphMol/ROMol.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
@@ -57,6 +60,44 @@ std::vector<ROMol> load_smarts_queries(const std::filesystem::path &relative) {
   return queries;
 }
 
+std::vector<RDMol> to_rdmols(const std::vector<ROMol> &mols) {
+  std::vector<RDMol> res;
+  for (const auto &mol : mols) {
+    res.push_back(toRDMol(mol));
+  }
+  return res;
+}
+
+template <class Mol>
+size_t count_matches(const std::vector<Mol> &mols,
+                     const std::vector<Mol> &queries) {
+  size_t total = 0;
+  for (const auto &mol : mols) {
+    for (const auto &query : queries) {
+      total += SubstructMatch(mol, query).size();
+    }
+  }
+  return total;
+}
+
+// Every thread searches all of the molecules with the same queries.
+template <class Mol>
+size_t count_matches_on_threads(const std::vector<Mol> &mols,
+                                const std::vector<Mol> &queries) {
+  constexpr unsigned int num_threads = 4;
+  std::vector<std::future<size_t>> futures;
+  for (unsigned int i = 0; i < num_threads; ++i) {
+    futures.push_back(std::async(std::launch::async, [&mols, &queries] {
+      return count_matches(mols, queries);
+    }));
+  }
+  size_t total = 0;
+  for (auto &future : futures) {
+    total += future.get();
+  }
+  return total;
+}
+
 }  // namespace bench_substruct_match
 
 TEST_CASE("ROMol::GetSubstructMatch", "[substruct_match]") {
@@ -106,4 +147,25 @@ TEST_CASE("ROMol::GetSubstructMatch patty", "[substruct_match]") {
     }
     return total;
   };
+}
+
+TEST_CASE("RDMol::GetSubstructMatch", "[substruct_match]") {
+  using namespace bench_substruct_match;
+  auto mols = bench_common::load_samples();
+  auto rdmols = to_rdmols(mols);
+  for (const std::string name : {"RLewis_smarts", "patty_rules"}) {
+    auto queries = load_smarts_queries("Data/SmartsLib/" + name + ".txt");
+    auto rdqueries = to_rdmols(queries);
+    REQUIRE(count_matches(mols, queries) == count_matches(rdmols, rdqueries));
+
+    BENCHMARK("RDMol::GetSubstructMatch " + name) {
+      return count_matches(rdmols, rdqueries);
+    };
+    BENCHMARK("ROMol::GetSubstructMatch " + name + " 4 threads") {
+      return count_matches_on_threads(mols, queries);
+    };
+    BENCHMARK("RDMol::GetSubstructMatch " + name + " 4 threads") {
+      return count_matches_on_threads(rdmols, rdqueries);
+    };
+  }
 }

@@ -10,6 +10,7 @@
 #include "Bond.h"
 #include "Atom.h"
 #include "ROMol.h"
+#include "RDMolAccess.h"
 #include <RDGeneral/Invariant.h>
 #include "Atropisomers.h"
 
@@ -209,16 +210,24 @@ Bond::QUERYBOND_QUERY *Bond::getQuery() const {
   return nullptr;
 };
 
-bool Bond::Match(Bond const *what) const {
+//! The body of Bond::Match, for bond pointers or handles.
+template <class BondPtr>
+static bool bondMatch(BondPtr bond, BondPtr what) {
   bool res;
-  if (getBondType() == Bond::UNSPECIFIED ||
+  if (bond->getBondType() == Bond::UNSPECIFIED ||
       what->getBondType() == Bond::UNSPECIFIED) {
     res = true;
   } else {
-    res = getBondType() == what->getBondType();
+    res = bond->getBondType() == what->getBondType();
   }
   return res;
-};
+}
+
+bool Bond::Match(Bond const *what) const { return bondMatch(this, what); };
+bool detail::bondMatch(RDMol::ConstBondHandle bond,
+                       RDMol::ConstBondHandle what) {
+  return RDKit::bondMatch(bond, what);
+}
 
 void Bond::expandQuery(Bond::QUERYBOND_QUERY *, Queries::CompositeQueryType,
                        bool) {

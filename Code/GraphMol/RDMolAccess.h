@@ -89,6 +89,20 @@ inline ConformerView firstConformer(const RDMol &mol) {
 RDKIT_GRAPHMOL_EXPORT std::vector<JointRingConstraint> collectJRConstraints(
     const RDMol &mol);
 
+//! \name The bodies of Atom::Match, Bond::Match, QueryAtom::QueryMatch, and
+//! QueryBond::QueryMatch, which Atom.cpp, Bond.cpp, QueryAtom.cpp, and
+//! QueryBond.cpp build
+//! @{
+RDKIT_GRAPHMOL_EXPORT bool atomMatch(Shared::AtomHandle<const RDMol> atom,
+                                     Shared::AtomHandle<const RDMol> what);
+RDKIT_GRAPHMOL_EXPORT bool bondMatch(Shared::BondHandle<const RDMol> bond,
+                                     Shared::BondHandle<const RDMol> what);
+RDKIT_GRAPHMOL_EXPORT bool queriesMatch(const RDMol::QUERYATOM_QUERY *query,
+                                        const RDMol::QUERYATOM_QUERY *what);
+RDKIT_GRAPHMOL_EXPORT bool queriesMatch(const RDMol::QUERYBOND_QUERY *query,
+                                        const RDMol::QUERYBOND_QUERY *what);
+//! @}
+
 //! Whether the atom is a bridgehead, as queryIsAtomBridgehead decides, in
 //! \c rings, which must hold the symmetrized SSSR. Defined in
 //! Bridgeheads.cpp.
@@ -820,6 +834,21 @@ class AtomHandle<Mol>
   bool isComplexQuery() const {
     return QueryOps::isComplexQuery(constMol().getAtomQuery(descriptor()));
   }
+  //! Whether \c what matches the atom's query, or the atom itself if it has no
+  //! query, as Atom::Match decides. Throws ValueErrorException for a recursive
+  //! query, whose matches only a substructure search has.
+  bool Match(AtomHandle<const RDMol> what) const {
+    const auto *query = constMol().getAtomQuery(descriptor());
+    return query ? query->Match(what)
+                 : RDKit::detail::atomMatch({constMol(), descriptor()}, what);
+  }
+  //! Whether the atom's query matches the query of \c what, as
+  //! QueryAtom::QueryMatch decides. Both must have a query.
+  bool QueryMatch(AtomHandle<const RDMol> what) const {
+    return RDKit::detail::queriesMatch(
+        constMol().getAtomQuery(descriptor()),
+        what.mol().getAtomQuery(what.descriptor()));
+  }
 
   // Properties.
   bool hasProp(std::string_view key) const {
@@ -1092,6 +1121,20 @@ class BondHandle<Mol>
   //! defines it.
   bool isComplexQuery() const {
     return QueryOps::isComplexQuery(constMol().getBondQuery(descriptor()));
+  }
+  //! Whether \c what matches the bond's query, or the bond itself if it has no
+  //! query, as Bond::Match decides.
+  bool Match(BondHandle<const RDMol> what) const {
+    const auto *query = constMol().getBondQuery(descriptor());
+    return query ? query->Match(what)
+                 : RDKit::detail::bondMatch({constMol(), descriptor()}, what);
+  }
+  //! Whether the bond's query matches the query of \c what, as
+  //! QueryBond::QueryMatch decides. Both must have a query.
+  bool QueryMatch(BondHandle<const RDMol> what) const {
+    return RDKit::detail::queriesMatch(
+        constMol().getBondQuery(descriptor()),
+        what.mol().getBondQuery(what.descriptor()));
   }
 
   // Properties.
