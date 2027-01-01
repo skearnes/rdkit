@@ -53,7 +53,7 @@ Removed:
 
 ## Fixes
 
-Each has a test in `Code/GraphMol/catch_rdmol*.cpp`.
+Each has a test in one of the `catch_rdmol*.cpp` files.
 
 - Copy assignment copies queries and replaces the monomer information, and the move operations carry queries (`2892e07a5`).
 - `clear()` and the move operations leave `atomBondStarts` holding its leading entry, so adding an atom afterward stays in bounds (`2892e07a5`, `d229e5d00`).

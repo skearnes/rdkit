@@ -90,8 +90,6 @@ ValueError.)DOC";
 }  // namespace
 
 void defineSubstructureSearch(nb::class_<MolHolder> &mol) {
-  // The overloads with params come first, since a bool argument accepts any
-  // object and so would take a SubstructMatchParameters.
   mol.def(
          "HasSubstructMatch",
          [](MolHolder &self, MolHolder &query, const OptionalParams &params) {
