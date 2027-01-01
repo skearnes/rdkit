@@ -30,7 +30,7 @@ In C++, v1 and v2 differ only in the molecule type, `ROMol` or `RDMol`, so `RDMo
   - v2 has no depictor. v1's mol block writers compute 2D coordinates for a molecule without a conformer when `includeStereo` is set; v2's raise `ValueErrorException` instead.
   - v2's writers raise for a molecule with query atoms or bonds, which `RDMolFromSmarts` reads.
   - A v2 substructure search keeps the matches of recursive SMARTS to itself, where v1 stores them in the query behind a lock, so threads can share a query. An atom's own `Match` raises for a recursive query, and `useGenericMatchers` raises if a generic atom needs rings that have not been found.
-- `rdkit.v2.Chem`: Python bindings ([Python](#python)).
+- `rdkit.V2.Chem`: Python bindings ([Python](#python)).
 - `Code/Bench/data`: NVIDIA's curated SMILES sets, on which the v2 tests compare each port with v1.
 
 Bugs found in v1 along the way are filed as issues on the fork.
@@ -56,10 +56,10 @@ Bugs found in v1 along the way are filed as issues on the fork.
 
 ## Python
 
-`rdkit.v2.Chem` binds `RDMol` and the ported functions with nanobind, under `rdkit.Chem`'s names (skearnes/rdkit#39). It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
+`rdkit.V2.Chem` binds `RDMol` and the ported functions with nanobind, under `rdkit.Chem`'s names (skearnes/rdkit#39). It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
 
 ```pycon
->>> from rdkit.v2 import Chem
+>>> from rdkit.V2 import Chem
 >>> mol = Chem.MolFromSmiles("c1ccccc1O")
 >>> mol.GetNumAtoms(), mol.GetNumBonds()
 (7, 7)
@@ -68,7 +68,7 @@ Bugs found in v1 along the way are filed as issues on the fork.
 'OC1=CC=CC=C1'
 ```
 
-Compared with v1, where `Chem` is `rdkit.Chem` and `ChemV2` is `rdkit.v2.Chem`:
+Compared with v1, where `Chem` is `rdkit.Chem` and `ChemV2` is `rdkit.V2.Chem`:
 
 - **Molecules come from v1's parser.** `ChemV2.MolFromSmiles` parses as `Chem.MolFromSmiles` does, but perceives stereo with v2, which has no legacy mode. `ChemV2.Mol(mol)` converts a `Chem.Mol`, and `ToV1()` converts back.
 - **One hydrogen count.** `GetNumImplicitHs()` counts every hydrogen outside the graph, and `GetNumExplicitHs` and `GetNoImplicit` are gone.

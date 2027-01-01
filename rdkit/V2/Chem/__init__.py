@@ -13,7 +13,7 @@ Each module also has the v1 types that it shares, such as BondType and
 SmilesWriteParams.
 """
 
-from rdkit.v2.Chem.rdchem import *
-from rdkit.v2.Chem.rdCIPLabeler import *
-from rdkit.v2.Chem.rdmolfiles import *
-from rdkit.v2.Chem.rdmolops import *
+from rdkit.V2.Chem.rdchem import *
+from rdkit.V2.Chem.rdCIPLabeler import *
+from rdkit.V2.Chem.rdmolfiles import *
+from rdkit.V2.Chem.rdmolops import *

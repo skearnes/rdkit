@@ -257,7 +257,7 @@ void defineStereo(nb::module_ &m) {
       "does nothing for a molecule whose stereochemistry is already assigned. "
       "With flagPossibleStereoCenters, sets _ChiralityPossible on the atoms "
       "that could be stereo centers. Sets no _CIPCode: assign CIP labels with "
-      "rdkit.v2.Chem.rdCIPLabeler.AssignCIPLabels.");
+      "rdkit.V2.Chem.rdCIPLabeler.AssignCIPLabels.");
   m.def(
       "SetBondStereoFromDirections",
       [](MolHolder &holder) {
@@ -338,7 +338,7 @@ void defineMatrices(nb::module_ &m) {
 NB_MODULE(rdmolops, m) {
   m.doc() = "RDKit v2's molecule operations, with v1's Python names.";
   // registers v2's Mol
-  nb::module_::import_("rdkit.v2.Chem.rdchem");
+  nb::module_::import_("rdkit.V2.Chem.rdchem");
   RDKit::python::addV1Types(m, "rdkit.Chem.rdmolops",
                             {"AromaticityModel", "RemoveHsParameters",
                              "SanitizeFlags", "SymmetrizeSSSRAlgorithm"});

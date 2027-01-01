@@ -18,9 +18,9 @@ import numpy as np
 
 from rdkit import Chem, DataStructs
 from rdkit.Chem import rdCIPLabeler, rdFingerprintGenerator
-from rdkit.v2 import Chem as ChemV2
-from rdkit.v2.Chem import rdCIPLabeler as rdCIPLabelerV2
-from rdkit.v2.Chem import rdFingerprintGenerator as rdFingerprintGeneratorV2
+from rdkit.V2 import Chem as ChemV2
+from rdkit.V2.Chem import rdCIPLabeler as rdCIPLabelerV2
+from rdkit.V2.Chem import rdFingerprintGenerator as rdFingerprintGeneratorV2
 
 SMILES = [
   "c1ccccc1O",
@@ -306,8 +306,7 @@ class TestMorgan(GeneratorTestCase):
     mol = ChemV2.MolFromSmiles("C1CCC1CC")
     self.assertNotEqual(
       fingerprints(rdFingerprintGeneratorV2.GetMorganGenerator(), mol),
-      fingerprints(rdFingerprintGeneratorV2.GetMorganGenerator(includeRingMembership=False),
-                   mol))
+      fingerprints(rdFingerprintGeneratorV2.GetMorganGenerator(includeRingMembership=False), mol))
 
   def test_call_arguments(self):
     self.assertMatches(rdFingerprintGenerator.GetMorganGenerator(),
@@ -651,15 +650,16 @@ class TestDefaultFingerprints(unittest.TestCase):
         self.assertEqual(
           [list(fp.GetOnBits()) for fp in rdFingerprintGeneratorV2.GetSparseFPs(v2_mols, fp_type)],
           [list(fp.GetOnBits()) for fp in rdFingerprintGenerator.GetSparseFPs(v1_mols, fp_type)])
-        self.assertEqual(
-          [fp.GetNonzeroElements()
-           for fp in rdFingerprintGeneratorV2.GetCountFPs(v2_mols, fp_type)],
-          [fp.GetNonzeroElements() for fp in rdFingerprintGenerator.GetCountFPs(v1_mols, fp_type)])
-        self.assertEqual(
-          [fp.GetNonzeroElements()
-           for fp in rdFingerprintGeneratorV2.GetSparseCountFPs(v2_mols, fp_type)],
-          [fp.GetNonzeroElements()
-           for fp in rdFingerprintGenerator.GetSparseCountFPs(v1_mols, fp_type)])
+        self.assertEqual([
+          fp.GetNonzeroElements() for fp in rdFingerprintGeneratorV2.GetCountFPs(v2_mols, fp_type)
+        ], [fp.GetNonzeroElements() for fp in rdFingerprintGenerator.GetCountFPs(v1_mols, fp_type)])
+        self.assertEqual([
+          fp.GetNonzeroElements()
+          for fp in rdFingerprintGeneratorV2.GetSparseCountFPs(v2_mols, fp_type)
+        ], [
+          fp.GetNonzeroElements()
+          for fp in rdFingerprintGenerator.GetSparseCountFPs(v1_mols, fp_type)
+        ])
     self.assertEqual(rdFingerprintGeneratorV2.GetFPs(v2_mols),
                      rdFingerprintGenerator.GetFPs(v1_mols))
 
@@ -671,8 +671,7 @@ class TestDefaultFingerprints(unittest.TestCase):
       ChemV2.MolFromSmiles(smi) for smi in ("CCO", "CCN"))
     self.assertIsInstance(fingerprints, list)
     self.assertEqual(
-      fingerprints,
-      [generator.GetFingerprint(ChemV2.MolFromSmiles(smi)) for smi in ("CCO", "CCN")])
+      fingerprints, [generator.GetFingerprint(ChemV2.MolFromSmiles(smi)) for smi in ("CCO", "CCN")])
     self.assertEqual(rdFingerprintGeneratorV2.GetSparseCountFPs([mol, None])[1:], [None])
     with self.assertRaisesRegex(TypeError, "molecules must hold v2 Mols or None"):
       rdFingerprintGeneratorV2.GetFPs([Chem.MolFromSmiles("CCO")])

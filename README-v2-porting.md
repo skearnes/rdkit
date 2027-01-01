@@ -1,10 +1,10 @@
 # Porting Python code to RDKit v2
 
-This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdkit.v2.Chem`. v2 binds only part of v1's API so far, so a port converts at the edges: build a v2 molecule, run the v2 functions, and convert back for anything else. The examples run in CI, in order.
+This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdkit.V2.Chem`. v2 binds only part of v1's API so far, so a port converts at the edges: build a v2 molecule, run the v2 functions, and convert back for anything else. The examples run in CI, in order.
 
 ## Checklist
 
-1. Import `rdkit.v2.Chem` ([Imports](#imports)).
+1. Import `rdkit.V2.Chem` ([Imports](#imports)).
 2. Parse with `ChemV2.MolFromSmiles(smiles)`, or convert a v1 molecule with `ChemV2.Mol(mol)`.
 3. Replace `Chem.F(mol, ...)` with `ChemV2.F(mol, ...)` for each function v2 binds. Arguments, keywords, and defaults are unchanged.
 4. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
@@ -12,11 +12,11 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 
 ## Imports
 
-Code that needs only what v2 binds changes its imports and keeps its calls, apart from those for explicit [hydrogens](#hydrogens). `rdkit.v2.Chem` and its modules have v1's names, and export the v1 types that their functions use, such as `BondType` and `SmilesWriteParams`:
+Code that needs only what v2 binds changes its imports and keeps its calls, apart from those for explicit [hydrogens](#hydrogens). `rdkit.V2.Chem` and its modules have v1's names, and export the v1 types that their functions use, such as `BondType` and `SmilesWriteParams`:
 
 ```pycon
->>> from rdkit.v2 import Chem
->>> from rdkit.v2.Chem import rdFingerprintGenerator
+>>> from rdkit.V2 import Chem
+>>> from rdkit.V2.Chem import rdFingerprintGenerator
 >>> mol = Chem.MolFromSmiles("c1ccccc1O")
 >>> params = Chem.SmilesWriteParams()
 >>> params.doKekule = True
@@ -28,7 +28,7 @@ Code that needs both versions gives v2 another name. In the rest of this guide, 
 
 ```pycon
 >>> from rdkit import Chem
->>> from rdkit.v2 import Chem as ChemV2
+>>> from rdkit.V2 import Chem as ChemV2
 ```
 
 ## Molecules
@@ -197,7 +197,7 @@ Three cases raise `ValueError` where v1 gives an answer:
 
 ## Stereo and CIP labels
 
-`AssignStereochemistry`, `SetBondStereoFromDirections`, and `FindPotentialStereo` run v1's perception without legacy stereo perception, whatever `Chem.SetUseLegacyStereoPerception` says. `AssignCIPLabels`, also in `rdkit.v2.Chem.rdCIPLabeler`, stores v1's CIP labels as properties:
+`AssignStereochemistry`, `SetBondStereoFromDirections`, and `FindPotentialStereo` run v1's perception without legacy stereo perception, whatever `Chem.SetUseLegacyStereoPerception` says. `AssignCIPLabels`, also in `rdkit.V2.Chem.rdCIPLabeler`, stores v1's CIP labels as properties:
 
 ```pycon
 >>> v2_mol = ChemV2.MolFromSmiles("C/C=C/[C@@H](F)Cl")
@@ -208,11 +208,11 @@ Three cases raise `ValueError` where v1 gives an answer:
 
 ## Fingerprints
 
-`rdkit.v2.Chem.rdFingerprintGenerator` has v1's Morgan, RDKit, atom-pair, and topological torsion generators under v1's names. They take v2 molecules and return v1's fingerprint types:
+`rdkit.V2.Chem.rdFingerprintGenerator` has v1's Morgan, RDKit, atom-pair, and topological torsion generators under v1's names. They take v2 molecules and return v1's fingerprint types:
 
 ```pycon
 >>> from rdkit.Chem import rdFingerprintGenerator
->>> from rdkit.v2.Chem import rdFingerprintGenerator as rdFingerprintGeneratorV2
+>>> from rdkit.V2.Chem import rdFingerprintGenerator as rdFingerprintGeneratorV2
 >>> aspirin = Chem.MolFromSmiles("CC(=O)Oc1ccccc1C(=O)O")
 >>> generator = rdFingerprintGenerator.GetMorganGenerator(radius=2, fpSize=1024)
 >>> v2_generator = rdFingerprintGeneratorV2.GetMorganGenerator(radius=2, fpSize=1024)

@@ -95,7 +95,7 @@ NB_MODULE(rdCIPLabeler, m) {
       "RDKit v2's CIP labeler, with v1's Python names. It assigns the labels "
       "rdCIPLabeler does, to v2 molecules.";
   // registers v2's Mol
-  nb::module_::import_("rdkit.v2.Chem.rdchem");
+  nb::module_::import_("rdkit.V2.Chem.rdchem");
   RDKit::python::addV1Types(m, "rdkit.Chem.rdCIPLabeler",
                             {"MaxIterationsExceeded"});
 

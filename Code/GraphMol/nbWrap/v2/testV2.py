@@ -7,7 +7,7 @@
 #  which is included in the file license.txt, found at the root
 #  of the RDKit source tree.
 #
-"""Tests for the rdkit.v2.Chem bindings to RDMol and the ported MolOps."""
+"""Tests for the rdkit.V2.Chem bindings to RDMol and the ported MolOps."""
 
 import contextlib
 import copy
@@ -26,9 +26,9 @@ import numpy as np
 
 from rdkit import Chem, DataStructs, RDConfig, rdBase
 from rdkit.Chem import rdCIPLabeler, rdDepictor, rdFingerprintGenerator
-from rdkit.v2 import Chem as ChemV2
-from rdkit.v2.Chem import rdCIPLabeler as rdCIPLabelerV2
-from rdkit.v2.Chem import rdFingerprintGenerator as rdFingerprintGeneratorV2
+from rdkit.V2 import Chem as ChemV2
+from rdkit.V2.Chem import rdCIPLabeler as rdCIPLabelerV2
+from rdkit.V2.Chem import rdFingerprintGenerator as rdFingerprintGeneratorV2
 
 SMILES = [
   "c1ccccc1O",
@@ -858,8 +858,8 @@ class TestSubstructure(unittest.TestCase):
     """Checks each search method against v1 and returns v1's GetSubstructMatches."""
     for method in SEARCH_METHODS:
       expected = getattr(mol, method)(query, *args, **kwargs)
-      self.assertEqual(getattr(ChemV2.Mol(mol), method)(ChemV2.Mol(query), *args, **kwargs),
-                       expected, method)
+      self.assertEqual(
+        getattr(ChemV2.Mol(mol), method)(ChemV2.Mol(query), *args, **kwargs), expected, method)
     return expected
 
   def test_mol_from_smarts_matches_v1(self):
@@ -1978,8 +1978,8 @@ class TestEditing(unittest.TestCase):
           else:
             self.assertEqual(actual, expected)
           if rng.random() < 0.2:
-            method = (rng.choice(("CommitBatchEdit", "RollbackBatchEdit"))
-                      if batch else "BeginBatchEdit")
+            method = (rng.choice(
+              ("CommitBatchEdit", "RollbackBatchEdit")) if batch else "BeginBatchEdit")
             getattr(v1, method)()
             getattr(mol, method)()
             batch = not batch
@@ -2278,8 +2278,11 @@ class TestEditing(unittest.TestCase):
 
 class TestSignatures(unittest.TestCase):
 
-  MODULES = ((Chem, ChemV2), (rdFingerprintGenerator, rdFingerprintGeneratorV2),
-             (rdCIPLabeler, rdCIPLabelerV2))
+  MODULES = (
+    (Chem, ChemV2),
+    (rdFingerprintGenerator, rdFingerprintGeneratorV2),
+    (rdCIPLabeler, rdCIPLabelerV2),
+  )
   # v1 overloads that v2 binds differently, with the reason.
   EXCEPTIONS = {
     ("MolToV3KMolFile", ("mol", "filename", "params", "confId")):
@@ -2312,33 +2315,35 @@ class TestSignatures(unittest.TestCase):
   def test_modules_have_the_v1_types_they_use(self):
     """Each v1 type in a v2 signature is in the v2 module named after the type's own."""
     modules = [
-      importlib.import_module(f"rdkit.v2.Chem.{name}")
+      importlib.import_module(f"rdkit.V2.Chem.{name}")
       for name in ("rdchem", "rdmolops", "rdmolfiles", "rdCIPLabeler", "rdFingerprintGenerator")
     ]
     functions = []
     for module in modules:
       for value in vars(module).values():
         functions.append(value)
-        if isinstance(value, type) and value.__module__.startswith("rdkit.v2."):
+        if isinstance(value, type) and value.__module__.startswith("rdkit.V2."):
           functions.extend(getattr(value, name) for name in dir(value))
     used = set()
     for function in functions:
       for signature, *_ in getattr(function, "__nb_signature__", ()):
         used.update(re.findall(r"\brdkit\.Chem\.(\w+)\.(\w+)", signature))
     used.remove(("rdchem", "Mol"))  # which ChemV2.Mol converts, and has the name of
-    used.update(("rdchem", name) for name in (
-      "AtomKekulizeException", "AtomSanitizeException", "AtomValenceException",
-      "ConformerException", "KekulizeException", "MolSanitizeException", "StereoDescriptor",
-      "StereoSpecified", "StereoType"))
+    used.update(
+      ("rdchem", name)
+      for name in ("AtomKekulizeException", "AtomSanitizeException", "AtomValenceException",
+                   "ConformerException", "KekulizeException", "MolSanitizeException",
+                   "StereoDescriptor", "StereoSpecified", "StereoType"))
     used.update((("rdmolfiles", "BadFileException"), ("rdmolfiles", "CXSmilesFields"),
                  ("rdCIPLabeler", "MaxIterationsExceeded")))
-    used.update(("rdFingerprintGenerator", name) for name in (
-      "AdditionalOutput", "AtomPairFingerprintOptions", "MorganFingerprintOptions",
-      "RDKitFingerprintOptions", "TopologicalTorsionFingerprintOptions"))
+    used.update(
+      ("rdFingerprintGenerator", name)
+      for name in ("AdditionalOutput", "AtomPairFingerprintOptions", "MorganFingerprintOptions",
+                   "RDKitFingerprintOptions", "TopologicalTorsionFingerprintOptions"))
     for module, name in sorted(used):
       with self.subTest(module=module, name=name):
         expected = getattr(importlib.import_module(f"rdkit.Chem.{module}"), name)
-        self.assertIs(getattr(importlib.import_module(f"rdkit.v2.Chem.{module}"), name, None),
+        self.assertIs(getattr(importlib.import_module(f"rdkit.V2.Chem.{module}"), name, None),
                       expected)
         if hasattr(Chem, name):
           self.assertIs(getattr(ChemV2, name, None), expected)
@@ -2347,8 +2352,12 @@ class TestSignatures(unittest.TestCase):
     """Each method v2 shares with v1 binds v1's overloads, with v1's names and defaults."""
     if not hasattr(Chem.Mol.SetProp, "__nb_signature__"):
       self.skipTest("v1's bindings are not nanobind's")
-    for v1_class, v2_class in ((Chem.RWMol, ChemV2.Mol), (Chem.Atom, ChemV2.Atom),
-                               (Chem.Bond, ChemV2.Bond)):
+    classes = (
+      (Chem.RWMol, ChemV2.Mol),
+      (Chem.Atom, ChemV2.Atom),
+      (Chem.Bond, ChemV2.Bond),
+    )
+    for v1_class, v2_class in classes:
       for name in dir(v2_class):
         v1_method = getattr(v1_class, name, None)
         if name.startswith("_") or v1_method is None:
@@ -2415,9 +2424,11 @@ class TestThreads(unittest.TestCase):
     restore = Chem.RestoreBondDirOption.RestoreBondDirOptionTrue
 
     def write():
-      return [(ChemV2.MolToCXSmiles(mol),
-               ChemV2.MolToCXSmiles(mol, params, restoreBondDirs=restore),
-               ChemV2.MolFragmentToCXSmiles(mol, [0, 1, 2, 3])) for _ in range(100)]
+      return [(
+        ChemV2.MolToCXSmiles(mol),
+        ChemV2.MolToCXSmiles(mol, params, restoreBondDirs=restore),
+        ChemV2.MolFragmentToCXSmiles(mol, [0, 1, 2, 3]),
+      ) for _ in range(100)]
 
     expected = [(Chem.MolToCXSmiles(v1), Chem.MolToCXSmiles(v1, params, restoreBondDirs=restore),
                  Chem.MolFragmentToCXSmiles(Chem.Mol(v1), [0, 1, 2, 3]))] * 100

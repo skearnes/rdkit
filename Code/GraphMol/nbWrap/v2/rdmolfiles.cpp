@@ -647,7 +647,7 @@ NB_MODULE(rdmolfiles, m) {
       "RDKit v2's molecule parsers, SMILES and mol block writers, and "
       "canonical ranking, with v1's Python names.";
   // registers v2's Mol
-  nb::module_::import_("rdkit.v2.Chem.rdchem");
+  nb::module_::import_("rdkit.V2.Chem.rdchem");
   RDKit::python::addV1Types(
       m, "rdkit.Chem.rdmolfiles",
       {"BadFileException", "CXSmilesFields", "MolWriterParams",
