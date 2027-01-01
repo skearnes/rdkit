@@ -342,3 +342,4 @@ jobs:
           export PYTHONPATH="$RDBASE"
           export LD_LIBRARY_PATH="$RDBASE/lib"
           ctest --test-dir build --output-on-failure --no-tests=error -R '^pyV2'
+          "$RUNNER_TEMP/venv/bin/python" rdkit/V1/UnitTestV1.py
