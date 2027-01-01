@@ -9,7 +9,7 @@
 //
 /*! \file Properties.h
 
-  \brief The property methods of v2.Mol, v2.Atom, and v2.Bond.
+  \brief The property methods of v2's Mol, Atom, and Bond.
 
   Each read copies what it needs into a PropertyCopy under the molecule's lock,
   and v1's functions in props.hpp convert the copy to Python with the GIL held.

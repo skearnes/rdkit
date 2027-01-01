@@ -18,9 +18,9 @@ import numpy as np
 
 from rdkit import Chem, DataStructs
 from rdkit.Chem import rdCIPLabeler, rdFingerprintGenerator
-from rdkit.Chem import v2
-from rdkit.Chem.v2 import rdCIPLabeler as v2CIPLabeler
-from rdkit.Chem.v2 import rdFingerprintGenerator as v2FingerprintGenerator
+from rdkit.v2 import Chem as v2
+from rdkit.v2.Chem import rdCIPLabeler as v2CIPLabeler
+from rdkit.v2.Chem import rdFingerprintGenerator as v2FingerprintGenerator
 
 SMILES = [
   "c1ccccc1O",
@@ -345,7 +345,7 @@ class TestMorgan(GeneratorTestCase):
     self.assertEqual(generator.GetCountFingerprintAsNumPy(mol).dtype, np.uint32)
     with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
       generator.GetFingerprint(Chem.MolFromSmiles("CCO"))
-    with self.assertRaisesRegex(TypeError, "mols must hold v2.Mol or None"):
+    with self.assertRaisesRegex(TypeError, "mols must hold v2 Mols or None"):
       generator.GetFingerprints([mol, Chem.MolFromSmiles("CCO")])
     for name in ("fromAtoms", "ignoreAtoms", "customAtomInvariants", "customBondInvariants"):
       with self.subTest(argument=name):
@@ -670,7 +670,7 @@ class TestDefaultFingerprints(unittest.TestCase):
       for smi in ("CCO", "CCN")
     ])
     self.assertEqual(v2FingerprintGenerator.GetSparseCountFPs([mol, None])[1:], [None])
-    with self.assertRaisesRegex(TypeError, "molecules must hold v2.Mol or None"):
+    with self.assertRaisesRegex(TypeError, "molecules must hold v2 Mols or None"):
       v2FingerprintGenerator.GetFPs([Chem.MolFromSmiles("CCO")])
 
 

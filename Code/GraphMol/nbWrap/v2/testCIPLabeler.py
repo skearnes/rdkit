@@ -5,9 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 from rdkit import Chem
 from rdkit.Chem import rdCIPLabeler, rdFingerprintGenerator
-from rdkit.Chem import v2
-from rdkit.Chem.v2 import rdCIPLabeler as v2CIPLabeler
-from rdkit.Chem.v2 import rdFingerprintGenerator as v2FingerprintGenerator
+from rdkit.v2 import Chem as v2
+from rdkit.v2.Chem import rdCIPLabeler as v2CIPLabeler
+from rdkit.v2.Chem import rdFingerprintGenerator as v2FingerprintGenerator
 
 SMILES = [
   "C[C@H](N)C(=O)O",

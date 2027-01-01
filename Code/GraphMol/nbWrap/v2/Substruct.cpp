@@ -44,7 +44,7 @@ std::vector<std::vector<int>> findMatches(
     throw ValueErrorException(
         "The functions set by setExtraFinalCheck, setExtraAtomCheckFunc, and "
         "setExtraBondCheckFunc take v1 molecules, atoms, and bonds, so a "
-        "search of a v2.Mol cannot call them. Search ToV1() instead.");
+        "search of a v2 Mol cannot call them. Search ToV1() instead.");
   }
   const RDMolSubstructMatchParameters rdmolParams(params);
   return readMols({&mol, &query}, [&rdmolParams](
@@ -68,24 +68,23 @@ std::vector<int> findMatch(MolHolder &mol, MolHolder &query,
 const char *hasMatchDoc =
     R"DOC(Returns whether the molecule contains the query.
 
-Takes Chem.Mol.HasSubstructMatch's arguments: a Chem.SubstructMatchParameters,
+Takes v1's HasSubstructMatch arguments: a Chem.SubstructMatchParameters,
 or its fields recursionPossible, useChirality, and useQueryQueryMatches.
 Parameters with a Python function raise ValueError.)DOC";
 
 const char *getMatchDoc =
     R"DOC(Returns the indices of the atoms that match the query's, in the query's order.
 
-Returns an empty list if there is no match. Takes Chem.Mol.GetSubstructMatch's
+Returns an empty list if there is no match. Takes v1's GetSubstructMatch
 arguments: a Chem.SubstructMatchParameters, or its fields useChirality and
 useQueryQueryMatches. Parameters with a Python function raise ValueError.)DOC";
 
 const char *getMatchesDoc =
     R"DOC(Returns a list of the matches, each as GetSubstructMatch returns it.
 
-Takes Chem.Mol.GetSubstructMatches's arguments: a
-Chem.SubstructMatchParameters, or its fields uniquify, useChirality,
-useQueryQueryMatches, and maxMatches. Parameters with a Python function raise
-ValueError.)DOC";
+Takes v1's GetSubstructMatches arguments: a Chem.SubstructMatchParameters, or
+its fields uniquify, useChirality, useQueryQueryMatches, and maxMatches.
+Parameters with a Python function raise ValueError.)DOC";
 
 }  // namespace
 

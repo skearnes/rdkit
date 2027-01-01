@@ -26,6 +26,7 @@
 
 #include "Arrays.h"
 #include "MolHolder.h"
+#include "V1Types.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -83,7 +84,7 @@ void defineSanitization(nb::module_ &m) {
       "SanitizeMol", &sanitizeMol, "mol"_a,
       "sanitizeOps"_a = static_cast<std::uint64_t>(RDKit::MolOps::SANITIZE_ALL),
       "catchErrors"_a = false,
-      "Sanitizes the molecule in place, as Chem.SanitizeMol does.\n\n"
+      "Sanitizes the molecule in place, as v1's SanitizeMol does.\n\n"
       "Runs the steps in sanitizeOps and returns the step that failed, or "
       "SANITIZE_NONE. A failure raises the step's exception unless "
       "catchErrors is True.");
@@ -95,7 +96,7 @@ void defineSanitization(nb::module_ &m) {
         });
       },
       "mol"_a, "clearAromaticFlags"_a = false, "canonical"_a = true,
-      "Kekulizes the molecule in place, as Chem.Kekulize does, raising "
+      "Kekulizes the molecule in place, as v1's Kekulize does, raising "
       "Chem.KekulizeException if it cannot.");
   m.def(
       "KekulizeIfPossible",
@@ -105,7 +106,7 @@ void defineSanitization(nb::module_ &m) {
         });
       },
       "mol"_a, "clearAromaticFlags"_a = false, "canonical"_a = true,
-      "Kekulizes the molecule in place if it can, as Chem.KekulizeIfPossible "
+      "Kekulizes the molecule in place if it can, as v1's KekulizeIfPossible "
       "does, leaving it unchanged otherwise.");
   m.def(
       "SetAromaticity",
@@ -115,38 +116,38 @@ void defineSanitization(nb::module_ &m) {
       },
       "mol"_a, "model"_a = RDKit::MolOps::AROMATICITY_DEFAULT,
       "Sets aromaticity in place under the given model, as "
-      "Chem.SetAromaticity does.");
+      "v1's SetAromaticity does.");
   defineInPlace<&MolOps::cleanUp>(
       m, "Cleanup",
-      "Standardizes functional groups in place, as Chem.Cleanup does.");
+      "Standardizes functional groups in place, as v1's Cleanup does.");
   defineInPlace<&MolOps::cleanUpOrganometallics>(
       m, "CleanupOrganometallics",
-      "Standardizes bonds to metals in place, as Chem.CleanupOrganometallics "
+      "Standardizes bonds to metals in place, as v1's CleanupOrganometallics "
       "does.");
   defineInPlace<&MolOps::assignRadicals>(
       m, "AssignRadicals",
-      "Assigns radical counts in place, as Chem.AssignRadicals does.");
+      "Assigns radical counts in place, as v1's AssignRadicals does.");
   defineInPlace<&MolOps::setConjugation>(
       m, "SetConjugation",
-      "Marks conjugated bonds in place, as Chem.SetConjugation does.");
+      "Marks conjugated bonds in place, as v1's SetConjugation does.");
   defineInPlace<&MolOps::setHybridization>(
       m, "SetHybridization",
-      "Assigns hybridization in place, as Chem.SetHybridization does.");
+      "Assigns hybridization in place, as v1's SetHybridization does.");
   defineInPlace<&MolOps::cleanupChirality>(
       m, "CleanupChirality",
       "Removes chirality markers from atoms that cannot carry them, in place, "
-      "as Chem.CleanupChirality does.");
+      "as v1's CleanupChirality does.");
   defineInPlace<&MolOps::cleanupAtropisomers>(
       m, "CleanupAtropisomers",
       "Removes atropisomer markers from bonds that cannot carry them, in "
-      "place, as Chem.CleanupAtropisomers does.");
+      "place, as v1's CleanupAtropisomers does.");
 }
 
 void defineRings(nb::module_ &m) {
   defineInPlace<&MolOps::fastFindRings>(
       m, "FastFindRings",
       "Finds ring membership in place without the SSSR, as "
-      "Chem.FastFindRings does.");
+      "v1's FastFindRings does.");
   m.def(
       "FindRingFamilies",
       [](MolHolder &holder, bool includeDativeBonds,
@@ -158,7 +159,7 @@ void defineRings(nb::module_ &m) {
                  });
       },
       "mol"_a, "includeDativeBonds"_a = false, "includeHydrogenBonds"_a = false,
-      "Finds the unique ring families in place, as Chem.FindRingFamilies "
+      "Finds the unique ring families in place, as v1's FindRingFamilies "
       "does.");
   m.def(
       "GetSSSR",
@@ -174,7 +175,7 @@ void defineRings(nb::module_ &m) {
       },
       "mol"_a, "includeDativeBonds"_a = false, "includeHydrogenBonds"_a = false,
       "Finds the SSSR, storing it as the molecule's ring information, and "
-      "returns its rings as lists of atom indices, as Chem.GetSSSR does.");
+      "returns its rings as lists of atom indices, as v1's GetSSSR does.");
   m.def(
       "GetSymmSSSR",
       [](MolHolder &holder, bool includeDativeBonds, bool includeHydrogenBonds,
@@ -191,8 +192,8 @@ void defineRings(nb::module_ &m) {
       "recalcSSSR"_a = true,
       "Finds the symmetrized SSSR, storing it as the molecule's ring "
       "information, and returns its rings as lists of atom indices, as "
-      "Chem.GetSymmSSSR does with legacy ring finding off. DEFAULT is RDL "
-      "whatever Chem.SetUseLegacyRingFinding says, and LEGACY raises "
+      "v1's GetSymmSSSR does with legacy ring finding off. DEFAULT is RDL "
+      "whatever v1's SetUseLegacyRingFinding says, and LEGACY raises "
       "ValueError.");
 }
 
@@ -211,7 +212,7 @@ void defineHydrogens(nb::module_ &m) {
       "mol"_a, "implicitOnly"_a = false, "updateExplicitCount"_a = false,
       "sanitize"_a = true, nb::rv_policy::take_ownership,
       "Returns a copy of the molecule with hydrogen atoms removed, as "
-      "Chem.RemoveHs does.");
+      "v1's RemoveHs does.");
   m.def(
       "RemoveHs",
       // ps is a copy, which another Python thread cannot change while the
@@ -223,7 +224,7 @@ void defineHydrogens(nb::module_ &m) {
       },
       "mol"_a, "params"_a, "sanitize"_a = true, nb::rv_policy::take_ownership,
       "Returns a copy of the molecule with the hydrogen atoms that params "
-      "selects removed, as Chem.RemoveHs does.");
+      "selects removed, as v1's RemoveHs does.");
   m.def(
       "RemoveAllHs",
       [](MolHolder &holder, bool sanitize) {
@@ -233,7 +234,7 @@ void defineHydrogens(nb::module_ &m) {
       },
       "mol"_a, "sanitize"_a = true, nb::rv_policy::take_ownership,
       "Returns a copy of the molecule with all hydrogen atoms removed, as "
-      "Chem.RemoveAllHs does.");
+      "v1's RemoveAllHs does.");
 }
 
 void defineStereo(nb::module_ &m) {
@@ -248,15 +249,15 @@ void defineStereo(nb::module_ &m) {
       },
       "mol"_a, "cleanIt"_a = false, "force"_a = false,
       "flagPossibleStereoCenters"_a = false,
-      "Perceives stereochemistry in place, as Chem.AssignStereochemistry does "
+      "Perceives stereochemistry in place, as v1's AssignStereochemistry does "
       "with legacy stereo perception off, whatever "
-      "Chem.SetUseLegacyStereoPerception says.\n\n"
+      "v1's SetUseLegacyStereoPerception says.\n\n"
       "With cleanIt, clears every _CIPCode and _ChiralityPossible first, and "
       "then stereo from atoms and bonds that cannot have it. Without force, "
       "does nothing for a molecule whose stereochemistry is already assigned. "
       "With flagPossibleStereoCenters, sets _ChiralityPossible on the atoms "
       "that could be stereo centers. Sets no _CIPCode: assign CIP labels with "
-      "rdkit.Chem.v2.rdCIPLabeler.AssignCIPLabels.");
+      "rdkit.v2.Chem.rdCIPLabeler.AssignCIPLabels.");
   m.def(
       "SetBondStereoFromDirections",
       [](MolHolder &holder) {
@@ -266,7 +267,7 @@ void defineStereo(nb::module_ &m) {
       "mol"_a,
       "Sets the stereo of double bonds from the directions of their "
       "neighboring single bonds, in place, as "
-      "Chem.SetBondStereoFromDirections does.");
+      "v1's SetBondStereoFromDirections does.");
   m.def(
       "FindPotentialStereo",
       [](MolHolder &holder, bool cleanIt, bool flagPossible) {
@@ -281,7 +282,7 @@ void defineStereo(nb::module_ &m) {
       },
       "mol"_a, "cleanIt"_a = false, "flagPossible"_a = true,
       "Returns the atoms and bonds that are or could be stereo centers, as "
-      "Chem.FindPotentialStereo does, as a list of Chem.StereoInfo.\n\n"
+      "v1's FindPotentialStereo does, as a list of Chem.StereoInfo.\n\n"
       "Without cleanIt, leaves the molecule as it is, where v1 sets "
       "properties on it, and raises ValueError if its property cache needs "
       "updating. With cleanIt, clears stereo from atoms and bonds that cannot "
@@ -301,7 +302,7 @@ void defineGenericGroups(nb::module_ &m) {
       },
       "mol"_a, "useAtomLabels"_a = true, "useSGroups"_a = true,
       "Makes atoms match generic groups, such as ARY for an aryl group, in "
-      "place, as Chem.SetGenericQueriesFromProperties does. The groups come "
+      "place, as v1's SetGenericQueriesFromProperties does. The groups come "
       "from CXSMILES atom labels and from substance groups, both of which "
       "are removed once read. Searches use them if "
       "Chem.SubstructMatchParameters has useGenericMatchers set.");
@@ -322,7 +323,7 @@ void defineMatrices(nb::module_ &m) {
       "mol"_a, "useBO"_a = false, "useAtomWts"_a = false, "force"_a = false,
       "prefix"_a = "",
       "Returns the topological distance matrix as a (numAtoms, numAtoms) "
-      "array, as Chem.GetDistanceMatrix does.\n\n"
+      "array, as v1's GetDistanceMatrix does.\n\n"
       "With useBO a bond's length is the inverse of its order, or 2/3 for an "
       "aromatic bond, rather than 1. With useAtomWts each diagonal entry is 6 "
       "over the atom's atomic number rather than 0. Atoms that no path joins "
@@ -336,9 +337,11 @@ void defineMatrices(nb::module_ &m) {
 
 NB_MODULE(rdmolops, m) {
   m.doc() = "RDKit v2's molecule operations, with v1's Python names.";
-  // v2.Mol, and v1's enums and RemoveHsParameters, which v2 shares.
-  nb::module_::import_("rdkit.Chem.v2.rdchem");
-  nb::module_::import_("rdkit.Chem.rdmolops");
+  // registers v2's Mol
+  nb::module_::import_("rdkit.v2.Chem.rdchem");
+  RDKit::python::addV1Types(m, "rdkit.Chem.rdmolops",
+                            {"AromaticityModel", "RemoveHsParameters",
+                             "SanitizeFlags", "SymmetrizeSSSRAlgorithm"});
   RDKit::python::defineSanitization(m);
   RDKit::python::defineRings(m);
   RDKit::python::defineHydrogens(m);

@@ -7,11 +7,12 @@
 #  which is included in the file license.txt, found at the root
 #  of the RDKit source tree.
 #
-"""Tests for the rdkit.Chem.v2 bindings to RDMol and the ported MolOps."""
+"""Tests for the rdkit.v2.Chem bindings to RDMol and the ported MolOps."""
 
 import contextlib
 import copy
 import gc
+import importlib
 import itertools
 import logging
 import os
@@ -24,9 +25,10 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 from rdkit import Chem, DataStructs, RDConfig, rdBase
-from rdkit.Chem import rdCIPLabeler, rdDepictor, rdFingerprintGenerator, v2
-from rdkit.Chem.v2 import rdCIPLabeler as v2CIPLabeler
-from rdkit.Chem.v2 import rdFingerprintGenerator as v2FingerprintGenerator
+from rdkit.Chem import rdCIPLabeler, rdDepictor, rdFingerprintGenerator
+from rdkit.v2 import Chem as v2
+from rdkit.v2.Chem import rdCIPLabeler as v2CIPLabeler
+from rdkit.v2.Chem import rdFingerprintGenerator as v2FingerprintGenerator
 
 SMILES = [
   "c1ccccc1O",
@@ -164,8 +166,6 @@ class TestAtomsAndBonds(unittest.TestCase):
     self.assertIs(bond.GetBondType(), Chem.BondType.DOUBLE)
     self.assertIs(bond.GetBondDir(), Chem.BondDir.NONE)
     self.assertIs(bond.GetStereo(), Chem.BondStereo.STEREOE)
-    for name in ("HybridizationType", "ChiralType", "BondType", "BondDir", "BondStereo"):
-      self.assertFalse(hasattr(v2, name), name)
 
   def test_hydrogen_model(self):
     mol = v2.Mol(Chem.MolFromSmiles("[CH3]C"))
@@ -2300,6 +2300,39 @@ class TestSignatures(unittest.TestCase):
                           [{key: v2_defaults.get(key)
                             for key in defaults} for v2_defaults in matching])
 
+  def test_modules_have_the_v1_types_they_use(self):
+    """Each v1 type in a v2 signature is in the v2 module named after the type's own."""
+    modules = [
+      importlib.import_module(f"rdkit.v2.Chem.{name}")
+      for name in ("rdchem", "rdmolops", "rdmolfiles", "rdCIPLabeler", "rdFingerprintGenerator")
+    ]
+    functions = []
+    for module in modules:
+      for value in vars(module).values():
+        functions.append(value)
+        if isinstance(value, type) and value.__module__.startswith("rdkit.v2."):
+          functions.extend(getattr(value, name) for name in dir(value))
+    used = set()
+    for function in functions:
+      for signature, *_ in getattr(function, "__nb_signature__", ()):
+        used.update(re.findall(r"\brdkit\.Chem\.(\w+)\.(\w+)", signature))
+    used.remove(("rdchem", "Mol"))  # which v2.Mol converts, and has the name of
+    used.update(("rdchem", name) for name in (
+      "AtomKekulizeException", "AtomSanitizeException", "AtomValenceException",
+      "ConformerException", "KekulizeException", "MolSanitizeException", "StereoDescriptor",
+      "StereoSpecified", "StereoType"))
+    used.update((("rdmolfiles", "BadFileException"), ("rdmolfiles", "CXSmilesFields"),
+                 ("rdCIPLabeler", "MaxIterationsExceeded")))
+    used.update(("rdFingerprintGenerator", name) for name in (
+      "AdditionalOutput", "AtomPairFingerprintOptions", "MorganFingerprintOptions",
+      "RDKitFingerprintOptions", "TopologicalTorsionFingerprintOptions"))
+    for module, name in sorted(used):
+      with self.subTest(module=module, name=name):
+        expected = getattr(importlib.import_module(f"rdkit.Chem.{module}"), name)
+        self.assertIs(getattr(importlib.import_module(f"rdkit.v2.Chem.{module}"), name, None),
+                      expected)
+        if hasattr(Chem, name):
+          self.assertIs(getattr(v2, name, None), expected)
 
   def test_methods_take_v1s_arguments(self):
     """Each method v2 shares with v1 binds v1's overloads, with v1's names and defaults."""

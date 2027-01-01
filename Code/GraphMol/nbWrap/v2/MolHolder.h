@@ -9,7 +9,7 @@
 //
 /*! \file MolHolder.h
 
-  \brief How the bindings use the RDMol behind a Python v2.Mol.
+  \brief How the bindings use the RDMol behind a Python v2 Mol.
 */
 #ifndef RD_V2_PYTHON_MOLHOLDER_H
 #define RD_V2_PYTHON_MOLHOLDER_H
@@ -25,7 +25,7 @@
 
 namespace RDKit::python {
 
-//! Returns the Python v2.Mol that holds \c holder. Needs the GIL.
+//! Returns the Python v2 Mol that holds \c holder. Needs the GIL.
 inline nanobind::object ownerOf(MolHolder &holder) {
   return nanobind::find(&holder);
 }

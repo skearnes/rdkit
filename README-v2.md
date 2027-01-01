@@ -30,7 +30,7 @@ In C++, v1 and v2 differ only in the molecule type, `ROMol` or `RDMol`, so `RDMo
   - v2 has no depictor. v1's mol block writers compute 2D coordinates for a molecule without a conformer when `includeStereo` is set; v2's raise `ValueErrorException` instead.
   - v2's writers raise for a molecule with query atoms or bonds, which `RDMolFromSmarts` reads.
   - A v2 substructure search keeps the matches of recursive SMARTS to itself, where v1 stores them in the query behind a lock, so threads can share a query. An atom's own `Match` raises for a recursive query, and `useGenericMatchers` raises if a generic atom needs rings that have not been found.
-- `rdkit.Chem.v2`: Python bindings ([Python](#python)).
+- `rdkit.v2.Chem`: Python bindings ([Python](#python)).
 - `Code/Bench/data`: NVIDIA's curated SMILES sets, on which the v2 tests compare each port with v1.
 
 Bugs found in v1 along the way are filed as issues on the fork.
@@ -56,25 +56,24 @@ Bugs found in v1 along the way are filed as issues on the fork.
 
 ## Python
 
-`rdkit.Chem.v2` binds `RDMol` and the ported functions with nanobind, under v1's Python names (skearnes/rdkit#39). It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
+`rdkit.v2.Chem` binds `RDMol` and the ported functions with nanobind, under `rdkit.Chem`'s names (skearnes/rdkit#39). It is built by `-DRDK_BUILD_NANOBIND_WRAPPERS=ON`; there are no Boost.Python bindings. [README-v2-porting.md](README-v2-porting.md) shows how to port v1 code. The examples in both files run in CI.
 
 ```pycon
->>> from rdkit import Chem
->>> from rdkit.Chem import v2
->>> mol = v2.MolFromSmiles("c1ccccc1O")
+>>> from rdkit.v2 import Chem
+>>> mol = Chem.MolFromSmiles("c1ccccc1O")
 >>> mol.GetNumAtoms(), mol.GetNumBonds()
 (7, 7)
->>> v2.Kekulize(mol, clearAromaticFlags=True)
->>> v2.MolToSmiles(mol, kekuleSmiles=True)
+>>> Chem.Kekulize(mol, clearAromaticFlags=True)
+>>> Chem.MolToSmiles(mol, kekuleSmiles=True)
 'OC1=CC=CC=C1'
 ```
 
-Compared with v1's `rdkit.Chem`:
+Compared with v1, where `Chem` is `rdkit.Chem` and `v2` is `rdkit.v2.Chem`:
 
 - **Molecules come from v1's parser.** `v2.MolFromSmiles` parses as `Chem.MolFromSmiles` does, but perceives stereo with v2, which has no legacy mode. `v2.Mol(mol)` converts a `Chem.Mol`, and `ToV1()` converts back.
 - **One hydrogen count.** `GetNumImplicitHs()` counts every hydrogen outside the graph, and `GetNumExplicitHs` and `GetNoImplicit` are gone.
 - **Atoms and bonds are handles.** A `v2.Atom` or `v2.Bond` holds its molecule and an index, so it keeps the molecule alive, and two handles to the same atom or bond compare equal. `IsInRing` raises until the rings are found, where v1 finds them, and `GetRingInfo()` returns a copy that later ring finding leaves as it was.
-- **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types.
+- **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types. Each v2 module exports the ones it uses, so `v2.BondType` is `Chem.BondType`.
 - **Properties** have v1's methods, conversions, and errors. `_StereochemDone` and `__computedProps` are not among them, since v2 keeps what they hold outside its properties.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them.
 - **Inputs stay unchanged.** Where v1 stores results on a molecule it only reads, v2 leaves the molecule as it is. The SMILES writers' output order comes from `MolToSmilesWithOrder` and its fragment versions.

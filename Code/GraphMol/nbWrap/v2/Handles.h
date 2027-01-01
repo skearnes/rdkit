@@ -9,7 +9,7 @@
 //
 /*! \file Handles.h
 
-  \brief The atoms and bonds of a Python v2.Mol, and how to read and change the
+  \brief The atoms and bonds of a Python v2 Mol, and how to read and change the
   molecule through them.
 */
 #ifndef RD_V2_PYTHON_HANDLES_H
@@ -27,7 +27,7 @@
 
 namespace RDKit::python {
 
-//! An atom of a v2.Mol: the Python molecule, which it keeps alive, and the
+//! An atom of a v2 Mol: the Python molecule, which it keeps alive, and the
 //! atom's index. It holds no pointer into the molecule's arrays.
 struct AtomHandle {
   nanobind::object owner;
@@ -41,7 +41,7 @@ struct AtomHandle {
   }
 };
 
-//! A bond of a v2.Mol, held as AtomHandle holds an atom. Removing an atom
+//! A bond of a v2 Mol, held as AtomHandle holds an atom. Removing an atom
 //! makes it stale too, even one without bonds, since the atoms it joins shift.
 struct BondHandle {
   nanobind::object owner;

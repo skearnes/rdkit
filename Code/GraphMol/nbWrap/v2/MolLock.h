@@ -9,7 +9,7 @@
 //
 /*! \file MolLock.h
 
-  \brief The lock rules for the RDMol behind a Python v2.Mol.
+  \brief The lock rules for the RDMol behind a Python v2 Mol.
 
   The functions take the type that releases the GIL while it exists as
   \c GilRelease, so that this file needs no Python and
