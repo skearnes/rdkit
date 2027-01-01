@@ -10,7 +10,7 @@
 #include "GenericGroups.h"
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolAccess.h>
-#include <GraphMol/GenericGroups/Shared/GenericGroups.h>
+#include <GraphMol/V2/MolAccess.h>
 #include <GraphMol/QueryOps.h>
 #include <algorithm>
 
@@ -696,8 +696,26 @@ ROMol *adjustQueryPropertiesWithGenericGroups(
   return static_cast<ROMol *>(res);
 }
 
+template <class Mol>
+void convertGenericQueriesToSubstanceGroups(Shared::MolHandle<Mol> mol) {
+  for (const auto atom : mol.atoms()) {
+    std::string label;
+    if (atom->getPropIfPresent(common_properties::_QueryAtomGenericLabel,
+                               label)) {
+      auto sg = mol.newSubstanceGroup("SUP");
+      sg.setProp("LABEL", label);
+      sg.addAtomWithIdx(atom->getIdx());
+      mol.addSubstanceGroup(std::move(sg));
+      atom->clearProp(common_properties::_QueryAtomGenericLabel);
+    }
+  }
+}
+
 void convertGenericQueriesToSubstanceGroups(ROMol &mol) {
-  Shared::GenericGroups::convertGenericQueriesToSubstanceGroups(mol);
+  convertGenericQueriesToSubstanceGroups(Shared::MolHandle(mol));
+}
+void convertGenericQueriesToSubstanceGroups(v2::RDMol &mol) {
+  convertGenericQueriesToSubstanceGroups(Shared::MolHandle(mol));
 }
 
 void setGenericQueriesFromProperties(ROMol &mol, bool useAtomLabels,

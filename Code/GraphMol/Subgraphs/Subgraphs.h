@@ -37,6 +37,9 @@
 
 namespace RDKit {
 class ROMol;
+namespace v2 {
+class RDMol;
+}
 // NOTE: before replacing the defn of PATH_TYPE: be aware that
 // we do occasionally use reverse iterators on these things, so
 // replacing with a slist would probably be a bad idea.
@@ -73,6 +76,11 @@ RDKIT_SUBGRAPHS_EXPORT INT_PATH_LIST_MAP findAllSubgraphsOfLengthsMtoN(
     const ROMol &mol, unsigned int lowerLen, unsigned int upperLen,
     bool useHs = false, int rootedAtAtom = -1,
     boost::dynamic_bitset<> *ignoreAtoms = nullptr);
+//! \overload
+RDKIT_SUBGRAPHS_EXPORT INT_PATH_LIST_MAP findAllSubgraphsOfLengthsMtoN(
+    const v2::RDMol &mol, unsigned int lowerLen, unsigned int upperLen,
+    bool useHs = false, int rootedAtAtom = -1,
+    const boost::dynamic_bitset<> *ignoreAtoms = nullptr);
 
 //! \brief find all bond subgraphs of a particular size
 /*!
@@ -92,6 +100,11 @@ RDKIT_SUBGRAPHS_EXPORT INT_PATH_LIST_MAP findAllSubgraphsOfLengthsMtoN(
 RDKIT_SUBGRAPHS_EXPORT PATH_LIST findAllSubgraphsOfLengthN(
     const ROMol &mol, unsigned int targetLen, bool useHs = false,
     int rootedAtAtom = -1, boost::dynamic_bitset<> *ignoreAtoms = nullptr);
+//! \overload
+RDKIT_SUBGRAPHS_EXPORT PATH_LIST
+findAllSubgraphsOfLengthN(const v2::RDMol &mol, unsigned int targetLen,
+                          bool useHs = false, int rootedAtAtom = -1,
+                          const boost::dynamic_bitset<> *ignoreAtoms = nullptr);
 
 //! \brief find unique bond subgraphs of a particular size
 /*!
@@ -135,11 +148,26 @@ RDKIT_SUBGRAPHS_EXPORT PATH_LIST findAllPathsOfLengthN(
     const ROMol &mol, unsigned int targetLen, bool useBonds = true,
     bool useHs = false, int rootedAtAtom = -1, bool onlyShortestPaths = false,
     boost::dynamic_bitset<> *ignoreAtoms = nullptr);
+//! \overload
+RDKIT_SUBGRAPHS_EXPORT PATH_LIST findAllPathsOfLengthN(
+    const v2::RDMol &mol, unsigned int targetLen, bool useBonds = true,
+    bool useHs = false, int rootedAtAtom = -1, bool onlyShortestPaths = false,
+    const boost::dynamic_bitset<> *ignoreAtoms = nullptr);
 RDKIT_SUBGRAPHS_EXPORT INT_PATH_LIST_MAP findAllPathsOfLengthsMtoN(
     const ROMol &mol, unsigned int lowerLen, unsigned int upperLen,
     bool useBonds = true, bool useHs = false, int rootedAtAtom = -1,
     bool onlyShortestPaths = false,
     boost::dynamic_bitset<> *ignoreAtoms = nullptr);
+//! \overload
+/*!
+ *   Computes the distance matrix that \c onlyShortestPaths needs for the call
+ *   and does not store it on the molecule.
+ */
+RDKIT_SUBGRAPHS_EXPORT INT_PATH_LIST_MAP findAllPathsOfLengthsMtoN(
+    const v2::RDMol &mol, unsigned int lowerLen, unsigned int upperLen,
+    bool useBonds = true, bool useHs = false, int rootedAtAtom = -1,
+    bool onlyShortestPaths = false,
+    const boost::dynamic_bitset<> *ignoreAtoms = nullptr);
 
 //! \brief Find bond subgraphs of a particular radius around an atom.
 //!        Return empty result if there is no bond at the requested radius.

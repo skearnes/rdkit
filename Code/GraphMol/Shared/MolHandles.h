@@ -337,6 +337,7 @@ concept BondHandleApi =
       { bond.getStereoAtoms()[0] } -> std::convertible_to<int>;
       { bond.stereoAtomSlot(0u) } -> std::same_as<int>;
       // Queries.
+      { bond.hasQuery() } -> std::same_as<bool>;
       { bond.hasBondTypeQuery() } -> std::same_as<bool>;
       { bond.isBondOrderQuery() } -> std::same_as<bool>;
       { bond.isComplexQuery() } -> std::same_as<bool>;
@@ -369,14 +370,12 @@ concept WritableBondHandleApi =
 //! bonds without an owning molecule. v2's molecule handle answers them with
 //! constants, and a body that calls them has to change when ROMol is retired.
 template <class Mol>
-concept V1ModelMolHandleApi = requires(
-    const MolHandle<Mol> molecule, typename MolHandle<Mol>::AtomDescriptor atom,
-    typename MolHandle<Mol>::BondDescriptor bond) {
+concept V1ModelMolHandleApi = requires(const MolHandle<Mol> molecule) {
   typename std::bool_constant<MolHandle<Mol>::hasLegacyModes>;
   { MolHandle<Mol>::useLegacyRingFinding() } -> std::same_as<bool>;
   { MolHandle<Mol>::useLegacyStereoPerception() } -> std::same_as<bool>;
-  { molecule.atomHasOwningMol(atom) } -> std::same_as<bool>;
-  { molecule.bondHasOwningMol(bond) } -> std::same_as<bool>;
+  { molecule.getAtomWithIdx(0u).hasOwningMol() } -> std::same_as<bool>;
+  { molecule.getBondWithIdx(0u).hasOwningMol() } -> std::same_as<bool>;
 };
 
 //! The other members of every molecule handle, for a \c Mol that may be
@@ -428,7 +427,6 @@ concept MolHandleApi = requires(
   { molecule.stereoGroupWriteId(0u) } -> std::same_as<unsigned int>;
   { molecule.stereoGroupAtoms(0u) } -> std::ranges::input_range;
   { molecule.stereoGroupBonds(0u) } -> std::ranges::input_range;
-  { molecule.assignStereoGroupWriteIds(types, ids) } -> std::same_as<void>;
   {
     molecule.newStereoGroups()
   } -> std::same_as<typename MolHandle<Mol>::StereoGroups>;

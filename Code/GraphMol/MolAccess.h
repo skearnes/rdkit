@@ -122,6 +122,10 @@ class MolHandle<Mol> {
   //! The molecule, so that a template can pass its handle to a function with
   //! an overload for each molecule type.
   operator Mol &() const { return *d_mol; }
+  //! A handle dereferences to itself, so a template reads the same as code on
+  //! an ROMol pointer.
+  const MolHandle *operator->() const { return this; }
+  const MolHandle &operator*() const { return *this; }
 
   // Atoms and bonds.
   unsigned int getNumAtoms() const { return constMol().getNumAtoms(); }
@@ -161,16 +165,6 @@ class MolHandle<Mol> {
   static AtomDescriptor noAtom() { return nullptr; }
   //! A bond descriptor for no bond.
   static BondDescriptor noBond() { return nullptr; }
-  //! Whether the atom belongs to a molecule. SmilesWrite::GetAtomSmiles
-  //! accepts atoms that do not.
-  static bool atomHasOwningMol(const Atom *atom) {
-    return atom->hasOwningMol();
-  }
-  //! Whether the bond belongs to a molecule. SmilesWrite::GetBondSmiles
-  //! accepts bonds that do not.
-  static bool bondHasOwningMol(const Bond *bond) {
-    return bond->hasOwningMol();
-  }
 
   // Rings.
   //! The ring information, writable even through a const ROMol.
@@ -217,24 +211,6 @@ class MolHandle<Mol> {
   }
   unsigned int stereoGroupWriteId(unsigned int groupIdx) const {
     return constMol().getStereoGroups()[groupIdx].getWriteId();
-  }
-  //! Assigns write IDs, as assignStereoGroupIds does, to groups of the given
-  //! types whose write IDs are \c writeIds, in that order: a duplicate ID or
-  //! a zero gets the next free one.
-  static void assignStereoGroupWriteIds(
-      const std::vector<StereoGroupType> &types,
-      std::vector<unsigned int> &writeIds) {
-    std::vector<StereoGroup> groups;
-    groups.reserve(types.size());
-    for (unsigned int i = 0; i < types.size(); ++i) {
-      groups.emplace_back(types[i], std::vector<Atom *>{},
-                          std::vector<Bond *>{});
-      groups.back().setWriteId(writeIds[i]);
-    }
-    assignStereoGroupIds(groups);
-    for (unsigned int i = 0; i < groups.size(); ++i) {
-      writeIds[i] = groups[i].getWriteId();
-    }
   }
   const std::vector<Atom *> &stereoGroupAtoms(unsigned int groupIdx) const {
     return constMol().getStereoGroups()[groupIdx].getAtoms();
@@ -545,6 +521,9 @@ class AtomHandle<Mol>
 
   //! False for no atom, as from noAtom.
   explicit operator bool() const { return descriptor() != nullptr; }
+  //! Whether the atom belongs to a molecule. SmilesWrite::GetAtomSmiles
+  //! accepts atoms that do not.
+  bool hasOwningMol() const { return atom()->hasOwningMol(); }
 
   unsigned int getIdx() const { return atom()->getIdx(); }
 
@@ -834,6 +813,9 @@ class BondHandle<Mol>
 
   //! False when getBondBetweenAtoms found no bond between its atoms.
   explicit operator bool() const { return descriptor() != nullptr; }
+  //! Whether the bond belongs to a molecule. SmilesWrite::GetBondSmiles
+  //! accepts bonds that do not.
+  bool hasOwningMol() const { return bond()->hasOwningMol(); }
 
   unsigned int getIdx() const { return bond()->getIdx(); }
 
@@ -883,6 +865,7 @@ class BondHandle<Mol>
   }
 
   // Queries.
+  bool hasQuery() const { return bond()->hasQuery(); }
   //! Whether the bond has a query that matches on bond type.
   bool hasBondTypeQuery() const {
     return RDKit::QueryOps::hasBondTypeQuery(*bond());

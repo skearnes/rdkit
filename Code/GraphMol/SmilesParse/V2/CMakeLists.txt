@@ -1,4 +1,4 @@
-rdkit_library(SmilesParseV2 SmilesParse.cpp SmilesWrite.cpp
+rdkit_library(SmilesParseV2 SmilesParse.cpp
               LINK_LIBRARIES SmilesParse GraphMol RDGeneral)
 target_compile_definitions(SmilesParseV2 PRIVATE RDKIT_SMILESPARSEV2_BUILD)
 
