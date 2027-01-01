@@ -15,13 +15,14 @@ import gc
 import importlib
 import itertools
 import logging
+import multiprocessing
 import os
 import pickle
 import random
 import re
 import tempfile
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 import numpy as np
 
@@ -2332,6 +2333,12 @@ class NamedMol(ChemV2.Mol):
   """A subclass whose instances have attributes."""
 
 
+def without_atom(mol, index):
+  """Returns the molecule after removing an atom, for a worker process to call."""
+  mol.RemoveAtom(index)
+  return mol
+
+
 class TestPickling(unittest.TestCase):
 
   def write(self, mol):
@@ -2412,6 +2419,11 @@ class TestPickling(unittest.TestCase):
         self.assertIs(type(copied), NamedMol)
         self.assertEqual(copied.__dict__, attributes)
         self.assertEqual(ChemV2.MolToSmiles(copied), "CO")
+
+  def test_worker_process(self):
+    with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+      mol = pool.submit(without_atom, ChemV2.MolFromSmiles("CCO"), 0).result(timeout=120)
+    self.assertEqual(ChemV2.MolToSmiles(mol), "CO")
 
   def test_shared_references(self):
     mol = ChemV2.MolFromSmiles("CO")
