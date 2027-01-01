@@ -21,6 +21,7 @@
 #include <GraphMol/V2/rdmol_test_molecules.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/V2/SmilesParse.h>
+#include <GraphMol/SmilesParse/SmartsWrite.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>
@@ -602,37 +603,6 @@ TEST_CASE("Atom and bond flags are kept") {
 }
 
 TEST_CASE("Converting a molecule RDMol cannot hold throws") {
-  SECTION("query atoms") {
-    const std::unique_ptr<RWMol> mol(SmartsToMol("[#6]-[#8]"));
-    REQUIRE(mol);
-    CHECK_THROWS_WITH(toRDMol(*mol),
-                      ContainsSubstring("does not support query atoms"));
-  }
-  SECTION("query bonds") {
-    const std::unique_ptr<RWMol> mol(SmilesToMol("CO"));
-    REQUIRE(mol);
-    QueryBond queryBond(Bond::SINGLE);
-    queryBond.setQuery(makeBondOrderEqualsQuery(Bond::SINGLE));
-    mol->replaceBond(0, &queryBond);
-    CHECK_THROWS_WITH(toRDMol(*mol),
-                      ContainsSubstring("does not support query bonds"));
-  }
-  SECTION("RDMol query atoms") {
-    const std::unique_ptr<RWMol> mol(SmilesToMol("CO"));
-    REQUIRE(mol);
-    RDMol converted = toRDMol(*mol);
-    converted.setAtomQuery(1, std::make_unique<RDMol::QUERYATOM_QUERY>());
-    CHECK_THROWS_WITH(toRWMol(converted),
-                      ContainsSubstring("does not support query atoms"));
-  }
-  SECTION("RDMol query bonds") {
-    const std::unique_ptr<RWMol> mol(SmilesToMol("CO"));
-    REQUIRE(mol);
-    RDMol converted = toRDMol(*mol);
-    converted.setBondQuery(0, std::make_unique<RDMol::QUERYBOND_QUERY>());
-    CHECK_THROWS_WITH(toRWMol(converted),
-                      ContainsSubstring("does not support query bonds"));
-  }
   SECTION("macro atom information") {
     const std::unique_ptr<RWMol> mol(SmilesToMol("CO"));
     REQUIRE(mol);
@@ -1089,7 +1059,7 @@ TEST_CASE("Bond valence contributions match v1") {
 namespace {
 
 //! SMILES for RDMolFromSmiles: the corpus, NVIDIA's sets, and CXSMILES with
-//! wedged and wavy bonds, radicals, coordinate bonds, enhanced stereo,
+//! wedged and wavy bonds, queries, radicals, coordinate bonds, enhanced stereo,
 //! substance groups, and names.
 const std::vector<std::string> &parseSmiles() {
   static const std::vector<std::string> smiles = [] {
@@ -1097,14 +1067,15 @@ const std::vector<std::string> &parseSmiles() {
     for (const auto &[s, label] : RDKit::v2::test::benchSmiles()) {
       res.push_back(s);
     }
-    res.insert(res.end(),
-               {"CC(F)Cl |(-1.3,0,;0,0,;0.75,1.3,;0.75,-1.3,),wU:1.2|",
-                "CC=CC |(0,0,;1,0,;2,0,;3,0,),w:1.0|", "C[CH2]C |^1:1|",
-                "[Pt]1(Cl)(Cl)NN1 |C:3.2,4.3|",
-                "C[C@H](O)[C@@H](C)F |o1:1,&2:3|",
-                "CCO |SgD:2:PieceName:Value::::|", "OCC(C)O |Sg:n:1,2::ht:::|",
-                "CCO ethanol", "CCO |$;;O_x$| named", "[H]C([H])C",
-                "C[C@H]([H])F"});
+    res.insert(
+        res.end(),
+        {"CC(F)Cl |(-1.3,0,;0,0,;0.75,1.3,;0.75,-1.3,),wU:1.2|",
+         "CC=CC |(0,0,;1,0,;2,0,;3,0,),w:1.0|", "C[CH2]C |^1:1|",
+         "[Pt]1(Cl)(Cl)NN1 |C:3.2,4.3|", "C[C@H](O)[C@@H](C)F |o1:1,&2:3|",
+         "CCO |SgD:2:PieceName:Value::::|", "OCC(C)O |Sg:n:1,2::ht:::|",
+         "CCO ethanol", "CCO |$;;O_x$| named", "[H]C([H])C", "C[C@H]([H])F",
+         "C~C", "C~C/C=C/C", "CO* |$;;star_e$|", "*c1ccccc1 |m:0:1.2.3|",
+         "C[C@H](F)* |$;;;Q_e$|"});
     return res;
   }();
   return smiles;
@@ -1205,11 +1176,28 @@ TEST_CASE("RDMolFromSmiles fails as MolFromSmiles does") {
     CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles("CN(C)(C)C"),
                     AtomValenceException);
   }
-  SECTION("queries throw") {
-    const std::string smiles =
-        GENERATE("C~C", "CO* |$;;star_e$|", "*c1ccccc1 |m:0:1.2.3|");
-    INFO(smiles);
-    CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles(smiles),
-                    ValueErrorException);
+}
+
+TEST_CASE("RDMolFromSmarts matches MolFromSmarts") {
+  for (const std::string smarts :
+       {"[#6]-[OH]", "[C@H](F)(Cl)[$(CC=O)]", "F/C=C/[!#1]", "C~C name",
+        "[CH3][CH2] |$foo;bar$|", "[H]C[2H]"}) {
+    for (const bool mergeHs : {false, true}) {
+      INFO(smarts << ", mergeHs " << mergeHs);
+      v2::SmilesParse::SmartsParserParams params;
+      params.mergeHs = mergeHs;
+      const auto expected = v2::SmilesParse::MolFromSmarts(smarts, params);
+      REQUIRE(expected);
+      const auto actual = v2::SmilesParse::RDMolFromSmarts(smarts, params);
+      REQUIRE(actual);
+      checkSame(*expected, *actual);
+      CHECK(MolToCXSmarts(toRWMol(*actual)) == MolToCXSmarts(*expected));
+    }
   }
+}
+
+TEST_CASE("RDMolFromSmarts fails as MolFromSmarts does") {
+  CHECK_FALSE(v2::SmilesParse::RDMolFromSmarts("[#6"));
+  CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmarts("CC |foo|"),
+                  SmilesParseException);
 }

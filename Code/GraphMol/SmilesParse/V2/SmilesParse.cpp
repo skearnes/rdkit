@@ -29,6 +29,12 @@ std::unique_ptr<RDMol> RDMolFromSmiles(const std::string &smi,
   return std::make_unique<RDMol>(detail::rdmolFromParsedSmiles(*mol, params));
 }
 
+std::unique_ptr<RDMol> RDMolFromSmarts(const std::string &sma,
+                                       const SmartsParserParams &params) {
+  const auto mol = MolFromSmarts(sma, params);
+  return mol ? std::make_unique<RDMol>(toRDMol(*mol)) : nullptr;
+}
+
 namespace detail {
 RDMol rdmolFromParsedSmiles(const RWMol &mol,
                             const SmilesParserParams &params) {

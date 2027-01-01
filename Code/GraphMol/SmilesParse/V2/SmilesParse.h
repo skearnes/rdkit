@@ -8,7 +8,7 @@
 //  of the RDKit source tree.
 //
 //! \file SmilesParse/V2/SmilesParse.h
-//! Parsing SMILES into v2's molecule.
+//! Parsing SMILES and SMARTS into v2's molecule.
 #include <RDGeneral/export.h>
 #ifndef RD_SMILESPARSE_V2_SMILESPARSE_H
 #define RD_SMILESPARSE_V2_SMILESPARSE_H
@@ -29,12 +29,20 @@ namespace RDKit::v2::SmilesParse {
   Returns null for a SMILES syntax error. A CXSMILES error or a failed
   sanitization throws as it does for MolFromSmiles.
 
-  \throws ValueErrorException if the molecule has query atoms or bonds, which
-  toRDMol does not convert, such as a \c ~ bond or a CXSMILES atom list.
+  \throws ValueErrorException if toRDMol does.
 */
 RDKIT_SMILESPARSEV2_EXPORT std::unique_ptr<RDMol> RDMolFromSmiles(
     const std::string &smi,
     const SmilesParserParams &params = SmilesParserParams());
+
+//! Parses a SMARTS into an RDMol, with MolFromSmarts and then toRDMol.
+/*!
+  Returns null for a SMARTS syntax error. A CXSMARTS error throws as it does for
+  MolFromSmarts.
+*/
+RDKIT_SMILESPARSEV2_EXPORT std::unique_ptr<RDMol> RDMolFromSmarts(
+    const std::string &sma,
+    const SmartsParserParams &params = SmartsParserParams());
 
 namespace detail {
 //! Converts a molecule from v1's MolFromSmilesWithoutStereoPerception,

@@ -44,8 +44,8 @@ using CX = SmilesWrite::CXSmilesFields;
 
 //! CXSMILES that together hold every extension the writer writes but joint
 //! ring atoms. CXSMILES with joint ring atoms, \c ~ bonds, or dummy atoms
-//! labeled star_e and the like parse to query atoms or bonds, which v2 does
-//! not hold, so the inputs here have none.
+//! labeled star_e and the like parse to query atoms or bonds, which the writer
+//! rejects, so the inputs here have none.
 const std::vector<std::string> &cxSmiles() {
   static const std::vector<std::string> smiles = {
       "C[C@H](F)Cl |a:1|",

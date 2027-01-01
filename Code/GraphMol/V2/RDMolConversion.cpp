@@ -11,9 +11,12 @@
 
 #include <GraphMol/Conformer.h>
 #include <GraphMol/MonomerInfo.h>
+#include <GraphMol/QueryAtom.h>
+#include <GraphMol/QueryBond.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>
+#include <GraphMol/V2/QueryOps.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/RDProps.h>
 #include <RDGeneral/types.h>
@@ -170,7 +173,8 @@ RDMol toRDMol(const ROMol &mol) {
   std::unique_ptr<RWMol> withCaches;
   for (const Atom *atom : mol.atoms()) {
     if (atom->hasQuery()) {
-      throw ValueErrorException("toRDMol does not support query atoms");
+      result.setAtomQuery(atom->getIdx(),
+                          detail::convertQuery(*atom->getQuery()));
     }
     if (atom->getMacroAtomInfo() != nullptr) {
       throw ValueErrorException(
@@ -207,7 +211,8 @@ RDMol toRDMol(const ROMol &mol) {
   bondData.resize(numBonds);
   for (const Bond *bond : mol.bonds()) {
     if (bond->hasQuery()) {
-      throw ValueErrorException("toRDMol does not support query bonds");
+      result.setBondQuery(bond->getIdx(),
+                          detail::convertQuery(*bond->getQuery()));
     }
     BondData &data = bondData[bond->getIdx()];
     data.setBondType(bond->getBondType());
@@ -351,11 +356,15 @@ RWMol toRWMol(const RDMol &mol) {
   const uint32_t numBonds = mol.getNumBonds();
 
   for (uint32_t index = 0; index < numAtoms; ++index) {
-    if (mol.hasAtomQuery(index)) {
-      throw ValueErrorException("toRWMol does not support query atoms");
-    }
     const AtomData &data = mol.getAtom(index);
-    auto atom = std::make_unique<Atom>(data.getAtomicNum());
+    std::unique_ptr<Atom> atom;
+    if (const auto *query = mol.getAtomQuery(index)) {
+      atom = std::make_unique<QueryAtom>();
+      atom->setAtomicNum(data.getAtomicNum());
+      atom->setQuery(detail::convertQuery(*query).release());
+    } else {
+      atom = std::make_unique<Atom>(data.getAtomicNum());
+    }
     if (data.getImplicitHsFixed()) {
       atom->setNumExplicitHs(data.getNumImplicitHs());
       atom->setNoImplicit(true);
@@ -372,11 +381,14 @@ RWMol toRWMol(const RDMol &mol) {
   }
 
   for (uint32_t index = 0; index < numBonds; ++index) {
-    if (mol.hasBondQuery(index)) {
-      throw ValueErrorException("toRWMol does not support query bonds");
-    }
     const BondData &data = mol.getBond(index);
-    auto bond = std::make_unique<Bond>(data.getBondType());
+    std::unique_ptr<Bond> bond;
+    if (const auto *query = mol.getBondQuery(index)) {
+      bond = std::make_unique<QueryBond>(data.getBondType());
+      bond->setQuery(detail::convertQuery(*query).release());
+    } else {
+      bond = std::make_unique<Bond>(data.getBondType());
+    }
     bond->setBeginAtomIdx(data.getBeginAtomIdx());
     bond->setEndAtomIdx(data.getEndAtomIdx());
     bond->setBondDir(data.getBondDir());

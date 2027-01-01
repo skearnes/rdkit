@@ -49,9 +49,9 @@ using Replacements = std::map<std::string, std::string>;
 //! Python MolFromSmiles returns None.
 /*!
   v1's binding returns None whenever the parse fails or raises. Converting
-  is outside that, so a molecule with queries raises ValueErrorException.
-  This repeats RDMolFromSmiles to keep the two failures apart, since v1's
-  parse can itself throw ValueErrorException for a CXSMILES error.
+  is outside that, so an error in it raises. This repeats RDMolFromSmiles to
+  keep the two failures apart, since v1's parse can itself throw
+  ValueErrorException for a CXSMILES error.
 */
 MolHolder *molFromSmiles(const std::string &smiles,
                          const SmilesParse::SmilesParserParams &params) {
@@ -93,9 +93,7 @@ const char *molFromSmilesDoc =
 Takes Chem.MolFromSmiles's arguments: a Chem.SmilesParserParams, or sanitize
 and replacements. The SMILES is parsed as Chem.MolFromSmiles parses it, so the
 result is None wherever v1's is, but the stereo is perceived without legacy
-mode, whatever Chem.SetUseLegacyStereoPerception says. A molecule with query
-atoms or bonds, such as one with a ~ bond, raises ValueError, since v2.Mol
-cannot hold it.)DOC";
+mode, whatever Chem.SetUseLegacyStereoPerception says.)DOC";
 
 void defineSmiles(nb::module_ &m) {
   m.def(

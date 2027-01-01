@@ -127,7 +127,7 @@ void make3D(ROMol &mol) {
 //! The molecules the comparisons with v1 write: the corpus and benchmark sets,
 //! some with hydrogens added, a quarter with 2D coordinates and some with 3D,
 //! and the CXSMILES and mol files above, each with a v2 copy. Molecules with
-//! query atoms or bonds, which v2 does not hold, are left out.
+//! query atoms or bonds, which the writers reject, are left out.
 const std::vector<std::pair<std::unique_ptr<RWMol>, v2::RDMol>> &inputs() {
   static const auto result = [] {
     std::vector<std::unique_ptr<RWMol>> mols;

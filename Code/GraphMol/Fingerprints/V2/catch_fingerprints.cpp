@@ -466,16 +466,15 @@ void checkRDKitFP(const RDKitFPOptions &options) {
 }
 
 //! The sparse count fingerprints of v1's and v2's default RDKit fingerprint
-//! generators, for a molecule given to v2 before \c addQueries gives each
-//! its queries.
+//! generators, for the molecule that \c addQueries gives queries.
 std::pair<std::unique_ptr<SparseIntVect<std::uint64_t>>,
           std::unique_ptr<SparseIntVect<std::uint64_t>>>
 rdkitFPsWithQueries(const std::string &smiles,
-                    const std::function<void(RWMol &, RDMol &)> &addQueries) {
+                    const std::function<void(RWMol &)> &addQueries) {
   std::unique_ptr<RWMol> mol(SmilesToMol(smiles));
   REQUIRE(mol);
-  RDMol rdmol = toRDMol(*mol);
-  addQueries(*mol, rdmol);
+  addQueries(*mol);
+  const RDMol rdmol = toRDMol(*mol);
   std::unique_ptr<V1Generator<std::uint64_t>> v1(
       v1RDKitFP::getRDKitFPGenerator<std::uint64_t>());
   auto v2 = v2RDKitFP::getRDKitFPGenerator<std::uint64_t>();
@@ -809,50 +808,34 @@ TEST_CASE("RDKit fingerprints match v1 with an atom invariants generator") {
 
 TEST_CASE("RDKit fingerprints skip paths through complex queries as v1 does") {
   const std::string smiles = "c1ccccc1CCO";
-  const auto [v1Plain, v2Plain] =
-      rdkitFPsWithQueries(smiles, [](RWMol &, RDMol &) {});
+  const auto [v1Plain, v2Plain] = rdkitFPsWithQueries(smiles, [](RWMol &) {});
   REQUIRE(*v2Plain == *v1Plain);
   SECTION("a complex bond query") {
-    const auto [v1, v2] = rdkitFPsWithQueries(smiles, [](RWMol &mol,
-                                                         RDMol &rdmol) {
+    const auto [v1, v2] = rdkitFPsWithQueries(smiles, [](RWMol &mol) {
       QueryBond queryBond(*mol.getBondWithIdx(6));
       queryBond.setQuery(makeBondIsInRingQuery());
       mol.replaceBond(6, &queryBond);
-      auto query = std::make_unique<RDMol::QUERYBOND_QUERY>();
-      query->setDescription("BondInRing");
-      rdmol.setBondQuery(6, std::move(query));
     });
     CHECK(*v2 == *v1);
     CHECK(v1->getTotalVal() < v1Plain->getTotalVal());
   }
   SECTION("a complex atom query") {
-    const auto [v1, v2] = rdkitFPsWithQueries(smiles, [](RWMol &mol,
-                                                         RDMol &rdmol) {
+    const auto [v1, v2] = rdkitFPsWithQueries(smiles, [](RWMol &mol) {
       QueryAtom queryAtom(*mol.getAtomWithIdx(8));
       queryAtom.setQuery(makeAtomInRingQuery());
       mol.replaceAtom(8, &queryAtom);
-      auto query = std::make_unique<RDMol::QUERYATOM_QUERY>();
-      query->setDescription("AtomInRing");
-      rdmol.setAtomQuery(8, std::move(query));
     });
     CHECK(*v2 == *v1);
     CHECK(v1->getTotalVal() < v1Plain->getTotalVal());
   }
   SECTION("simple queries") {
-    const auto [v1, v2] = rdkitFPsWithQueries(smiles, [](RWMol &mol,
-                                                         RDMol &rdmol) {
+    const auto [v1, v2] = rdkitFPsWithQueries(smiles, [](RWMol &mol) {
       QueryBond queryBond(*mol.getBondWithIdx(6));
       queryBond.setQuery(makeBondOrderEqualsQuery(Bond::SINGLE));
       mol.replaceBond(6, &queryBond);
-      auto bondQuery = std::make_unique<RDMol::QUERYBOND_QUERY>();
-      bondQuery->setDescription("BondOrder");
-      rdmol.setBondQuery(6, std::move(bondQuery));
       QueryAtom queryAtom(*mol.getAtomWithIdx(8));
       queryAtom.setQuery(makeAtomNumQuery(8));
       mol.replaceAtom(8, &queryAtom);
-      auto atomQuery = std::make_unique<RDMol::QUERYATOM_QUERY>();
-      atomQuery->setDescription("AtomAtomicNum");
-      rdmol.setAtomQuery(8, std::move(atomQuery));
     });
     CHECK(*v2 == *v1);
     CHECK(*v1 == *v1Plain);
