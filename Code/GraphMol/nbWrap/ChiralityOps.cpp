@@ -29,7 +29,8 @@ struct chiralityops_wrapper {
 Note that this function is still somewhat experimental and the API
 and results may change in a future release.)DOC");
     m.def(
-        "CleanupStereoGroups", &Chirality::cleanupStereoGroups, "mol"_a,
+        "CleanupStereoGroups",
+        (void (*)(ROMol &))&Chirality::cleanupStereoGroups, "mol"_a,
         R"DOC(removes atoms without specified chirality from stereo groups)DOC");
   };
 };
