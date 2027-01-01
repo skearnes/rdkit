@@ -46,13 +46,13 @@ namespace Canon {
 //! form, as v1's Canon::canonicalizeEnhancedStereo does: a group is inverted
 //! unless its lowest-ranked atom, or without atoms its lowest-ranked bond, is
 //! counterclockwise. Ranks the atoms when \c atomRanks is null.
-RDKIT_GRAPHMOLV2_EXPORT void canonicalizeEnhancedStereo(
+RDKIT_GRAPHMOL_EXPORT void canonicalizeEnhancedStereo(
     RDMol &mol, const std::vector<unsigned int> *atomRanks = nullptr);
 
 //! Constructs the canonical traversal of the fragment that contains
 //! \c atomIdx into \c molStack, as v1's Canon::canonicalizeFragment does.
 //! Sets bond directions and chiral tags to fit the traversal order.
-RDKIT_GRAPHMOLV2_EXPORT void canonicalizeFragment(
+RDKIT_GRAPHMOL_EXPORT void canonicalizeFragment(
     RDMol &mol, int atomIdx, std::vector<RDKit::Canon::AtomColors> &colors,
     const std::vector<unsigned int> &ranks,
     std::vector<detail::MolStackElem> &molStack,

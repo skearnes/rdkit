@@ -52,12 +52,12 @@ using RDKit::MolOps::SymmetrizeSSSRAlgorithm;
 
   Zero-order bonds never close rings.
 */
-RDKIT_GRAPHMOLV2_EXPORT int findSSSR(RDMol &mol,
+RDKIT_GRAPHMOL_EXPORT int findSSSR(RDMol &mol,
                                    std::vector<std::vector<int>> &res,
                                    bool includeDativeBonds = false,
                                    bool includeHydrogenBonds = false);
 //! \overload
-RDKIT_GRAPHMOLV2_EXPORT int findSSSR(RDMol &mol,
+RDKIT_GRAPHMOL_EXPORT int findSSSR(RDMol &mol,
                                    std::vector<std::vector<int>> *res = nullptr,
                                    bool includeDativeBonds = false,
                                    bool includeHydrogenBonds = false);
@@ -68,14 +68,14 @@ RDKIT_GRAPHMOLV2_EXPORT int findSSSR(RDMol &mol,
   ring: \c numAtomRings and \c numBondRings are nonzero exactly for ring atoms
   and bonds. All bonds count, whatever their type.
 */
-RDKIT_GRAPHMOLV2_EXPORT void fastFindRings(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void fastFindRings(RDMol &mol);
 
 //! Finds the molecule's ring families with RingDecomposerLib.
 /*!
   Does nothing if the ring families are already found. Otherwise initializes
   the ring information if needed, keeping any rings it holds.
 */
-RDKIT_GRAPHMOLV2_EXPORT void findRingFamilies(RDMol &mol,
+RDKIT_GRAPHMOL_EXPORT void findRingFamilies(RDMol &mol,
                                             bool includeDativeBonds = false,
                                             bool includeHydrogenBonds = false);
 
@@ -99,7 +99,7 @@ RDKIT_GRAPHMOLV2_EXPORT void findRingFamilies(RDMol &mol,
 
   \return the number of rings found
 */
-RDKIT_GRAPHMOLV2_EXPORT int symmetrizeSSSR(
+RDKIT_GRAPHMOL_EXPORT int symmetrizeSSSR(
     RDMol &mol, std::vector<std::vector<int>> &res,
     SymmetrizeSSSRAlgorithm algorithm = SymmetrizeSSSRAlgorithm::DEFAULT,
     bool recalcSSSR = true, bool includeDativeBonds = false,
@@ -140,7 +140,7 @@ inline int symmetrizeSSSR(RDMol &mol, bool includeDativeBonds,
   For example, CN(=O)=O becomes C[N+](=O)[O-] and C-N=N#N becomes
   C-N=[N+]=[N-]. Only groups whose central atom is neutral change.
 */
-RDKIT_GRAPHMOLV2_EXPORT void cleanUp(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void cleanUp(RDMol &mol);
 
 //! Turns single bonds from hypervalent non-metals to metals into dative
 //! bonds.
@@ -149,7 +149,7 @@ RDKIT_GRAPHMOLV2_EXPORT void cleanUp(RDMol &mol);
   metal with the fewest dative bonds; canonical rank breaks ties. Hydrogen,
   helium, fluorine, and neon keep their single bonds.
 */
-RDKIT_GRAPHMOLV2_EXPORT void cleanUpOrganometallics(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void cleanUpOrganometallics(RDMol &mol);
 
 //! Sets the radical electrons of atoms with a fixed hydrogen count from their
 //! valence and charge.
@@ -158,7 +158,7 @@ RDKIT_GRAPHMOLV2_EXPORT void cleanUpOrganometallics(RDMol &mol);
   \c noImplicit. An atom of an element with no default valence gets
   radicals only when it has no bonds.
 */
-RDKIT_GRAPHMOLV2_EXPORT void assignRadicals(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void assignRadicals(RDMol &mol);
 
 //! Keeps the hydrogens that aromaticity perception would take away.
 /*!
@@ -167,23 +167,23 @@ RDKIT_GRAPHMOLV2_EXPORT void assignRadicals(RDMol &mol);
   explicit-hydrogen count. Needs the counts from before perception, from a
   call to RDMol::updatePropertyCache.
 */
-RDKIT_GRAPHMOLV2_EXPORT void adjustHs(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void adjustHs(RDMol &mol);
 
 //! Marks aromatic bonds and bonds in conjugated systems as conjugated.
 /*!
   Needs the property cache.
 */
-RDKIT_GRAPHMOLV2_EXPORT void setConjugation(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void setConjugation(RDMol &mol);
 
 //! Sets each atom's hybridization from its chiral tag or its bonds and lone
 //! pairs.
 /*!
   Needs the property cache and conjugation, from setConjugation.
 */
-RDKIT_GRAPHMOLV2_EXPORT void setHybridization(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void setHybridization(RDMol &mol);
 
 //! Returns whether any of the atom's bonds is conjugated.
-RDKIT_GRAPHMOLV2_EXPORT bool atomHasConjugatedBond(const RDMol &mol,
+RDKIT_GRAPHMOL_EXPORT bool atomHasConjugatedBond(const RDMol &mol,
                                                  unsigned int atomIdx);
 
 //! Returns the number of electrons an atom can donate to an aromatic or
@@ -191,45 +191,12 @@ RDKIT_GRAPHMOLV2_EXPORT bool atomHasConjugatedBond(const RDMol &mol,
 /*!
   Needs the property cache.
 */
-RDKIT_GRAPHMOLV2_EXPORT int countAtomElec(const RDMol &mol,
-                                        unsigned int atomIdx);
+RDKIT_GRAPHMOL_EXPORT int countAtomElec(const RDMol &mol, unsigned int atomIdx);
 
 //! @}
 
-//! \name Kekulization
-//! @{
-
-//! Assigns single and double bonds to the molecule's aromatic bonds.
-/*!
-  \param mol the molecule of interest
-  \param markAtomsBonds whether to clear the aromatic flags of the atoms and
-      bonds in play afterward. Aromatic bond types change either way.
-  \param canonical whether to visit atoms in canonical rank order, so that
-      the result does not depend on atom order, rather than in index order.
-  \param maxBackTracks the number of times the search may undo an earlier
-      choice of double bond before it gives up
-
-  Throws KekulizeException when a ring system cannot be kekulized, and, with
-  \c markAtomsBonds, AtomKekulizeException for an aromatic atom outside a
-  ring. Bonds with bond order queries, and rings that contain them, keep
-  their types. A neutral N or P that loses its aromatic flag with one fixed
-  hydrogen gets a computed count, as v1 clears its explicit hydrogen.
-*/
-RDKIT_GRAPHMOLV2_EXPORT void Kekulize(RDMol &mol, bool markAtomsBonds = true,
-                                    bool canonical = true,
-                                    unsigned int maxBackTracks = 100);
-
-//! Kekulizes the molecule as Kekulize does, or leaves its aromatic flags and
-//! bond types as they were if it cannot.
-/*!
-  \return whether Kekulization succeeded
-*/
-RDKIT_GRAPHMOLV2_EXPORT bool KekulizeIfPossible(RDMol &mol,
-                                              bool markAtomsBonds = true,
-                                              bool canonical = true,
-                                              unsigned int maxBackTracks = 100);
-
-//! @}
+using RDKit::MolOps::Kekulize;
+using RDKit::MolOps::KekulizeIfPossible;
 
 //! \name Aromaticity
 //! @{
@@ -255,7 +222,7 @@ using RDKit::MolOps::AromaticityModel;
   Throws Invar::Invariant for \c AROMATICITY_CUSTOM without \c func, and
   ValueErrorException for an unknown model.
 */
-RDKIT_GRAPHMOLV2_EXPORT int setAromaticity(
+RDKIT_GRAPHMOL_EXPORT int setAromaticity(
     RDMol &mol, AromaticityModel model = AromaticityModel::AROMATICITY_DEFAULT,
     int (*func)(RDMol &) = nullptr);
 
@@ -266,7 +233,7 @@ RDKIT_GRAPHMOLV2_EXPORT int setAromaticity(
   fixed count of the hydrogens it computed before the ring's bonds became
   aromatic, where v1 sets its explicit-hydrogen count.
 */
-RDKIT_GRAPHMOLV2_EXPORT void setMMFFAromaticity(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void setMMFFAromaticity(RDMol &mol);
 
 //! @}
 
@@ -283,7 +250,7 @@ RDKIT_GRAPHMOLV2_EXPORT void setMMFFAromaticity(RDMol &mol);
   Chirality::cleanupStereoGroups updates the stereo groups. Needs
   hybridization and the property cache.
 */
-RDKIT_GRAPHMOLV2_EXPORT void cleanupChirality(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void cleanupChirality(RDMol &mol);
 
 //! Removes atropisomer stereo from bonds that cannot be atropisomeric.
 /*!
@@ -296,7 +263,7 @@ RDKIT_GRAPHMOLV2_EXPORT void cleanupChirality(RDMol &mol);
   loses its stereo, Atropisomers::cleanupAtropisomerStereoGroups updates the
   stereo groups.
 */
-RDKIT_GRAPHMOLV2_EXPORT void cleanupAtropisomers(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomers(RDMol &mol);
 
 //! Finds the molecule's stereo atoms and bonds and assigns their stereo, as
 //! v1's assignStereochemistry does without legacy perception.
@@ -318,7 +285,7 @@ RDKIT_GRAPHMOLV2_EXPORT void cleanupAtropisomers(RDMol &mol);
   Updates the property cache when it needs it, and symmetrizes the SSSR when
   the ring information holds anything else.
 */
-RDKIT_GRAPHMOLV2_EXPORT void assignStereochemistry(
+RDKIT_GRAPHMOL_EXPORT void assignStereochemistry(
     RDMol &mol, bool cleanIt = false, bool force = false,
     bool flagPossibleStereoCenters = false);
 
@@ -329,7 +296,7 @@ RDKIT_GRAPHMOLV2_EXPORT void assignStereochemistry(
   \c ENDUPRIGHT or \c ENDDOWNRIGHT. Skips double bonds with \c STEREOANY or
   without such a bond at both ends.
 */
-RDKIT_GRAPHMOLV2_EXPORT void setBondStereoFromDirections(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void setBondStereoFromDirections(RDMol &mol);
 
 //! @}
 
@@ -360,11 +327,11 @@ using RDKit::MolOps::SanitizeFlags;
 
   Throws the MolSanitizeException of the step that fails.
 */
-RDKIT_GRAPHMOLV2_EXPORT void sanitizeMol(
+RDKIT_GRAPHMOL_EXPORT void sanitizeMol(
     RDMol &mol, unsigned int &operationThatFailed,
     unsigned int sanitizeOps = SanitizeFlags::SANITIZE_ALL);
 //! \overload
-RDKIT_GRAPHMOLV2_EXPORT void sanitizeMol(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void sanitizeMol(RDMol &mol);
 
 //! @}
 
@@ -390,7 +357,7 @@ using RDKit::MolOps::RemoveHsParameters;
   MolSanitizeException of a failed sanitization, and a ValueErrorException
   if a batch edit is in progress.
 */
-RDKIT_GRAPHMOLV2_EXPORT void removeHs(
+RDKIT_GRAPHMOL_EXPORT void removeHs(
     RDMol &mol, const RemoveHsParameters &ps = RemoveHsParameters(),
     bool sanitize = true);
 
@@ -398,7 +365,7 @@ RDKIT_GRAPHMOLV2_EXPORT void removeHs(
 /*!
   Runs removeHs with each removal option on and without warnings.
 */
-RDKIT_GRAPHMOLV2_EXPORT void removeAllHs(RDMol &mol, bool sanitize = true);
+RDKIT_GRAPHMOL_EXPORT void removeAllHs(RDMol &mol, bool sanitize = true);
 
 //! @}
 
@@ -417,7 +384,7 @@ RDKIT_GRAPHMOLV2_EXPORT void removeAllHs(RDMol &mol, bool sanitize = true);
   path joins are 1e8 apart. The matrix is computed on each call and never
   stored on the molecule, where v1 caches it as a property.
 */
-RDKIT_GRAPHMOLV2_EXPORT std::vector<double> getDistanceMat(
+RDKIT_GRAPHMOL_EXPORT std::vector<double> getDistanceMat(
     const RDMol &mol, bool useBO = false, bool useAtomWts = false);
 
 //! Returns the distances between a conformer's atoms, as v1's
@@ -433,23 +400,13 @@ RDKIT_GRAPHMOLV2_EXPORT std::vector<double> getDistanceMat(
   matrix is computed on each call and never stored on the molecule, where
   v1 caches it as a property.
 */
-RDKIT_GRAPHMOLV2_EXPORT std::vector<double> get3DDistanceMat(
+RDKIT_GRAPHMOL_EXPORT std::vector<double> get3DDistanceMat(
     const RDMol &mol, int confId = -1, bool useAtomWts = false);
 
 //! @}
 
 namespace details {
-//! Kekulizes the rings whose atoms and bonds are all in play, as Kekulize
-//! does for the whole molecule.
-/*!
-  \c atomsToUse and \c bondsToUse have one bit per atom and per bond. An
-  aromatic atom outside a ring throws only when every atom and bond is in
-  play.
-*/
-RDKIT_GRAPHMOLV2_EXPORT void KekulizeFragment(
-    RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
-    boost::dynamic_bitset<> bondsToUse, bool markAtomsBonds = true,
-    bool canonical = true, unsigned int maxBackTracks = 100);
+using RDKit::MolOps::details::KekulizeFragment;
 
 //! Returns an atom's explicit valence plus its fixed hydrogen count, if any.
 /*!
@@ -458,7 +415,7 @@ RDKIT_GRAPHMOLV2_EXPORT void KekulizeFragment(
   valence with allowed valences uses this. Needs the explicit valence, from
   RDMol::calcAtomExplicitValence or RDMol::updatePropertyCache.
 */
-RDKIT_GRAPHMOLV2_EXPORT unsigned int explicitValenceWithFixedHs(
+RDKIT_GRAPHMOL_EXPORT unsigned int explicitValenceWithFixedHs(
     const RDMol &mol, unsigned int atomIdx);
 }  // namespace details
 
@@ -472,7 +429,7 @@ namespace Chirality {
   otherwise keeps its read ID only. A group that loses nothing keeps its read
   and write IDs.
 */
-RDKIT_GRAPHMOLV2_EXPORT void cleanupStereoGroups(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void cleanupStereoGroups(RDMol &mol);
 
 //! Finds the atoms and bonds that are or could be stereo centers, as v1's
 //! findPotentialStereo(ROMol &, false, flagPossible) does, leaving the
@@ -492,7 +449,7 @@ RDKIT_GRAPHMOLV2_EXPORT void cleanupStereoGroups(RDMol &mol);
   \throws ValueErrorException if \c cleanIt is true or the property cache
       needs updating.
 */
-RDKIT_GRAPHMOLV2_EXPORT std::vector<RDKit::Chirality::StereoInfo>
+RDKIT_GRAPHMOL_EXPORT std::vector<RDKit::Chirality::StereoInfo>
 findPotentialStereo(const RDMol &mol, bool cleanIt = false,
                     bool flagPossible = true);
 
@@ -510,7 +467,7 @@ findPotentialStereo(const RDMol &mol, bool cleanIt = false,
   \c _ringStereoAtoms, and \c _ringStereoOtherAtom on the ring atoms it
   examines. Unlike v1, it does not store the result as a property.
 */
-RDKIT_GRAPHMOLV2_EXPORT std::vector<RDKit::Chirality::StereoInfo>
+RDKIT_GRAPHMOL_EXPORT std::vector<RDKit::Chirality::StereoInfo>
 findPotentialStereo(RDMol &mol, bool cleanIt, bool flagPossible = true);
 }  // namespace Chirality
 
@@ -522,7 +479,7 @@ namespace Atropisomers {
   rewritten to hold those bonds and its other atoms, with no read or write
   ID. Other groups stay as they are.
 */
-RDKIT_GRAPHMOLV2_EXPORT void cleanupAtropisomerStereoGroups(RDMol &mol);
+RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomerStereoGroups(RDMol &mol);
 }  // namespace Atropisomers
 
 }  // namespace v2

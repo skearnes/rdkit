@@ -322,7 +322,7 @@ class BondData {
   std::uint64_t &getFlags() { return d_flags; }
 };
 
-struct RDKIT_GRAPHMOLV2_EXPORT StereoGroups {
+struct RDKIT_GRAPHMOL_EXPORT StereoGroups {
   static constexpr uint32_t undefinedGroupId = 0;
 
   // 1 per group
@@ -426,7 +426,7 @@ template <bool ISBOND, bool ISCONST>
 class IndirectRange;
 }  // namespace Ranges
 
-class RDKIT_GRAPHMOLV2_EXPORT RDMol;
+class RDKIT_GRAPHMOL_EXPORT RDMol;
 
 namespace RDProperties {
 enum class PropertyType : uint8_t {
@@ -586,7 +586,7 @@ constexpr bool sameSizeIntegerFamilies(PropertyType a, PropertyType b) {
 
 //! One property's values for every atom or every bond, and which are set and
 //! which are computed
-class RDKIT_GRAPHMOLV2_EXPORT PropArray {
+class RDKIT_GRAPHMOL_EXPORT PropArray {
  public:
   //! The values, in a vector of their family's type. The alternatives follow
   //! the order of PropertyType.
@@ -736,7 +736,7 @@ static_assert(std::is_same_v<std::variant_alternative_t<
                                  size_t(PropertyType::ANY), PropArray::Storage>,
                              PropVector<OwnedRDValue>>);
 
-class RDKIT_GRAPHMOLV2_EXPORT PropIterator;
+class RDKIT_GRAPHMOL_EXPORT PropIterator;
 
 enum class Scope : uint8_t {
   MOL,   // Just 1 value (can be an array value)
@@ -745,7 +745,7 @@ enum class Scope : uint8_t {
 };
 
 //! A named property of a molecule, or of every atom or every bond
-class RDKIT_GRAPHMOLV2_EXPORT Property {
+class RDKIT_GRAPHMOL_EXPORT Property {
   std::string d_name;
   Scope d_scope = Scope::MOL;
   //! Whether a molecule property is computed
@@ -792,7 +792,7 @@ class RDKIT_GRAPHMOLV2_EXPORT Property {
   }
 };
 
-class RDKIT_GRAPHMOLV2_EXPORT PropIterator {
+class RDKIT_GRAPHMOL_EXPORT PropIterator {
   std::vector<Property>::const_iterator d_current;
   std::vector<Property>::const_iterator d_end;
   bool d_includeComputed;
@@ -890,7 +890,7 @@ class RDKIT_GRAPHMOLV2_EXPORT PropIterator {
   computed lazily: caches such as the valence counts are filled only by
   non-const calls like updatePropertyCache.
 */
-class RDKIT_GRAPHMOLV2_EXPORT RDMol {
+class RDKIT_GRAPHMOL_EXPORT RDMol {
   std::vector<AtomData> atomData;
   std::vector<uint32_t> atomBondStarts = {0u};
   std::vector<uint32_t> otherAtomIndices;
@@ -1950,40 +1950,38 @@ inline Ranges::IndirectRange<true, true> RDMol::atomBonds(
 namespace QueryOps {
 //! Returns whether a bond query or any of its children matches bond order, as
 //! v1's \c RDKit::QueryOps::hasBondTypeQuery does. False for a null query.
-RDKIT_GRAPHMOLV2_EXPORT bool hasBondTypeQuery(
+RDKIT_GRAPHMOL_EXPORT bool hasBondTypeQuery(
     const RDMol::QUERYBOND_QUERY *query);
 //! Returns whether a bond query constrains bond order beyond a single bond
 //! type, as v1's \c RDKit::QueryOps::hasComplexBondTypeQuery does. False for
 //! a null query.
-RDKIT_GRAPHMOLV2_EXPORT bool hasComplexBondTypeQuery(
+RDKIT_GRAPHMOL_EXPORT bool hasComplexBondTypeQuery(
     const RDMol::QUERYBOND_QUERY *query);
 //! Returns whether a bond query is complex, as v1's \c RDKit::isComplexQuery
 //! does for a bond: anything but a single bond order, a single-or-aromatic
 //! query, or an \c Or of single and aromatic bond orders. A \c BondOrder
 //! child of that \c Or that is not an equality query has no order to read,
 //! so it counts as complex. False for a null query.
-RDKIT_GRAPHMOLV2_EXPORT bool isComplexQuery(
-    const RDMol::QUERYBOND_QUERY *query);
+RDKIT_GRAPHMOL_EXPORT bool isComplexQuery(const RDMol::QUERYBOND_QUERY *query);
 //! Returns whether an atom query is complex, as v1's \c RDKit::isComplexQuery
 //! does for an atom: anything but a null query, an atomic number or atom
 //! type, or an \c And of those with other queries that holds an atomic
 //! number or atom type. False for a null query.
-RDKIT_GRAPHMOLV2_EXPORT bool isComplexQuery(
-    const RDMol::QUERYATOM_QUERY *query);
+RDKIT_GRAPHMOL_EXPORT bool isComplexQuery(const RDMol::QUERYATOM_QUERY *query);
 //! Returns whether an atom is a metal by the definition of v1's \c M query,
 //! as v1's \c RDKit::QueryOps::isMetal does. Dummy atoms are not metals.
-RDKIT_GRAPHMOLV2_EXPORT bool isMetal(const AtomData &atom);
+RDKIT_GRAPHMOL_EXPORT bool isMetal(const AtomData &atom);
 //! Returns whether an atom is a dummy atom, as v1's \c RDKit::isAtomDummy
 //! does: atomic number 0 without a query, or an \c AtomNull query that is not
 //! negated.
-RDKIT_GRAPHMOLV2_EXPORT bool isAtomDummy(const RDMol &mol, uint32_t atomIndex);
+RDKIT_GRAPHMOL_EXPORT bool isAtomDummy(const RDMol &mol, uint32_t atomIndex);
 }  // namespace QueryOps
 
 //! Returns an atom's number of pi electrons, as v1's \c numPiElectrons does:
 //! 1 for an aromatic atom, 0 for an sp3 one, and otherwise the explicit
 //! valence less the atom's fixed hydrogens and the bonds that contribute to
 //! its valence. Needs the explicit valence computed.
-RDKIT_GRAPHMOLV2_EXPORT unsigned int numPiElectrons(const RDMol &mol,
-                                                    atomindex_t atomIndex);
+RDKIT_GRAPHMOL_EXPORT unsigned int numPiElectrons(const RDMol &mol,
+                                                  atomindex_t atomIndex);
 
 }  // namespace RDKit::v2

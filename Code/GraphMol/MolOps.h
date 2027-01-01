@@ -31,6 +31,9 @@ class RWMol;
 class Atom;
 class Bond;
 class Conformer;
+namespace v2 {
+class RDMol;
+}
 using INVAR_VECT = std::vector<double>;
 using INVAR_VECT_I = INVAR_VECT::iterator;
 using INVAR_VECT_CI = INVAR_VECT::const_iterator;
@@ -792,6 +795,10 @@ RDKIT_GRAPHMOL_EXPORT void adjustHs(RWMol &mol);
 RDKIT_GRAPHMOL_EXPORT void Kekulize(RWMol &mol, bool markAtomsBonds = true,
                                     bool canonical = true,
                                     unsigned int maxBackTracks = 100);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void Kekulize(v2::RDMol &mol, bool markAtomsBonds = true,
+                                    bool canonical = true,
+                                    unsigned int maxBackTracks = 100);
 //! Kekulizes the molecule if possible. If the kekulization fails the molecule
 //! will not be modified
 /*!
@@ -820,6 +827,11 @@ RDKIT_GRAPHMOL_EXPORT void Kekulize(RWMol &mol, bool markAtomsBonds = true,
 
 */
 RDKIT_GRAPHMOL_EXPORT bool KekulizeIfPossible(RWMol &mol,
+                                              bool markAtomsBonds = true,
+                                              bool canonical = true,
+                                              unsigned int maxBackTracks = 100);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT bool KekulizeIfPossible(v2::RDMol &mol,
                                               bool markAtomsBonds = true,
                                               bool canonical = true,
                                               unsigned int maxBackTracks = 100);
@@ -1387,6 +1399,11 @@ namespace details {
 //! not recommended for use in other code
 RDKIT_GRAPHMOL_EXPORT void KekulizeFragment(
     RWMol &mol, const boost::dynamic_bitset<> &atomsToUse,
+    boost::dynamic_bitset<> bondsToUse, bool markAtomsBonds = true,
+    bool canonical = true, unsigned int maxBackTracks = 100);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void KekulizeFragment(
+    v2::RDMol &mol, const boost::dynamic_bitset<> &atomsToUse,
     boost::dynamic_bitset<> bondsToUse, bool markAtomsBonds = true,
     bool canonical = true, unsigned int maxBackTracks = 100);
 

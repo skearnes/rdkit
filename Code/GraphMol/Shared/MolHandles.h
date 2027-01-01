@@ -99,11 +99,22 @@ class HandleBase {
   Mol &mol() const { return *d_mol; }
   Descriptor descriptor() const { return d_descriptor; }
 
+  //! A handle dereferences to itself, so a template reads the same as code on
+  //! an Atom or Bond pointer.
+  const Handle *operator->() const { return static_cast<const Handle *>(this); }
+  const Handle &operator*() const { return static_cast<const Handle &>(*this); }
+
  private:
   Mol *d_mol;
   Descriptor d_descriptor;
 };
 }  // namespace detail
+
+//! RDKit::isAromaticAtom for a handle.
+template <class Mol>
+bool isAromaticAtom(const AtomHandle<Mol> &atom) {
+  return atom.isAromaticAtom();
+}
 
 //! The atom handle's members for v1's model: an explicit-hydrogen count beside
 //! the computed one, and query atoms. v2's atom handle emulates them, and a
@@ -192,6 +203,7 @@ concept WritableAtomHandleApi =
       { atom.clearProp(key) } -> std::same_as<void>;
       { atom.calcExplicitValence() } -> std::same_as<unsigned int>;
       { atom.calcImplicitValence() } -> std::same_as<unsigned int>;
+      { atom.clearExplicitHs() } -> std::same_as<void>;
       { atom.updatePropertyCache() } -> std::same_as<void>;
     };
 
@@ -293,6 +305,12 @@ concept MolHandleApi = requires(
   { molecule.bonds() } -> std::ranges::input_range;
   { molecule.getAtomWithIdx(0u) } -> std::same_as<AtomHandle<Mol>>;
   { molecule.getBondWithIdx(0u) } -> std::same_as<BondHandle<Mol>>;
+  {
+    molecule.atomBonds(molecule.getAtomWithIdx(0u))
+  } -> std::ranges::input_range;
+  {
+    molecule.atomNeighbors(molecule.getAtomWithIdx(0u))
+  } -> std::ranges::input_range;
   { molecule.getBondBetweenAtoms(0u, 0u) } -> std::same_as<BondHandle<Mol>>;
   // Descriptors.
   {

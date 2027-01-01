@@ -14,14 +14,14 @@ The `rdkit-v2` branch of [skearnes/rdkit](https://github.com/skearnes/rdkit) mov
 
 v1's molecule, `ROMol` (and `RWMol`), is a graph of `Atom` and `Bond` objects. v2's, `RDMol`, holds the same chemistry in flat arrays addressed by atom and bond index. The branch ports v1's algorithms to `RDMol` one at a time (skearnes/rdkit#14), working toward v1 itself adopting `RDMol`.
 
-- **One body per algorithm.** v1 and v2 run the same code, a template over the molecule type in a `Shared/` header, and v1 names nothing from v2. [README-shared.md](README-shared.md) describes the design.
+- **One body per algorithm.** v1 and v2 run the same code, a template over the molecule type in a `Shared/` header, and v1 names nothing from v2, except in the trial layout of `Kekulize.cpp`. [README-shared.md](README-shared.md) describes the design.
 - **v2 runs on the `RDMol` itself.** v2 code never converts an `RDMol` to run v1 code on it.
 - **v2 changes two rules.** Each atom holds one implicit-hydrogen count ([Hydrogens](#hydrogens)), and `const` methods are safe to call from several threads at once ([Threads](#threads)).
 - **v2 has no legacy modes.** Where v1 keeps a legacy code path behind a global switch, such as `Chirality::setUseLegacyStereoPerception` or `MolOps::setUseLegacyRingFinding`, v2 ports only the path that v1 runs with the switch off, and never reads the switch.
 
 ## What v2 adds
 
-v2's code is in the `RDKit::v2` namespace, in `V2/` directories beside v1's (`Code/GraphMol/V2/`, `Code/GraphMol/SmilesParse/V2/`, and so on), each building a library on top of v1's.
+v2's code is in the `RDKit::v2` namespace, in `V2/` directories beside v1's (`Code/GraphMol/V2/`, `Code/GraphMol/SmilesParse/V2/`, and so on). The `GraphMol` library includes `Code/GraphMol/V2/`; the others build libraries on top of v1's.
 
 - `RDMol` (`Code/GraphMol/V2/RDMol.h`): atoms and bonds as records addressed by index, with compressed adjacency lists, conformers in one buffer, and properties stored per property.
 - Handles (`AtomHandle` and `BondHandle` in `Code/GraphMol/V2/MolAccess.h`): an atom or bond as its molecule and an index, with v1's member names. `RDMol`'s `atoms()`, `bonds()`, `atomNeighbors()`, and `atomBonds()` return them, and the shared bodies read and edit both molecule types through them.
