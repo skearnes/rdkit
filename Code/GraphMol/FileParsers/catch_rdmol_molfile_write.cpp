@@ -825,7 +825,7 @@ TEST_CASE("SD records match ROMol's") {
     }
   }
   const auto text = SDWriter::getText(rdmol);
-  for (const char *field : {">  <text>  \na b\n\n", ">  <ints>  \n[1,2,]\n\n",
+  for (const char *field : {">  <text>  \na b\n\n", ">  <ints>  \n[1,2]\n\n",
                             ">  <_private>  \n"}) {
     CAPTURE(field);
     CHECK(text.find(field) != std::string::npos);
