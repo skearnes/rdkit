@@ -1594,8 +1594,8 @@ void copyTemplateStereoGroupsToMol(MolHandle<const Mol> templateMol,
                                std::move(newAtoms), ProductBonds(),
                                productSG.getReadId());
       }
-      ++groupIdx;
       // else: all atoms in the stereo group are already there, we can skip it
+      ++groupIdx;
     }
     product->setStereoGroups(std::move(newStereoGroups));
   }
