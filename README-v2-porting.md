@@ -81,7 +81,7 @@ False
 '[Na+].[O-]C(=O)C'
 ```
 
-`DeleteSubstructs`, `ReplaceSubstructs`, `ReplaceSidechains`, `ReplaceCore`, `MurckoDecompose`, `FragmentOnBonds`, `FragmentOnSomeBonds`, and `FragmentOnBRICSBonds` return new molecules as v1's do. When one core atom has several sidechains, `ReplaceCore` numbers them in the order in which it finds them, where v1's numbers vary from call to call. `DeleteSubstructs` leaves an atom's fixed hydrogen count, such as that of `[nH]`, as it is, where v1 adds computed hydrogens for the bonds that the atom loses:
+`DeleteSubstructs`, `ReplaceSubstructs`, `ReplaceSidechains`, `ReplaceCore`, `MurckoDecompose`, `FragmentOnBonds`, `FragmentOnSomeBonds`, and `FragmentOnBRICSBonds` return new molecules as v1's do. `DeleteSubstructs` leaves an atom's fixed hydrogen count, such as that of `[nH]`, as it is, where v1 adds computed hydrogens for the bonds that the atom loses. When one core atom has several sidechains, `ReplaceCore` numbers them in the order in which it finds them, where v1's numbers vary from call to call:
 
 ```pycon
 >>> mol = ChemV2.MolFromSmiles("NC(O)F")
