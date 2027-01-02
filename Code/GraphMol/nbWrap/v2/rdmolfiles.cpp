@@ -12,7 +12,6 @@
 #include <nanobind/stl/map.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/tuple.h>
-#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
 #include <GraphMol/Canon.h>
@@ -39,11 +38,11 @@
 #include <string>
 #include <tuple>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "MolHolder.h"
 #include "MolSuppliers.h"
+#include "Text.h"
 #include "V1Types.h"
 
 namespace nb = nanobind;
@@ -112,21 +111,19 @@ SetUseLegacyStereoPerception say.)DOC";
 void defineSmiles(nb::module_ &m) {
   m.def(
       "MolFromSmiles",
-      [](const std::string &smiles,
-         const RDKit::v1::SmilesParserParams &params) {
-        return molFromSmiles(smiles, fromV1(params));
+      [](const Text &smiles, const RDKit::v1::SmilesParserParams &params) {
+        return molFromSmiles(toString(smiles), fromV1(params));
       },
       "SMILES"_a, "params"_a, nb::rv_policy::take_ownership, molFromSmilesDoc);
   m.def(
       "MolFromSmiles",
-      [](const std::string &smiles, bool sanitize,
-         const Replacements &replacements) {
+      [](const Text &smiles, bool sanitize, const Replacements &replacements) {
         // As for v1, sanitize also decides whether hydrogens are removed.
         v2::SmilesParse::SmilesParserParams params;
         params.sanitize = sanitize;
         params.removeHs = sanitize;
         params.replacements = replacements;
-        return molFromSmiles(smiles, params);
+        return molFromSmiles(toString(smiles), params);
       },
       "SMILES"_a, "sanitize"_a = true, "replacements"_a = Replacements(),
       nb::rv_policy::take_ownership, molFromSmilesDoc);
@@ -162,15 +159,17 @@ void defineSmarts(nb::module_ &m) {
       "MolFromSmarts",
       // params is a copy, which another Python thread cannot change while the
       // GIL is released.
-      [](const std::string &smarts, RDKit::v1::SmartsParserParams params) {
-        return molFromSmarts([&] { return SmartsToMol(smarts, params); });
+      [](const Text &smarts, RDKit::v1::SmartsParserParams params) {
+        const std::string text = toString(smarts);
+        return molFromSmarts([&] { return SmartsToMol(text, params); });
       },
       "SMARTS"_a, "params"_a, nb::rv_policy::take_ownership, molFromSmartsDoc);
   m.def(
       "MolFromSmarts",
-      [](const std::string &smarts, bool mergeHs, Replacements replacements) {
+      [](const Text &smarts, bool mergeHs, Replacements replacements) {
+        const std::string text = toString(smarts);
         return molFromSmarts(
-            [&] { return SmartsToMol(smarts, 0, mergeHs, &replacements); });
+            [&] { return SmartsToMol(text, 0, mergeHs, &replacements); });
       },
       "SMARTS"_a, "mergeHs"_a = false, "replacements"_a = Replacements(),
       nb::rv_policy::take_ownership, molFromSmartsDoc);
@@ -228,15 +227,9 @@ raises OSError, as in v1.)DOC";
 void defineMolBlockReaders(nb::module_ &m) {
   m.def(
       "MolFromMolBlock",
-      [](const std::variant<std::string, nb::bytes> &molBlock, bool sanitize,
-         bool removeHs, bool strictParsing) {
-        std::istringstream stream;
-        if (const auto *text = std::get_if<std::string>(&molBlock)) {
-          stream.str(*text);
-        } else {
-          const auto &bytes = std::get<nb::bytes>(molBlock);
-          stream.str(std::string(bytes.c_str(), bytes.size()));
-        }
+      [](const Text &molBlock, bool sanitize, bool removeHs,
+         bool strictParsing) {
+        std::istringstream stream(toString(molBlock));
         return molFromMolStream(stream, {.sanitize = sanitize,
                                          .removeHs = removeHs,
                                          .strictParsing = strictParsing});
@@ -761,9 +754,9 @@ NB_MODULE(rdmolfiles, m) {
   nb::module_::import_("rdkit.V2.Chem.rdchem");
   RDKit::python::addV1Types(
       m, "rdkit.Chem.rdmolfiles",
-      {"BadFileException", "CXSmilesFields", "MolWriterParams",
-       "RestoreBondDirOption", "SmartsParserParams", "SmilesParserParams",
-       "SmilesWriteParams"});
+      {"BadFileException", "CXSmilesFields", "FileParseException",
+       "MolWriterParams", "RestoreBondDirOption", "SmartsParserParams",
+       "SmilesParserParams", "SmilesWriteParams"});
   RDKit::python::defineSmiles(m);
   RDKit::python::defineSmarts(m);
   RDKit::python::defineMolBlockReaders(m);
