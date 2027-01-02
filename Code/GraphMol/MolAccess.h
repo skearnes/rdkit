@@ -250,6 +250,13 @@ class MolHandle<Mol> {
   {
     mol().setProp(common_properties::_StereochemDone, 1);
   }
+  void clearStereochemDone() const
+    requires(!std::is_const_v<Mol>)
+  {
+    if (isStereochemDone()) {
+      mol().clearProp(common_properties::_StereochemDone);
+    }
+  }
   void assignStereochemistry(bool cleanIt) const
     requires(!std::is_const_v<Mol>)
   {

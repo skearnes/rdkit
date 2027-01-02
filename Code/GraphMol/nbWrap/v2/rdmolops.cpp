@@ -16,6 +16,7 @@
 #include <GraphMol/GenericGroups/GenericGroups.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/RDMol.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/Atropisomers.h>
 #include <RDBoost/Wrap_nb.h>
 
@@ -26,6 +27,7 @@
 #include <vector>
 
 #include "Arrays.h"
+#include "Handles.h"
 #include "MolHolder.h"
 #include "V1Types.h"
 
@@ -333,6 +335,81 @@ void defineStereo(nb::module_ &m) {
       "Sets the stereo of double bonds from the directions of their "
       "neighboring single bonds, in place, as "
       "v1's SetBondStereoFromDirections does.");
+  m.def(
+      "SetDoubleBondNeighborDirections",
+      [](MolHolder &holder, ConformerHandle *conf) {
+        if (!conf) {
+          writeMol(holder, [](RDMol &mol) {
+            MolOps::setDoubleBondNeighborDirections(mol);
+          });
+          return;
+        }
+        writeFromHandle(
+            holder, *conf,
+            [](RDMol &mol, const RDMol &source, std::uint32_t index) {
+              if (source.getNumAtoms() < mol.getNumAtoms()) {
+                throw ValueErrorException(
+                    "the conformer has fewer atoms than the molecule");
+              }
+              MolOps::setDoubleBondNeighborDirections(
+                  mol, RDKit::detail::ConformerView(
+                           source.getConformerPositionsByIndex(index),
+                           source.is3DConformerByIndex(index)));
+            });
+      },
+      "mol"_a, "conf"_a = nb::none(),
+      "Sets the directions of the single bonds next to double bonds, in "
+      "place, as v1's SetDoubleBondNeighborDirections does: from the "
+      "positions in conf, or without it from the double bonds' stereo.");
+  m.def(
+      "AssignStereochemistryFrom3D",
+      [](MolHolder &holder, int confId, bool replaceExistingTags) {
+        writeMol(holder, [=](RDMol &mol) {
+          MolOps::assignStereochemistryFrom3D(mol, confId, replaceExistingTags);
+        });
+      },
+      "mol"_a, "confId"_a = -1, "replaceExistingTags"_a = true,
+      "Perceives stereochemistry from a 3D conformer, in place, as v1's "
+      "AssignStereochemistryFrom3D does with legacy stereo perception off. "
+      "Does nothing if the conformer is not 3D or the molecule has none.\n\n"
+      "confId is the conformer's ID, or negative for the first. Without "
+      "replaceExistingTags, atoms that have a chiral tag keep it.");
+  m.def(
+      "AssignAtomChiralTagsFromStructure",
+      [](MolHolder &holder, int confId, bool replaceExistingTags) {
+        writeMol(holder, [=](RDMol &mol) {
+          MolOps::assignChiralTypesFrom3D(mol, confId, replaceExistingTags);
+        });
+      },
+      "mol"_a, "confId"_a = -1, "replaceExistingTags"_a = true,
+      "Sets the atoms' chiral tags from a 3D conformer, in place, as v1's "
+      "AssignAtomChiralTagsFromStructure does. It does not check whether the "
+      "atoms are stereo centers, which AssignStereochemistryFrom3D does.");
+  m.def(
+      "AssignChiralTypesFromBondDirs",
+      [](MolHolder &holder, int confId, bool replaceExistingTags) {
+        writeMol(holder, [=](RDMol &mol) {
+          MolOps::assignChiralTypesFromBondDirs(mol, confId,
+                                                replaceExistingTags);
+        });
+      },
+      "mol"_a, "confId"_a = -1, "replaceExistingTags"_a = true,
+      "Sets the atoms' chiral tags from the wedged bonds and a conformer, in "
+      "place, as v1's AssignChiralTypesFromBondDirs does.");
+  m.def(
+      "AssignAtomChiralTagsFromMolParity",
+      [](MolHolder &holder, bool replaceExistingTags) {
+        writeMol(holder, [=](RDMol &mol) {
+          MolOps::assignChiralTypesFromMolParity(mol, replaceExistingTags);
+        });
+      },
+      "mol"_a, "replaceExistingTags"_a = true,
+      "Sets the atoms' chiral tags from their molParity properties, in place, "
+      "as v1's AssignAtomChiralTagsFromMolParity does.");
+  defineInPlace<&MolOps::removeStereochemistry>(
+      m, "RemoveStereochemistry",
+      "Removes all stereochemistry from the atoms and bonds, in place, as v1's "
+      "RemoveStereochemistry does.");
   m.def(
       "FindPotentialStereo",
       [](MolHolder &holder, bool cleanIt, bool flagPossible) {

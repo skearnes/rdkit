@@ -29,14 +29,20 @@
 #include <GraphMol/rdmol_test_molecules.h>
 #include <GraphMol/test_fixtures.h>
 #include <RDGeneral/Exceptions.h>
+#include <RDGeneral/Invariant.h>
+#include <RDGeneral/RDLog.h>
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <random>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -265,15 +271,19 @@ std::string describeProps(const RDProps &props) {
   return out.str();
 }
 
-//! Describes what stereo perception reads and sets: chiral tags, bond types,
-//! directions, and stereo, the atom and bond properties, the stereo groups,
-//! the ring type, and whether perception is done.
+//! Describes what stereo perception reads and sets: chiral tags, hydrogens,
+//! bond types, directions, and stereo, the atom and bond properties, the stereo
+//! groups, the ring type, and whether perception is done.
 std::vector<std::string> describe(const ROMol &mol) {
   std::vector<std::string> res;
   for (const auto atom : mol.atoms()) {
     std::ostringstream out;
     out << "atom " << atom->getIdx() << ": chiral "
-        << static_cast<int>(atom->getChiralTag()) << describeProps(*atom);
+        << static_cast<int>(atom->getChiralTag()) << " hydrogens "
+        << (atom->needsUpdatePropertyCache()
+                ? std::string("not computed")
+                : std::to_string(atom->getTotalNumHs()))
+        << describeProps(*atom);
     res.push_back(out.str());
   }
   for (const auto bond : mol.bonds()) {
@@ -689,4 +699,331 @@ TEST_CASE("findPotentialStereo's arguments mean the same for a const RDMol") {
       Chirality::findPotentialStereo(constMol, true), ValueErrorException,
       Catch::Matchers::MessageMatches(
           Catch::Matchers::ContainsSubstring("pass a non-const one")));
+}
+
+namespace {
+void clearBondStereo(ROMol &mol) {
+  for (const auto bond : mol.bonds()) {
+    bond->setStereo(Bond::STEREONONE);
+  }
+}
+void clearBondStereo(RDMol &mol) {
+  for (unsigned int idx = 0; idx < mol.getNumBonds(); ++idx) {
+    mol.getBond(idx).setStereo(BondEnums::BondStereo::STEREONONE);
+  }
+}
+
+//! Runs the same operation on an ROMol and an RDMol, as sameOutcome does, and
+//! also checks that a failed PRECONDITION leaves both molecules the same.
+template <class Op, class Prepare>
+bool sameChange(const ROMol &mol, Op op, Prepare prepare) {
+  auto recordError = [&op](std::string &error) {
+    return [&op, &error](auto &m) {
+      try {
+        op(m);
+      } catch (const Invar::Invariant &e) {
+        error = e.what();
+        // detectAtropisomerChirality goes through ROMol's bonds by address, so
+        // which it reached before the error varies.
+        clearBondStereo(m);
+      }
+      return std::vector<StereoInfo>{};
+    };
+  };
+  std::string v1Error;
+  std::string v2Error;
+  return sameOutcome(mol, recordError(v1Error), recordError(v2Error),
+                     prepare) &&
+         v1Error == v2Error;
+}
+
+template <class Op>
+bool sameChange(const ROMol &mol, Op op) {
+  return sameChange(mol, op, [](RDMol &) {});
+}
+
+//! Where addRandomConformer puts atoms: on the points of a small lattice, where
+//! bonds overlap and line up, or anywhere in a box.
+enum class Placement {
+  Lattice,
+  Box
+};
+
+//! Adds a conformer with random positions, flat unless \c is3D.
+void addRandomConformer(RWMol &mol, std::mt19937 &random, unsigned int id,
+                        bool is3D, Placement placement) {
+  auto coordinate = [&random, placement] {
+    return placement == Placement::Lattice
+               ? static_cast<double>(random() % 4)
+               : static_cast<double>(random() % 4000) / 1000.0;
+  };
+  auto conf = std::make_unique<Conformer>(mol.getNumAtoms());
+  conf->setId(id);
+  conf->set3D(is3D);
+  for (unsigned int idx = 0; idx < mol.getNumAtoms(); ++idx) {
+    const double x = coordinate();
+    const double y = coordinate();
+    conf->setAtomPos(idx, RDGeom::Point3D(x, y, is3D ? coordinate() : 0.0));
+  }
+  mol.addConformer(conf.release());
+}
+
+//! Gives most single bonds a random wedge, a wavy direction, or none.
+void directRandomly(RWMol &mol, std::mt19937 &random) {
+  static const std::vector<Bond::BondDir> directions{
+      Bond::BEGINWEDGE, Bond::BEGINDASH, Bond::UNKNOWN, Bond::NONE, Bond::NONE};
+  for (const auto bond : mol.bonds()) {
+    if (bond->getBondType() == Bond::SINGLE) {
+      bond->setBondDir(directions[random() % directions.size()]);
+    }
+  }
+}
+
+//! The test molecules without their own conformers, each with random bond
+//! directions and two conformers of random positions, with IDs 3 and 7.
+std::vector<std::unique_ptr<RWMol>> placedMolecules(bool is3D,
+                                                    Placement placement) {
+  std::mt19937 random(0xf00d);
+  std::vector<std::unique_ptr<RWMol>> res;
+  for (const auto &mol : testMolecules()) {
+    auto placed = std::make_unique<RWMol>(*mol);
+    placed->clearConformers();
+    directRandomly(*placed, random);
+    for (const unsigned int id : {3u, 7u}) {
+      addRandomConformer(*placed, random, id, is3D, placement);
+    }
+    res.push_back(std::move(placed));
+  }
+  return res;
+}
+
+//! A center with three to six different neighbors in random order, each at a
+//! corner of an octahedron or a trigonal bipyramid or slightly off it.
+std::unique_ptr<RWMol> randomCoordinationCenter(std::mt19937 &random) {
+  using Corner = std::array<double, 3>;
+  static const double side = std::sqrt(3.0) / 2;
+  static const std::vector<Corner> octahedron{
+      {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+  static const std::vector<Corner> bipyramid{
+      {0, 0, 1}, {0, 0, -1}, {1, 0, 0}, {-0.5, side, 0}, {-0.5, -side, 0}};
+  static const std::vector<int> centers{6, 15, 16, 34, 45, 78};
+  static const std::vector<int> neighbors{9, 17, 35, 53, 6, 7};
+
+  auto corners = random() % 2 ? octahedron : bipyramid;
+  for (size_t idx = corners.size() - 1; idx > 0; --idx) {
+    std::swap(corners[idx], corners[random() % (idx + 1)]);
+  }
+  const size_t count = 3 + random() % (corners.size() - 2);
+  auto mol = std::make_unique<RWMol>();
+  auto addAtom = [&mol](int atomicNum) {
+    Atom atom(atomicNum);
+    atom.setNoImplicit(true);
+    return mol->addAtom(&atom);
+  };
+  const unsigned int center = addAtom(centers[random() % centers.size()]);
+  auto conf = std::make_unique<Conformer>(count + 1);
+  conf->set3D(true);
+  for (size_t idx = 0; idx < count; ++idx) {
+    const auto neighbor = addAtom(neighbors[idx]);
+    mol->addBond(center, neighbor, Bond::SINGLE);
+    auto jitter = [&random] {
+      return static_cast<double>(random() % 200) / 1000.0 - 0.1;
+    };
+    const auto &[x, y, z] = corners[idx];
+    conf->setAtomPos(neighbor,
+                     RDGeom::Point3D(x + jitter(), y + jitter(), z + jitter()));
+  }
+  mol->addConformer(conf.release());
+  if (random() % 4 == 0) {
+    directRandomly(*mol, random);
+  }
+  mol->updatePropertyCache(false);
+  return mol;
+}
+
+bool isAtropisomer(const BondData &bond) {
+  return bond.getStereo() == BondEnums::BondStereo::STEREOATROPCW ||
+         bond.getStereo() == BondEnums::BondStereo::STEREOATROPCCW;
+}
+
+//! Adds the chiral tags of the atoms of \c mol to \c tags.
+void addChiralTags(const RDMol &mol, std::set<Atom::ChiralType> &tags) {
+  for (unsigned int idx = 0; idx < mol.getNumAtoms(); ++idx) {
+    tags.insert(mol.getAtom(idx).getChiralTag());
+  }
+}
+void addChiralTags(const ROMol &, std::set<Atom::ChiralType> &) {}
+}  // namespace
+
+TEST_CASE("assignChiralTypesFromBondDirs matches ROMol") {
+  RDLog::LogStateSetter quiet;
+  const auto placement = GENERATE(Placement::Lattice, Placement::Box);
+  const bool replaceExistingTags = GENERATE(false, true);
+  const int confId = GENERATE(-1, 7);
+  CAPTURE(static_cast<int>(placement), replaceExistingTags, confId);
+  std::set<Atom::ChiralType> tags;
+  unsigned int idx = 0;
+  for (const auto &mol : placedMolecules(false, placement)) {
+    CAPTURE(idx++);
+    CHECK(sameChange(*mol, [&](auto &m) {
+      MolOps::assignChiralTypesFromBondDirs(m, confId, replaceExistingTags);
+      addChiralTags(m, tags);
+    }));
+  }
+  CHECK(tags.contains(Atom::CHI_TETRAHEDRAL_CW));
+  CHECK(tags.contains(Atom::CHI_TETRAHEDRAL_CCW));
+}
+
+TEST_CASE("assignChiralTypesFrom3D matches ROMol") {
+  RDLog::LogStateSetter quiet;
+  const auto placement = GENERATE(Placement::Lattice, Placement::Box);
+  const bool replaceExistingTags = GENERATE(false, true);
+  const int confId = GENERATE(-1, 7);
+  CAPTURE(static_cast<int>(placement), replaceExistingTags, confId);
+  unsigned int idx = 0;
+  for (const auto &mol : placedMolecules(true, placement)) {
+    CAPTURE(idx++);
+    CHECK(sameChange(*mol, [=](auto &m) {
+      MolOps::assignChiralTypesFrom3D(m, confId, replaceExistingTags);
+    }));
+  }
+}
+
+TEST_CASE("assignStereochemistryFrom3D matches ROMol") {
+  UseLegacyStereoPerceptionFixture legacy(false);
+  RDLog::LogStateSetter quiet;
+  const bool replaceExistingTags = GENERATE(false, true);
+  CAPTURE(replaceExistingTags);
+  unsigned int idx = 0;
+  for (const auto &mol : placedMolecules(true, Placement::Box)) {
+    CAPTURE(idx++);
+    CHECK(sameChange(*mol, [=](auto &m) {
+      MolOps::assignStereochemistryFrom3D(m, 7, replaceExistingTags);
+    }));
+  }
+}
+
+TEST_CASE("Stereo from 3D matches ROMol for every kind of center") {
+  UseLegacyStereoPerceptionFixture legacy(false);
+  const bool allowNontetrahedral = GENERATE(true, false);
+  AllowNontetrahedralChiralityFixture nontetrahedral(allowNontetrahedral);
+  CAPTURE(allowNontetrahedral);
+  std::mt19937 random(0xf00d);
+  std::set<Atom::ChiralType> tags;
+  for (unsigned int idx = 0; idx < 2000; ++idx) {
+    CAPTURE(idx);
+    const auto mol = randomCoordinationCenter(random);
+    CHECK(
+        sameChange(*mol, [](auto &m) { MolOps::assignChiralTypesFrom3D(m); }));
+    CHECK(sameChange(*mol, [&tags](auto &m) {
+      MolOps::assignChiralTypesFrom3D(m);
+      addChiralTags(m, tags);
+    }));
+    CHECK(sameChange(*mol,
+                     [](auto &m) { MolOps::assignStereochemistryFrom3D(m); }));
+  }
+  CHECK(tags.contains(Atom::CHI_TETRAHEDRAL_CW));
+  CHECK(tags.contains(Atom::CHI_TETRAHEDRAL_CCW));
+  for (const auto tag : {Atom::CHI_SQUAREPLANAR, Atom::CHI_TRIGONALBIPYRAMIDAL,
+                         Atom::CHI_OCTAHEDRAL}) {
+    CHECK(tags.contains(tag) == allowNontetrahedral);
+  }
+}
+
+TEST_CASE("Stereo from coordinates matches ROMol on the test molecules") {
+  // The atropisomer molecules have conformers, and most others none.
+  UseLegacyStereoPerceptionFixture legacy(false);
+  RDLog::LogStateSetter quiet;
+  const bool replaceExistingTags = GENERATE(false, true);
+  CAPTURE(replaceExistingTags);
+  unsigned int idx = 0;
+  unsigned int numAtropisomers = 0;
+  for (const auto &mol : testMolecules()) {
+    CAPTURE(idx++);
+    CHECK(sameChange(*mol, [=](auto &m) {
+      MolOps::assignChiralTypesFromBondDirs(m, -1, replaceExistingTags);
+    }));
+    CHECK(sameChange(*mol, [=](auto &m) {
+      MolOps::assignChiralTypesFrom3D(m, -1, replaceExistingTags);
+    }));
+    CHECK(sameChange(*mol, [=](auto &m) {
+      MolOps::assignStereochemistryFrom3D(m, -1, replaceExistingTags);
+    }));
+    RDMol rdmol = toRDMol(*mol);
+    for (unsigned int bond = 0; bond < rdmol.getNumBonds(); ++bond) {
+      if (isAtropisomer(rdmol.getBond(bond))) {
+        rdmol.getBond(bond).setStereo(BondEnums::BondStereo::STEREONONE);
+      }
+    }
+    MolOps::assignChiralTypesFromBondDirs(rdmol, -1, replaceExistingTags);
+    for (unsigned int bond = 0; bond < rdmol.getNumBonds(); ++bond) {
+      numAtropisomers += isAtropisomer(rdmol.getBond(bond));
+    }
+  }
+  CHECK(numAtropisomers > 0);
+}
+
+TEST_CASE("setDoubleBondNeighborDirections from a conformer matches ROMol") {
+  const auto placement = GENERATE(Placement::Lattice, Placement::Box);
+  const int confId = GENERATE(-1, 7);
+  CAPTURE(static_cast<int>(placement), confId);
+  unsigned int idx = 0;
+  for (const auto &mol : placedMolecules(false, placement)) {
+    CAPTURE(idx++);
+    CHECK(sameOutcome(
+        *mol,
+        [=](RWMol &m) {
+          MolOps::setDoubleBondNeighborDirections(m, &m.getConformer(confId));
+          return std::vector<StereoInfo>{};
+        },
+        [=](RDMol &m) {
+          MolOps::setDoubleBondNeighborDirections(m, confId);
+          return std::vector<StereoInfo>{};
+        },
+        clearDoubleBondStereo));
+  }
+}
+
+TEST_CASE("assignChiralTypesFromMolParity matches ROMol") {
+  const bool replaceExistingTags = GENERATE(false, true);
+  CAPTURE(replaceExistingTags);
+  std::mt19937 random(0xf00d);
+  unsigned int idx = 0;
+  for (const auto &mol : testMolecules()) {
+    CAPTURE(idx++);
+    RWMol marked(*mol);
+    for (const auto atom : marked.atoms()) {
+      if (const int parity = random() % 5; parity < 4) {
+        atom->setProp(common_properties::molParity, parity);
+      }
+    }
+    CHECK(sameChange(marked, [=](auto &m) {
+      MolOps::assignChiralTypesFromMolParity(m, replaceExistingTags);
+    }));
+  }
+}
+
+TEST_CASE("removeStereochemistry matches ROMol") {
+  std::mt19937 random(0xf00d);
+  unsigned int idx = 0;
+  for (const auto &mol : testMolecules()) {
+    CAPTURE(idx++);
+    RWMol wedged(*mol);
+    directRandomly(wedged, random);
+    MolOps::clearSingleBondDirFlags(wedged);
+    directRandomly(wedged, random);
+    CHECK(
+        sameChange(wedged, [](auto &m) { MolOps::removeStereochemistry(m); }));
+  }
+}
+
+TEST_CASE("Stereo from coordinates asks for a conformer that exists") {
+  RDMol mol = toRDMol(*placedMolecules(true, Placement::Box).front());
+  CHECK_THROWS_AS(MolOps::assignChiralTypesFromBondDirs(mol, 5),
+                  ConformerException);
+  CHECK_THROWS_AS(MolOps::assignChiralTypesFrom3D(mol, 5), ConformerException);
+  CHECK_THROWS_AS(MolOps::assignStereochemistryFrom3D(mol, 5),
+                  ConformerException);
+  CHECK_THROWS_AS(MolOps::setDoubleBondNeighborDirections(mol, 5),
+                  ConformerException);
 }

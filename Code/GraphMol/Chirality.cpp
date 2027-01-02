@@ -442,8 +442,10 @@ AtomHandle<Mol> findHighestCIPNeighbor(AtomHandle<Mol> atom,
 
 namespace Chirality {
 
+template <class Mol>
 std::optional<Atom::ChiralType> atomChiralTypeFromBondDirPseudo3D(
-    const ROMol &mol, const Bond *bond, const Conformer *conf) {
+    MolHandle<Mol> mol, BondHandle<Mol> bond,
+    typename MolHandle<Mol>::ConformerRef conf) {
   PRECONDITION(bond, "no bond");
   PRECONDITION(conf, "no conformer");
   auto bondDir = bond->getBondDir();
@@ -3418,10 +3420,10 @@ static unsigned int OctahedralPermFrom3D(unsigned char *pair,
 // The tolerance here is pretty high in order to accomodate things coming from
 // the dgeom code As we get more experience with real-world structures and/or
 // improve the dgeom code, we can think about lowering this.
-static bool assignNontetrahedralChiralTypeFrom3D(ROMol &mol,
-                                                 const Conformer &conf,
-                                                 Atom *atom,
-                                                 double tolerance = 0.1) {
+template <class Mol>
+static bool assignNontetrahedralChiralTypeFrom3D(
+    MolHandle<Mol> mol, typename MolHandle<Mol>::ConformerRef conf,
+    AtomHandle<Mol> atom, double tolerance = 0.1) {
   // FIX: add tests for dative and zero order bonds
   // Fail fast check for non-tetrahedral elements
   if (atom->getAtomicNum() < 15) {
@@ -3434,20 +3436,17 @@ static bool assignNontetrahedralChiralTypeFrom3D(ROMol &mol,
       return false;
     }
   }
-  RDGeom::Point3D cen = conf.getAtomPos(atom->getIdx());
+  RDGeom::Point3D cen = conf->getAtomPos(atom->getIdx());
   RDGeom::Point3D v[6];
   unsigned int count = 0;
 
-  ROMol::ADJ_ITER nbrIdx, endNbrs;
-  boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-  while (nbrIdx != endNbrs) {
+  for (const auto nbr : mol.atomNeighbors(atom)) {
     if (count == 6) {
       return false;
     }
-    RDGeom::Point3D p = conf.getAtomPos(*nbrIdx);
+    RDGeom::Point3D p = conf->getAtomPos(nbr->getIdx());
     v[count] = cen.directionVector(p);
     ++count;
-    ++nbrIdx;
   }
 
   if (count < 3) {
@@ -3607,13 +3606,15 @@ static bool assignNontetrahedralChiralTypeFrom3D(ROMol &mol,
   return res;
 }
 
-void assignChiralTypesFrom3D(ROMol &mol, int confId, bool replaceExistingTags) {
+template <class Mol>
+void assignChiralTypesFrom3D(MolHandle<Mol> mol, int confId,
+                             bool replaceExistingTags) {
   const double ZERO_VOLUME_TOL = 0.1;
   if (!mol.getNumConformers()) {
     return;
   }
-  const Conformer &conf = mol.getConformer(confId);
-  if (!conf.is3D()) {
+  const auto conf = mol.getConformer(confId);
+  if (!conf->is3D()) {
     return;
   }
 
@@ -3621,9 +3622,7 @@ void assignChiralTypesFrom3D(ROMol &mol, int confId, bool replaceExistingTags) {
   // perceived, remove the flags that indicate
   // this... what we're about to do will require
   // that we go again.
-  if (mol.hasProp(common_properties::_StereochemDone)) {
-    mol.clearProp(common_properties::_StereochemDone);
-  }
+  mol.clearStereochemDone();
 
   auto allowNontetrahedralStereo = Chirality::getAllowNontetrahedralChirality();
 
@@ -3676,8 +3675,8 @@ void assignChiralTypesFrom3D(ROMol &mol, int confId, bool replaceExistingTags) {
       continue;
     }
 
-    const auto &p0 = conf.getAtomPos(atom->getIdx());
-    const RDGeom::Point3D *nbrs[4];
+    const auto &p0 = conf->getAtomPos(atom->getIdx());
+    RDGeom::Point3D nbrs[4];
     unsigned int nbrIdx = 0;
     int hasWigglyBond = 0;
     for (const auto bond : mol.atomBonds(atom)) {
@@ -3688,14 +3687,14 @@ void assignChiralTypesFrom3D(ROMol &mol, int confId, bool replaceExistingTags) {
       if (!Chirality::detail::bondAffectsAtomChirality(bond, atom)) {
         continue;
       }
-      nbrs[nbrIdx++] = &conf.getAtomPos(bond->getOtherAtomIdx(atom->getIdx()));
+      nbrs[nbrIdx++] = conf->getAtomPos(bond->getOtherAtomIdx(atom->getIdx()));
     }
     if (hasWigglyBond) {
       continue;
     }
-    auto v1 = *nbrs[0] - p0;
-    auto v2 = *nbrs[1] - p0;
-    auto v3 = *nbrs[2] - p0;
+    auto v1 = nbrs[0] - p0;
+    auto v2 = nbrs[1] - p0;
+    auto v3 = nbrs[2] - p0;
 
     double chiralVol = v1.dotProduct(v2.crossProduct(v3));
     bool chiralitySet = false;
@@ -3710,7 +3709,7 @@ void assignChiralTypesFrom3D(ROMol &mol, int confId, bool replaceExistingTags) {
       // very close to it). If a 4th neighbor is present, let's see if this one
       // determines a chiral volume
 
-      auto v4 = *nbrs[3] - p0;
+      auto v4 = nbrs[3] - p0;
       // v4 would be in the opposite direction to v3
       chiralVol = -v1.dotProduct(v2.crossProduct(v4));
       if (chiralVol < -ZERO_VOLUME_TOL) {
@@ -3727,22 +3726,29 @@ void assignChiralTypesFrom3D(ROMol &mol, int confId, bool replaceExistingTags) {
     }
 
     if (chiralitySet && explicitAtoms[atom->getIdx()] == 0) {
-      atom->setProp<int>(common_properties::_NonExplicit3DChirality, 1);
+      atom->setProp(common_properties::_NonExplicit3DChirality, 1);
     }
   }
-  Atropisomers::detectAtropisomerChirality(mol, &conf, replaceExistingTags);
+  Atropisomers::detectAtropisomerChirality(mol.mol(), conf,
+                                           replaceExistingTags);
+}
+void assignChiralTypesFrom3D(ROMol &mol, int confId, bool replaceExistingTags) {
+  assignChiralTypesFrom3D(MolHandle(mol), confId, replaceExistingTags);
+}
+void assignChiralTypesFrom3D(RDMol &mol, int confId, bool replaceExistingTags) {
+  assignChiralTypesFrom3D(MolHandle(mol), confId, replaceExistingTags);
 }
 
-void assignChiralTypesFromMolParity(ROMol &mol, bool replaceExistingTags) {
+template <class Mol>
+void assignChiralTypesFromMolParity(MolHandle<Mol> mol,
+                                    bool replaceExistingTags) {
   static const std::vector<Atom::ChiralType> chiralTypeVect{
       Atom::CHI_TETRAHEDRAL_CW, Atom::CHI_TETRAHEDRAL_CCW};
   // if the molecule already has stereochemistry
   // perceived, remove the flags that indicate
   // this... what we're about to do will require
   // that we go again.
-  if (mol.hasProp(common_properties::_StereochemDone)) {
-    mol.clearProp(common_properties::_StereochemDone);
-  }
+  mol.clearStereochemDone();
   // Atom-based parity
   // Number the atoms surrounding the stereo center with 1, 2, 3, and 4
   // in order of increasing atom number (position in the atom block)
@@ -3772,11 +3778,10 @@ void assignChiralTypesFromMolParity(ROMol &mol, bool replaceExistingTags) {
     // if we are here, parity was 1 (CW) or 2 (CCW)
     // now we set parity 0 to be CW and 1 to be CCW
     --parity;
-    RDKit::ROMol::OBOND_ITER_PAIR nbrBonds = mol.getAtomBonds(atom);
     INT_LIST nbrBondIdxList;
-    std::transform(
-        nbrBonds.first, nbrBonds.second, std::back_inserter(nbrBondIdxList),
-        [&mol](const ROMol::edge_descriptor &e) { return mol[e]->getIdx(); });
+    for (const auto bond : mol.atomBonds(atom)) {
+      nbrBondIdxList.push_back(bond->getIdx());
+    }
     unsigned int atomIdx = atom->getIdx();
     nbrBondIdxList.sort([&mol, atomIdx](const int ai, const int bi) {
       return (mol.getBondWithIdx(ai)->getOtherAtomIdx(atomIdx) <
@@ -3791,6 +3796,12 @@ void assignChiralTypesFromMolParity(ROMol &mol, bool replaceExistingTags) {
       atom->updatePropertyCache(false);
     }
   }
+}
+void assignChiralTypesFromMolParity(ROMol &mol, bool replaceExistingTags) {
+  assignChiralTypesFromMolParity(MolHandle(mol), replaceExistingTags);
+}
+void assignChiralTypesFromMolParity(RDMol &mol, bool replaceExistingTags) {
+  assignChiralTypesFromMolParity(MolHandle(mol), replaceExistingTags);
 }
 
 template <class Mol>
@@ -3905,10 +3916,13 @@ void setDoubleBondNeighborDirections(ROMol &mol, const Conformer *conf) {
   setDoubleBondNeighborDirections(MolHandle(mol), conf);
 }
 void setDoubleBondNeighborDirections(RDMol &mol, std::optional<int> confId) {
-  const MolHandle handle(mol);
-  setDoubleBondNeighborDirections(
-      handle, confId ? handle.getConformer(*confId)
-                     : MolHandle<RDMol>::ConformerRef(nullptr));
+  setDoubleBondNeighborDirections(mol,
+                                  confId ? MolHandle(mol).getConformer(*confId)
+                                         : RDKit::detail::ConformerView());
+}
+void setDoubleBondNeighborDirections(RDMol &mol,
+                                     RDKit::detail::ConformerView conf) {
+  setDoubleBondNeighborDirections(MolHandle(mol), conf);
 }
 
 void detectBondStereochemistry(ROMol &mol, int confId) {
@@ -4014,34 +4028,46 @@ void setBondStereoFromDirections(RDMol &mol) {
   setBondStereoFromDirections(MolHandle(mol));
 }
 
-void assignStereochemistryFrom3D(ROMol &mol, int confId,
+template <class Mol>
+void assignStereochemistryFrom3D(MolHandle<Mol> mol, int confId,
                                  bool replaceExistingTags) {
-  if (!mol.getNumConformers() || !mol.getConformer(confId).is3D()) {
+  if (!mol.getNumConformers() || !mol.getConformer(confId)->is3D()) {
     return;
   }
   if (mol.needsUpdatePropertyCache()) {
     mol.updatePropertyCache(false);
   }
 
-  detectBondStereochemistry(mol, confId);
+  setDoubleBondNeighborDirections(mol, mol.getConformer(confId));
   assignChiralTypesFrom3D(mol, confId, replaceExistingTags);
   bool force = true;
   bool flagPossibleStereoCenters = true;
-  assignStereochemistry(mol, replaceExistingTags, force,
+  assignStereochemistry(mol.mol(), replaceExistingTags, force,
                         flagPossibleStereoCenters);
 }
+void assignStereochemistryFrom3D(ROMol &mol, int confId,
+                                 bool replaceExistingTags) {
+  assignStereochemistryFrom3D(MolHandle(mol), confId, replaceExistingTags);
+}
+void assignStereochemistryFrom3D(RDMol &mol, int confId,
+                                 bool replaceExistingTags) {
+  assignStereochemistryFrom3D(MolHandle(mol), confId, replaceExistingTags);
+}
 
-void assignChiralTypesFromBondDirs(ROMol &mol, const int confId,
+template <class Mol>
+void assignChiralTypesFromBondDirs(MolHandle<Mol> mol, const int confId,
                                    const bool replaceExistingTags) {
+  using ConformerRef = typename MolHandle<Mol>::ConformerRef;
   if (!mol.getNumConformers()) {
-    Atropisomers::detectAtropisomerChirality(mol, nullptr, replaceExistingTags);
+    Atropisomers::detectAtropisomerChirality(mol.mol(), ConformerRef(nullptr),
+                                             replaceExistingTags);
     return;
   }
-  auto conf = mol.getConformer(confId);
+  const auto conf = mol.getConformer(confId);
   boost::dynamic_bitset<> atomsSet(mol.getNumAtoms(), 0);
-  for (auto &bond : mol.bonds()) {
+  for (auto bond : mol.bonds()) {
     const Bond::BondDir dir = bond->getBondDir();
-    Atom *atom = bond->getBeginAtom();
+    auto atom = bond->getBeginAtom();
     if (dir == Bond::UNKNOWN) {
       if (atomsSet[atom->getIdx()] || replaceExistingTags) {
         atom->setChiralTag(Atom::CHI_UNSPECIFIED);
@@ -4059,7 +4085,7 @@ void assignChiralTypesFromBondDirs(ROMol &mol, const int confId,
           atom->updatePropertyCache(false);
         }
         Atom::ChiralType code =
-            Chirality::atomChiralTypeFromBondDirPseudo3D(mol, bond, &conf)
+            Chirality::atomChiralTypeFromBondDirPseudo3D(mol, bond, conf)
                 .value_or(Atom::ChiralType::CHI_UNSPECIFIED);
         if (code != Atom::ChiralType::CHI_UNSPECIFIED) {
           atomsSet.set(atom->getIdx());
@@ -4079,14 +4105,21 @@ void assignChiralTypesFromBondDirs(ROMol &mol, const int confId,
       }
     }
   }
-  Atropisomers::detectAtropisomerChirality(mol, &mol.getConformer(confId),
+  Atropisomers::detectAtropisomerChirality(mol.mol(), conf,
                                            replaceExistingTags);
 }
+void assignChiralTypesFromBondDirs(ROMol &mol, const int confId,
+                                   const bool replaceExistingTags) {
+  assignChiralTypesFromBondDirs(MolHandle(mol), confId, replaceExistingTags);
+}
+void assignChiralTypesFromBondDirs(RDMol &mol, const int confId,
+                                   const bool replaceExistingTags) {
+  assignChiralTypesFromBondDirs(MolHandle(mol), confId, replaceExistingTags);
+}
 
-void removeStereochemistry(ROMol &mol) {
-  if (mol.hasProp(common_properties::_StereochemDone)) {
-    mol.clearProp(common_properties::_StereochemDone);
-  }
+template <class Mol>
+void removeStereochemistry(MolHandle<Mol> mol) {
+  mol.clearStereochemDone();
   for (auto atom : mol.atoms()) {
     atom->setChiralTag(Atom::CHI_UNSPECIFIED);
     if (atom->hasProp(common_properties::_CIPCode)) {
@@ -4099,7 +4132,7 @@ void removeStereochemistry(ROMol &mol) {
   for (auto bond : mol.bonds()) {
     if (bond->getBondType() == Bond::DOUBLE) {
       bond->setStereo(Bond::BondStereo::STEREONONE);
-      bond->getStereoAtoms().clear();
+      bond->clearStereoAtoms();
       bond->setBondDir(Bond::BondDir::NONE);
     } else if (bond->getBondType() == Bond::SINGLE) {
       bond->setBondDir(Bond::BondDir::NONE);
@@ -4108,8 +4141,13 @@ void removeStereochemistry(ROMol &mol) {
     // wedgeMolBonds() would otherwise restore them from
     bond->clearProp(common_properties::_UnknownStereo);
   }
-  std::vector<StereoGroup> sgs;
-  static_cast<RWMol &>(mol).setStereoGroups(std::move(sgs));
+  mol.setStereoGroups({});
+}
+void removeStereochemistry(ROMol &mol) {
+  removeStereochemistry(MolHandle(mol));
+}
+void removeStereochemistry(RDMol &mol) {
+  removeStereochemistry(MolHandle(mol));
 }
 
 }  // namespace MolOps

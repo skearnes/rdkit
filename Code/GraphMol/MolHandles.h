@@ -487,6 +487,7 @@ concept WritableMolHandleApi =
       } -> std::same_as<void>;
       { molecule.setStereoGroups(std::move(groups)) } -> std::same_as<void>;
       { molecule.setStereochemDone() } -> std::same_as<void>;
+      { molecule.clearStereochemDone() } -> std::same_as<void>;
       { molecule.assignStereochemistry(true) } -> std::same_as<void>;
       {
         molecule.findPotentialStereo(true, true)
