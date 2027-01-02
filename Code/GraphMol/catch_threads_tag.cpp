@@ -85,7 +85,7 @@ extern "C" int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
     FAIL_CHECK(
         "This test case starts a thread, so it needs the [threads] tag, and "
         "its suite needs to be in THREADED_TESTS in "
-        ".github/workflows/rdkit-RDMol.yml.");
+        ".github/workflows/rdkit-v2.yml.");
   }
   return create(thread, attr, start, arg);
 }

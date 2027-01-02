@@ -338,7 +338,8 @@ TEST_CASE("RDMols without atoms, and unsanitized ones, get 2D coordinates") {
   }
 }
 
-TEST_CASE("A bond length applies to one thread until it goes out of scope") {
+TEST_CASE("A bond length applies to one thread until it goes out of scope",
+          "[threads]") {
   UseLegacyStereoPerceptionFixture useLegacy(false);
   const auto length = [](const ROMol &mol) {
     auto rdmol = toRDMol(mol);
