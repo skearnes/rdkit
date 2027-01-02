@@ -11,6 +11,7 @@
 #include <RDGeneral/BadFileException.h>
 #include <RDGeneral/StreamOps.h>
 #include <RDGeneral/RDLog.h>
+#include <GraphMol/RDMol.h>
 #include <GraphMol/SanitException.h>
 
 #include <boost/algorithm/string.hpp>
@@ -167,7 +168,14 @@ void SDMolSupplier::reset() {
   d_line = 0;
 }
 
-std::unique_ptr<RWMol> SDMolSupplier::next() {
+std::unique_ptr<RWMol> SDMolSupplier::next() { return nextRecord<RWMol>(); }
+
+std::unique_ptr<RDMol> SDMolSupplier::nextRDMol() {
+  return nextRecord<RDMol>();
+}
+
+template <class Mol>
+std::unique_ptr<Mol> SDMolSupplier::nextRecord() {
   PRECONDITION(dp_inStream, "no stream");
   if (df_end && d_last >= d_len) {
     throw FileParseException("EOF hit.");
@@ -185,7 +193,7 @@ std::unique_ptr<RWMol> SDMolSupplier::next() {
     return nullptr;
   }
 
-  auto res = _next();
+  auto res = _next<Mol>();
 
   ++d_last;
   std::streampos posHold = dp_inStream->tellg();
@@ -270,6 +278,15 @@ std::unique_ptr<RWMol> SDMolSupplier::operator[](unsigned int idx) {
   moveTo(idx);
   auto res = next();
   return res;
+}
+
+std::unique_ptr<RDMol> SDMolSupplier::getRDMol(unsigned int idx) {
+  PRECONDITION(dp_inStream, "no stream");
+#ifdef RDK_BUILD_THREADSAFE_SSS
+  const std::lock_guard<std::mutex> guard(d_readMutex);
+#endif
+  moveTo(idx);
+  return nextRDMol();
 }
 
 std::shared_ptr<RWMol> SDMolSupplier::getShared(unsigned int idx) {

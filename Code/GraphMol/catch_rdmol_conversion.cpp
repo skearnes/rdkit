@@ -10,6 +10,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <GraphMol/FileParsers/FileParsers.h>
+#include <GraphMol/FileParsers/MolSupplier.h>
 #include <GraphMol/MacroAtomInfo.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/MonomerInfo.h>
@@ -1238,23 +1239,29 @@ TEST_CASE("RDMolFromSmiles fails as MolFromSmiles does") {
 
 namespace {
 
+//! The files with one of the extensions in a directory of FileParsers and the
+//! directories in it.
+std::vector<std::filesystem::path> testFiles(
+    const std::string &relative, const std::set<std::string> &extensions) {
+  const auto root = std::filesystem::path(std::getenv("RDBASE")) /
+                    "Code/GraphMol/FileParsers" / relative;
+  std::vector<std::filesystem::path> res;
+  for (const auto &entry :
+       std::filesystem::recursive_directory_iterator(root)) {
+    if (extensions.contains(entry.path().extension().string())) {
+      res.push_back(entry.path());
+    }
+  }
+  std::ranges::sort(res);
+  return res;
+}
+
 //! The text of every mol file and SD file record in a directory of test data
 //! and the directories in it, with the file it is from.
 std::vector<std::pair<std::string, std::string>> molBlocks(
     const std::string &relative) {
-  const auto root = std::filesystem::path(std::getenv("RDBASE")) /
-                    "Code/GraphMol/FileParsers" / relative;
-  std::vector<std::filesystem::path> paths;
-  for (const auto &entry :
-       std::filesystem::recursive_directory_iterator(root)) {
-    const auto extension = entry.path().extension();
-    if (extension == ".mol" || extension == ".sdf") {
-      paths.push_back(entry.path());
-    }
-  }
-  std::ranges::sort(paths);
   std::vector<std::pair<std::string, std::string>> res;
-  for (const auto &path : paths) {
+  for (const auto &path : testFiles(relative, {".mol", ".sdf"})) {
     std::ifstream stream(path);
     std::string block;
     std::string line;
@@ -1286,6 +1293,15 @@ auto moleculeOrError(Read &&read) {
     res.second = std::string(typeid(error).name()) + ": " + error.what();
   }
   return res;
+}
+
+//! moleculeOrError with v1's legacy modes on or off.
+template <class Read>
+auto readWithModes(bool legacy, Read &&read) {
+  UseLegacyStereoPerceptionFixture stereo(legacy);
+  UseLegacyRingFindingFixture rings;
+  MolOps::setUseLegacyRingFinding(legacy);
+  return moleculeOrError(std::forward<Read>(read));
 }
 
 //! Checks that an RDMol read with v2's functions is what v1 reads without
@@ -1333,20 +1349,13 @@ TEST_CASE("RDMolFromMolBlock matches MolFromMolBlock without legacy modes") {
   size_t read = 0;
   for (const auto &[name, block] : molBlocks(directory)) {
     INFO(name);
-    const auto [expected, expectedError] = [&] {
-      UseLegacyStereoPerceptionFixture stereo(false);
-      UseLegacyRingFindingFixture rings;
-      MolOps::setUseLegacyRingFinding(false);
-      return moleculeOrError(
-          [&] { return v2::FileParsers::MolFromMolBlock(block, params); });
-    }();
+    const auto [expected, expectedError] = readWithModes(
+        false, [&] { return v2::FileParsers::MolFromMolBlock(block, params); });
     for (const bool legacy : {false, true}) {
       INFO("legacy modes " << legacy);
-      UseLegacyStereoPerceptionFixture stereo(legacy);
-      UseLegacyRingFindingFixture rings;
-      MolOps::setUseLegacyRingFinding(legacy);
-      const auto [actual, actualError] = moleculeOrError(
-          [&] { return v2::FileParsers::RDMolFromMolBlock(block, params); });
+      const auto [actual, actualError] = readWithModes(legacy, [&] {
+        return v2::FileParsers::RDMolFromMolBlock(block, params);
+      });
       CHECK(actualError == expectedError);
       REQUIRE((actual != nullptr) == (expected != nullptr));
       if (expected) {
@@ -1399,6 +1408,205 @@ TEST_CASE("RDMolFromMolFile matches MolFromMolFile") {
   }
   CHECK_THROWS_AS(v2::FileParsers::RDMolFromMolFile(path + ".missing"),
                   BadFileException);
+}
+
+namespace {
+
+//! Checks that two suppliers at the same record, the second read as RDMols,
+//! give the same molecules and errors and end together. Returns the number of
+//! molecules.
+template <class Supplier>
+size_t checkSameRecords(Supplier &v1, Supplier &v2, bool legacy) {
+  size_t res = 0;
+  for (size_t record = 0; !v1.atEnd(); ++record) {
+    INFO("record " << record);
+    REQUIRE_FALSE(v2.atEnd());
+    const auto [expected, expectedError] =
+        readWithModes(false, [&] { return v1.next(); });
+    const auto [actual, actualError] =
+        readWithModes(legacy, [&] { return v2.nextRDMol(); });
+    CHECK(actualError == expectedError);
+    CHECK(v2.getEOFHitOnRead() == v1.getEOFHitOnRead());
+    REQUIRE((actual != nullptr) == (expected != nullptr));
+    if (expected) {
+      checkSameRead(*expected, *actual);
+      ++res;
+    }
+  }
+  CHECK(v2.atEnd());
+  return res;
+}
+
+std::vector<v2::FileParsers::MolFileParserParams> supplierParams() {
+  std::vector<v2::FileParsers::MolFileParserParams> res(3);
+  res[1].sanitize = false;
+  res[1].removeHs = false;
+  res[2].strictParsing = false;
+  return res;
+}
+
+}  // namespace
+
+TEST_CASE("SD file suppliers read the same records as RDMols") {
+  const RDLog::LogStateSetter quiet;
+  size_t read = 0;
+  for (const auto &path : testFiles("test_data", {".sdf"})) {
+    INFO(path.filename().string());
+    // Read once, since other tests write SD files to this directory.
+    std::stringstream contents;
+    contents << std::ifstream(path, std::ios_base::binary).rdbuf();
+    const std::string data = contents.str();
+    for (const auto &params : supplierParams()) {
+      CAPTURE(params.sanitize, params.strictParsing);
+      const bool legacy = params.strictParsing;
+      {
+        std::istringstream v1Stream(data);
+        std::istringstream v2Stream(data);
+        v2::FileParsers::ForwardSDMolSupplier v1(&v1Stream, false, params);
+        v2::FileParsers::ForwardSDMolSupplier v2(&v2Stream, false, params);
+        read += checkSameRecords(v1, v2, legacy);
+      }
+      v2::FileParsers::SDMolSupplier v1;
+      v1.setData(data, params);
+      v2::FileParsers::SDMolSupplier v2;
+      v2.setData(data, params);
+      checkSameRecords(v1, v2, legacy);
+      // The same records by index, last first, and then the next one in order.
+      REQUIRE(v2.length() == v1.length());
+      for (unsigned int idx = v1.length(); idx-- > 0;) {
+        INFO("index " << idx);
+        const auto [expected, expectedError] =
+            readWithModes(false, [&] { return v1[idx]; });
+        const auto [actual, actualError] =
+            readWithModes(legacy, [&] { return v2.getRDMol(idx); });
+        CHECK(actualError == expectedError);
+        REQUIRE((actual != nullptr) == (expected != nullptr));
+        if (expected) {
+          checkSameRead(*expected, *actual);
+        }
+      }
+      CHECK(v2.atEnd() == v1.atEnd());
+      const auto pastTheEnd = v1.length();
+      CHECK(moleculeOrError([&] { return v2.getRDMol(pastTheEnd); }).second ==
+            moleculeOrError([&] { return v1[pastTheEnd]; }).second);
+    }
+  }
+  CHECK(read > 0);
+}
+
+TEST_CASE("SD file suppliers recover from a bad record as RDMols do") {
+  const std::string good =
+      MolToMolBlock(*v2::SmilesParse::MolFromSmiles("CCO"));
+  const auto unsanitized = v2::SmilesParse::MolFromSmiles(
+      "CN(C)(C)C", {.sanitize = false, .removeHs = false});
+  const std::string badValence =
+      MolToMolBlock(*unsanitized, true, -1, /*kekulize=*/false);
+  const std::string field = ">  <name>\nvalue\n\n";
+  const std::string end = "$$$$\n";
+  // The records, of which only the good ones and, without strict parsing, the
+  // one with text outside its data fields can be read.
+  const std::vector<std::string> records{
+      good + field,
+      badValence + field,
+      good.substr(0, good.size() / 2) + "\n" + field,
+      good + "text\n" + field,
+      good + field + "text\n\n" + field,
+  };
+  const RDLog::LogStateSetter quiet;
+  for (const bool strictParsing : {true, false}) {
+    for (const auto &bad : records) {
+      for (const std::string &tail :
+           {end, std::string(), end + "\n", end + "\n\n\n\n\n"}) {
+        CAPTURE(strictParsing, bad, tail);
+        const std::string data =
+            records[0] + end + bad + end + records[0] + end + bad + tail;
+        v2::FileParsers::MolFileParserParams params;
+        params.strictParsing = strictParsing;
+        std::istringstream v1Stream(data);
+        std::istringstream v2Stream(data);
+        v2::FileParsers::ForwardSDMolSupplier v1(&v1Stream, false, params);
+        v2::FileParsers::ForwardSDMolSupplier v2(&v2Stream, false, params);
+        CHECK(checkSameRecords(v1, v2, false) >= 2);
+        v2::FileParsers::SDMolSupplier v1ByIndex;
+        v1ByIndex.setData(data, params);
+        v2::FileParsers::SDMolSupplier v2ByIndex;
+        v2ByIndex.setData(data, params);
+        CHECK(checkSameRecords(v1ByIndex, v2ByIndex, false) >= 2);
+        CHECK(v2ByIndex.length() == v1ByIndex.length());
+      }
+    }
+  }
+}
+
+TEST_CASE("SD file suppliers give RDMols their property lists") {
+  // Ethanol with its hydrogens, whose removal leaves as many atoms as the lists
+  // for atoms have values, or fewer.
+  const std::string data = R"CTAB(
+     RDKit          2D
+
+  4  3  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.2990    0.7500    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    2.5981   -0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+    3.8971    0.7500    0.0000 H   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0
+  2  3  1  0
+  3  4  1  0
+M  END
+>  <name>
+ethanol
+in water
+
+>  <atom.prop.label>
+first second third
+
+>  <atom.iprop.rank>
+[none] 3 none 1
+
+>  <atom.dprop.charge>
+0.5 n/a -0.25
+
+>  <atom.bprop.flag>
+1 0 n/a
+
+>  <bond.iprop.order>
+7 8
+
+>  <bond.prop.label>
+a b
+
+>  <atom.iprop.tooMany>
+1 2 3 4
+
+>  <atom.iprop.notNumbers>
+1 two 3
+
+$$$$
+)CTAB";
+  const RDLog::LogStateSetter quiet;
+  for (const bool removeHs : {true, false}) {
+    for (const bool processLists : {true, false}) {
+      CAPTURE(removeHs, processLists);
+      v2::FileParsers::MolFileParserParams params;
+      params.removeHs = removeHs;
+      v2::FileParsers::SDMolSupplier v1;
+      v1.setData(data, params);
+      v1.setProcessPropertyLists(processLists);
+      v2::FileParsers::SDMolSupplier v2;
+      v2.setData(data, params);
+      v2.setProcessPropertyLists(processLists);
+      CHECK(checkSameRecords(v1, v2, false) == 1);
+      v2.reset();
+      const auto mol = v2.nextRDMol();
+      REQUIRE(mol);
+      int rank = 0;
+      CHECK(mol->getAtomPropIfPresent("rank", 0, rank) ==
+            (removeHs && processLists));
+      CHECK(rank == (removeHs && processLists ? 3 : 0));
+      CHECK(mol->getAtomPropIfPresent("tooMany", 0, rank) ==
+            (!removeHs && processLists));
+    }
+  }
 }
 
 TEST_CASE("RDMolFromSmarts matches MolFromSmarts") {

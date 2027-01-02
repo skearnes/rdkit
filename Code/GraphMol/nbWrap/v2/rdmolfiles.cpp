@@ -43,6 +43,7 @@
 #include <vector>
 
 #include "MolHolder.h"
+#include "MolSuppliers.h"
 #include "V1Types.h"
 
 namespace nb = nanobind;
@@ -754,8 +755,8 @@ void defineMolBlockWriters(nb::module_ &m) {
 
 NB_MODULE(rdmolfiles, m) {
   m.doc() =
-      "RDKit v2's SMILES, SMARTS, and mol block readers and writers, and "
-      "canonical ranking, with v1's Python names.";
+      "RDKit v2's SMILES, SMARTS, mol block, and SD file readers, its writers, "
+      "and canonical ranking, with v1's Python names.";
   // registers v2's Mol
   nb::module_::import_("rdkit.V2.Chem.rdchem");
   RDKit::python::addV1Types(
@@ -766,6 +767,7 @@ NB_MODULE(rdmolfiles, m) {
   RDKit::python::defineSmiles(m);
   RDKit::python::defineSmarts(m);
   RDKit::python::defineMolBlockReaders(m);
+  RDKit::python::defineMolSuppliers(m);
   RDKit::python::defineRanking(m);
   RDKit::python::defineWriters(m);
   RDKit::python::defineMolBlockWriters(m);

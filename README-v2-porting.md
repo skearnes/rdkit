@@ -33,7 +33,7 @@ Code that needs both versions names each. `rdkit.V1` is another name for `rdkit`
 
 ## Molecules
 
-`ChemV2.MolFromSmiles`, `MolFromMolBlock`, and `MolFromMolFile` parse with v1's parsers, convert, and then sanitize and perceive stereo without legacy modes, whatever `ChemV1.SetUseLegacyRingFinding` and `ChemV1.SetUseLegacyStereoPerception` say. `ChemV2.Mol` converts a `ChemV1.Mol` or copies a `ChemV2.Mol`, and `ToV1()` returns a new `ChemV1.Mol`. Atoms and bonds have most of v1's getters, under v1's names. There is no `HasOwningMol`, since every atom, bond, and conformer has a molecule:
+`ChemV2.MolFromSmiles`, `MolFromMolBlock`, `MolFromMolFile`, and the SD file suppliers parse with v1's parsers, convert, and then sanitize and perceive stereo without legacy modes, whatever `ChemV1.SetUseLegacyRingFinding` and `ChemV1.SetUseLegacyStereoPerception` say. `ChemV2.Mol` converts a `ChemV1.Mol` or copies a `ChemV2.Mol`, and `ToV1()` returns a new `ChemV1.Mol`. Atoms and bonds have most of v1's getters, under v1's names. There is no `HasOwningMol`, since every atom, bond, and conformer has a molecule:
 
 ```pycon
 >>> mol = ChemV2.MolFromSmiles("c1ccccc1O")
@@ -237,9 +237,25 @@ True
 True
 ```
 
-v2 has no SD file suppliers, so convert the molecules that v1's give with `ChemV2.Mol(mol)`.
-
 v2 tells whether an unspecified double bond is crossed from the atom ranks of stereo perception without legacy mode, which `ChemV2.MolFromSmiles` runs. A v1 molecule parsed with legacy perception on, v1's default, lacks those ranks, so v2 may cross a double bond in `ChemV2.Mol(mol)` that v1 does not; turn it off with `ChemV1.SetUseLegacyStereoPerception(False)` before parsing to match v1.
+
+## SD files
+
+`SDMolSupplier` and `ForwardSDMolSupplier` take v1's arguments and have v1's methods:
+
+```pycon
+>>> supplier = ChemV2.SDMolSupplier()
+>>> supplier.SetData(block + ">  <boiling point>\n78.2\n\n$$$$\n")
+>>> [(ChemV2.MolToSmiles(mol), mol.GetProp("boiling point")) for mol in supplier]
+[('CCO', '78.2')]
+```
+
+Two things differ:
+
+- An error that a Python file object raises while `ForwardSDMolSupplier` reads it ends the iteration and raises from `next`.
+- Threads can share a supplier. Each record goes to one of the threads that call `next`, and the GIL is released while a record is read, unless the supplier reads a Python file object.
+
+v2 has no SD file writer, so write with v1's: `writer.write(mol.ToV1())`.
 
 ## Substructure search
 
