@@ -75,7 +75,7 @@ Each has a test in one of the `catch_rdmol*.cpp` files.
 - As in v1, a bookmark goes when its last atom or bond does; `clearComputedProps` resets `isStereochemDone`; a batch edit that removes anything clears computed properties; and `removeConformer` keeps the other conformers in order ([#140](https://github.com/skearnes/rdkit/pull/140)).
 - Setting a property with an empty name throws `ValueErrorException`, as in v1 ([#157](https://github.com/skearnes/rdkit/pull/157)).
 - Moving a substance group keeps whether it is valid ([#190](https://github.com/skearnes/rdkit/pull/190)).
-- Removing a stereo atom of an E or Z bond clears the bond's stereo, as for a cis or trans bond. v1 leaves the label without stereo atoms, which makes non-legacy stereo perception raise ([#232](https://github.com/skearnes/rdkit/pull/232)).
+- Removing a stereo atom of an E or Z bond clears the bond's stereo, as for a cis or trans bond. v1 leaves the label without stereo atoms, and `findPotentialStereo` then raises ([#233](https://github.com/skearnes/rdkit/issues/233)) ([#232](https://github.com/skearnes/rdkit/pull/232)).
 - `insertMol` and the `addConformer` that returns positions use the right conformer when several share an ID, and `addConformer` can copy one of the molecule's own ([#197](https://github.com/skearnes/rdkit/pull/197)).
 - `StereoGroups::addGroup` raises for an atom or bond given twice, as v1's `StereoGroup` does, and `setStereoGroups` merges absolute groups ([#200](https://github.com/skearnes/rdkit/pull/200)).
 - `addSubstanceGroup` raises for a group with atoms or bonds that the molecule doesn't have, which v1 stores, and `RDMolSubstanceGroup`'s errors have v1's text ([#202](https://github.com/skearnes/rdkit/pull/202)).
