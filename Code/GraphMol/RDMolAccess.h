@@ -440,6 +440,15 @@ class MolHandle<Mol> {
   bool getPropIfPresent(std::string_view key, T &value) const {
     return constMol().getMolPropIfPresent(key, value);
   }
+  //! The molecule's property as a string, converting a value of another type.
+  std::string propString(const std::string &key) const {
+    return constMol().template getMolProp<std::string>(key);
+  }
+  //! The names of the molecule's own properties.
+  STR_VECT getPropList(bool includePrivate = true,
+                       bool includeComputed = true) const {
+    return constMol().getPropList(includePrivate, includeComputed);
+  }
   template <class T>
   void setProp(std::string_view key, const T &value,
                bool computed = false) const

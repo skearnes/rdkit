@@ -13,6 +13,7 @@
 #include <GraphMol/Depictor/RDDepictor.h>
 #include <GraphMol/FileParsers/FileParsers.h>
 #include <GraphMol/FileParsers/FileWriters.h>
+#include <GraphMol/FileParsers/MolWriters.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
@@ -776,4 +777,115 @@ TEST_CASE("Writing mol blocks of one const RDMol on several threads",
   for (const auto &result : results) {
     CHECK(result == expected);
   }
+}
+
+TEST_CASE("SD records match ROMol's") {
+  UseLegacyStereoPerceptionFixture stereo(false);
+  const std::unique_ptr<RWMol> mol(SmilesToMol("c1ccccc1O"));
+  REQUIRE(mol);
+  RDDepict::compute2DCoords(*mol);
+  mol->setProp("text", std::string("a b"));
+  mol->setProp("two lines", std::string("a\nb"));
+  mol->setProp("empty", std::string());
+  mol->setProp("int", -3);
+  mol->setProp("unsigned", 4u);
+  mol->setProp("double", 0.1);
+  mol->setProp("float", 2.5f);
+  mol->setProp("bool", true);
+  mol->setProp("ints", std::vector<int>{1, 2});
+  mol->setProp("doubles", std::vector<double>{0.5, 1e-10});
+  mol->setProp("strings", std::vector<std::string>{"a", "b"});
+  mol->setProp("computed", 5, true);
+  mol->setProp("_private", 6);
+  // Left out, with a warning.
+  mol->setProp("name on\ntwo lines", 7);
+  mol->setProp("blank line", std::string("a\n\nb"));
+  mol->setProp("blank DOS line", std::string("a\r\n\r\nb"));
+  // Written in the mol block.
+  mol->setProp(common_properties::_Name, std::string("phenol"));
+  mol->setProp("_MolFileInfo", std::string("info"));
+  mol->setProp("_MolFileComments", std::string("comments"));
+  mol->setProp(common_properties::_MolFileChiralFlag, 1);
+  const RDMol rdmol = toRDMol(*mol);
+
+  CHECK(SDWriter::getText(rdmol) == SDWriter::getText(*mol));
+  for (const int molid : {-1, 0, 7}) {
+    for (const bool kekulize : {true, false}) {
+      for (const bool forceV3000 : {true, false}) {
+        for (STR_VECT names : {STR_VECT{}, STR_VECT{"int", "missing", "text"},
+                               STR_VECT{"computed", "_Name", "blank line"}}) {
+          CAPTURE(molid, kekulize, forceV3000, names);
+          CHECK(
+              SDWriter::getText(rdmol, -1, kekulize, forceV3000, molid,
+                                &names) ==
+              SDWriter::getText(*mol, -1, kekulize, forceV3000, molid, &names));
+        }
+      }
+    }
+  }
+  const auto text = SDWriter::getText(rdmol);
+  for (const char *field : {">  <text>  \na b\n\n", ">  <ints>  \n[1,2,]\n\n",
+                            ">  <_private>  \n"}) {
+    CAPTURE(field);
+    CHECK(text.find(field) != std::string::npos);
+  }
+  CHECK(text.find("computed") == std::string::npos);
+
+  for (size_t idx = 0; idx < inputs().size(); idx += 3) {
+    const auto &[input, rdmolInput] = inputs()[idx];
+    if (!input->getNumConformers()) {
+      continue;
+    }
+    CAPTURE(MolToSmiles(*input));
+    CHECK(resultOrError([&] { return SDWriter::getText(rdmolInput); }) ==
+          resultOrError([&] { return SDWriter::getText(*input); }));
+  }
+}
+
+TEST_CASE("An SDWriter writes either molecule type") {
+  UseLegacyStereoPerceptionFixture stereo(false);
+  const std::unique_ptr<RWMol> mol(SmilesToMol("c1ccccc1O"));
+  REQUIRE(mol);
+  RDDepict::compute2DCoords(*mol);
+  auto *second = new Conformer(mol->getConformer());
+  second->setId(4);
+  second->getAtomPos(0).x = 9.5;
+  mol->addConformer(second);
+  mol->setProp("a", 1);
+  mol->setProp("b", 2);
+  const RDMol rdmol = toRDMol(*mol);
+
+  std::ostringstream v1Out;
+  std::ostringstream v2Out;
+  SDWriter v1Writer(&v1Out);
+  SDWriter v2Writer(&v2Out);
+  const auto writeBoth = [&](int confId = -1) {
+    v1Writer.write(*mol, confId);
+    v2Writer.write(rdmol, confId);
+  };
+  writeBoth();
+  writeBoth(4);
+  for (auto *writer : {&v1Writer, &v2Writer}) {
+    writer->setProps({"b"});
+    writer->setForceV3000(true);
+    writer->setKekulize(false);
+  }
+  writeBoth();
+  CHECK(v2Writer.numMols() == 3);
+
+  // A molecule that cannot be written leaves nothing in the file.
+  RDMol noConformer(rdmol);
+  noConformer.clearConformers();
+  CHECK_THROWS_MATCHES(v2Writer.write(noConformer), ValueErrorException,
+                       Catch::Matchers::Message(noCoordinates.substr(11)));
+  CHECK_THROWS_AS(v2Writer.write(rdmol, 7), ConformerException);
+  CHECK(v2Writer.numMols() == 3);
+
+  // One file can hold both.
+  v1Writer.write(*mol);
+  v2Writer.write(*mol);
+  v1Writer.close();
+  v2Writer.close();
+  CHECK(v2Out.str() == v1Out.str());
+  CHECK(v2Out.str().find(">  <b>  (4) \n2\n") != std::string::npos);
 }
