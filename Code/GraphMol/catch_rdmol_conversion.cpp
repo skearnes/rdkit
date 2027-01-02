@@ -1471,7 +1471,7 @@ TEST_CASE("SD file suppliers read the same records as RDMols") {
       v2::FileParsers::SDMolSupplier v2;
       v2.setData(data, params);
       checkSameRecords(v1, v2, legacy);
-      // The same records by index, last first, and then the next one in order.
+      // The same records by index, last first.
       REQUIRE(v2.length() == v1.length());
       for (unsigned int idx = v1.length(); idx-- > 0;) {
         INFO("index " << idx);
@@ -1503,8 +1503,9 @@ TEST_CASE("SD file suppliers recover from a bad record as RDMols do") {
       MolToMolBlock(*unsanitized, true, -1, /*kekulize=*/false);
   const std::string field = ">  <name>\nvalue\n\n";
   const std::string end = "$$$$\n";
-  // The records, of which only the good ones and, without strict parsing, the
-  // one with text outside its data fields can be read.
+  // A good record, two whose molecules cannot be read, and two with text
+  // outside their data fields, where strict parsing loses only the fields after
+  // the text.
   const std::vector<std::string> records{
       good + field,
       badValence + field,
@@ -1514,33 +1515,46 @@ TEST_CASE("SD file suppliers recover from a bad record as RDMols do") {
   };
   const RDLog::LogStateSetter quiet;
   for (const bool strictParsing : {true, false}) {
-    for (const auto &bad : records) {
+    for (size_t which = 0; which < records.size(); ++which) {
+      const size_t expected = which == 1 || which == 2 ? 2 : 4;
       for (const std::string &tail :
            {end, std::string(), end + "\n", end + "\n\n\n\n\n"}) {
-        CAPTURE(strictParsing, bad, tail);
-        const std::string data =
-            records[0] + end + bad + end + records[0] + end + bad + tail;
+        CAPTURE(strictParsing, which, tail);
+        const std::string data = records[0] + end + records[which] + end +
+                                 records[0] + end + records[which] + tail;
         v2::FileParsers::MolFileParserParams params;
         params.strictParsing = strictParsing;
         std::istringstream v1Stream(data);
         std::istringstream v2Stream(data);
         v2::FileParsers::ForwardSDMolSupplier v1(&v1Stream, false, params);
         v2::FileParsers::ForwardSDMolSupplier v2(&v2Stream, false, params);
-        CHECK(checkSameRecords(v1, v2, false) >= 2);
+        CHECK(checkSameRecords(v1, v2, false) == expected);
         v2::FileParsers::SDMolSupplier v1ByIndex;
         v1ByIndex.setData(data, params);
         v2::FileParsers::SDMolSupplier v2ByIndex;
         v2ByIndex.setData(data, params);
-        CHECK(checkSameRecords(v1ByIndex, v2ByIndex, false) >= 2);
+        CHECK(checkSameRecords(v1ByIndex, v2ByIndex, false) == expected);
         CHECK(v2ByIndex.length() == v1ByIndex.length());
       }
     }
   }
 }
 
+TEST_CASE("An SD file supplier can give both molecule types") {
+  const std::string record =
+      MolToMolBlock(*v2::SmilesParse::MolFromSmiles("CCO")) + "$$$$\n";
+  v2::FileParsers::SDMolSupplier supplier;
+  supplier.setData(record + record + record);
+  CHECK(supplier.nextRDMol()->getNumAtoms() == 3);
+  CHECK(supplier.next()->getNumAtoms() == 3);
+  CHECK_FALSE(supplier.atEnd());
+  CHECK(supplier.nextRDMol()->getNumAtoms() == 3);
+  CHECK(supplier.atEnd());
+}
+
 TEST_CASE("SD file suppliers give RDMols their property lists") {
-  // Ethanol with its hydrogens, whose removal leaves as many atoms as the lists
-  // for atoms have values, or fewer.
+  // Ethanol with one of its hydrogens. Lists with three values fit the atoms if
+  // it is removed, and the list with four if it is not.
   const std::string data = R"CTAB(
      RDKit          2D
 
