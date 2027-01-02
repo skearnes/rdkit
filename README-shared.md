@@ -96,11 +96,11 @@ Shared code costs `RDMol` little speed, and the one algorithm rewritten as a tes
 
 | Question | Result |
 |---|---|
-| Is the shared code slow on `RDMol`? | Of 19 operations, 16 take 0.84 to 1.18 times as long on `RDMol` as on `ROMol`. The others are `setConjugation` (0.78), `removeHs` (0.74), and RDKit fingerprints (1.31, skearnes/rdkit#184). `sanitizeMol` takes 25 µs on both. |
-| Are NVIDIA's hand-written ports, as this branch adapted them, faster? | `setAromaticity`: 2.26 µs, against 2.10 µs shared. `setConjugation`: 1.02 against 1.24 µs. `setHybridization`: 0.48 against 0.63 µs. |
-| Does a faster algorithm need `RDMol`? | A Morgan fingerprint rewritten to use a few buffers, in place of about 700 allocations, went from 14.9 to 5.3 µs on `ROMol` and from 15.0 to 4.7 µs on `RDMol`, with the same bits. |
+| Is the shared code slow on `RDMol`? | No. Of 19 operations, 14 take 0.81 to 1.08 times as long on `RDMol` as on `ROMol`, and the other 5 take less, down to 0.45 for `setConjugation`. `sanitizeMol` takes 22.2 µs, against 23.8 on `ROMol`. |
+| Are NVIDIA's hand-written ports, as this branch adapted them, faster? | One of three, slightly. `setAromaticity`: 1.99 µs, against 1.71 µs shared. `setConjugation`: 0.51 against 0.54 µs. `setHybridization`: 0.24 against 0.22 µs. |
+| Does a faster algorithm need `RDMol`? | Not always. A Morgan fingerprint rewritten to use a few buffers, in place of about 700 allocations, went from 14.5 to 3.0 µs on `ROMol` and from 14.6 to 2.4 µs on `RDMol`, with the same bits (skearnes/rdkit#191). |
 
-These are times per molecule for 300 molecules from `Code/Bench/data` (`rings_2`, `rings_4`, and `rings_6`), averaging 36 atoms, on one thread of an Apple M5 Pro on 2027-01-01, at 93f462f5c with v1's legacy modes off. They cover three ports and one rewrite. The rewrite supports only the default options, so its gain is an upper bound.
+These are times per molecule for 300 molecules from `Code/Bench/data` (`rings_2`, `rings_4`, and `rings_6`), averaging 36 atoms, on one thread of an Apple M5 Pro on 2027-01-01, at skearnes/rdkit#192 with v1's legacy modes off. They cover three ports and one rewrite. The rewrite supports only the default options, so its gain is an upper bound.
 
 ### Pickling
 
@@ -109,7 +109,6 @@ Pickling had its own version from the start. `RDMol`'s format follows its arrays
 ### Candidates
 
 - **Building molecules.** `RDMolFromSmiles` parses into an `ROMol` and converts it. Copying a molecule shows what the layout saves: 0.6 µs and 34 allocations for an `RDMol`, against 5.4 µs and 364 for an `ROMol`.
-- **Substructure search**, which takes 9–18% longer on `RDMol`, if fixing the handles (skearnes/rdkit#184) doesn't close the gap.
 
 ## Rules, and what checks them
 
