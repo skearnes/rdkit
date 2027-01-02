@@ -20,6 +20,9 @@ FileParsers DistGeomHelpers SmilesParse)
 rdkit_catch_test(molAlignCatchTest catch_tests.cpp 
            LINK_LIBRARIES MolAlign SmilesParse FileParsers )
 
+rdkit_catch_test(rdmolAlignCatch catch_rdmol_align.cpp
+                 LINK_LIBRARIES MolAlign SmilesParse threadsTagCatch)
+
 
 if(RDK_BUILD_BOOST_PYTHON_WRAPPERS)
 add_subdirectory(Wrap)

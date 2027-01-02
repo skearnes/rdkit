@@ -11,6 +11,9 @@ rdkit_test(testMolTransforms test1.cpp
 
 rdkit_catch_test(molTransformsTestCatch catch_tests.cpp LINK_LIBRARIES MolTransforms FileParsers)
 
+rdkit_catch_test(rdmolTransformsCatch catch_rdmol_transforms.cpp
+                 LINK_LIBRARIES MolTransforms SmilesParse threadsTagCatch)
+
 if(RDK_BUILD_BOOST_PYTHON_WRAPPERS)
 add_subdirectory(Wrap)
 endif()

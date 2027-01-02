@@ -8,13 +8,18 @@
 //  of the RDKit source tree.
 //
 #include "MolTransforms.h"
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/QueryOps.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/RDMolConformer.h>
 #include <Numerics/EigenSolvers/PowerEigenSolver.h>
 #include <Numerics/SymmMatrix.h>
 #include <Numerics/Matrix.h>
 #include <Geometry/Transform3D.h>
+#include <memory>
 #include <stack>
+#include <utility>
 #include <boost/dynamic_bitset.hpp>
 #include <RDGeneral/Exceptions.h>
 
@@ -31,6 +36,9 @@ constexpr double EIGEN_TOLERANCE = 5.0e-2;
 namespace MolTransforms {
 
 using namespace RDKit;
+using RDKit::Shared::MolHandle;
+using ConstRDMolConformer = RDMolConformer<const RDMol>;
+
 void transformAtom(Atom *atom, RDGeom::Transform3D &tform) {
   PRECONDITION(atom, "no atom");
   ROMol &mol = atom->getOwningMol();
@@ -49,12 +57,21 @@ void transformMolsAtoms(ROMol *mol, RDGeom::Transform3D &tform) {
   }
 }
 
-RDGeom::Point3D computeCentroid(const Conformer &conf, bool ignoreHs,
-                                const std::vector<double> *weights) {
+namespace {
+//! The conformer's molecule.
+template <class Conf>
+auto moleculeOf(const Conf &conf) {
+  return MolHandle(std::as_const(conf.getOwningMol()));
+}
+
+// Conf is Conformer or ConstRDMolConformer.
+template <class Conf>
+RDGeom::Point3D computeCentroidImpl(const Conf &conf, bool ignoreHs,
+                                    const std::vector<double> *weights) {
   PRECONDITION(!weights || weights->size() >= conf.getNumAtoms(),
                "bad weights vector");
   RDGeom::Point3D res(0.0, 0.0, 0.0);
-  const ROMol &mol = conf.getOwningMol();
+  const auto mol = moleculeOf(conf);
   double wSum = 0.0;
   for (unsigned int i = 0; i < conf.getNumAtoms(); ++i) {
     if (ignoreHs && mol.getAtomWithIdx(i)->getAtomicNum() == 1) {
@@ -68,17 +85,16 @@ RDGeom::Point3D computeCentroid(const Conformer &conf, bool ignoreHs,
   return res;
 }
 
-namespace {
-void computeCovarianceTerms(const Conformer &conf,
-                            const RDGeom::Point3D &center, double &xx,
-                            double &xy, double &xz, double &yy, double &yz,
-                            double &zz, bool normalize, bool ignoreHs,
-                            const std::vector<double> *weights) {
+template <class Conf>
+void computeCovarianceTerms(const Conf &conf, const RDGeom::Point3D &center,
+                            double &xx, double &xy, double &xz, double &yy,
+                            double &yz, double &zz, bool normalize,
+                            bool ignoreHs, const std::vector<double> *weights) {
   PRECONDITION(!weights || weights->size() >= conf.getNumAtoms(),
                "bad weights vector");
 
   xx = xy = xz = yy = yz = zz = 0.0;
-  const ROMol &mol = conf.getOwningMol();
+  const auto mol = moleculeOf(conf);
   double wSum = 0.0;
   for (const auto atom : mol.atoms()) {
     if ((atom->getAtomicNum() == 1) && (ignoreHs)) {
@@ -109,8 +125,9 @@ void computeCovarianceTerms(const Conformer &conf,
 }
 
 #ifndef RDK_HAS_EIGEN3
+template <class Conf>
 RDNumeric::DoubleSymmMatrix *computeCovarianceMatrix(
-    const Conformer &conf, const RDGeom::Point3D &center, bool normalize,
+    const Conf &conf, const RDGeom::Point3D &center, bool normalize,
     bool ignoreHs) {
   double xx, xy, xz, yy, yz, zz;
   computeCovarianceTerms(conf, center, xx, xy, xz, yy, yz, zz, normalize,
@@ -126,7 +143,8 @@ RDNumeric::DoubleSymmMatrix *computeCovarianceMatrix(
 }
 #endif
 
-void computeInertiaTerms(const Conformer &conf, const RDGeom::Point3D &center,
+template <class Conf>
+void computeInertiaTerms(const Conf &conf, const RDGeom::Point3D &center,
                          double &xx, double &xy, double &xz, double &yy,
                          double &yz, double &zz, bool ignoreHs,
                          const std::vector<double> *weights) {
@@ -134,7 +152,7 @@ void computeInertiaTerms(const Conformer &conf, const RDGeom::Point3D &center,
                "bad weights vector");
 
   xx = xy = xz = yy = yz = zz = 0.0;
-  const ROMol &mol = conf.getOwningMol();
+  const auto mol = moleculeOf(conf);
   for (const auto atom : mol.atoms()) {
     if ((atom->getAtomicNum() == 1) && (ignoreHs)) {
       continue;
@@ -178,8 +196,8 @@ bool getEigenValEigenVectHelper(Eigen::Matrix3d &eigVecs,
   return true;
 }
 
-bool getEigenValEigenVectFromCovMat(const RDKit::Conformer &conf,
-                                    Eigen::Matrix3d &eigVecs,
+template <class Conf>
+bool getEigenValEigenVectFromCovMat(const Conf &conf, Eigen::Matrix3d &eigVecs,
                                     Eigen::Vector3d &eigVals,
                                     const RDGeom::Point3D &origin,
                                     bool ignoreHs, bool normalizeCovar,
@@ -196,6 +214,30 @@ bool getEigenValEigenVectFromCovMat(const RDKit::Conformer &conf,
 
   return getEigenValEigenVectHelper(eigVecs, eigVals, sumXX, sumXY, sumXZ,
                                     sumYY, sumYZ, sumZZ);
+}
+
+template <class Conf>
+bool computePrincipalAxesAndMomentsImpl(const Conf &conf, Eigen::Matrix3d &axes,
+                                        Eigen::Vector3d &moments, bool ignoreHs,
+                                        const std::vector<double> *weights) {
+  auto origin = computeCentroidImpl(conf, ignoreHs, weights);
+
+  double sumXX, sumXY, sumXZ, sumYY, sumYZ, sumZZ;
+  computeInertiaTerms(conf, origin, sumXX, sumXY, sumXZ, sumYY, sumYZ, sumZZ,
+                      ignoreHs, weights);
+
+  return getEigenValEigenVectHelper(axes, moments, sumXX, sumXY, sumXZ, sumYY,
+                                    sumYZ, sumZZ);
+}
+
+template <class Conf>
+bool computePrincipalAxesAndMomentsFromGyrationMatrixImpl(
+    const Conf &conf, Eigen::Matrix3d &axes, Eigen::Vector3d &moments,
+    bool ignoreHs, const std::vector<double> *weights) {
+  auto origin = computeCentroidImpl(conf, ignoreHs, weights);
+  // Note that this may not return a right-handed axis.
+  return getEigenValEigenVectFromCovMat(conf, axes, moments, origin, ignoreHs,
+                                        true, weights);
 }
 }  // namespace
 
@@ -216,14 +258,8 @@ bool computePrincipalAxesAndMoments(const RDKit::Conformer &conf,
     mol.getProp(momentsPropName, moments);
     return true;
   }
-  auto origin = computeCentroid(conf, ignoreHs, weights);
-
-  double sumXX, sumXY, sumXZ, sumYY, sumYZ, sumZZ;
-  computeInertiaTerms(conf, origin, sumXX, sumXY, sumXZ, sumYY, sumYZ, sumZZ,
-                      ignoreHs, weights);
-
-  if (!getEigenValEigenVectHelper(axes, moments, sumXX, sumXY, sumXZ, sumYY,
-                                  sumYZ, sumZZ)) {
+  if (!computePrincipalAxesAndMomentsImpl(conf, axes, moments, ignoreHs,
+                                          weights)) {
     return false;
   }
 
@@ -249,10 +285,8 @@ bool computePrincipalAxesAndMomentsFromGyrationMatrix(
     mol.getProp(momentsPropName, moments);
     return true;
   }
-  auto origin = computeCentroid(conf, ignoreHs, weights);
-  // Note that this may not return a right-handed axis.
-  bool res = getEigenValEigenVectFromCovMat(conf, axes, moments, origin,
-                                            ignoreHs, true, weights);
+  bool res = computePrincipalAxesAndMomentsFromGyrationMatrixImpl(
+      conf, axes, moments, ignoreHs, weights);
 
   if (res && !weights) {
     conf.getOwningMol().setProp(axesPropName, axes, true);
@@ -261,20 +295,36 @@ bool computePrincipalAxesAndMomentsFromGyrationMatrix(
   return res;
 }
 
-RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
-                                               const RDGeom::Point3D *center,
-                                               bool normalizeCovar,
-                                               bool ignoreHs,
-                                               double *eigenValues) {
+bool computePrincipalAxesAndMoments(const ConstRDMolConformer &conf,
+                                    Eigen::Matrix3d &axes,
+                                    Eigen::Vector3d &moments, bool ignoreHs,
+                                    const std::vector<double> *weights) {
+  return computePrincipalAxesAndMomentsImpl(conf, axes, moments, ignoreHs,
+                                            weights);
+}
+
+bool computePrincipalAxesAndMomentsFromGyrationMatrix(
+    const ConstRDMolConformer &conf, Eigen::Matrix3d &axes,
+    Eigen::Vector3d &moments, bool ignoreHs,
+    const std::vector<double> *weights) {
+  return computePrincipalAxesAndMomentsFromGyrationMatrixImpl(
+      conf, axes, moments, ignoreHs, weights);
+}
+
+namespace {
+template <class Conf>
+std::unique_ptr<RDGeom::Transform3D> computeCanonicalTransformImpl(
+    const Conf &conf, const RDGeom::Point3D *center, bool normalizeCovar,
+    bool ignoreHs, double *eigenValues) {
   constexpr unsigned int DIM = 3;
   RDGeom::Point3D origin;
   if (!center) {
-    origin = computeCentroid(conf, ignoreHs);
+    origin = computeCentroidImpl(conf, ignoreHs, nullptr);
   } else {
     origin = (*center);
   }
   unsigned int nAtms = conf.getNumAtoms();
-  auto *trans = new RDGeom::Transform3D;
+  auto trans = std::make_unique<RDGeom::Transform3D>();
   trans->setToIdentity();
 
   // If we have a single atom system we don't need to do anything setting
@@ -332,15 +382,16 @@ RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
 
   return trans;
 }
+}  // namespace
 #else
-RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
-                                               const RDGeom::Point3D *center,
-                                               bool normalizeCovar,
-                                               bool ignoreHs,
-                                               double *retEigenValues) {
+namespace {
+template <class Conf>
+std::unique_ptr<RDGeom::Transform3D> computeCanonicalTransformImpl(
+    const Conf &conf, const RDGeom::Point3D *center, bool normalizeCovar,
+    bool ignoreHs, double *retEigenValues) {
   RDGeom::Point3D origin;
   if (!center) {
-    origin = computeCentroid(conf, ignoreHs);
+    origin = computeCentroidImpl(conf, ignoreHs, nullptr);
   } else {
     origin = (*center);
   }
@@ -353,7 +404,7 @@ RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
   // setting translation
   // translation
   unsigned int nAtms = conf.getNumAtoms();
-  auto *trans = new RDGeom::Transform3D;
+  auto trans = std::make_unique<RDGeom::Transform3D>();
 
   // set the translation
   origin *= -1.0;
@@ -428,7 +479,33 @@ RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
 
   return trans;
 }
+}  // namespace
 #endif
+
+RDGeom::Point3D computeCentroid(const Conformer &conf, bool ignoreHs,
+                                const std::vector<double> *weights) {
+  return computeCentroidImpl(conf, ignoreHs, weights);
+}
+RDGeom::Point3D computeCentroid(const ConstRDMolConformer &conf, bool ignoreHs,
+                                const std::vector<double> *weights) {
+  return computeCentroidImpl(conf, ignoreHs, weights);
+}
+
+RDGeom::Transform3D *computeCanonicalTransform(const Conformer &conf,
+                                               const RDGeom::Point3D *center,
+                                               bool normalizeCovar,
+                                               bool ignoreHs,
+                                               double *eigenVals) {
+  return computeCanonicalTransformImpl(conf, center, normalizeCovar, ignoreHs,
+                                       eigenVals)
+      .release();
+}
+std::unique_ptr<RDGeom::Transform3D> computeCanonicalTransform(
+    const ConstRDMolConformer &conf, const RDGeom::Point3D *center,
+    bool normalizeCovar, bool ignoreHs, double *eigenVals) {
+  return computeCanonicalTransformImpl(conf, center, normalizeCovar, ignoreHs,
+                                       eigenVals);
+}
 
 void canonicalizeConformer(Conformer &conf, const RDGeom::Point3D *center,
                            bool normalizeCovar, bool ignoreHs) {
@@ -437,11 +514,23 @@ void canonicalizeConformer(Conformer &conf, const RDGeom::Point3D *center,
   transformConformer(conf, *trans);
   delete trans;
 }
+void canonicalizeConformer(const RDMolConformer<RDMol> &conf,
+                           const RDGeom::Point3D *center, bool normalizeCovar,
+                           bool ignoreHs) {
+  transformConformer(
+      conf, *computeCanonicalTransform(conf, center, normalizeCovar, ignoreHs));
+}
 
 void canonicalizeMol(RDKit::ROMol &mol, bool normalizeCovar, bool ignoreHs) {
   ROMol::ConformerIterator ci;
   for (ci = mol.beginConformers(); ci != mol.endConformers(); ci++) {
     canonicalizeConformer(*(*ci), nullptr, normalizeCovar, ignoreHs);
+  }
+}
+void canonicalizeMol(RDMol &mol, bool normalizeCovar, bool ignoreHs) {
+  for (std::uint32_t i = 0; i < mol.getNumConformers(); ++i) {
+    canonicalizeConformer(RDMolConformer<RDMol>::byIndex(mol, i), nullptr,
+                          normalizeCovar, ignoreHs);
   }
 }
 
@@ -450,6 +539,14 @@ void transformConformer(Conformer &conf, const RDGeom::Transform3D &trans) {
   RDGeom::POINT3D_VECT_I pi;
   for (pi = positions.begin(); pi != positions.end(); ++pi) {
     trans.TransformPoint(*pi);
+  }
+}
+void transformConformer(const RDMolConformer<RDMol> &conf,
+                        const RDGeom::Transform3D &trans) {
+  for (unsigned int i = 0; i < conf.getNumAtoms(); ++i) {
+    auto pos = conf.getAtomPos(i);
+    trans.TransformPoint(pos);
+    conf.setAtomPos(i, pos);
   }
 }
 
@@ -467,7 +564,8 @@ void transformMolSubstanceGroups(ROMol &mol, const RDGeom::Transform3D &trans) {
   }
 }
 namespace {
-void _toBeMovedIdxList(const ROMol &mol, unsigned int iAtomId,
+template <class Mol>
+void _toBeMovedIdxList(MolHandle<const Mol> mol, unsigned int iAtomId,
                        unsigned int jAtomId, std::list<unsigned int> &alist) {
   unsigned int nAtoms = mol.getNumAtoms();
   boost::dynamic_bitset<> visitedIdx(nAtoms);
@@ -481,7 +579,7 @@ void _toBeMovedIdxList(const ROMol &mol, unsigned int iAtomId,
   while (stack.size()) {
     doMainLoop = false;
     tIdx = stack.top();
-    const Atom *tAtom = mol.getAtomWithIdx(tIdx);
+    const auto tAtom = mol.getAtomWithIdx(tIdx);
     for (auto atom : mol.atomNeighbors(tAtom)) {
       wIdx = atom->getIdx();
       if (!visitedIdx[wIdx]) {
@@ -504,23 +602,23 @@ void _toBeMovedIdxList(const ROMol &mol, unsigned int iAtomId,
     }
   }
 }
-}  // namespace
-double getBondLength(const Conformer &conf, unsigned int iAtomId,
-                     unsigned int jAtomId) {
-  const RDGeom::POINT3D_VECT &pos = conf.getPositions();
+template <class Conf>
+double getBondLengthImpl(const Conf &conf, unsigned int iAtomId,
+                         unsigned int jAtomId) {
+  const auto &pos = conf.getPositions();
   URANGE_CHECK(iAtomId, pos.size());
   URANGE_CHECK(jAtomId, pos.size());
 
   return (pos[iAtomId] - pos[jAtomId]).length();
 }
 
-void setBondLength(Conformer &conf, unsigned int iAtomId, unsigned int jAtomId,
-                   double value) {
-  RDGeom::POINT3D_VECT &pos = conf.getPositions();
+template <class Mol>
+void setBondLengthImpl(MolHandle<const Mol> mol, RDGeom::POINT3D_VECT &pos,
+                       unsigned int iAtomId, unsigned int jAtomId,
+                       double value) {
   URANGE_CHECK(iAtomId, pos.size());
   URANGE_CHECK(jAtomId, pos.size());
-  ROMol &mol = conf.getOwningMol();
-  Bond *bond = mol.getBondBetweenAtoms(iAtomId, jAtomId);
+  const auto bond = mol.getBondBetweenAtoms(iAtomId, jAtomId);
   if (!bond) {
     throw ValueErrorException("atoms i and j must be bonded");
   }
@@ -542,9 +640,10 @@ void setBondLength(Conformer &conf, unsigned int iAtomId, unsigned int jAtomId,
   }
 }
 
-double getAngleRad(const Conformer &conf, unsigned int iAtomId,
-                   unsigned int jAtomId, unsigned int kAtomId) {
-  const RDGeom::POINT3D_VECT &pos = conf.getPositions();
+template <class Conf>
+double getAngleRadImpl(const Conf &conf, unsigned int iAtomId,
+                       unsigned int jAtomId, unsigned int kAtomId) {
+  const auto &pos = conf.getPositions();
   URANGE_CHECK(iAtomId, pos.size());
   URANGE_CHECK(jAtomId, pos.size());
   URANGE_CHECK(kAtomId, pos.size());
@@ -561,18 +660,18 @@ double getAngleRad(const Conformer &conf, unsigned int iAtomId,
   return rJI.angleTo(rJK);
 }
 
-void setAngleRad(Conformer &conf, unsigned int iAtomId, unsigned int jAtomId,
-                 unsigned int kAtomId, double value) {
-  RDGeom::POINT3D_VECT &pos = conf.getPositions();
+template <class Mol>
+void setAngleRadImpl(MolHandle<const Mol> mol, RDGeom::POINT3D_VECT &pos,
+                     unsigned int iAtomId, unsigned int jAtomId,
+                     unsigned int kAtomId, double value) {
   URANGE_CHECK(iAtomId, pos.size());
   URANGE_CHECK(jAtomId, pos.size());
   URANGE_CHECK(kAtomId, pos.size());
-  ROMol &mol = conf.getOwningMol();
-  Bond *bondJI = mol.getBondBetweenAtoms(jAtomId, iAtomId);
+  const auto bondJI = mol.getBondBetweenAtoms(jAtomId, iAtomId);
   if (!bondJI) {
     throw ValueErrorException("atoms i and j must be bonded");
   }
-  Bond *bondJK = mol.getBondBetweenAtoms(jAtomId, kAtomId);
+  const auto bondJK = mol.getBondBetweenAtoms(jAtomId, kAtomId);
   if (!bondJK) {
     throw ValueErrorException("atoms j and k must be bonded");
   }
@@ -614,10 +713,11 @@ void setAngleRad(Conformer &conf, unsigned int iAtomId, unsigned int jAtomId,
   }
 }
 
-double getDihedralRad(const Conformer &conf, unsigned int iAtomId,
-                      unsigned int jAtomId, unsigned int kAtomId,
-                      unsigned int lAtomId) {
-  const RDGeom::POINT3D_VECT &pos = conf.getPositions();
+template <class Conf>
+double getDihedralRadImpl(const Conf &conf, unsigned int iAtomId,
+                          unsigned int jAtomId, unsigned int kAtomId,
+                          unsigned int lAtomId) {
+  const auto &pos = conf.getPositions();
   URANGE_CHECK(iAtomId, pos.size());
   URANGE_CHECK(jAtomId, pos.size());
   URANGE_CHECK(kAtomId, pos.size());
@@ -648,15 +748,16 @@ double getDihedralRad(const Conformer &conf, unsigned int iAtomId,
                 nIJK.dotProduct(nJKL) / sqrt(nIJKSqLength * nJKLSqLength));
 }
 
-void setDihedralRad(Conformer &conf, unsigned int iAtomId, unsigned int jAtomId,
-                    unsigned int kAtomId, unsigned int lAtomId, double value) {
-  RDGeom::POINT3D_VECT &pos = conf.getPositions();
+template <class Mol>
+void setDihedralRadImpl(MolHandle<const Mol> mol, RDGeom::POINT3D_VECT &pos,
+                        unsigned int iAtomId, unsigned int jAtomId,
+                        unsigned int kAtomId, unsigned int lAtomId,
+                        double value) {
   URANGE_CHECK(iAtomId, pos.size());
   URANGE_CHECK(jAtomId, pos.size());
   URANGE_CHECK(kAtomId, pos.size());
   URANGE_CHECK(lAtomId, pos.size());
-  ROMol &mol = conf.getOwningMol();
-  Bond *bondJK = mol.getBondBetweenAtoms(jAtomId, kAtomId);
+  const auto bondJK = mol.getBondBetweenAtoms(jAtomId, kAtomId);
   if (!bondJK) {
     throw ValueErrorException("atoms j and k must be bonded");
   }
@@ -706,5 +807,83 @@ void setDihedralRad(Conformer &conf, unsigned int iAtomId, unsigned int jAtomId,
     // translate atom back
     pos[it] += rotAxisBegin;
   }
+}
+
+//! Calls \c change with the conformer's molecule and positions. The positions
+//! that it changes are stored if it returns.
+template <class Change>
+void changePositions(const RDMolConformer<RDMol> &conf, Change change) {
+  auto pos = conf.copyPositions();
+  change(moleculeOf(conf), pos);
+  for (unsigned int i = 0; i < conf.getNumAtoms(); ++i) {
+    conf.setAtomPos(i, pos[i]);
+  }
+}
+}  // namespace
+
+double getBondLength(const Conformer &conf, unsigned int iAtomId,
+                     unsigned int jAtomId) {
+  return getBondLengthImpl(conf, iAtomId, jAtomId);
+}
+double getBondLength(const ConstRDMolConformer &conf, unsigned int iAtomId,
+                     unsigned int jAtomId) {
+  return getBondLengthImpl(conf, iAtomId, jAtomId);
+}
+
+void setBondLength(Conformer &conf, unsigned int iAtomId, unsigned int jAtomId,
+                   double value) {
+  setBondLengthImpl(moleculeOf(conf), conf.getPositions(), iAtomId, jAtomId,
+                    value);
+}
+void setBondLength(const RDMolConformer<RDMol> &conf, unsigned int iAtomId,
+                   unsigned int jAtomId, double value) {
+  changePositions(conf, [=](auto mol, auto &pos) {
+    setBondLengthImpl(mol, pos, iAtomId, jAtomId, value);
+  });
+}
+
+double getAngleRad(const Conformer &conf, unsigned int iAtomId,
+                   unsigned int jAtomId, unsigned int kAtomId) {
+  return getAngleRadImpl(conf, iAtomId, jAtomId, kAtomId);
+}
+double getAngleRad(const ConstRDMolConformer &conf, unsigned int iAtomId,
+                   unsigned int jAtomId, unsigned int kAtomId) {
+  return getAngleRadImpl(conf, iAtomId, jAtomId, kAtomId);
+}
+
+void setAngleRad(Conformer &conf, unsigned int iAtomId, unsigned int jAtomId,
+                 unsigned int kAtomId, double value) {
+  setAngleRadImpl(moleculeOf(conf), conf.getPositions(), iAtomId, jAtomId,
+                  kAtomId, value);
+}
+void setAngleRad(const RDMolConformer<RDMol> &conf, unsigned int iAtomId,
+                 unsigned int jAtomId, unsigned int kAtomId, double value) {
+  changePositions(conf, [=](auto mol, auto &pos) {
+    setAngleRadImpl(mol, pos, iAtomId, jAtomId, kAtomId, value);
+  });
+}
+
+double getDihedralRad(const Conformer &conf, unsigned int iAtomId,
+                      unsigned int jAtomId, unsigned int kAtomId,
+                      unsigned int lAtomId) {
+  return getDihedralRadImpl(conf, iAtomId, jAtomId, kAtomId, lAtomId);
+}
+double getDihedralRad(const ConstRDMolConformer &conf, unsigned int iAtomId,
+                      unsigned int jAtomId, unsigned int kAtomId,
+                      unsigned int lAtomId) {
+  return getDihedralRadImpl(conf, iAtomId, jAtomId, kAtomId, lAtomId);
+}
+
+void setDihedralRad(Conformer &conf, unsigned int iAtomId, unsigned int jAtomId,
+                    unsigned int kAtomId, unsigned int lAtomId, double value) {
+  setDihedralRadImpl(moleculeOf(conf), conf.getPositions(), iAtomId, jAtomId,
+                     kAtomId, lAtomId, value);
+}
+void setDihedralRad(const RDMolConformer<RDMol> &conf, unsigned int iAtomId,
+                    unsigned int jAtomId, unsigned int kAtomId,
+                    unsigned int lAtomId, double value) {
+  changePositions(conf, [=](auto mol, auto &pos) {
+    setDihedralRadImpl(mol, pos, iAtomId, jAtomId, kAtomId, lAtomId, value);
+  });
 }
 }  // namespace MolTransforms

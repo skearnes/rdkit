@@ -20,6 +20,15 @@ namespace nb = nanobind;
 using namespace nb::literals;
 using namespace RDKit;
 namespace {
+//! Selects the overload of a function of MolTransforms that takes a Conformer.
+template <class Result, class... Args>
+auto forConformer(Result (*function)(Conformer &, Args...)) {
+  return function;
+}
+template <class Result, class... Args>
+auto forConformer(Result (*function)(const Conformer &, Args...)) {
+  return function;
+}
 
 RDGeom::Point3D computeCentroidHelper(const Conformer &conf, bool ignoreHs,
                                       nb::object weights) {
@@ -203,7 +212,8 @@ Returns a (principal axes, principal moments) tuple)DOC");
         "Transform the coordinates of a conformer");
 
   m.def(
-      "CanonicalizeConformer", MolTransforms::canonicalizeConformer, "conf"_a,
+      "CanonicalizeConformer",
+      forConformer(&MolTransforms::canonicalizeConformer), "conf"_a,
       "center"_a = static_cast<RDGeom::Point3D *>(nullptr),
       "normalizeCovar"_a = false, "ignoreHs"_a = true,
       R"DOC(Canonicalize the orientation of a conformer so that its principal axes
@@ -215,53 +225,55 @@ ARGUMENTS:
 if not specified the centroid of the conformer will be used
   - normalizeCovar : Optionally normalize the covariance matrix by the number of atoms)DOC");
 
-  m.def("CanonicalizeMol", MolTransforms::canonicalizeMol, "mol"_a,
-        "normalizeCovar"_a = false, "ignoreHs"_a = true,
+  m.def("CanonicalizeMol",
+        static_cast<void (*)(ROMol &, bool, bool)>(
+            &MolTransforms::canonicalizeMol),
+        "mol"_a, "normalizeCovar"_a = false, "ignoreHs"_a = true,
         "Loop over the conformers in a molecule and canonicalize their "
         "orientation");
 
-  m.def("GetBondLength", &MolTransforms::getBondLength, "conf"_a, "iAtomId"_a,
-        "jAtomId"_a,
+  m.def("GetBondLength", forConformer(&MolTransforms::getBondLength), "conf"_a,
+        "iAtomId"_a, "jAtomId"_a,
         "Returns the bond length in angstrom between atoms i, j\n");
 
-  m.def("SetBondLength", &MolTransforms::setBondLength, "conf"_a, "iAtomId"_a,
-        "jAtomId"_a, "value"_a,
+  m.def("SetBondLength", forConformer(&MolTransforms::setBondLength), "conf"_a,
+        "iAtomId"_a, "jAtomId"_a, "value"_a,
         "Sets the bond length in angstrom between atoms i, j; "
         "all atoms bonded to atom j are moved\n");
 
-  m.def("GetAngleRad", &MolTransforms::getAngleRad, "conf"_a, "iAtomId"_a,
-        "jAtomId"_a, "kAtomId"_a,
+  m.def("GetAngleRad", forConformer(&MolTransforms::getAngleRad), "conf"_a,
+        "iAtomId"_a, "jAtomId"_a, "kAtomId"_a,
         "Returns the angle in radians between atoms i, j, k\n");
 
-  m.def("GetAngleDeg", &MolTransforms::getAngleDeg, "conf"_a, "iAtomId"_a,
-        "jAtomId"_a, "kAtomId"_a,
+  m.def("GetAngleDeg", forConformer(&MolTransforms::getAngleDeg), "conf"_a,
+        "iAtomId"_a, "jAtomId"_a, "kAtomId"_a,
         "Returns the angle in degrees between atoms i, j, k\n");
 
-  m.def("SetAngleRad", &MolTransforms::setAngleRad, "conf"_a, "iAtomId"_a,
-        "jAtomId"_a, "kAtomId"_a, "value"_a,
+  m.def("SetAngleRad", forConformer(&MolTransforms::setAngleRad), "conf"_a,
+        "iAtomId"_a, "jAtomId"_a, "kAtomId"_a, "value"_a,
         "Sets the angle in radians between atoms i, j, k; "
         "all atoms bonded to atom k are moved\n");
 
-  m.def("SetAngleDeg", &MolTransforms::setAngleDeg, "conf"_a, "iAtomId"_a,
-        "jAtomId"_a, "kAtomId"_a, "value"_a,
+  m.def("SetAngleDeg", forConformer(&MolTransforms::setAngleDeg), "conf"_a,
+        "iAtomId"_a, "jAtomId"_a, "kAtomId"_a, "value"_a,
         "Sets the angle in degrees between atoms i, j, k; "
         "all atoms bonded to atom k are moved\n");
 
-  m.def("GetDihedralRad", &MolTransforms::getDihedralRad, "conf"_a,
-        "iAtomId"_a, "jAtomId"_a, "kAtomId"_a, "lAtomId"_a,
+  m.def("GetDihedralRad", forConformer(&MolTransforms::getDihedralRad),
+        "conf"_a, "iAtomId"_a, "jAtomId"_a, "kAtomId"_a, "lAtomId"_a,
         "Returns the dihedral angle in radians between atoms i, j, k, l\n");
 
-  m.def("GetDihedralDeg", &MolTransforms::getDihedralDeg, "conf"_a,
-        "iAtomId"_a, "jAtomId"_a, "kAtomId"_a, "lAtomId"_a,
+  m.def("GetDihedralDeg", forConformer(&MolTransforms::getDihedralDeg),
+        "conf"_a, "iAtomId"_a, "jAtomId"_a, "kAtomId"_a, "lAtomId"_a,
         "Returns the dihedral angle in degrees between atoms i, j, k, l\n");
 
-  m.def("SetDihedralRad", &MolTransforms::setDihedralRad, "conf"_a,
-        "iAtomId"_a, "jAtomId"_a, "kAtomId"_a, "lAtomId"_a, "value"_a,
+  m.def("SetDihedralRad", forConformer(&MolTransforms::setDihedralRad),
+        "conf"_a, "iAtomId"_a, "jAtomId"_a, "kAtomId"_a, "lAtomId"_a, "value"_a,
         "Sets the dihedral angle in radians between atoms i, j, k, l; "
         "all atoms bonded to atom l are moved\n");
 
-  m.def("SetDihedralDeg", &MolTransforms::setDihedralDeg, "conf"_a,
-        "iAtomId"_a, "jAtomId"_a, "kAtomId"_a, "lAtomId"_a, "value"_a,
+  m.def("SetDihedralDeg", forConformer(&MolTransforms::setDihedralDeg),
+        "conf"_a, "iAtomId"_a, "jAtomId"_a, "kAtomId"_a, "lAtomId"_a, "value"_a,
         "Sets the dihedral angle in degrees between atoms i, j, k, l; "
         "all atoms bonded to atom l are moved\n");
 }
