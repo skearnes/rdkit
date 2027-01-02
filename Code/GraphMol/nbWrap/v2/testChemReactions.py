@@ -249,6 +249,21 @@ class TestTemplates(ReactionTestCase):
       self.assertTrue(run(rxn, ChemV2.MolFromSmiles("CCl")))
       self.assertTrue(rxn.IsInitialized())
 
+  def test_changing_the_reaction_as_its_reactants_are_read(self):
+    rxn = rdChemReactionsV2.ReactionFromSmarts("[C:1]Cl>>[C:1]")
+    rxn.Initialize()
+
+    class Reactants:
+
+      def __len__(self):
+        return 1
+
+      def __getitem__(self, i):
+        rxn.AddProductTemplate(ChemV2.MolFromSmarts("[Cl]"))
+        return ChemV2.MolFromSmiles("CCl")
+
+    self.assertEqual(productSmiles(rxn.RunReactants(Reactants())), [["C", "Cl"]])
+
   def test_templates_are_shared(self):
     rxn = rdChemReactionsV2.ChemicalReaction()
     mols = [ChemV2.MolFromSmarts(smarts) for smarts in ("[C:1]Cl", "[C:1]F", "CCO")]

@@ -168,11 +168,13 @@ void initialize(ReactionHolder &self, bool silent) {
       self, [silent](RDMolReaction &rxn) { rxn.initReactantMatchers(silent); });
 }
 
-//! Initializes the reaction if it has not been.
-void prepareToRun(ReactionHolder &self) {
+//! Initializes the reaction if it has not been, and returns what shareToMatch
+//! does.
+RDMolReaction shareToRun(ReactionHolder &self) {
   if (!self.rxn.isInitialized()) {
     initialize(self, false);
   }
+  return shareToMatch(self);
 }
 
 //! Returns new Python Mols for the products.
@@ -190,7 +192,6 @@ nb::tuple toPython(std::vector<RDMolReaction::Templates> &&products) {
 
 nb::tuple runReactants(ReactionHolder &self, const nb::object &reactants,
                        unsigned int maxProducts) {
-  prepareToRun(self);
   // Holds the Mols, which reactants may make only as it is read.
   std::vector<nb::object> mols;
   std::vector<MolHolder *> holders;
@@ -204,7 +205,7 @@ nb::tuple runReactants(ReactionHolder &self, const nb::object &reactants,
     }
   }
   const auto numReactants = holders.size();
-  const auto rxn = shareToMatch(self);
+  const auto rxn = shareToRun(self);
   for (MolHolder *holder : holdersOf(rxn)) {
     holders.push_back(holder);
   }
@@ -217,8 +218,7 @@ nb::tuple runReactants(ReactionHolder &self, const nb::object &reactants,
 
 nb::tuple runReactant(ReactionHolder &self, MolHolder &reactant,
                       unsigned int reactionIdx) {
-  prepareToRun(self);
-  const auto rxn = shareToMatch(self);
+  const auto rxn = shareToRun(self);
   auto holders = holdersOf(rxn);
   holders.push_back(&reactant);
   return toPython(
@@ -240,8 +240,7 @@ std::vector<std::pair<std::uint32_t, std::uint32_t>> bondAtoms(
 
 bool runReactantInPlace(ReactionHolder &self, MolHolder &reactant,
                         bool removeUnmatchedAtoms) {
-  prepareToRun(self);
-  const auto rxn = shareToMatch(self);
+  const auto rxn = shareToRun(self);
   return writeMols(
       {&reactant}, holdersOf(rxn),
       [&](const std::vector<RDMol *> &mols,
@@ -474,8 +473,7 @@ They are added to targetList if it is given.)DOC";
 }
 
 void defineReaction(nb::module_ &m) {
-  nb::class_<ReactionHolder> cls(m, "ChemicalReaction",
-                                 reactionDoc);
+  nb::class_<ReactionHolder> cls(m, "ChemicalReaction", reactionDoc);
   cls.def(nb::init<>(), "Makes a reaction without templates.")
       .def(
           "__init__",

@@ -333,7 +333,7 @@ Three cases raise `ValueError` where v1 gives an answer:
 
 `ChemicalReaction(v1_reaction)` converts a v1 reaction. As in v1, a reaction shares its templates with Python, so editing one changes the reaction. These differ from v1:
 
-- `RunReactants`, `RunReactant`, and the writers leave the reactants and the templates unchanged. Only `Initialize` and the functions whose names say so change a template.
+- `RunReactants`, `RunReactant`, and the writers leave the reactants unchanged. Only `Initialize`, which running a reaction calls if needed, and the functions whose names say so change a template.
 - `ReactionToRxnBlock` raises `ValueError` for a template without a conformer, since v2 has no depictor. `forceV3000=True` and `ReactionToV3KRxnBlock` write zeros for its coordinates.
 - Running a reaction raises `ValueError` if `GetSubstructParams()` has a Python function, as a substructure search does.
 
