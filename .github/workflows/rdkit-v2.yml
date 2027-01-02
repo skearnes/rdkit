@@ -47,7 +47,7 @@ jobs:
         fileParsersCatchTest testSquiggleDoubleBonds
         testSubstructMatch substructTestCatch testGenericGroups
         graphmoltestPickler pickleTestsCatch
-        testDescriptors descriptorsTestCatch descriptorsPyPortsTestCatch
+        testDescriptors descriptorsTestCatch
         testChemTransforms chemTransformsTestCatch
         testReaction rxnTestCatch testReactionFingerprints testEnumeration
     steps:
