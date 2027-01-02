@@ -1655,11 +1655,14 @@ MergeQueryHs";
                 docString.c_str(),
                 python::return_value_policy<python::manage_new_object>());
     docString = "Combine the atoms from two molecules to produce a third";
-    python::def("CombineMols", combineMols,
-                (python::arg("mol1"), python::arg("mol2"),
-                 python::arg("offset") = RDGeom::Point3D(0, 0, 0)),
-                docString.c_str(),
-                python::return_value_policy<python::manage_new_object>());
+    python::def(
+        "CombineMols",
+        static_cast<ROMol *(*)(const ROMol &, const ROMol &, RDGeom::Point3D)>(
+            combineMols),
+        (python::arg("mol1"), python::arg("mol2"),
+         python::arg("offset") = RDGeom::Point3D(0, 0, 0)),
+        docString.c_str(),
+        python::return_value_policy<python::manage_new_object>());
 
     // ------------------------------------------------------------------------
     docString =
