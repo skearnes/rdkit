@@ -440,6 +440,12 @@ class MolHandle<Mol> {
   bool getPropIfPresent(std::string_view key, T &value) const {
     return constMol().getMolPropIfPresent(key, value);
   }
+  //! The molecule's property, by value even for a \c T that is a reference.
+  //! \throws KeyErrorException if the molecule does not have it.
+  template <class T>
+  std::remove_cvref_t<T> getProp(std::string_view key) const {
+    return constMol().template getMolProp<std::remove_cvref_t<T>>(key);
+  }
   //! The molecule's property as a string, converting a value of another type.
   std::string propString(const std::string &key) const {
     return constMol().template getMolProp<std::string>(key);
