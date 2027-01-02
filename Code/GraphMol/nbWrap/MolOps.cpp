@@ -2314,8 +2314,9 @@ RETURNS:
     - replaceExistingTags: (optional) replace any existing information about stereochemistry\n\
 \n";
     m.def("AssignChiralTypesFromBondDirs",
-          MolOps::assignChiralTypesFromBondDirs, "mol"_a, "confId"_a = -1,
-          "replaceExistingTags"_a = true, docString.c_str());
+          (void (*)(ROMol &, int, bool))&MolOps::assignChiralTypesFromBondDirs,
+          "mol"_a, "confId"_a = -1, "replaceExistingTags"_a = true,
+          docString.c_str());
     // ------------------------------------------------------------------------
     docString =
         "Uses a conformer (should be 3D) to assign ChiralTypes to a molecule's atoms\n\
@@ -2327,7 +2328,8 @@ RETURNS:
     - confId: (optional) the conformation to use \n\
     - replaceExistingTags: (optional) replace any existing information about stereochemistry\n\
 \n";
-    m.def("AssignStereochemistryFrom3D", MolOps::assignStereochemistryFrom3D,
+    m.def("AssignStereochemistryFrom3D",
+          (void (*)(ROMol &, int, bool))&MolOps::assignStereochemistryFrom3D,
           "mol"_a, "confId"_a = -1, "replaceExistingTags"_a = true,
           docString.c_str());
 
@@ -2350,7 +2352,8 @@ RETURNS:
     docString =
         "Removes all stereochemistry info from the molecule.\n\
 \n";
-    m.def("RemoveStereochemistry", MolOps::removeStereochemistry, "mol"_a,
+    m.def("RemoveStereochemistry",
+          (void (*)(ROMol &))&MolOps::removeStereochemistry, "mol"_a,
           docString.c_str());
 
     // ------------------------------------------------------------------------
@@ -2369,7 +2372,8 @@ RETURNS:
     - replaceExistingTags: if True, existing stereochemistry information will be cleared\n\
     before running the calculation.\n\
 \n";
-    m.def("AssignAtomChiralTagsFromStructure", MolOps::assignChiralTypesFrom3D,
+    m.def("AssignAtomChiralTagsFromStructure",
+          (void (*)(ROMol &, int, bool))&MolOps::assignChiralTypesFrom3D,
           "mol"_a, "confId"_a = -1, "replaceExistingTags"_a = true,
           docString.c_str());
 
@@ -2385,8 +2389,8 @@ RETURNS:
     before running the calculation.\n\
 \n";
     m.def("AssignAtomChiralTagsFromMolParity",
-          MolOps::assignChiralTypesFromMolParity, "mol"_a,
-          "replaceExistingTags"_a = true, docString.c_str());
+          (void (*)(ROMol &, bool))&MolOps::assignChiralTypesFromMolParity,
+          "mol"_a, "replaceExistingTags"_a = true, docString.c_str());
 
     docString = R"DOC(returns the meso centers in a molecule (if any).
     

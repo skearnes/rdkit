@@ -33,6 +33,9 @@ class Atom;
 class Bond;
 class Conformer;
 class RDMol;
+namespace detail {
+class ConformerView;
+}
 namespace Shared {
 template <class Mol>
 class MolHandle;
@@ -1351,6 +1354,9 @@ RDKIT_GRAPHMOL_EXPORT void cleanupAtropisomers(RDMol &mol);
 */
 RDKIT_GRAPHMOL_EXPORT void assignChiralTypesFrom3D(
     ROMol &mol, int confId = -1, bool replaceExistingTags = true);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void assignChiralTypesFrom3D(
+    RDMol &mol, int confId = -1, bool replaceExistingTags = true);
 
 //! \brief Uses a conformer to assign ChiralTypes to a molecule's atoms and
 //! stereo flags to its bonds
@@ -1365,6 +1371,9 @@ RDKIT_GRAPHMOL_EXPORT void assignChiralTypesFrom3D(
 */
 RDKIT_GRAPHMOL_EXPORT void assignStereochemistryFrom3D(
     ROMol &mol, int confId = -1, bool replaceExistingTags = true);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void assignStereochemistryFrom3D(
+    RDMol &mol, int confId = -1, bool replaceExistingTags = true);
 
 //! \brief Use bond directions to assign ChiralTypes to a molecule's atoms
 /*!
@@ -1376,6 +1385,9 @@ RDKIT_GRAPHMOL_EXPORT void assignStereochemistryFrom3D(
 */
 RDKIT_GRAPHMOL_EXPORT void assignChiralTypesFromBondDirs(
     ROMol &mol, int confId = -1, bool replaceExistingTags = true);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void assignChiralTypesFromBondDirs(
+    RDMol &mol, int confId = -1, bool replaceExistingTags = true);
 
 //! \deprecated: this function will be removed in a future release. Use
 //! setDoubleBondNeighborDirections() instead
@@ -1389,6 +1401,10 @@ RDKIT_GRAPHMOL_EXPORT void setDoubleBondNeighborDirections(
 //! one; without it, the directions come from the bonds' stereo.
 RDKIT_GRAPHMOL_EXPORT void setDoubleBondNeighborDirections(
     RDMol &mol, std::optional<int> confId = std::nullopt);
+//! \overload
+//! \c conf can come from another molecule with at least as many atoms.
+RDKIT_GRAPHMOL_EXPORT void setDoubleBondNeighborDirections(
+    RDMol &mol, detail::ConformerView conf);
 //! removes directions from single bonds. The property _UnknownStereo will be
 //! set on wiggly bonds
 RDKIT_GRAPHMOL_EXPORT void clearSingleBondDirFlags(ROMol &mol,
@@ -1458,6 +1474,8 @@ RDKIT_GRAPHMOL_EXPORT void assignStereochemistry(
   \param mol     the molecule of interest
 */
 RDKIT_GRAPHMOL_EXPORT void removeStereochemistry(ROMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void removeStereochemistry(RDMol &mol);
 
 //! \brief finds bonds that could be cis/trans in a molecule and mark them as
 //!  Bond::STEREOANY.
@@ -1493,6 +1511,9 @@ RDKIT_GRAPHMOL_EXPORT void findPotentialStereoBonds(ROMol &mol,
 */
 RDKIT_GRAPHMOL_EXPORT void assignChiralTypesFromMolParity(
     ROMol &mol, bool replaceExistingTags = true);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void assignChiralTypesFromMolParity(
+    RDMol &mol, bool replaceExistingTags = true);
 
 //! @}
 

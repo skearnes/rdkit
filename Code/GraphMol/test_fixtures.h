@@ -102,6 +102,11 @@ class AllowNontetrahedralChiralityFixture : private TestFixtureTemplate {
             RDKit::Chirality::nonTetrahedralStereoEnvVar,
             &RDKit::Chirality::getAllowNontetrahedralChirality,
             &RDKit::Chirality::setAllowNontetrahedralChirality) {}
+
+  AllowNontetrahedralChiralityFixture(bool state)
+      : AllowNontetrahedralChiralityFixture() {
+    (*m_setter_func)(state);
+  }
 };
 
 class UseLegacyRingFindingFixture : private TestFixtureTemplate {

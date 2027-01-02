@@ -260,6 +260,26 @@ Three cases raise `ValueError` where v1 gives an answer:
 [(3, 'S')]
 ```
 
+`AssignStereochemistryFrom3D`, `AssignAtomChiralTagsFromStructure`, `AssignChiralTypesFromBondDirs`, and `AssignAtomChiralTagsFromMolParity` perceive stereo from coordinates, wedged bonds, and parities, as in v1. `RemoveStereochemistry` removes it:
+
+```pycon
+>>> wedged = ChemV2.MolFromSmiles("CC(F)Cl |(0,0,;1,0,;2,0.5,;1,-1,),wU:1.1|")
+>>> wedged.GetAtomWithIdx(1).GetChiralTag().name
+'CHI_TETRAHEDRAL_CW'
+>>> ChemV2.RemoveStereochemistry(wedged)
+>>> wedged.GetAtomWithIdx(1).GetChiralTag().name
+'CHI_UNSPECIFIED'
+```
+
+v2 has neither of v1's deprecated `DetectBondStereochemistry` and `DetectBondStereoChemistry`. Call `SetDoubleBondNeighborDirections` with a conformer:
+
+```pycon
+>>> butene = ChemV2.MolFromSmiles("CC=CC |(0,0,;1,1,;2,1,;3,0,)|")
+>>> ChemV2.SetDoubleBondNeighborDirections(butene, butene.GetConformer())
+>>> [bond.GetBondDir().name for bond in butene.GetBonds()]
+['ENDUPRIGHT', 'NONE', 'ENDDOWNRIGHT']
+```
+
 ## Fingerprints
 
 `rdkit.V2.Chem.rdFingerprintGenerator` has v1's Morgan, RDKit, atom-pair, and topological torsion generators under v1's names. They take v2 molecules and return v1's fingerprint types:

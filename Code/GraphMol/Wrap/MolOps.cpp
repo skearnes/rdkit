@@ -2395,11 +2395,12 @@ RETURNS:
     - confId: (optional) the conformation to use \n\
     - replaceExistingTags: (optional) replace any existing information about stereochemistry\n\
 \n";
-    python::def("AssignChiralTypesFromBondDirs",
-                MolOps::assignChiralTypesFromBondDirs,
-                (python::arg("mol"), python::arg("confId") = -1,
-                 python::arg("replaceExistingTags") = true),
-                docString.c_str());
+    python::def(
+        "AssignChiralTypesFromBondDirs",
+        (void (*)(ROMol &, int, bool))&MolOps::assignChiralTypesFromBondDirs,
+        (python::arg("mol"), python::arg("confId") = -1,
+         python::arg("replaceExistingTags") = true),
+        docString.c_str());
     // ------------------------------------------------------------------------
     docString =
         "Uses a conformer (should be 3D) to assign ChiralTypes to a molecule's atoms\n\
@@ -2411,11 +2412,12 @@ RETURNS:
     - confId: (optional) the conformation to use \n\
     - replaceExistingTags: (optional) replace any existing information about stereochemistry\n\
 \n";
-    python::def("AssignStereochemistryFrom3D",
-                MolOps::assignStereochemistryFrom3D,
-                (python::arg("mol"), python::arg("confId") = -1,
-                 python::arg("replaceExistingTags") = true),
-                docString.c_str());
+    python::def(
+        "AssignStereochemistryFrom3D",
+        (void (*)(ROMol &, int, bool))&MolOps::assignStereochemistryFrom3D,
+        (python::arg("mol"), python::arg("confId") = -1,
+         python::arg("replaceExistingTags") = true),
+        docString.c_str());
 
     // ------------------------------------------------------------------------
     docString =
@@ -2437,7 +2439,8 @@ RETURNS:
     docString =
         "Removes all stereochemistry info from the molecule.\n\
 \n";
-    python::def("RemoveStereochemistry", MolOps::removeStereochemistry,
+    python::def("RemoveStereochemistry",
+                (void (*)(ROMol &))&MolOps::removeStereochemistry,
                 (python::arg("mol")), docString.c_str());
 
     // ------------------------------------------------------------------------
@@ -2457,7 +2460,7 @@ RETURNS:
     before running the calculation.\n\
 \n";
     python::def("AssignAtomChiralTagsFromStructure",
-                MolOps::assignChiralTypesFrom3D,
+                (void (*)(ROMol &, int, bool))&MolOps::assignChiralTypesFrom3D,
                 (python::arg("mol"), python::arg("confId") = -1,
                  python::arg("replaceExistingTags") = true),
                 docString.c_str());
@@ -2473,10 +2476,11 @@ RETURNS:
     - replaceExistingTags: if True, existing stereochemistry information will be cleared\n\
     before running the calculation.\n\
 \n";
-    python::def("AssignAtomChiralTagsFromMolParity",
-                MolOps::assignChiralTypesFromMolParity,
-                (python::arg("mol"), python::arg("replaceExistingTags") = true),
-                docString.c_str());
+    python::def(
+        "AssignAtomChiralTagsFromMolParity",
+        (void (*)(ROMol &, bool))&MolOps::assignChiralTypesFromMolParity,
+        (python::arg("mol"), python::arg("replaceExistingTags") = true),
+        docString.c_str());
 
     docString = R"DOC(returns the meso centers in a molecule (if any).
     

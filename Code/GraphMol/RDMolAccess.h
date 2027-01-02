@@ -343,6 +343,11 @@ class MolHandle<Mol> {
   {
     mol().setIsStereochemDone(true);
   }
+  void clearStereochemDone() const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().setIsStereochemDone(false);
+  }
   void assignStereochemistry(bool cleanIt) const
     requires(!std::is_const_v<Mol>)
   {

@@ -792,6 +792,17 @@ def stereo_unassigned(smi):
   return mol
 
 
+def add_random_conformer(mol, generator, conf_id, is_3d):
+  """Adds a conformer with random positions, which are flat unless is_3d, to a v1 molecule."""
+  conf = ChemV1.Conformer(mol.GetNumAtoms())
+  conf.SetId(conf_id)
+  conf.Set3D(is_3d)
+  for idx in range(mol.GetNumAtoms()):
+    x, y, z = (generator.uniform(0, 4) for _ in range(3))
+    conf.SetAtomPosition(idx, Point3D(x, y, z if is_3d else 0.0))
+  mol.AddConformer(conf)
+
+
 def describe_stereo(mol):
   """Returns the stereo facts that stereo perception sets, for a v1 molecule."""
 
@@ -887,6 +898,122 @@ class TestStereo(unittest.TestCase):
                      range(8)))
         self.assertEqual([describe_stereo_info(r) for r in results], [expected] * 8)
         self.assertEqual(describe_stereo(mol.ToV1()), before)
+
+
+  def assert_same_change(self, function, mol, **kwargs):
+    """Checks that the function changes a v2 molecule as it does a v1 one, and returns the change."""
+    expected = ChemV1.Mol(mol)
+    actual = ChemV2.Mol(mol)
+    with legacy_stereo(False):
+      getattr(ChemV1, function)(expected, **kwargs)
+    self.assertIsNone(getattr(ChemV2, function)(actual, **kwargs))
+    self.assertEqual(describe_stereo(actual.ToV1()), describe_stereo(expected))
+    return actual
+
+  def test_stereo_from_3d_matches_v1(self):
+    generator = random.Random(0xF00D)
+    tags = set()
+    for smi, function in itertools.product(
+        STEREO_SMILES + SMILES,
+      ("AssignStereochemistryFrom3D", "AssignAtomChiralTagsFromStructure")):
+      mol = ChemV1.AddHs(ChemV1.MolFromSmiles(smi))
+      for conf_id in (3, 7):
+        add_random_conformer(mol, generator, conf_id, is_3d=True)
+      for kwargs in ({}, {"confId": 7}, {"confId": 7, "replaceExistingTags": False}):
+        with self.subTest(smiles=smi, function=function, **kwargs):
+          result = self.assert_same_change(function, mol, **kwargs)
+          tags.update(atom.GetChiralTag() for atom in result.GetAtoms())
+    self.assertLessEqual(
+      {ChemV1.ChiralType.CHI_TETRAHEDRAL_CW, ChemV1.ChiralType.CHI_TETRAHEDRAL_CCW}, tags)
+
+  def test_stereo_from_3d_needs_3d(self):
+    mol = ChemV1.MolFromSmiles("C[C@H](F)Cl")
+    for add_conformer in (False, True):
+      with self.subTest(add_conformer=add_conformer):
+        if add_conformer:
+          add_random_conformer(mol, random.Random(0xF00D), 0, is_3d=False)
+        for function in ("AssignStereochemistryFrom3D", "AssignAtomChiralTagsFromStructure"):
+          result = self.assert_same_change(function, mol)
+          self.assertEqual(
+            result.GetAtomWithIdx(1).GetChiralTag(),
+            mol.GetAtomWithIdx(1).GetChiralTag())
+
+  def test_stereo_from_coordinates_needs_the_conformer(self):
+    mol = ChemV1.MolFromSmiles("C[C@H](F)Cl")
+    add_random_conformer(mol, random.Random(0xF00D), 3, is_3d=True)
+    mol = ChemV2.Mol(mol)
+    for function in ("AssignStereochemistryFrom3D", "AssignAtomChiralTagsFromStructure",
+                     "AssignChiralTypesFromBondDirs"):
+      with self.subTest(function=function):
+        with self.assertRaisesRegex(ChemV1.ConformerException,
+                                    "Can't find conformation with ID: 5"):
+          getattr(ChemV2, function)(mol, confId=5)
+
+  def test_assign_chiral_types_from_bond_dirs_matches_v1(self):
+    restored = 0
+    for smi in STEREO_SMILES + SMILES:
+      mol = ChemV1.MolFromSmiles(smi)
+      rdDepictor.Compute2DCoords(mol)
+      ChemV1.WedgeMolBonds(mol, mol.GetConformer())
+      unassigned = ChemV1.Mol(mol)
+      for atom in unassigned.GetAtoms():
+        atom.SetChiralTag(ChemV1.ChiralType.CHI_UNSPECIFIED)
+      for start, replace in itertools.product((mol, unassigned), (False, True)):
+        with self.subTest(smiles=smi, replaceExistingTags=replace):
+          result = self.assert_same_change("AssignChiralTypesFromBondDirs", start,
+                                           replaceExistingTags=replace)
+          restored += sum(atom.GetChiralTag() == ChemV1.ChiralType.CHI_TETRAHEDRAL_CW
+                          for atom in result.GetAtoms())
+    self.assertGreater(restored, 0)
+
+  def test_assign_atom_chiral_tags_from_mol_parity_matches_v1(self):
+    generator = random.Random(0xF00D)
+    for smi in STEREO_SMILES + SMILES:
+      mol = ChemV1.MolFromSmiles(smi)
+      for atom in mol.GetAtoms():
+        atom.SetIntProp("molParity", generator.randrange(4))
+      for replace in (False, True):
+        with self.subTest(smiles=smi, replaceExistingTags=replace):
+          self.assert_same_change("AssignAtomChiralTagsFromMolParity", mol,
+                                  replaceExistingTags=replace)
+
+  def test_remove_stereochemistry_matches_v1(self):
+    for smi in STEREO_SMILES + SMILES + ["C[C@H](F)[C@@H](C)Cl |o1:1,&2:3|"]:
+      with self.subTest(smiles=smi):
+        result = self.assert_same_change("RemoveStereochemistry", ChemV1.MolFromSmiles(smi))
+        self.assertEqual(len(result.GetStereoGroups()), 0)
+        self.assertEqual({atom.GetChiralTag()
+                          for atom in result.GetAtoms()}, {ChemV1.ChiralType.CHI_UNSPECIFIED})
+
+  def test_set_double_bond_neighbor_directions_matches_v1(self):
+    generator = random.Random(0xF00D)
+    directed = 0
+    for smi in STEREO_SMILES + SMILES:
+      mol = stereo_unassigned(smi)
+      for conf_id in (3, 7):
+        add_random_conformer(mol, generator, conf_id, is_3d=False)
+      with self.subTest(smiles=smi, conformer=None):
+        self.assert_same_change("SetDoubleBondNeighborDirections", ChemV1.MolFromSmiles(smi))
+      expected = ChemV1.Mol(mol)
+      ChemV1.SetDoubleBondNeighborDirections(expected, expected.GetConformer(7))
+      actual = ChemV2.Mol(mol)
+      standalone = ChemV2.Conformer(mol.GetNumAtoms())
+      standalone.SetPositions(mol.GetConformer(7).GetPositions())
+      for name, conf in (("its own", actual.GetConformer(7)),
+                         ("another molecule's", ChemV2.Mol(mol).GetConformer(7)), ("standalone",
+                                                                                   standalone)):
+        with self.subTest(smiles=smi, conformer=name):
+          if name != "its own":
+            actual = ChemV2.Mol(mol)
+          ChemV2.SetDoubleBondNeighborDirections(actual, conf)
+          self.assertEqual(describe_stereo(actual.ToV1()), describe_stereo(expected))
+          directed += sum(bond.GetBondDir() != ChemV1.BondDir.NONE for bond in actual.GetBonds())
+    self.assertGreater(directed, 0)
+
+  def test_set_double_bond_neighbor_directions_needs_every_position(self):
+    mol = ChemV2.MolFromSmiles("CC=CC")
+    with self.assertRaisesRegex(ValueError, "the conformer has fewer atoms than the molecule"):
+      ChemV2.SetDoubleBondNeighborDirections(mol, ChemV2.Conformer(3))
 
 
 def with_conformers(smi, ids, add_hs=False, sanitize=True):
