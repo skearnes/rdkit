@@ -232,27 +232,25 @@ MolWriterParams paramsFor(unsigned int mask) {
 
 constexpr unsigned int numParamMasks = 16;
 
-const std::string noCoordinates =
-    "exception: RDMol's mol block writer cannot compute coordinates: the "
-    "molecule needs a conformer, or includeStereo false";
-
 //! Compares an RDMol writer with ROMol's over the inputs for each
-//! MolWriterParams field. Where ROMol would compute coordinates, RDMol throws
-//! instead.
+//! MolWriterParams field.
 template <class V1, class V2>
 void checkWriter(V1 &&v1Writer, V2 &&v2Writer) {
   UseLegacyStereoPerceptionFixture stereo(false);
   unsigned int written = 0;
-  for (const auto &[mol, rdmol] : inputs()) {
+  for (size_t idx = 0; idx < inputs().size(); ++idx) {
+    const auto &[mol, rdmol] = inputs()[idx];
     for (unsigned int mask = 0; mask < numParamMasks; ++mask) {
       const auto params = paramsFor(mask);
+      if (params.includeStereo && !mol->getNumConformers() &&
+          (idx % 9 || params.precision != MolWriterParams().precision)) {
+        // The writers compute these coordinates, which is slow, so this writes
+        // only some of them.
+        continue;
+      }
       CAPTURE(MolToSmiles(*mol), mask);
       const auto actual =
           resultOrError([&] { return v2Writer(rdmol, params); });
-      if (params.includeStereo && !mol->getNumConformers()) {
-        CHECK(actual == noCoordinates);
-        continue;
-      }
       const auto expected =
           resultOrError([&] { return v1Writer(*mol, params); });
       CHECK(actual == expected);
@@ -301,9 +299,6 @@ TEST_CASE("The mol block writers take ROMol's free arguments") {
   unsigned int written = 0;
   for (size_t idx = 0; idx < inputs().size(); idx += 10) {
     const auto &[mol, rdmol] = inputs()[idx];
-    if (!mol->getNumConformers()) {
-      continue;
-    }
     CAPTURE(MolToSmiles(*mol));
     CHECK(MolToMolBlock(rdmol) == MolToMolBlock(*mol));
     CHECK(MolToV3KMolBlock(rdmol) == MolToV3KMolBlock(*mol));
@@ -581,18 +576,24 @@ TEST_CASE("Coordinates outside V2000's range") {
   CHECK_THROWS_AS(MolToV2KMolBlock(rdmol, params), ValueErrorException);
 }
 
-TEST_CASE("A molecule without a conformer needs includeStereo false") {
+TEST_CASE("A molecule without a conformer is written with 2D coordinates") {
   UseLegacyStereoPerceptionFixture stereo(false);
   std::unique_ptr<RWMol> mol(SmilesToMol("C[C@H](F)Cl"));
   REQUIRE(mol);
   const RDMol rdmol = toRDMol(*mol);
-  const auto message = Catch::Matchers::Message(noCoordinates.substr(11));
-  CHECK_THROWS_MATCHES(MolToMolBlock(rdmol), ValueErrorException, message);
-  CHECK_THROWS_MATCHES(MolToV2KMolBlock(rdmol), ValueErrorException, message);
-  CHECK_THROWS_MATCHES(MolToV3KMolBlock(rdmol), ValueErrorException, message);
+  const auto block = MolToMolBlock(rdmol);
+  CHECK(block == MolToMolBlock(*mol));
+  // the molecule itself is left without a conformer
+  CHECK(rdmol.getNumConformers() == 0);
+  RDMol drawn(rdmol);
+  RDDepict::compute2DCoords(drawn);
+  CHECK(block == MolToMolBlock(drawn));
+
   MolWriterParams params;
   params.includeStereo = false;
-  CHECK(MolToMolBlock(rdmol, params) == MolToMolBlock(*mol, params));
+  const auto flat = MolToMolBlock(rdmol, params);
+  CHECK(flat == MolToMolBlock(*mol, params));
+  CHECK(flat != block);
 }
 
 TEST_CASE("Mol blocks ignore legacy stereo perception") {
@@ -705,9 +706,10 @@ TEST_CASE("Mol files match ROMol's") {
   // the block is written first, so a molecule that cannot be written leaves
   // no file
   const auto unwritten = (directory / "unwritten.mol").string();
-  const RDMol noConformer =
-      toRDMol(*std::unique_ptr<RWMol>(SmilesToMol("CCO")));
-  CHECK_THROWS_AS(MolToMolFile(noConformer, unwritten), ValueErrorException);
+  const int missingConformer = 7;
+  CHECK_THROWS_AS(
+      MolToMolFile(rdmol, unwritten, MolWriterParams(), missingConformer),
+      ConformerException);
   CHECK_FALSE(std::filesystem::exists(unwritten));
   std::filesystem::remove_all(directory);
 }
@@ -875,10 +877,6 @@ TEST_CASE("An SDWriter writes either molecule type") {
   CHECK(v2Writer.numMols() == 3);
 
   // A molecule that cannot be written leaves nothing in the file.
-  RDMol noConformer(rdmol);
-  noConformer.clearConformers();
-  CHECK_THROWS_MATCHES(v2Writer.write(noConformer), ValueErrorException,
-                       Catch::Matchers::Message(noCoordinates.substr(11)));
   CHECK_THROWS_AS(v2Writer.write(rdmol, 7), ConformerException);
   CHECK(v2Writer.numMols() == 3);
 

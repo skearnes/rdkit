@@ -32,7 +32,6 @@
 #include <vector>
 
 using namespace RDKit;
-using Catch::Matchers::ContainsSubstring;
 using RDKit::test::checkSame;
 using v2::FileParsers::MolFileParserParams;
 using v2::ReactionParser::ReactionSmartsParserParams;
@@ -217,13 +216,6 @@ void checkSameText(const ChemicalReaction &v1, const RDMolReaction &rxn) {
       }
     }
   }
-  bool haveCoordinates = true;
-  for (const auto *templates :
-       {&rxn.getReactants(), &rxn.getAgents(), &rxn.getProducts()}) {
-    for (const auto &mol : *templates) {
-      haveCoordinates &= mol->getNumConformers() > 0;
-    }
-  }
   for (const bool separateAgents : {true, false}) {
     INFO("separate agents " << separateAgents);
     const auto v3000 = write([&] {
@@ -236,17 +228,12 @@ void checkSameText(const ChemicalReaction &v1, const RDMolReaction &rxn) {
     CHECK(write([&] {
             return ChemicalReactionToRxnBlock(rxn, separateAgents, true);
           }) == v3000);
-    if (haveCoordinates) {
-      CHECK(write([&] {
-              return ChemicalReactionToRxnBlock(rxn, separateAgents);
-            }) == write([&] {
-              return ChemicalReactionToRxnBlock(ChemicalReaction(v1),
-                                                separateAgents);
-            }));
-    } else {
-      CHECK_THROWS_WITH(ChemicalReactionToRxnBlock(rxn, separateAgents),
-                        ContainsSubstring("conformer"));
-    }
+    CHECK(write([&] {
+            return ChemicalReactionToRxnBlock(rxn, separateAgents);
+          }) == write([&] {
+            return ChemicalReactionToRxnBlock(ChemicalReaction(v1),
+                                              separateAgents);
+          }));
   }
 
   const auto mol = ChemicalReactionToRxnMol(rxn);

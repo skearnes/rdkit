@@ -11,6 +11,7 @@
 #ifndef RD_DEPICTOR_TEMPLATES_H
 #define RD_DEPICTOR_TEMPLATES_H
 
+#include <GraphMol/RDMol.h>
 #include <GraphMol/ROMol.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/MolOps.h>
@@ -18,11 +19,36 @@
 #include "TemplateSmarts.h"
 
 #include <fstream>
+#include <memory>
+#include <mutex>
+#include <type_traits>
 #include <unordered_map>
+#include <vector>
 
 namespace RDDepict {
 class RDKIT_DEPICTOR_EXPORT CoordinateTemplates {
  public:
+  //! Ring systems with the same number of atoms, each as an ROMol and an RDMol.
+  class TemplateMols {
+   public:
+    void push_back(const std::shared_ptr<const RDKit::ROMol> &mol);
+    void insertFront(const TemplateMols &others);
+    template <class Mol>
+    const std::vector<std::shared_ptr<const Mol>> &get() const {
+      if constexpr (std::is_same_v<Mol, RDKit::ROMol>) {
+        return m_romols;
+      } else {
+        return m_rdmols;
+      }
+    }
+
+   private:
+    std::vector<std::shared_ptr<const RDKit::ROMol>> m_romols;
+    std::vector<std::shared_ptr<const RDKit::RDMol>> m_rdmols;
+  };
+  //! Templates by their number of atoms
+  typedef std::unordered_map<unsigned int, TemplateMols> TemplateMap;
+
   //! returns a reference to the singleton CoordinateTemplates
   /*
       \return a reference to the singleton CoordinateTemplates
@@ -38,16 +64,11 @@ class RDKIT_DEPICTOR_EXPORT CoordinateTemplates {
     return template_mols;
   }
 
-  bool hasTemplateOfSize(unsigned int atomCount) {
-    if (m_templates.find(atomCount) != m_templates.end()) {
-      return true;
-    }
-    return false;
-  }
-
-  const std::vector<std::shared_ptr<RDKit::ROMol>> &getMatchingTemplates(
-      unsigned int atomCount) {
-    return m_templates[atomCount];
+  //! The current templates, which do not change: setting or adding templates
+  //! starts a new map, so other threads can go on reading this one.
+  std::shared_ptr<const TemplateMap> getTemplates() {
+    std::lock_guard lock(m_mutex);
+    return m_templates;
   }
 
   void setRingSystemTemplates(const std::string &templatePath);
@@ -68,8 +89,8 @@ class RDKIT_DEPICTOR_EXPORT CoordinateTemplates {
   static void assertValidTemplate(RDKit::ROMol &mol, const std::string &smiles);
 
   void loadDefaultTemplates() {
-    clearTemplates();
-    // load default templates into m_templates map by atom count
+    auto templates = std::make_shared<TemplateMap>();
+    // load default templates into the map by atom count
     for (const auto &smarts : TEMPLATE_SMARTS) {
       std::shared_ptr<RDKit::ROMol> mol(RDKit::SmartsToMol(smarts));
       if (!mol) {
@@ -78,8 +99,10 @@ class RDKIT_DEPICTOR_EXPORT CoordinateTemplates {
       // Initialize ring info using symmetrizeSSSR to match depictor ring counting
       RDKit::VECT_INT_VECT arings;
       RDKit::MolOps::symmetrizeSSSR(*mol, arings);
-      m_templates[mol->getNumAtoms()].push_back(mol);
+      (*templates)[mol->getNumAtoms()].push_back(mol);
     }
+    std::lock_guard lock(m_mutex);
+    m_templates = std::move(templates);
   }
 
  private:
@@ -87,22 +110,13 @@ class RDKIT_DEPICTOR_EXPORT CoordinateTemplates {
   CoordinateTemplates(const CoordinateTemplates &) = delete;
   CoordinateTemplates &operator=(const CoordinateTemplates &) = delete;
 
-  void clearTemplates() {
-    for (auto &[atom_cout, romols] : m_templates) {
-      romols.clear();
-    }
-    m_templates.clear();
-  }
+  ~CoordinateTemplates() = default;
 
-  ~CoordinateTemplates() { clearTemplates(); }
+  void loadTemplatesFromPath(const std::string &templatePath,
+                             TemplateMap &templates);
 
-  void loadTemplatesFromPath(
-      const std::string &templatePath,
-      std::unordered_map<
-          unsigned int, std::vector<std::shared_ptr<RDKit::ROMol>>> &templates);
-
-  std::unordered_map<unsigned int, std::vector<std::shared_ptr<RDKit::ROMol>>>
-      m_templates;
+  std::mutex m_mutex;  // guards m_templates, but not the map it points to
+  std::shared_ptr<const TemplateMap> m_templates;
 };
 }  // namespace RDDepict
 #endif  // RD_DEPICTOR_TEMPLATES_H

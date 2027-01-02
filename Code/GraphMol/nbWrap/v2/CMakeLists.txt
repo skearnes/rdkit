@@ -51,8 +51,14 @@ set_target_properties(v2rdMolDescriptors PROPERTIES OUTPUT_NAME rdMolDescriptors
 rdkit_nanobind_extension(v2rdChemReactions
                          rdChemReactions.cpp
                          DEST V2/Chem
-                         LINK_LIBRARIES ChemReactions GraphMol)
+                         LINK_LIBRARIES ChemReactions Depictor GraphMol)
 set_target_properties(v2rdChemReactions PROPERTIES OUTPUT_NAME rdChemReactions)
+
+rdkit_nanobind_extension(v2rdDepictor
+                         rdDepictor.cpp
+                         DEST V2/Chem
+                         LINK_LIBRARIES Depictor GraphMol)
+set_target_properties(v2rdDepictor PROPERTIES OUTPUT_NAME rdDepictor)
 
 # The v2 bindings compile without warnings, and these settings keep them so.
 # v1's modules do not compile cleanly with -Wextra, so a whole-build -Werror
@@ -65,9 +71,11 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(v2rdCIPLabeler PRIVATE -Wall -Wextra)
   target_compile_options(v2rdMolDescriptors PRIVATE -Wall -Wextra)
   target_compile_options(v2rdChemReactions PRIVATE -Wall -Wextra)
+  target_compile_options(v2rdDepictor PRIVATE -Wall -Wextra)
 endif()
 set_target_properties(v2rdchem v2rdmolops v2rdmolfiles v2rdFingerprintGenerator
                       v2rdCIPLabeler v2rdMolDescriptors v2rdChemReactions
+                      v2rdDepictor
                       PROPERTIES COMPILE_WARNING_AS_ERROR ON)
 
 add_pytest(pyV2 ${CMAKE_CURRENT_SOURCE_DIR}/testV2.py)
@@ -78,9 +86,10 @@ add_pytest(pyV2CIPLabeler ${CMAKE_CURRENT_SOURCE_DIR}/testCIPLabeler.py)
 add_pytest(pyV2MolDescriptors
            ${CMAKE_CURRENT_SOURCE_DIR}/testMolDescriptors.py)
 add_pytest(pyV2ChemReactions ${CMAKE_CURRENT_SOURCE_DIR}/testChemReactions.py)
+add_pytest(pyV2Depictor ${CMAKE_CURRENT_SOURCE_DIR}/testDepictor.py)
 if(RDK_BUILD_NANOBIND_WRAPPERS)
   # A deadlock in the thread tests shows up as a timeout.
   set_tests_properties(pyV2 pyV2FingerprintGenerator pyV2CIPLabeler
-                       pyV2MolDescriptors pyV2ChemReactions
+                       pyV2MolDescriptors pyV2ChemReactions pyV2Depictor
                        PROPERTIES TIMEOUT 300)
 endif()

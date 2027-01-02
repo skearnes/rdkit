@@ -33,6 +33,9 @@ set_directory_properties(PROPERTIES ADDITIONAL_MAKE_CLEAN_FILES
 
 rdkit_catch_test(depictorCatch catch_tests.cpp LINK_LIBRARIES Depictor SmilesParse FileParsers)
 
+rdkit_catch_test(rdmolDepictorCatch catch_rdmol_depictor.cpp
+                 LINK_LIBRARIES Depictor SmilesParse threadsTagCatch)
+
 
 if(RDK_BUILD_BOOST_PYTHON_WRAPPERS)
 add_subdirectory(Wrap)

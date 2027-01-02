@@ -13,6 +13,8 @@
 #include "DepictUtils.h"
 #include <RDGeneral/Invariant.h>
 #include <GraphMol/Chirality.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <algorithm>
 #include <functional>
 #include <utility>
@@ -21,10 +23,26 @@
 namespace {
 static const char *FORMER_NBR_INDICES = "__formerNbrIndices";
 static const char *FORMER_IDX = "__formerIdx";
+// what ScopedBondLength sets, or 0
+thread_local double threadBondLength = 0.0;
 }  // end anonymous namespace
 
 namespace RDDepict {
+using RDKit::Shared::AtomHandle;
+using RDKit::Shared::MolHandle;
+
 double BOND_LEN = 1.5;
+ScopedBondLength::ScopedBondLength(double bondLength)
+    : d_previous(threadBondLength) {
+  if (bondLength > 0) {
+    threadBondLength = bondLength;
+  }
+}
+ScopedBondLength::~ScopedBondLength() { threadBondLength = d_previous; }
+double getBondLength() {
+  return threadBondLength > 0 ? threadBondLength : BOND_LEN;
+}
+
 double COLLISION_THRES = 0.70;
 double BOND_THRES = 0.50;
 double ANGLE_OPEN = 0.1222;  // that is about 7 deg
@@ -36,8 +54,9 @@ unsigned int NUM_BONDS_FLIPS = 3;
 double ANGLE_EXPANSION_INCREMENT = 0.0873;  // 5 degrees per step
 double MAX_ANGLE_EXPANSION = 3. * ANGLE_EXPANSION_INCREMENT;
 unsigned int MAX_ANGLE_EXPANSION_ITERS = 20;
-  
-std::uint64_t getAtomDepictRank(const RDKit::Atom *at) {
+
+template <class Mol>
+std::uint64_t getAtomDepictRank(AtomHandle<Mol> at) {
   const int maxAtNum = 1000;
   const int maxDeg = 100;
   int anum = at->getAtomicNum();
@@ -56,6 +75,9 @@ std::uint64_t getAtomDepictRank(const RDKit::Atom *at) {
   constexpr std::uint64_t hashBits = 16;
   return ((static_cast<std::uint64_t>(maxDeg * anum + deg) << hashBits) |
           (neighborHash & ((1u << hashBits) - 1)));
+}
+std::uint64_t getAtomDepictRank(const RDKit::Atom *at) {
+  return getAtomDepictRank(RDKit::Shared::detail::handleOf(at));
 }
 
 RDGeom::INT_POINT2D_MAP embedRing(const RDKit::INT_VECT &ring) {
@@ -78,7 +100,7 @@ RDGeom::INT_POINT2D_MAP embedRing(const RDKit::INT_VECT &ring) {
   double ang = 2 * M_PI / na;
 
   // compute the arm length
-  double al = BOND_LEN / (sqrt(2 * (1 - cos(ang))));
+  double al = getBondLength() / (sqrt(2 * (1 - cos(ang))));
 
   RDGeom::INT_POINT2D_MAP res;
 
@@ -144,8 +166,9 @@ void reflectPoints(RDGeom::INT_POINT2D_MAP &coordMap,
   });
 }
 
+template <class Mol>
 RDKit::INT_VECT setNbrOrder(unsigned int aid, const RDKit::INT_VECT &nbrs,
-                            const RDKit::ROMol &mol) {
+                            MolHandle<Mol> mol) {
   PRECONDITION(aid < mol.getNumAtoms(), "");
   PR_QUEUE subsAid;
   int ref = -1;
@@ -190,8 +213,13 @@ RDKit::INT_VECT setNbrOrder(unsigned int aid, const RDKit::INT_VECT &nbrs,
   POSTCONDITION(res.size() == nbrs.size(), "");
   return res;
 }
+RDKit::INT_VECT setNbrOrder(unsigned int aid, const RDKit::INT_VECT &nbrs,
+                            const RDKit::ROMol &mol) {
+  return setNbrOrder(aid, nbrs, MolHandle(mol));
+}
 
-int pickFirstRingToEmbed(const RDKit::ROMol &mol,
+template <class Mol>
+int pickFirstRingToEmbed(MolHandle<Mol> mol,
                          const RDKit::VECT_INT_VECT &fusedRings) {
   // Start with the ring with the fewest substituents, then the largest ring.
   // For ties, prefer the ring with higher-ranked atom environments. Equal
@@ -226,10 +254,15 @@ int pickFirstRingToEmbed(const RDKit::ROMol &mol,
   }
   return res;
 }
+int pickFirstRingToEmbed(const RDKit::ROMol &mol,
+                         const RDKit::VECT_INT_VECT &fusedRings) {
+  return pickFirstRingToEmbed(MolHandle(mol), fusedRings);
+}
 
+template <class Mol>
 RDKit::VECT_INT_VECT findCoreRings(const RDKit::VECT_INT_VECT &fusedRings,
                                    RDKit::INT_VECT &coreRingsIds,
-                                   const RDKit::ROMol &mol) {
+                                   MolHandle<Mol> mol) {
   // simplify the fused rings to a set of core rings by iteratively removing
   // rings that share only one or two consecutive atoms. These
   // are trivial to embed after the core rings have been embedded and will make
@@ -291,6 +324,11 @@ RDKit::VECT_INT_VECT findCoreRings(const RDKit::VECT_INT_VECT &fusedRings,
     }
   }
   return res;
+}
+RDKit::VECT_INT_VECT findCoreRings(const RDKit::VECT_INT_VECT &fusedRings,
+                                   RDKit::INT_VECT &coreRingsIds,
+                                   const RDKit::ROMol &mol) {
+  return findCoreRings(fusedRings, coreRingsIds, MolHandle(mol));
 }
 
 RDKit::INT_VECT findNextRingToEmbed(const RDKit::INT_VECT &doneRings,
@@ -392,7 +430,8 @@ RDKit::INT_VECT findNextRingToEmbed(const RDKit::INT_VECT &doneRings,
   return res;
 }
 
-RDKit::INT_VECT getAllRotatableBonds(const RDKit::ROMol &mol) {
+template <class Mol>
+RDKit::INT_VECT getAllRotatableBonds(MolHandle<Mol> mol) {
   RDKit::INT_VECT res;
   for (const auto bond : mol.bonds()) {
     int bid = bond->getIdx();
@@ -404,7 +443,12 @@ RDKit::INT_VECT getAllRotatableBonds(const RDKit::ROMol &mol) {
   return res;
 }
 
-RDKit::INT_VECT getRotatableBonds(const RDKit::ROMol &mol, unsigned int aid1,
+RDKit::INT_VECT getAllRotatableBonds(const RDKit::ROMol &mol) {
+  return getAllRotatableBonds(MolHandle(mol));
+}
+
+template <class Mol>
+RDKit::INT_VECT getRotatableBonds(MolHandle<Mol> mol, unsigned int aid1,
                                   unsigned int aid2) {
   PRECONDITION(aid1 < mol.getNumAtoms(), "");
   PRECONDITION(aid2 < mol.getNumAtoms(), "");
@@ -425,7 +469,7 @@ RDKit::INT_VECT getRotatableBonds(const RDKit::ROMol &mol, unsigned int aid1,
       if (aid == pid) {
         continue;
       }
-      const RDKit::Bond *bond = mol.getBondBetweenAtoms(pid, aid);
+      const auto bond = mol.getBondBetweenAtoms(pid, aid);
       int bid = bond->getIdx();
       if ((bond->getStereo() <= RDKit::Bond::STEREOANY) &&
           (!(mol.getRingInfo()->numBondRings(bid)))) {
@@ -437,8 +481,13 @@ RDKit::INT_VECT getRotatableBonds(const RDKit::ROMol &mol, unsigned int aid1,
   return res;
 }
 
-bool isSpiroCenter(unsigned int aid, const RDKit::ROMol *mol) {
-  PRECONDITION(mol, "");
+RDKit::INT_VECT getRotatableBonds(const RDKit::ROMol &mol, unsigned int aid1,
+                                  unsigned int aid2) {
+  return getRotatableBonds(MolHandle(mol), aid1, aid2);
+}
+
+template <class Mol>
+bool isSpiroCenter(unsigned int aid, MolHandle<Mol> mol) {
   PRECONDITION(aid < mol->getNumAtoms(), "");
 
   // Cheap check first: spiro center should have exactly 4 neighbors
@@ -501,6 +550,10 @@ bool isSpiroCenter(unsigned int aid, const RDKit::ROMol *mol) {
 
   return true;
 }
+bool isSpiroCenter(unsigned int aid, const RDKit::ROMol *mol) {
+  PRECONDITION(mol, "");
+  return isSpiroCenter(aid, MolHandle(*mol));
+}
 
 RDKit::INT_VECT getSpiroCenters(const RDKit::ROMol &mol, unsigned int aid1,
                                 unsigned int aid2) {
@@ -519,9 +572,9 @@ RDKit::INT_VECT getSpiroCenters(const RDKit::ROMol &mol, unsigned int aid1,
   return res;
 }
 
-void getNbrAtomAndBondIds(unsigned int aid, const RDKit::ROMol *mol,
+template <class Mol>
+void getNbrAtomAndBondIds(unsigned int aid, MolHandle<Mol> mol,
                           RDKit::INT_VECT &aids, RDKit::INT_VECT &bids) {
-  CHECK_INVARIANT(mol, "");
   unsigned int na = mol->getNumAtoms();
   URANGE_CHECK(aid, na);
 
@@ -530,6 +583,11 @@ void getNbrAtomAndBondIds(unsigned int aid, const RDKit::ROMol *mol,
     aids.push_back(nbr->getIdx());
     bids.push_back(bi);
   }
+}
+void getNbrAtomAndBondIds(unsigned int aid, const RDKit::ROMol *mol,
+                          RDKit::INT_VECT &aids, RDKit::INT_VECT &bids) {
+  CHECK_INVARIANT(mol, "");
+  getNbrAtomAndBondIds(aid, MolHandle(*mol), aids, bids);
 }
 
 // find pairs of bonds that can be permuted at a non-ring degree 4
@@ -599,8 +657,8 @@ INT_PAIR_VECT findBondsPairsToPermuteDeg4(const RDGeom::Point2D &center,
   }
 }
 
-template <class T>
-T rankAtomsByRank(const RDKit::ROMol &mol, const T &commAtms, bool ascending) {
+template <class Mol, class T>
+T rankAtomsByRank(MolHandle<Mol> mol, const T &commAtms, bool ascending) {
   const auto natms = commAtms.size();
   std::vector<std::pair<std::uint64_t, unsigned int>> rankAid;
   rankAid.reserve(natms);
@@ -640,6 +698,10 @@ T rankAtomsByRank(const RDKit::ROMol &mol, const T &commAtms, bool ascending) {
                 [&res](const auto &elem) { res.push_back(elem.second); });
   return res;
 }
+template <class T>
+T rankAtomsByRank(const RDKit::ROMol &mol, const T &commAtms, bool ascending) {
+  return rankAtomsByRank(MolHandle(mol), commAtms, ascending);
+}
 
 template RDKit::INT_VECT rankAtomsByRank(const RDKit::ROMol &mol,
                                          const RDKit::INT_VECT &commAtms,
@@ -650,6 +712,32 @@ template RDKit::INT_DEQUE rankAtomsByRank(const RDKit::ROMol &mol,
 template RDKit::INT_LIST rankAtomsByRank(const RDKit::ROMol &mol,
                                          const RDKit::INT_LIST &commAtms,
                                          bool ascending);
+
+// Other files call these through their declarations in DepictUtils.h.
+#define INSTANTIATE(Mol)                                                   \
+  template RDKIT_DEPICTOR_EXPORT std::uint64_t getAtomDepictRank(          \
+      AtomHandle<Mol>);                                                    \
+  template RDKIT_DEPICTOR_EXPORT RDKit::INT_VECT setNbrOrder(              \
+      unsigned int, const RDKit::INT_VECT &, MolHandle<Mol>);              \
+  template RDKIT_DEPICTOR_EXPORT int pickFirstRingToEmbed(                 \
+      MolHandle<Mol>, const RDKit::VECT_INT_VECT &);                       \
+  template RDKIT_DEPICTOR_EXPORT RDKit::VECT_INT_VECT findCoreRings(       \
+      const RDKit::VECT_INT_VECT &, RDKit::INT_VECT &, MolHandle<Mol>);    \
+  template RDKIT_DEPICTOR_EXPORT RDKit::INT_VECT getAllRotatableBonds(     \
+      MolHandle<Mol>);                                                     \
+  template RDKIT_DEPICTOR_EXPORT RDKit::INT_VECT getRotatableBonds(        \
+      MolHandle<Mol>, unsigned int, unsigned int);                         \
+  template RDKIT_DEPICTOR_EXPORT bool isSpiroCenter(unsigned int,          \
+                                                    MolHandle<Mol>);       \
+  template RDKIT_DEPICTOR_EXPORT void getNbrAtomAndBondIds(                \
+      unsigned int, MolHandle<Mol>, RDKit::INT_VECT &, RDKit::INT_VECT &); \
+  template RDKIT_DEPICTOR_EXPORT RDKit::INT_VECT rankAtomsByRank(          \
+      MolHandle<Mol>, const RDKit::INT_VECT &, bool);                      \
+  template RDKIT_DEPICTOR_EXPORT RDKit::INT_LIST rankAtomsByRank(          \
+      MolHandle<Mol>, const RDKit::INT_LIST &, bool);
+INSTANTIATE(const RDKit::ROMol)
+INSTANTIATE(const RDKit::RDMol)
+#undef INSTANTIATE
 
 bool hasTerminalRGroupOrQueryHydrogen(const RDKit::ROMol &mol) {
   // we do not need the allowRGroups logic if there are no

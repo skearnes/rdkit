@@ -12,7 +12,24 @@
 
 #include "RDDepictor.h"
 
+#include <GraphMol/RDMolConversion.h>
+
 namespace RDDepict {
+void CoordinateTemplates::TemplateMols::push_back(
+    const std::shared_ptr<const RDKit::ROMol> &mol) {
+  m_rdmols.push_back(
+      std::make_shared<const RDKit::RDMol>(RDKit::toRDMol(*mol)));
+  m_romols.push_back(mol);
+}
+
+void CoordinateTemplates::TemplateMols::insertFront(
+    const TemplateMols &others) {
+  m_romols.insert(m_romols.begin(), others.m_romols.begin(),
+                  others.m_romols.end());
+  m_rdmols.insert(m_rdmols.begin(), others.m_rdmols.begin(),
+                  others.m_rdmols.end());
+}
+
 void CoordinateTemplates::assertValidTemplate(RDKit::ROMol &mol,
                                               const std::string &smiles) {
   // template must have 2D coordinates
@@ -49,10 +66,8 @@ void CoordinateTemplates::assertValidTemplate(RDKit::ROMol &mol,
   }
 }
 
-void CoordinateTemplates::loadTemplatesFromPath(
-    const std::string &templatePath,
-    std::unordered_map<unsigned int, std::vector<std::shared_ptr<RDKit::ROMol>>>
-        &templates) {
+void CoordinateTemplates::loadTemplatesFromPath(const std::string &templatePath,
+                                                TemplateMap &templates) {
   std::ifstream cxsmiles(templatePath);
   if (!cxsmiles) {
     std::string msg = "Could not open file " + templatePath;
@@ -89,10 +104,9 @@ void CoordinateTemplates::setRingSystemTemplates(
     const std::string &templatePath) {
   // Try loading templates in from this directory, if unsuccessful, keep current
   // templates
-  std::unordered_map<unsigned int, std::vector<std::shared_ptr<RDKit::ROMol>>>
-      templates;
-  loadTemplatesFromPath(templatePath, templates);
-  clearTemplates();
+  auto templates = std::make_shared<TemplateMap>();
+  loadTemplatesFromPath(templatePath, *templates);
+  std::lock_guard lock(m_mutex);
   m_templates = std::move(templates);
 }
 
@@ -100,12 +114,13 @@ void CoordinateTemplates::addRingSystemTemplates(
     const std::string &templatePath) {
   // Try loading templates in from this directory, if unsuccessful, keep current
   // templates
-  std::unordered_map<unsigned int, std::vector<std::shared_ptr<RDKit::ROMol>>>
-      templates;
+  TemplateMap templates;
   loadTemplatesFromPath(templatePath, templates);
+  std::lock_guard lock(m_mutex);
+  auto allTemplates = std::make_shared<TemplateMap>(*m_templates);
   for (auto &kv : templates) {
-    m_templates[kv.first].insert(m_templates[kv.first].begin(),
-                                 kv.second.begin(), kv.second.end());
+    (*allTemplates)[kv.first].insertFront(kv.second);
   }
+  m_templates = std::move(allTemplates);
 }
 }  // namespace RDDepict

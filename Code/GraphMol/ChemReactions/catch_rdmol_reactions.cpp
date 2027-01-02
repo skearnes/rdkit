@@ -24,7 +24,9 @@
 #include <GraphMol/test_fixtures.h>
 #include <RDGeneral/Exceptions.h>
 
+#include <algorithm>
 #include <memory>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -604,6 +606,48 @@ TEST_CASE("A copy of a reaction of RDMols can share its templates") {
              .isInitialized());
   CHECK_THROWS_WITH(rxn.withTemplates([](const auto &) { return nullptr; }),
                     ContainsSubstring("bad molecule"));
+}
+
+TEST_CASE("Reactions of RDMols are drawn as ROMols' are") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  for (const auto &example : examples()) {
+    INFO(example.reaction);
+    for (const bool updateProps : {true, false}) {
+      const std::unique_ptr<ChemicalReaction> v1(
+          RxnSmartsToChemicalReaction(example.reaction));
+      REQUIRE(v1);
+      auto rxn = toRDMolReaction(*v1);
+      const double spacing = 2.5;
+      RDDepict::compute2DCoordsForReaction(*v1, spacing, updateProps, true);
+      RDDepict::compute2DCoordsForReaction(rxn, spacing, updateProps, true);
+      const auto compare = [](const MOL_SPTR_VECT &expected,
+                              const RDMolReaction::Templates &actual) {
+        REQUIRE(actual.size() == expected.size());
+        for (size_t i = 0; i < expected.size(); ++i) {
+          checkSame(*expected[i], *actual[i]);
+        }
+      };
+      compare(v1->getReactants(), rxn.getReactants());
+      compare(v1->getProducts(), rxn.getProducts());
+
+      // the templates are side by side
+      double right = -spacing;
+      for (const auto *templates : {&rxn.getReactants(), &rxn.getProducts()}) {
+        for (const auto &mol : *templates) {
+          const std::span positions(mol->getConformerPositions(),
+                                    3 * mol->getNumAtoms());
+          double minX = positions[0];
+          double maxX = positions[0];
+          for (size_t i = 0; i < positions.size(); i += 3) {
+            minX = std::min(minX, positions[i]);
+            maxX = std::max(maxX, positions[i]);
+          }
+          CHECK((minX + maxX) / 2 > right);
+          right = maxX;
+        }
+      }
+    }
+  }
 }
 
 TEST_CASE("Threads share one const reaction and its reactants", "[threads]") {

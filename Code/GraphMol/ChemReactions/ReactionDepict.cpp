@@ -32,13 +32,18 @@
 
 #include <GraphMol/ChemReactions/Reaction.h>
 #include <GraphMol/Depictor/RDDepictor.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 namespace RDDepict {
-void compute2DCoordsForReaction(RDKit::ChemicalReaction &rxn, double spacing,
-                                bool updateProps, bool canonOrient,
-                                unsigned int nFlipsPerSample,
-                                unsigned int nSamples, int sampleSeed,
-                                bool permuteDeg4Nodes) {
+using RDKit::Shared::MolHandle;
+
+namespace {
+template <class Reaction>
+void compute2DCoordsImpl(Reaction &rxn, double spacing, bool updateProps,
+                         bool canonOrient, unsigned int nFlipsPerSample,
+                         unsigned int nSamples, int sampleSeed,
+                         bool permuteDeg4Nodes) {
   double xOffset = 0.0;
   for (auto &reactant : rxn.getReactants()) {
     if (updateProps) {
@@ -49,13 +54,17 @@ void compute2DCoordsForReaction(RDKit::ChemicalReaction &rxn, double spacing,
     compute2DCoords(*reactant, nullptr, canonOrient, true, nFlipsPerSample,
                     nSamples, sampleSeed, permuteDeg4Nodes);
     double minX = 1e8, maxX = -1e8;
-    for (auto &pt : reactant->getConformer().getPositions()) {
+    const auto conf = MolHandle(*reactant).editableConformer(-1);
+    for (auto i = 0u; i < reactant->getNumAtoms(); ++i) {
+      const auto pt = conf->getAtomPos(i);
       minX = std::min(pt.x, minX);
       maxX = std::max(pt.x, maxX);
     }
     xOffset += (maxX - minX) / 2;
-    for (auto &pt : reactant->getConformer().getPositions()) {
+    for (auto i = 0u; i < reactant->getNumAtoms(); ++i) {
+      RDGeom::Point3D pt = conf->getAtomPos(i);
       pt.x += xOffset;
+      conf->setAtomPos(i, pt);
       maxX = std::max(pt.x, maxX);
     }
     xOffset = maxX + spacing;
@@ -69,16 +78,38 @@ void compute2DCoordsForReaction(RDKit::ChemicalReaction &rxn, double spacing,
     compute2DCoords(*product, nullptr, canonOrient, true, nFlipsPerSample,
                     nSamples, sampleSeed, permuteDeg4Nodes);
     double minX = 100., maxX = -100.;
-    for (auto &pt : product->getConformer().getPositions()) {
+    const auto conf = MolHandle(*product).editableConformer(-1);
+    for (auto i = 0u; i < product->getNumAtoms(); ++i) {
+      const auto pt = conf->getAtomPos(i);
       minX = std::min(pt.x, minX);
       maxX = std::max(pt.x, maxX);
     }
     xOffset += (maxX - minX) / 2;
-    for (auto &pt : product->getConformer().getPositions()) {
+    for (auto i = 0u; i < product->getNumAtoms(); ++i) {
+      RDGeom::Point3D pt = conf->getAtomPos(i);
       pt.x += xOffset;
+      conf->setAtomPos(i, pt);
       maxX = std::max(pt.x, maxX);
     }
     xOffset = maxX + spacing;
   }
+}
+}  // namespace
+
+void compute2DCoordsForReaction(RDKit::ChemicalReaction &rxn, double spacing,
+                                bool updateProps, bool canonOrient,
+                                unsigned int nFlipsPerSample,
+                                unsigned int nSamples, int sampleSeed,
+                                bool permuteDeg4Nodes) {
+  compute2DCoordsImpl(rxn, spacing, updateProps, canonOrient, nFlipsPerSample,
+                      nSamples, sampleSeed, permuteDeg4Nodes);
+}
+void compute2DCoordsForReaction(RDKit::RDMolReaction &rxn, double spacing,
+                                bool updateProps, bool canonOrient,
+                                unsigned int nFlipsPerSample,
+                                unsigned int nSamples, int sampleSeed,
+                                bool permuteDeg4Nodes) {
+  compute2DCoordsImpl(rxn, spacing, updateProps, canonOrient, nFlipsPerSample,
+                      nSamples, sampleSeed, permuteDeg4Nodes);
 }
 }  // namespace RDDepict
