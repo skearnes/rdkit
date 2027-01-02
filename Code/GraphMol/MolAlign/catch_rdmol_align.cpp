@@ -418,6 +418,57 @@ TEST_CASE("Aligning an RDMol's conformers matches aligning an ROMol's") {
   CHECK(rmsds.empty());
 }
 
+TEST_CASE("Aligning an RDMol moves the conformers that are named") {
+  auto probe = toRDMol(*parse("CCO"));
+  const auto reference = toRDMol(*parse("OCC"));
+  const RDMol original(probe);
+  const auto position = [](const RDMol &mol, int confId, unsigned int atomIdx) {
+    return RDMolConformer(mol, confId).getAtomPos(atomIdx);
+  };
+  const auto moved = [&](int confId) {
+    return (position(probe, confId, 0) - position(original, confId, 0))
+               .length() > 1e-3;
+  };
+  const auto distance = [&](const RDMol &mol, int prbCid, int refCid) {
+    double sum = 0.0;
+    for (unsigned int i = 0; i < 3; ++i) {
+      sum += (position(mol, prbCid, i) - position(reference, refCid, 2 - i))
+                 .lengthSq();
+    }
+    return std::sqrt(sum / 3);
+  };
+  CHECK_THAT(MolAlign::CalcRMS(probe, reference, 2, 4),
+             WithinAbs(distance(probe, 2, 4), 1e-8));
+
+  SECTION("getBestRMS") {
+    const double rms = MolAlign::getBestRMS(probe, reference, 2, 4);
+    CHECK(rms < distance(original, 2, 4));
+    CHECK_THAT(distance(probe, 2, 4), WithinAbs(rms, 1e-8));
+    CHECK(moved(2));
+    CHECK_FALSE(moved(7));
+    CHECK_FALSE(moved(4));
+  }
+  SECTION("alignMol") {
+    const double rms = MolAlign::alignMol(probe, reference, 2, 4);
+    CHECK_THAT(distance(probe, 2, 4), WithinAbs(rms, 1e-8));
+    CHECK(moved(2));
+    CHECK_FALSE(moved(7));
+    CHECK_FALSE(moved(4));
+  }
+  SECTION("alignMolConformers") {
+    const std::vector<unsigned int> confIds{4, 7};
+    std::vector<double> rmsds;
+    MolAlign::alignMolConformers(probe, nullptr, &confIds, nullptr, false, 50,
+                                 &rmsds);
+    REQUIRE(rmsds.size() == 1);
+    CHECK_THAT(MolAlign::CalcRMS(probe, probe, 7, 4),
+               WithinAbs(rmsds[0], 1e-8));
+    CHECK(moved(7));
+    CHECK_FALSE(moved(4));
+    CHECK_FALSE(moved(2));
+  }
+}
+
 TEST_CASE("Alignments of an RDMol throw as those of an ROMol do") {
   const auto probe = parse("CCN");
   const auto reference = parse("CCO");
