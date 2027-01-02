@@ -423,6 +423,27 @@ These differ from v1:
 
 These are not in v2: `GenerateDepictionMatching2DStructure`, `GenerateDepictionMatching3DStructure`, `StraightenDepiction`, and `NormalizeDepiction`.
 
+## Measuring and aligning conformers
+
+`rdkit.V2.Chem.rdMolTransforms` takes v2's conformers, and `rdkit.V2.Chem.rdMolAlign` takes v2's molecules. Both have v1's arguments and give v1's results:
+
+```pycon
+>>> from rdkit.V2.Chem import rdMolAlign, rdMolTransforms
+>>> probe = ChemV2.MolFromSmiles("CCO")
+>>> reference = ChemV2.MolFromSmiles("OCC")
+>>> for mol in (probe, reference):
+...     _ = rdDepictor.Compute2DCoords(mol)
+>>> rdMolTransforms.SetBondLength(probe.GetConformer(), 1, 2, 1.4)
+>>> round(rdMolTransforms.GetBondLength(probe.GetConformer(), 1, 2), 3)
+1.4
+>>> round(rdMolAlign.GetBestRMS(probe, reference), 3)
+0.045
+```
+
+Nothing is stored on the molecule, so `ComputePrincipalAxesAndMoments` computes the axes each time.
+
+These are not in v2: Open3DALIGN (`GetO3A` and the functions around it) and `RandomTransform`.
+
 ## Pickling
 
 `pickle`, `ToBinary`, and the property flags work as in v1. v2 writes its own format, and neither version reads the other's, so read a v1 pickle with v1 and convert the molecule.
