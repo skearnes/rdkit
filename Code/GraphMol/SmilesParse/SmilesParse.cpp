@@ -31,7 +31,8 @@
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/QueryOps.h>
-#include <GraphMol/RDMol.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/RDMolConversion.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/FileParsers/MolFileStereochem.h>
@@ -46,7 +47,9 @@
 // Fortunately if there are actually any problems here, they will inevitably
 // show up very quickly in the tests.
 #include "smarts.tab.hpp"
+#include <cstdint>
 #include <list>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -410,10 +413,17 @@ void handleCXPartAndName(RWMol *res, const T &params, const std::string &cxPart,
   }
 }
 
-//! MolFromSmiles, whose stereo perception runs only with \c perceiveStereo.
+//! Parses a SMILES and any CXSMILES extension, and sets the chiral tags that a
+//! conformer or wedged bonds give.
+/*!
+  \param conformer the conformer that the directions of bonds come from, or null
+  \param name      the molecule's name, which cleanupAndName sets
+*/
 std::unique_ptr<RWMol> parseSmiles(const std::string &smiles,
                                    const SmilesParserParams &params,
-                                   bool perceiveStereo) {
+                                   const Conformer *&conformer,
+                                   std::string &name) {
+  conformer = nullptr;
   // Calling MolFromSmiles in a multithreaded context is generally safe *unless*
   // the value of debugParse is different for different threads. The if
   // statement below avoids a TSAN warning in the case where multiple threads
@@ -422,7 +432,7 @@ std::unique_ptr<RWMol> parseSmiles(const std::string &smiles,
     yysmiles_debug = params.debugParse;
   }
 
-  std::string lsmiles, name, cxPart;
+  std::string lsmiles, cxPart;
   preprocessSmiles(smiles, params, lsmiles, name, cxPart);
   // strip any leading/trailing whitespace:
   // boost::trim_if(smi,boost::is_any_of(" \t\r\n"));
@@ -467,71 +477,79 @@ std::unique_ptr<RWMol> parseSmiles(const std::string &smiles,
     MolOps::assignChiralTypesFrom3D(*res, conf3d->getId(), true);
   }
 
-  if (res && (params.sanitize || params.removeHs)) {
+  conformer = conf ? conf : conf3d;
+  return res;
+}
+
+//! Sanitizes a molecule from parseSmiles and perceives its stereo, as \c params
+//! says. \c conf is the conformer from parseSmiles.
+template <class Mol, class ConformerRef>
+void finishParsedMol(Mol &mol, const SmilesParserParams &params,
+                     ConformerRef conf) {
+  const Shared::MolHandle handle(mol);
+  if (params.sanitize || params.removeHs) {
     if (params.removeHs) {
       MolOps::RemoveHsParameters rhp;
       rhp.updateExplicitCount = true;
-      MolOps::removeHs(*res, rhp, params.sanitize);
+      MolOps::removeHs(mol, rhp, params.sanitize);
     } else if (params.sanitize) {
-      MolOps::sanitizeMol(*res);
+      MolOps::sanitizeMol(mol);
     }
 
-    if (res->hasProp(SmilesParseOps::detail::_needsDetectBondStereo)) {
+    if (handle.hasProp(SmilesParseOps::detail::_needsDetectBondStereo)) {
       // we encountered either wiggly bond in the CXSMILES,
       // these need to be handled the same way they were in mol files
-      if (conf || conf3d) {
-        MolOps::clearSingleBondDirFlags(*res);
+      if (conf) {
+        MolOps::clearSingleBondDirFlags(mol);
       }
-      MolOps::setDoubleBondNeighborDirections(*res, conf ? conf : conf3d);
+      MolOps::setDoubleBondNeighborDirections(mol, conf);
     }
-    res->clearProp(SmilesParseOps::detail::_needsDetectBondStereo);
-    if (perceiveStereo) {
-      // figure out stereochemistry:
-      bool cleanIt = true, force = true, flagPossible = true;
-      MolOps::assignStereochemistry(*res, cleanIt, force, flagPossible);
-    }
+    handle.clearProp(SmilesParseOps::detail::_needsDetectBondStereo);
+    // figure out stereochemistry:
+    bool cleanIt = true, force = true, flagPossible = true;
+    MolOps::assignStereochemistry(mol, cleanIt, force, flagPossible);
   } else {
     //  we still need to do something about double bond stereochemistry
     //  (was github issue 337)
     //  now that atom stereochem has been perceived, the wedging
     //  information is no longer needed, so we clear
     //  single bond dir flags:
-    MolOps::clearSingleBondDirFlags(*res, true);
+    MolOps::clearSingleBondDirFlags(mol, true);
   }
 
-  if (res && res->hasProp(common_properties::_NeedsQueryScan)) {
-    res->clearProp(common_properties::_NeedsQueryScan);
+  if (handle.hasProp(common_properties::_NeedsQueryScan)) {
+    handle.clearProp(common_properties::_NeedsQueryScan);
     if (!params.sanitize) {
       // we know that this can be the ring bond query, do ring perception if we
       // need to:
-      MolOps::fastFindRings(*res);
+      MolOps::fastFindRings(mol);
     }
-    QueryOps::completeMolQueries(res.get(), 0xDEADBEEF);
+    QueryOps::completeMolQueries(&mol, 0xDEADBEEF);
   }
+}
 
-  if (res) {
-    if (!params.skipCleanup) {
-      SmilesParseOps::CleanupAfterParsing(res.get());
-    }
-    if (!name.empty()) {
-      res->setProp(common_properties::_Name, name);
-    }
+void cleanupAndName(RWMol &mol, const SmilesParserParams &params,
+                    const std::string &name) {
+  if (!params.skipCleanup) {
+    SmilesParseOps::CleanupAfterParsing(&mol);
   }
-  return res;
+  if (!name.empty()) {
+    mol.setProp(common_properties::_Name, name);
+  }
 }
 }  // namespace
 
 std::unique_ptr<RWMol> MolFromSmiles(const std::string &smiles,
                                      const SmilesParserParams &params) {
-  return parseSmiles(smiles, params, true);
+  const Conformer *conf = nullptr;
+  std::string name;
+  auto res = parseSmiles(smiles, params, conf, name);
+  if (res) {
+    finishParsedMol(*res, params, conf);
+    cleanupAndName(*res, params, name);
+  }
+  return res;
 }
-
-namespace detail {
-std::unique_ptr<RWMol> MolFromSmilesWithoutStereoPerception(
-    const std::string &smiles, const SmilesParserParams &params) {
-  return parseSmiles(smiles, params, false);
-}
-}  // namespace detail
 
 std::unique_ptr<Atom> AtomFromSmarts(const std::string &smiles) {
   yysmarts_debug = false;
@@ -576,11 +594,13 @@ std::unique_ptr<RWMol> MolFromSmarts(const std::string &smarts,
 };
 std::unique_ptr<RDMol> RDMolFromSmiles(const std::string &smi,
                                        const SmilesParserParams &params) {
-  const auto mol = detail::MolFromSmilesWithoutStereoPerception(smi, params);
-  if (!mol) {
+  const auto parsed = detail::parseUnsanitizedSmiles(smi, params);
+  if (!parsed) {
     return nullptr;
   }
-  return std::make_unique<RDMol>(detail::rdmolFromParsedSmiles(*mol, params));
+  auto res = std::make_unique<RDMol>(toRDMol(*parsed));
+  detail::finishParsedSmiles(*res, params);
+  return res;
 }
 
 std::unique_ptr<RDMol> RDMolFromSmarts(const std::string &sma,
@@ -590,14 +610,31 @@ std::unique_ptr<RDMol> RDMolFromSmarts(const std::string &sma,
 }
 
 namespace detail {
-RDMol rdmolFromParsedSmiles(const RWMol &mol,
-                            const SmilesParserParams &params) {
-  RDMol result = toRDMol(mol);
-  // MolFromSmiles perceives stereo after sanitizing or removing hydrogens.
-  if (params.sanitize || params.removeHs) {
-    MolOps::assignStereochemistry(result, true, true, true);
+std::unique_ptr<RWMol> parseUnsanitizedSmiles(
+    const std::string &smi, const SmilesParserParams &params) {
+  const Conformer *conf = nullptr;
+  std::string name;
+  auto res = parseSmiles(smi, params, conf, name);
+  if (res) {
+    cleanupAndName(*res, params, name);
   }
-  return result;
+  return res;
+}
+
+void finishParsedSmiles(RDMol &mol, const SmilesParserParams &params) {
+  // parseSmiles's choice: the first 2D conformer, or else the first.
+  std::optional<int> conf;
+  for (std::uint32_t index = 0; index < mol.getNumConformers(); ++index) {
+    const std::uint32_t id = mol.getConformerId(index);
+    if (!mol.is3DConformer(id)) {
+      conf = rdcast<int>(id);
+      break;
+    }
+    if (!conf) {
+      conf = rdcast<int>(id);
+    }
+  }
+  finishParsedMol(mol, params, conf);
 }
 }  // namespace detail
 

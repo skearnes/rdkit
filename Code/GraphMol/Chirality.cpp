@@ -43,12 +43,24 @@ using Shared::BondHandle;
 using Shared::MolHandle;
 using Shared::detail::handleOf;
 
+namespace Chirality {
+namespace detail {
+template <class Mol>
+void setStereoForBond(MolHandle<Mol> mol, BondHandle<Mol> bond,
+                      Bond::BondStereo stereo, bool useCXSmilesOrdering);
+}  // namespace detail
+}  // namespace Chirality
+
 namespace {
-bool shouldDetectDoubleBondStereo(const Bond *bond) {
+template <class Mol>
+bool shouldDetectDoubleBondStereo(BondHandle<Mol> bond) {
   const RingInfo *ri = bond->getOwningMol().getRingInfo();
   return (!ri->numBondRings(bond->getIdx()) ||
           ri->minBondRingSize(bond->getIdx()) >=
               Chirality::minRingSizeForDoubleBondStereo);
+}
+bool shouldDetectDoubleBondStereo(const Bond *bond) {
+  return shouldDetectDoubleBondStereo(handleOf(bond));
 }
 
 template <class Mol>
@@ -69,8 +81,10 @@ Bond::BondDir getOppositeBondDir(Bond::BondDir dir) {
   }
 }
 
-void setBondDirRelativeToAtom(Bond *bond, Atom *atom, Bond::BondDir dir,
-                              bool reverse, boost::dynamic_bitset<> &) {
+template <class Mol>
+void setBondDirRelativeToAtom(BondHandle<Mol> bond, AtomHandle<Mol> atom,
+                              Bond::BondDir dir, bool reverse,
+                              boost::dynamic_bitset<> &) {
   PRECONDITION(bond, "bad bond");
   PRECONDITION(atom, "bad atom");
   PRECONDITION(dir == Bond::ENDUPRIGHT || dir == Bond::ENDDOWNRIGHT, "bad dir");
@@ -109,12 +123,13 @@ bool isLinearArrangement(const RDGeom::Point3D &v1, const RDGeom::Point3D &v2) {
   return dotProd < cos178 * sqrt(lsq);
 }
 
-void controllingBondFromAtom(const ROMol &mol,
+template <class Mol>
+void controllingBondFromAtom(MolHandle<Mol> mol,
                              const boost::dynamic_bitset<> &needsDir,
                              const std::vector<unsigned int> &singleBondCounts,
-                             const Bond *dblBond, const Atom *atom, Bond *&bond,
-                             Bond *&obond, bool &squiggleBondSeen,
-                             bool &doubleBondSeen) {
+                             BondHandle<Mol> dblBond, AtomHandle<Mol> atom,
+                             BondHandle<Mol> &bond, BondHandle<Mol> &obond,
+                             bool &squiggleBondSeen, bool &doubleBondSeen) {
   bond = nullptr;
   obond = nullptr;
   for (const auto tBond : mol.atomBonds(atom)) {
@@ -149,8 +164,8 @@ void controllingBondFromAtom(const ROMol &mol,
     if ((tBond->getBondType() == Bond::SINGLE ||
          tBond->getBondType() == Bond::AROMATIC) &&
         (tBond->getBondDir() == Bond::UNKNOWN ||
-         ((tBond->getPropIfPresent<int>(common_properties::_UnknownStereo,
-                                        explicit_unknown_stereo) &&
+         ((tBond->getPropIfPresent(common_properties::_UnknownStereo,
+                                   explicit_unknown_stereo) &&
            explicit_unknown_stereo)))) {
       squiggleBondSeen = true;
       break;
@@ -158,7 +173,9 @@ void controllingBondFromAtom(const ROMol &mol,
   }
 }
 
-void updateDoubleBondNeighbors(ROMol &mol, Bond *dblBond, const Conformer *conf,
+template <class Mol>
+void updateDoubleBondNeighbors(MolHandle<Mol> mol, BondHandle<Mol> dblBond,
+                               typename MolHandle<Mol>::ConformerRef conf,
                                boost::dynamic_bitset<> &needsDir,
                                std::vector<unsigned int> &singleBondCounts,
                                const VECT_INT_VECT &singleBondNbrs) {
@@ -170,9 +187,9 @@ void updateDoubleBondNeighbors(ROMol &mol, Bond *dblBond, const Conformer *conf,
   }
   needsDir.set(dblBond->getIdx(), 0);
 
-  std::vector<Bond *> followupBonds;
+  std::vector<BondHandle<Mol>> followupBonds;
 
-  Bond *bond1 = nullptr, *obond1 = nullptr;
+  BondHandle<Mol> bond1 = nullptr, obond1 = nullptr;
   bool squiggleBondSeen = false;
   bool doubleBondSeen = false;
 
@@ -183,14 +200,14 @@ void updateDoubleBondNeighbors(ROMol &mol, Bond *dblBond, const Conformer *conf,
   // Don't do any direction setting if we've seen a squiggle bond, but do mark
   // the double bond as a crossed bond and return
   if (squiggleBondSeen) {
-    Chirality::detail::setStereoForBond(mol, dblBond, Bond::STEREOANY);
+    Chirality::detail::setStereoForBond(mol, dblBond, Bond::STEREOANY, false);
     return;
   }
   if (!bond1) {
     return;
   }
 
-  Bond *bond2 = nullptr, *obond2 = nullptr;
+  BondHandle<Mol> bond2 = nullptr, obond2 = nullptr;
   controllingBondFromAtom(mol, needsDir, singleBondCounts, dblBond,
                           dblBond->getEndAtom(), bond2, obond2,
                           squiggleBondSeen, doubleBondSeen);
@@ -198,7 +215,7 @@ void updateDoubleBondNeighbors(ROMol &mol, Bond *dblBond, const Conformer *conf,
   // Don't do any direction setting if we've seen a squiggle bond, but do mark
   // the double bond as a crossed bond and return
   if (squiggleBondSeen) {
-    Chirality::detail::setStereoForBond(mol, dblBond, Bond::STEREOANY);
+    Chirality::detail::setStereoForBond(mol, dblBond, Bond::STEREOANY, false);
     return;
   }
   if (!bond2) {
@@ -226,7 +243,7 @@ void updateDoubleBondNeighbors(ROMol &mol, Bond *dblBond, const Conformer *conf,
         linear = true;
       } else {
         // one of the bonds was linear; what about the other one?
-        Bond *tBond = bond1;
+        auto tBond = bond1;
         bond1 = obond1;
         obond1 = tBond;
         bond1P = conf->getAtomPos(
@@ -244,7 +261,7 @@ void updateDoubleBondNeighbors(ROMol &mol, Bond *dblBond, const Conformer *conf,
         if (!obond2) {
           linear = true;
         } else {
-          Bond *tBond = bond2;
+          auto tBond = bond2;
           bond2 = obond2;
           obond2 = tBond;
           bond2P = conf->getAtomPos(
@@ -257,7 +274,7 @@ void updateDoubleBondNeighbors(ROMol &mol, Bond *dblBond, const Conformer *conf,
       }
     }
     if (linear) {
-      Chirality::detail::setStereoForBond(mol, dblBond, Bond::STEREOANY);
+      Chirality::detail::setStereoForBond(mol, dblBond, Bond::STEREOANY, false);
       return;
     }
 
@@ -318,7 +335,7 @@ void updateDoubleBondNeighbors(ROMol &mol, Bond *dblBond, const Conformer *conf,
   */
   bool reverseBondDir = sameTorsionDir;
 
-  Atom *atom1 = dblBond->getBeginAtom(), *atom2 = dblBond->getEndAtom();
+  auto atom1 = dblBond->getBeginAtom(), atom2 = dblBond->getEndAtom();
   if (needsDir[bond1->getIdx()]) {
     for (auto bidx : singleBondNbrs[bond1->getIdx()]) {
       // std::cerr << "       neighbor from: " << bond1->getIdx() << " " << bidx
@@ -370,13 +387,14 @@ void updateDoubleBondNeighbors(ROMol &mol, Bond *dblBond, const Conformer *conf,
                              bond2->getBeginAtom() == atom2, needsDir);
     needsDir[obond2->getIdx()] = 0;
   }
-  for (Bond *oDblBond : followupBonds) {
+  for (auto oDblBond : followupBonds) {
     updateDoubleBondNeighbors(mol, oDblBond, conf, needsDir, singleBondCounts,
                               singleBondNbrs);
   }
 }
 
-bool isBondCandidateForStereo(const Bond *bond) {
+template <class Mol>
+bool isBondCandidateForStereo(BondHandle<Mol> bond) {
   PRECONDITION(bond, "no bond");
   return bond->getBondType() == Bond::DOUBLE &&
          bond->getStereo() != Bond::STEREOANY &&
@@ -905,8 +923,9 @@ bool has_protium_neighbor(MolHandle<Mol> mol, AtomHandle<Mol> atom) {
   return false;
 }
 
-void setStereoForBond(ROMol &mol, Bond *bond, Bond::BondStereo stereo,
-                      bool useCXSmilesOrdering) {
+template <class Mol>
+void setStereoForBond(MolHandle<Mol> mol, BondHandle<Mol> bond,
+                      Bond::BondStereo stereo, bool useCXSmilesOrdering) {
   // NOTE:  moved from parse_doublebond_stereo CXSmilesOps
   // IF useCXSmilesOrdering is true, the cis/trans/unknown marker will be
   // assigned relative to the lowest-numbered neighbor of each double bond atom.
@@ -941,6 +960,11 @@ void setStereoForBond(ROMol &mol, Bond *bond, Bond::BondStereo stereo,
     bond->setStereo(stereo);
     mol.setProp("_needsDetectBondStereo", 1);
   }
+}
+void setStereoForBond(ROMol &mol, Bond *bond, Bond::BondStereo stereo,
+                      bool useCXSmilesOrdering) {
+  setStereoForBond(MolHandle(mol), BondHandle<ROMol>(mol, bond), stereo,
+                   useCXSmilesOrdering);
 }
 
 template <class Mol>
@@ -3769,11 +3793,13 @@ void assignChiralTypesFromMolParity(ROMol &mol, bool replaceExistingTags) {
   }
 }
 
-void setDoubleBondNeighborDirections(ROMol &mol, const Conformer *conf) {
+template <class Mol>
+void setDoubleBondNeighborDirections(
+    MolHandle<Mol> mol, typename MolHandle<Mol>::ConformerRef conf) {
   // used to store the number of single bonds a given
   // single bond is adjacent to
   std::vector<unsigned int> singleBondCounts(mol.getNumBonds(), 0);
-  std::vector<Bond *> bondsInPlay;
+  std::vector<BondHandle<Mol>> bondsInPlay;
   // keeps track of which single bonds are adjacent to each double bond:
   VECT_INT_VECT dblBondNbrs(mol.getNumBonds());
   // keeps track of which double bonds are adjacent to each single bond:
@@ -3787,7 +3813,7 @@ void setDoubleBondNeighborDirections(ROMol &mol, const Conformer *conf) {
   // NOTE that we are explicitly excluding double bonds in rings
   // with this test.
   if (!mol.getRingInfo()->isSymmSssr()) {
-    RDKit::MolOps::symmetrizeSSSR(mol);
+    mol.symmetrizeSSSR();
   }
 
   for (auto bond : mol.bonds()) {
@@ -3846,7 +3872,7 @@ void setDoubleBondNeighborDirections(ROMol &mol, const Conformer *conf) {
   }
 
   // order the double bonds based on the singleBondCounts of their neighbors:
-  std::vector<std::pair<unsigned int, Bond *>> orderedBondsInPlay;
+  std::vector<std::pair<unsigned int, BondHandle<Mol>>> orderedBondsInPlay;
   for (auto dblBond : bondsInPlay) {
     unsigned int countHere =
         std::accumulate(dblBondNbrs[dblBond->getIdx()].begin(),
@@ -3875,6 +3901,15 @@ void setDoubleBondNeighborDirections(ROMol &mol, const Conformer *conf) {
                               singleBondCounts, singleBondNbrs);
   }
 }
+void setDoubleBondNeighborDirections(ROMol &mol, const Conformer *conf) {
+  setDoubleBondNeighborDirections(MolHandle(mol), conf);
+}
+void setDoubleBondNeighborDirections(RDMol &mol, std::optional<int> confId) {
+  const MolHandle handle(mol);
+  setDoubleBondNeighborDirections(
+      handle, confId ? handle.getConformer(*confId)
+                     : MolHandle<RDMol>::ConformerRef(nullptr));
+}
 
 void detectBondStereochemistry(ROMol &mol, int confId) {
   if (!mol.getNumConformers()) {
@@ -3884,7 +3919,8 @@ void detectBondStereochemistry(ROMol &mol, int confId) {
   setDoubleBondNeighborDirections(mol, &conf);
 }
 
-void clearSingleBondDirFlags(ROMol &mol, bool onlyWedgeFlags) {
+template <class Mol>
+void clearSingleBondDirFlags(MolHandle<Mol> mol, bool onlyWedgeFlags) {
   for (auto bond : mol.bonds()) {
     if (bond->getBondType() == Bond::SINGLE) {
       if (bond->getBondDir() == Bond::UNKNOWN) {
@@ -3898,6 +3934,12 @@ void clearSingleBondDirFlags(ROMol &mol, bool onlyWedgeFlags) {
       }
     }
   }
+}
+void clearSingleBondDirFlags(ROMol &mol, bool onlyWedgeFlags) {
+  clearSingleBondDirFlags(MolHandle(mol), onlyWedgeFlags);
+}
+void clearSingleBondDirFlags(RDMol &mol, bool onlyWedgeFlags) {
+  clearSingleBondDirFlags(MolHandle(mol), onlyWedgeFlags);
 }
 
 template <class Mol>

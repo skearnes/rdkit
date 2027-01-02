@@ -330,6 +330,24 @@ class TestMolOps(unittest.TestCase):
         self.assertEqual(mol.GetRingInfo().NumRingFamilies(),
                          expected.GetRingInfo().NumRingFamilies())
 
+  def test_mol_from_smiles_ignores_legacy_ring_finding(self):
+
+    def rings(chem):
+      # Hexaprismane, where legacy ring finding and RDL find different rings.
+      mol = chem.MolFromSmiles("C12C3C4C5C6C1C1C2C3C4C5C61")
+      return [tuple(ring) for ring in mol.GetRingInfo().AtomRings()]
+
+    legacy = ChemV1.GetUseLegacyRingFinding()
+    try:
+      ChemV1.SetUseLegacyRingFinding(False)
+      expected = rings(ChemV1)
+      self.assertEqual(rings(ChemV2), expected)
+      ChemV1.SetUseLegacyRingFinding(True)
+      self.assertNotEqual(rings(ChemV1), expected)
+      self.assertEqual(rings(ChemV2), expected)
+    finally:
+      ChemV1.SetUseLegacyRingFinding(legacy)
+
   def test_symm_sssr_has_no_legacy_mode(self):
     # Hexaprismane, where legacy ring finding and RDL find different rings.
     v1 = ChemV1.MolFromSmiles("C12C3C4C5C6C1C1C2C3C4C5C61")

@@ -12,6 +12,7 @@
 #include <GraphMol/MacroAtomInfo.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/MonomerInfo.h>
+#include <GraphMol/QueryAtom.h>
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/RDMolAccess.h>
@@ -1068,7 +1069,28 @@ const std::vector<std::string> &parseSmiles() {
          "CCO |SgD:2:PieceName:Value::::|", "OCC(C)O |Sg:n:1,2::ht:::|",
          "CCO ethanol", "CCO |$;;O_x$| named", "[H]C([H])C", "C[C@H]([H])F",
          "C~C", "C~C/C=C/C", "CO* |$;;star_e$|", "*c1ccccc1 |m:0:1.2.3|",
-         "C[C@H](F)* |$;;;Q_e$|"});
+         "C[C@H](F)* |$;;;Q_e$|",
+         // Molecules for which legacy ring finding gives other rings, or the
+         // same ones in another order.
+         "C12C3C4C5C6C1C1C2C3C4C5C61",
+         "C=CCc1ccc(OC(=O)C23CC4CC(CC(C4)C2)C3)c(OC)c1",
+         // Wavy bonds and coordinates, whose bond directions are set once the
+         // molecule is sanitized.
+         "CC=CC |w:0.0|", "C/C=C/C |w:1.0|", "FC=CC=CCl |w:0.0|",
+         "CC=CC |(0,0,;1,1,;2,1,;3,0,)|", "CC=CC |(0,0,;1,1,;2,1,;3,2,)|",
+         "CC=CC=CC |(0,0,;1,1,;2,1,;3,0,;4,0,;5,1,),w:5.4|",
+         "CC=C(C)[H] |(0,0,;1,1,;2,1,;3,0,;3,2,),w:1.0|",
+         "FC(Cl)=CC |(0,0,0;1,1,0;0,2,0;2,1,0;3,0,0.5),w:0.0|",
+         "CC=CC |(0,1,;1,1,;2,1,;3,0,),w:3.2|", "C1CCCCCCC=CC1 |w:6.6|",
+         // Two conformers that differ in the double bond's stereo. The first 2D
+         // one gives the directions, or else the first.
+         "CC=CC(C)F |(0,0,0;1,1,0;2,1,0;3,0,1;4,0,0;3,-1,0),"
+         "(0,0,;1,1,;2,1,;3,2,;4,2,;3,3,),w:3.4|",
+         "CC=CC(C)F |(0,0,0;1,1,0;2,1,0;3,0,1;4,0,0;3,-1,0),"
+         "(0,0,0;1,1,0;2,1,0;3,2,1;4,2,0;3,3,0),w:3.4|",
+         // Queries for an atom's own count, which hydrogen removal changes.
+         "[H]C([H])(C)C1CC1 |s:1:*|", "C1CC1CC([H])C |rb:2:*,s:4:*|",
+         "*C1CCC2CCCCC2C1 |rb:4:*,1:*|"});
     return res;
   }();
   return smiles;
@@ -1076,9 +1098,9 @@ const std::vector<std::string> &parseSmiles() {
 
 }  // namespace
 
-//! RDMolFromSmiles perceives stereo without legacy mode, whatever ROMol's
-//! switch says, and otherwise matches ROMol's parser.
-TEST_CASE("RDMolFromSmiles matches MolFromSmiles without legacy stereo") {
+//! RDMolFromSmiles finds rings and perceives stereo without legacy modes,
+//! whatever ROMol's switches say, and otherwise matches ROMol's parser.
+TEST_CASE("RDMolFromSmiles matches MolFromSmiles without legacy modes") {
   const auto [sanitize, removeHs, skipCleanup] =
       GENERATE(table<bool, bool, bool>({{true, true, false},
                                         {false, true, false},
@@ -1095,6 +1117,8 @@ TEST_CASE("RDMolFromSmiles matches MolFromSmiles without legacy stereo") {
     std::unique_ptr<RWMol> expected;
     try {
       UseLegacyStereoPerceptionFixture newStereo(false);
+      UseLegacyRingFindingFixture newRings;
+      MolOps::setUseLegacyRingFinding(false);
       expected = v2::SmilesParse::MolFromSmiles(smiles, params);
     } catch (const MolSanitizeException &) {
       CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles(smiles, params),
@@ -1105,11 +1129,18 @@ TEST_CASE("RDMolFromSmiles matches MolFromSmiles without legacy stereo") {
     // RDMol's stereo perception stores no _potentialStereo.
     expected->clearProp("_potentialStereo");
     for (const bool legacy : {false, true}) {
-      INFO("legacy stereo perception " << legacy);
+      INFO("legacy modes " << legacy);
       UseLegacyStereoPerceptionFixture stereo(legacy);
+      UseLegacyRingFindingFixture rings;
+      MolOps::setUseLegacyRingFinding(legacy);
       const auto actual = v2::SmilesParse::RDMolFromSmiles(smiles, params);
       REQUIRE(actual);
       checkSame(*expected, *actual);
+      const RWMol back = toRWMol(*actual);
+      for (const Atom *atom : expected->atoms()) {
+        CHECK(describeQuery(back.getAtomWithIdx(atom->getIdx())) ==
+              describeQuery(atom));
+      }
     }
   }
 }
