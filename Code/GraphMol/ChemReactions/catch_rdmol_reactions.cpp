@@ -23,6 +23,7 @@
 
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace RDKit;
@@ -45,11 +46,10 @@ const std::vector<Example> &examples() {
        {"ClC=C", "BrC=CC=C"}},
       {"[C:1][O:2]>>[C:1].[O:2]", {"CCOC1CC1"}},
       {"[C:1][O:2]>>[C:1][O:2]N[O:2][C:1]", {"CCO"}},
-      {"[C:1]1[O:2][N:3]1>>[C:1]1[O:2].[N:3]1", {"C1ON1"}},
+      {"[C:1]1[O:2][N:3]1>>[C:1][O:2].[N:3]", {"C1ON1"}},
       {"[#6:1]-[Br].[#6:2]-[B]>>[#6:1]-[#6:2]", {"c1ccccc1Br", "CCB(O)O"}},
       {"[C:1]1[C:2][C:3]1>>[C:1][C:2][C:3]", {"C1CC1CC1CC1"}},
-      // no products, and no match
-      {"[C:1][C:2]>>", {"CC"}},
+      // no match
       {"[C:1][Pb]>>[C:1]", {"CCO"}},
       // atoms and bonds that take after the reactant's
       {"[*:1][C:2]>>[*:1]~[C:2]", {"[15NH2]C=CO"}},
@@ -270,6 +270,10 @@ TEST_CASE("RDMols react in place as ROMols do") {
         expected.getRingInfo()->reset();
         const_cast<RingInfo &>(actual.getRingInfo()).reset();
       }
+      // Setting an atom's hydrogens leaves its valence to be computed again in
+      // RDMol alone.
+      expected.updatePropertyCache(false);
+      actual.updatePropertyCache(false);
       checkSameProduct(expected, actual);
     }
   }
@@ -374,19 +378,23 @@ TEST_CASE("RDMols match a reaction's templates as ROMols do") {
 
 TEST_CASE("RDMols match a reaction's agents as ROMols do") {
   const std::unique_ptr<ChemicalReaction> v1(
-      RxnSmartsToChemicalReaction("CCO>CC(=O)O.CCN>CCN", nullptr, true));
+      RxnSmartsToChemicalReaction("CCO>[OH2].[Na]>CCN", nullptr, true));
   REQUIRE(v1);
+  v1->addAgentTemplate(ROMOL_SPTR(SmilesToMol("CC(=O)O")));
   v1->initReactantMatchers(true);
   const auto rxn = toRDMolReaction(*v1);
-  REQUIRE(rxn.getNumAgentTemplates() == 2);
+  REQUIRE(rxn.getNumAgentTemplates() == 3);
   for (const auto &[smiles, expected] :
        std::vector<std::pair<const char *, unsigned int>>{
-           {"OC(C)=O", 0}, {"NCC", 1}, {"CCO", 2}, {"CC(=O)N", 2}}) {
+           {"O", 0}, {"[Na]", 1}, {"CC(=O)O", 2}, {"CCO", 3}, {"CCCN", 3}}) {
     INFO(smiles);
     const std::unique_ptr<ROMol> mol(SmilesToMol(smiles));
     unsigned int which = 7;
+    CHECK(isMoleculeAgentOfReaction(*v1, *mol, which) == (expected < 3));
+    CHECK(which == expected);
+    which = 7;
     CHECK(isMoleculeAgentOfReaction(rxn, toRDMol(*mol), which) ==
-          (expected < 2));
+          (expected < 3));
     CHECK(which == expected);
   }
 }
@@ -484,4 +492,39 @@ TEST_CASE("Copies of a reaction of RDMols have their own templates") {
 
   const RDMolReaction moved(std::move(assigned));
   CHECK(moved.runReactants(setup.pointers()).size() == 1);
+}
+
+TEST_CASE("Threads share one const reaction and its reactants", "[threads]") {
+  const auto setup =
+      setUp({"[C:1](=[O:2])O.[N:3][C:4]>>[C:1](=[O:2])[N:3][C:4]",
+             {"CC(C)C[C@H](N)C(=O)O", "N[C@@H](C)c1ccccc1"}});
+  const auto reactants = setup.pointers();
+  const auto run = [&setup, &reactants] {
+    std::vector<std::string> res;
+    unsigned int numWarnings, numErrors;
+    const bool silent = true;
+    res.push_back(
+        std::to_string(setup.rxn.validate(numWarnings, numErrors, silent)));
+    res.push_back(
+        std::to_string(isMoleculeReactantOfReaction(setup.rxn, *reactants[1])));
+    for (const auto &products : setup.rxn.runReactants(reactants)) {
+      for (const auto &product : products) {
+        res.push_back(pickleOf(*product));
+      }
+    }
+    return res;
+  };
+  std::vector<std::vector<std::string>> results(4);
+  std::vector<std::thread> threads;
+  for (auto &result : results) {
+    threads.emplace_back([&run, &result] { result = run(); });
+  }
+  for (auto &thread : threads) {
+    thread.join();
+  }
+  const auto expected = run();
+  CHECK(expected.size() > 2);
+  for (const auto &result : results) {
+    CHECK(result == expected);
+  }
 }

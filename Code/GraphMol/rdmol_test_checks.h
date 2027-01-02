@@ -38,7 +38,11 @@ using PropMap = std::map<std::string, std::tuple<int, std::string, bool>>;
 inline std::tuple<int, std::string, bool> describe(const RDValue &value,
                                                    bool computed) {
   std::string text;
-  rdvalue_tostring(value, text);
+  try {
+    rdvalue_tostring(value, text);
+  } catch (const std::bad_any_cast &) {
+    text = "a value without a string form";
+  }
   return {static_cast<int>(value.getTag()), text, computed};
 }
 

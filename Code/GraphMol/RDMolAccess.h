@@ -652,6 +652,8 @@ class MolHandle<Mol> {
   {
     mol().addBond(beginAtomIdx, endAtomIdx,
                   static_cast<BondEnums::BondType>(type));
+    mol().getAtom(beginAtomIdx).clearPropertyCache();
+    mol().getAtom(endAtomIdx).clearPropertyCache();
   }
   //! Removes the bond between two atoms, if there is one. In a batch edit,
   //! marks it for removal.

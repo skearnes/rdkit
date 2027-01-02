@@ -2994,6 +2994,10 @@ INSTANTIATE(const ROMol)
 INSTANTIATE(RDMol)
 INSTANTIATE(const RDMol)
 #undef INSTANTIATE
+// The reaction runner builds its products as RWMols.
+template RDKIT_GRAPHMOL_EXPORT bool hasStereoBondDir(BondHandle<RWMol>);
+template RDKIT_GRAPHMOL_EXPORT BondHandle<RWMol> getNeighboringDirectedBond(
+    MolHandle<RWMol>, AtomHandle<RWMol>);
 
 void removeNonExplicit3DChirality(ROMol &mol) {
   for (auto atom : mol.atoms()) {
