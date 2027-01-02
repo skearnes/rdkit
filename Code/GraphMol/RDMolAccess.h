@@ -80,22 +80,26 @@ class ConformerView {
   bool d_is3D = false;
 };
 
-//! A conformer of an RDMol, to change. It reads like a Conformer pointer.
-class EditableConformerView {
+//! A conformer of an RDMol by its index, to change unless \c Mol is const. It
+//! reads like a Conformer pointer.
+template <class Mol>
+class IndexedConformerView {
  public:
-  EditableConformerView(RDMol &mol, std::uint32_t index)
+  IndexedConformerView(Mol &mol, std::uint32_t index)
       : d_positions(mol.getConformerPositionsByIndex(index)),
         d_id(mol.getConformerId(index)),
         d_is3D(mol.is3DConformerByIndex(index)) {}
 
-  const EditableConformerView *operator->() const { return this; }
+  const IndexedConformerView *operator->() const { return this; }
 
   unsigned int getId() const { return d_id; }
   bool is3D() const { return d_is3D; }
   RDGeom::Point3D getAtomPos(unsigned int atomIdx) const {
     return ConformerView(d_positions, d_is3D).getAtomPos(atomIdx);
   }
-  void setAtomPos(unsigned int atomIdx, const RDGeom::Point3D &position) const {
+  void setAtomPos(unsigned int atomIdx, const RDGeom::Point3D &position) const
+    requires(!std::is_const_v<Mol>)
+  {
     double *pos = d_positions + std::size_t(3) * atomIdx;
     pos[0] = position.x;
     pos[1] = position.y;
@@ -103,19 +107,20 @@ class EditableConformerView {
   }
 
  private:
-  double *d_positions;
+  std::conditional_t<std::is_const_v<Mol>, const double, double> *d_positions;
   std::uint32_t d_id;
   bool d_is3D;
 };
 
 //! Goes through the conformers of an RDMol by index, which, unlike an ID, is
 //! unique.
+template <class Mol>
 class ConformerIterator {
  public:
-  ConformerIterator(RDMol &mol, std::uint32_t index)
+  ConformerIterator(Mol &mol, std::uint32_t index)
       : d_mol(&mol), d_index(index) {}
 
-  EditableConformerView operator*() const { return {*d_mol, d_index}; }
+  IndexedConformerView<Mol> operator*() const { return {*d_mol, d_index}; }
   ConformerIterator &operator++() {
     ++d_index;
     return *this;
@@ -123,7 +128,7 @@ class ConformerIterator {
   bool operator==(const ConformerIterator &) const = default;
 
  private:
-  RDMol *d_mol;
+  Mol *d_mol;
   std::uint32_t d_index;
 };
 
@@ -397,19 +402,39 @@ class MolHandle<Mol> {
     return conf.getAtomPos(atomIdx);
   }
 
-  //! \name The conformers, to change, as iterators to views
+  //! \name The conformers, to change unless the molecule is const, as
+  //! iterators to views
   //! @{
-  RDKit::detail::ConformerIterator beginConformers() const
-    requires(!std::is_const_v<Mol>)
-  {
+  RDKit::detail::ConformerIterator<Mol> beginConformers() const {
     return {mol(), 0};
   }
-  RDKit::detail::ConformerIterator endConformers() const
-    requires(!std::is_const_v<Mol>)
-  {
+  RDKit::detail::ConformerIterator<Mol> endConformers() const {
     return {mol(), mol().getNumConformers()};
   }
   //! @}
+  //! The first conformer with the ID, to change. Throws ConformerException if
+  //! there is no such conformer.
+  RDKit::detail::IndexedConformerView<Mol> editableConformer(
+      unsigned int confId) const
+    requires(!std::is_const_v<Mol>)
+  {
+    return {mol(), mol().findConformerIndex(static_cast<int32_t>(confId))};
+  }
+  //! Adds a conformer with every atom at the origin.
+  RDKit::detail::IndexedConformerView<Mol> addConformer(unsigned int confId,
+                                                        bool is3D) const
+    requires(!std::is_const_v<Mol>)
+  {
+    double *positions =
+        mol().addConformer(static_cast<int32_t>(confId), is3D).second;
+    std::fill_n(positions, std::size_t(3) * getNumAtoms(), 0.0);
+    return {mol(), mol().getNumConformers() - 1};
+  }
+  void clearConformers() const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().clearConformers();
+  }
   //! Allocates space for the positions of \c numAtoms atoms.
   void reserveConformers(unsigned int numAtoms) const
     requires(!std::is_const_v<Mol>)
@@ -609,6 +634,13 @@ class MolHandle<Mol> {
   {
     mol().addBond(beginAtomIdx, endAtomIdx,
                   static_cast<BondEnums::BondType>(type));
+  }
+  //! Removes the bond between two atoms, if there is one. In a batch edit,
+  //! marks it for removal.
+  void removeBond(unsigned int beginAtomIdx, unsigned int endAtomIdx) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().removeBond(mol().getBondIndexBetweenAtoms(beginAtomIdx, endAtomIdx));
   }
   //! Removes the atom and its bonds.
   void removeAtom(atomindex_t atomIdx, bool clearProps) const
@@ -915,6 +947,11 @@ class AtomHandle<Mol>
   }
 
   // Mutators.
+  void setAtomicNum(unsigned int atomicNum) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().getAtom(descriptor()).setAtomicNum(atomicNum);
+  }
   void setIsAromatic(bool aromatic) const
     requires(!std::is_const_v<Mol>)
   {

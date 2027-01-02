@@ -66,6 +66,7 @@ Each has a test in one of the `catch_rdmol*.cpp` files.
 - Copying one conformer by ID keeps its ID when the source has no explicit ID table (`d229e5d00`).
 - Dative, other, and three-center bonds contribute to valence as v1's `getBondTypeAsDouble` says (`3132c1da6`).
 - A bond whose query allows for other bond types, such as SMARTS's `-,=`, adds nothing to its atoms' valences, as in v1 ([#222](https://github.com/skearnes/rdkit/pull/222)).
+- An aromatic atom is over its valence if its bonds are too many however the ring is drawn, as in v1 since [rdkit/rdkit#9736](https://github.com/rdkit/rdkit/pull/9736) ([#232](https://github.com/skearnes/rdkit/pull/232)).
 - As atoms are removed, inserted, or renumbered, the molecule's link nodes and the inserted bonds' `_MolFileBondEndPts` keep naming the right atoms, which v1 leaves stale ([#222](https://github.com/skearnes/rdkit/pull/222)).
 - The implicit valence of an atom without a valence cache uses the explicit valence it computes (`4581313b6`).
 - An atom with a query and no computed valence counts no implicit hydrogens, as in v1, rather than raising (`31903c70c`).
@@ -74,6 +75,7 @@ Each has a test in one of the `catch_rdmol*.cpp` files.
 - As in v1, a bookmark goes when its last atom or bond does; `clearComputedProps` resets `isStereochemDone`; a batch edit that removes anything clears computed properties; and `removeConformer` keeps the other conformers in order ([#140](https://github.com/skearnes/rdkit/pull/140)).
 - Setting a property with an empty name throws `ValueErrorException`, as in v1 ([#157](https://github.com/skearnes/rdkit/pull/157)).
 - Moving a substance group keeps whether it is valid ([#190](https://github.com/skearnes/rdkit/pull/190)).
+- Removing a stereo atom of an E or Z bond clears the bond's stereo, as for a cis or trans bond. v1 leaves the label without stereo atoms, and `findPotentialStereo` then raises ([#233](https://github.com/skearnes/rdkit/issues/233)) ([#232](https://github.com/skearnes/rdkit/pull/232)).
 - `insertMol` and the `addConformer` that returns positions use the right conformer when several share an ID, and `addConformer` can copy one of the molecule's own ([#197](https://github.com/skearnes/rdkit/pull/197)).
 - `StereoGroups::addGroup` raises for an atom or bond given twice, as v1's `StereoGroup` does, and `setStereoGroups` merges absolute groups ([#200](https://github.com/skearnes/rdkit/pull/200)).
 - `addSubstanceGroup` raises for a group with atoms or bonds that the molecule doesn't have, which v1 stores, and `RDMolSubstanceGroup`'s errors have v1's text ([#202](https://github.com/skearnes/rdkit/pull/202)).

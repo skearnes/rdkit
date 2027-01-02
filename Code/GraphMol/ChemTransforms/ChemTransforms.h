@@ -41,6 +41,10 @@ RDKIT_CHEMTRANSFORMS_EXPORT ROMol *deleteSubstructs(const ROMol &mol,
                                                     const ROMol &query,
                                                     bool onlyFrags = false,
                                                     bool useChirality = false);
+//! \overload
+RDKIT_CHEMTRANSFORMS_EXPORT std::unique_ptr<RDMol> deleteSubstructs(
+    const RDMol &mol, const RDMol &query, bool onlyFrags = false,
+    bool useChirality = false);
 
 //! \brief Returns a list of copies of an ROMol with the atoms and bonds that
 //!      match a pattern replaced with the atoms contained in another molecule.
@@ -84,6 +88,12 @@ RDKIT_CHEMTRANSFORMS_EXPORT std::vector<ROMOL_SPTR> replaceSubstructs(
     const ROMol &mol, const ROMol &query, const ROMol &replacement,
     bool replaceAll = false, unsigned int replacementConnectionPoint = 0,
     bool useChirality = false);
+//! \overload
+RDKIT_CHEMTRANSFORMS_EXPORT std::vector<std::unique_ptr<RDMol>>
+replaceSubstructs(const RDMol &mol, const RDMol &query,
+                  const RDMol &replacement, bool replaceAll = false,
+                  unsigned int replacementConnectionPoint = 0,
+                  bool useChirality = false);
 
 //! \brief Returns a copy of an ROMol with the atoms and bonds that
 //!      don't fall within a substructure match removed.
@@ -102,6 +112,9 @@ RDKIT_CHEMTRANSFORMS_EXPORT std::vector<ROMOL_SPTR> replaceSubstructs(
 RDKIT_CHEMTRANSFORMS_EXPORT ROMol *replaceSidechains(const ROMol &mol,
                                                      const ROMol &coreQuery,
                                                      bool useChirality = false);
+//! \overload
+RDKIT_CHEMTRANSFORMS_EXPORT std::unique_ptr<RDMol> replaceSidechains(
+    const RDMol &mol, const RDMol &coreQuery, bool useChirality = false);
 
 //! \brief Returns a copy of an ROMol with the atoms and bonds that
 //!      are referenced by the MatchVector removed.
@@ -141,6 +154,11 @@ RDKIT_CHEMTRANSFORMS_EXPORT ROMol *replaceCore(const ROMol &mol,
                                                bool replaceDummies = true,
                                                bool labelByIndex = false,
                                                bool requireDummyMatch = false);
+//! \overload
+RDKIT_CHEMTRANSFORMS_EXPORT std::unique_ptr<RDMol> replaceCore(
+    const RDMol &mol, const RDMol &core, const MatchVectType &matchVect,
+    bool replaceDummies = true, bool labelByIndex = false,
+    bool requireDummyMatch = false);
 
 //! \brief Returns a copy of an ROMol with the atoms and bonds that
 //!      do fall within a substructure match removed.
@@ -179,6 +197,11 @@ RDKIT_CHEMTRANSFORMS_EXPORT ROMol *replaceCore(const ROMol &mol,
                                                bool labelByIndex = false,
                                                bool requireDummyMatch = false,
                                                bool useChirality = false);
+//! \overload
+RDKIT_CHEMTRANSFORMS_EXPORT std::unique_ptr<RDMol> replaceCore(
+    const RDMol &mol, const RDMol &coreQuery, bool replaceDummies = true,
+    bool labelByIndex = false, bool requireDummyMatch = false,
+    bool useChirality = false);
 
 //! \brief Carries out a Murcko decomposition on the molecule provided
 //!
@@ -190,6 +213,9 @@ RDKIT_CHEMTRANSFORMS_EXPORT ROMol *replaceCore(const ROMol &mol,
             The client is responsible for deleting this molecule.
 */
 RDKIT_CHEMTRANSFORMS_EXPORT ROMol *MurckoDecompose(const ROMol &mol);
+//! \overload
+RDKIT_CHEMTRANSFORMS_EXPORT std::unique_ptr<RDMol> MurckoDecompose(
+    const RDMol &mol);
 
 //! \brief Combined two molecules to create a new one
 //!

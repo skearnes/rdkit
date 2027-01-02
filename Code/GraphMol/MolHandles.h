@@ -289,6 +289,7 @@ concept WritableAtomHandleApi =
       { atom.setHybridization(hybridization) } -> std::same_as<void>;
       { atom.setFormalCharge(0) } -> std::same_as<void>;
       { atom.setNumRadicalElectrons(0u) } -> std::same_as<void>;
+      { atom.setAtomicNum(0u) } -> std::same_as<void>;
       { atom.setIsotope(0u) } -> std::same_as<void>;
       { atom.getMonomerInfo() } -> std::same_as<AtomMonomerInfo *>;
       { atom.setMonomerInfo(nullptr) } -> std::same_as<void>;
@@ -508,6 +509,11 @@ concept WritableMolHandleApi =
       {
         ++molecule.beginConformers() != molecule.endConformers()
       } -> std::same_as<bool>;
+      { molecule.editableConformer(0u)->getId() } -> std::same_as<unsigned int>;
+      {
+        molecule.addConformer(0u, true)->getId()
+      } -> std::same_as<unsigned int>;
+      { molecule.clearConformers() } -> std::same_as<void>;
       { molecule.reserveConformers(0u) } -> std::same_as<void>;
       // Substance groups.
       {
@@ -545,6 +551,7 @@ concept EditableMolHandleApi =
       { molecule.rollbackBatchEdit() } -> std::same_as<void>;
       { molecule.addAtom(1u) } -> std::same_as<unsigned int>;
       { molecule.addBond(0u, 1u, Bond::SINGLE) } -> std::same_as<void>;
+      { molecule.removeBond(0u, 1u) } -> std::same_as<void>;
       { molecule.removeAtom(atom, false) } -> std::same_as<void>;
       { molecule.sanitizeMol() } -> std::same_as<void>;
       { molecule.sanitizeMol(operationThatFailed, 0u) } -> std::same_as<void>;

@@ -1596,12 +1596,14 @@ MergeQueryHs";
 \n\
     - DeleteSubstructs('CCOCCl.Cl','Cl') -> 'CCOC'\n\
 \n";
-    m.def("DeleteSubstructs", deleteSubstructs, "mol"_a, "query"_a,
-          "onlyFrags"_a = false, "useChirality"_a = false, docString.c_str(),
-          nb::rv_policy::take_ownership);
+    m.def("DeleteSubstructs",
+          (ROMol * (*)(const ROMol &, const ROMol &, bool, bool))
+              deleteSubstructs,
+          "mol"_a, "query"_a, "onlyFrags"_a = false, "useChirality"_a = false,
+          docString.c_str(), nb::rv_policy::take_ownership);
     docString = R"DOC(Do a Murcko decomposition and return the scaffold)DOC";
-    m.def("MurckoDecompose", MurckoDecompose, "mol"_a, docString.c_str(),
-          nb::rv_policy::take_ownership);
+    m.def("MurckoDecompose", (ROMol * (*)(const ROMol &)) MurckoDecompose,
+          "mol"_a, docString.c_str(), nb::rv_policy::take_ownership);
     docString =
         R"DOC(Combine the atoms from two molecules to produce a third)DOC";
     m.def(
@@ -2761,8 +2763,9 @@ ARGUMENTS:\n\
 \n\
     - ReplaceSidechains('C1CC2C1CCC2','C1CCC1') -> '[Xa]C1CCC1[Xb]'\n\
 \n";
-    m.def("ReplaceSidechains", replaceSidechains, "mol"_a, "coreQuery"_a,
-          "useChirality"_a = false, docString.c_str(),
+    m.def("ReplaceSidechains",
+          (ROMol * (*)(const ROMol &, const ROMol &, bool)) replaceSidechains,
+          "mol"_a, "coreQuery"_a, "useChirality"_a = false, docString.c_str(),
           nb::rv_policy::take_ownership);
 
     // ------------------------------------------------------------------------
@@ -2902,8 +2905,9 @@ EXAMPLES:\n\n\
           nb::rv_policy::take_ownership);
 
     docString = R"DOC(Return a new molecule with all BRICS bonds broken)DOC";
-    m.def("FragmentOnBRICSBonds", MolFragmenter::fragmentOnBRICSBonds, "mol"_a,
-          docString.c_str(), nb::rv_policy::take_ownership);
+    m.def("FragmentOnBRICSBonds",
+          (ROMol * (*)(const ROMol &)) MolFragmenter::fragmentOnBRICSBonds,
+          "mol"_a, docString.c_str(), nb::rv_policy::take_ownership);
 
     docString =
         "Return a new molecule with all specified bonds broken\n\

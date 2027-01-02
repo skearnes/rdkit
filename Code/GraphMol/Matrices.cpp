@@ -487,13 +487,14 @@ double *get3DDistanceMat(const ROMol &mol, int confId, bool useAtomWts,
 }
 
 std::vector<double> getDistanceMat(const RDMol &mol, bool useBO,
-                                   bool useAtomWts) {
+                                   bool useAtomWts, std::vector<int> *paths) {
   const std::size_t numAtoms = mol.getNumAtoms();
   std::vector<double> distances(numAtoms * numAtoms);
-  // The search fills a path matrix too, which this overload does not keep.
-  std::vector<int> paths(numAtoms * numAtoms);
+  std::vector<int> unusedPaths;
+  auto &filledPaths = paths ? *paths : unusedPaths;
+  filledPaths.resize(numAtoms * numAtoms);
   fillDistanceMat(MolHandle(mol), useBO, useAtomWts, distances.data(),
-                  paths.data());
+                  filledPaths.data());
   return distances;
 }
 
