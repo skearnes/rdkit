@@ -112,6 +112,9 @@ RDKIT_SMILESPARSE_EXPORT bool inOrganicSubset(int atomicNumber);
 */
 RDKIT_SMILESPARSE_EXPORT std::string GetAtomSmiles(const Atom *atom,
                                                    const SmilesWriteParams &ps);
+//! \overload
+RDKIT_SMILESPARSE_EXPORT std::string GetAtomSmiles(
+    const RDMol &mol, unsigned int atomIdx, const SmilesWriteParams &ps = {});
 
 //! \brief returns the SMILES for an atom
 /*!
@@ -143,6 +146,11 @@ inline std::string GetAtomSmiles(const Atom *atom, bool doKekule = false,
     in the SMILES
 */
 RDKIT_SMILESPARSE_EXPORT std::string GetBondSmiles(const Bond *bond,
+                                                   const SmilesWriteParams &ps,
+                                                   int atomToLeftIdx = -1);
+//! \overload
+RDKIT_SMILESPARSE_EXPORT std::string GetBondSmiles(const RDMol &mol,
+                                                   unsigned int bondIdx,
                                                    const SmilesWriteParams &ps,
                                                    int atomToLeftIdx = -1);
 //! \brief returns the SMILES for a bond
@@ -182,8 +190,6 @@ RDKIT_SMILESPARSE_EXPORT std::string MolToSmiles(
   (getRandomGenerator), so only one thread at a time may write that way.
 
   \param order if not null, receives the output order.
-
-  \throws ValueErrorException if the molecule has query atoms or bonds.
 */
 RDKIT_SMILESPARSE_EXPORT std::string MolToSmiles(
     const RDMol &mol, const SmilesWriteParams &params,
@@ -248,8 +254,7 @@ RDKIT_SMILESPARSE_EXPORT std::vector<std::string> MolToRandomSmilesVect(
     bool allBondsExplicit = false, bool allHsExplicit = false);
 //! \overload
 //! Only one thread at a time may call this, as for MolToSmiles with
-//! \c params.doRandom. Throws ValueErrorException if the molecule has query
-//! atoms or bonds.
+//! \c params.doRandom.
 RDKIT_SMILESPARSE_EXPORT std::vector<std::string> MolToRandomSmilesVect(
     const RDMol &mol, unsigned int numSmiles, unsigned int randomSeed = 0,
     bool doIsomericSmiles = true, bool doKekule = false,
@@ -266,7 +271,6 @@ RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToSmiles(
 /*!
   \param order if not null, receives the output order.
 
-  \throws ValueErrorException if the molecule has query atoms or bonds.
   \throws Invar::Invariant if an atom or bond index is out of range.
 */
 RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToSmiles(
@@ -334,7 +338,6 @@ RDKIT_SMILESPARSE_EXPORT std::string MolToCXSmiles(
         RestoreBondDirOption::RestoreBondDirOptionClear);
 //! \overload
 //! Writes from a copy, as MolToSmiles does, with the same limit on threads.
-//! Throws ValueErrorException if the molecule has query atoms or bonds.
 RDKIT_SMILESPARSE_EXPORT std::string MolToCXSmiles(
     const RDMol &mol, const SmilesWriteParams &ps,
     std::uint32_t flags = SmilesWrite::CXSmilesFields::CX_ALL,
@@ -385,7 +388,6 @@ RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToCXSmiles(
 /*!
   \param order if not null, receives the output order.
 
-  \throws ValueErrorException if the molecule has query atoms or bonds.
   \throws Invar::Invariant if an atom or bond index is out of range.
 */
 RDKIT_SMILESPARSE_EXPORT std::string MolFragmentToCXSmiles(

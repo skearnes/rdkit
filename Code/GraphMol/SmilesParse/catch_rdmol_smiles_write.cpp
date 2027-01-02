@@ -462,38 +462,6 @@ TEST_CASE("Writing leaves the input unchanged") {
   CHECK_FALSE(rdmol.getIsStereochemDone());
 }
 
-TEST_CASE("Query atoms and bonds raise") {
-  using Catch::Matchers::Message;
-  std::unique_ptr<RWMol> input(SmilesToMol("CCO"));
-  REQUIRE(input);
-  SECTION("atom") {
-    RDMol rdmol = toRDMol(*input);
-    auto query = std::make_unique<RDMol::QUERYATOM_QUERY>();
-    query->setDescription("AtomAtomicNum");
-    rdmol.setAtomQuery(1, std::move(query));
-    const auto message =
-        Message("RDMol's SMILES writer does not support query atoms");
-    CHECK_THROWS_MATCHES(MolToSmiles(rdmol), ValueErrorException, message);
-    CHECK_THROWS_MATCHES(MolFragmentToSmiles(rdmol, {}, {0, 1}),
-                         ValueErrorException, message);
-    CHECK_THROWS_MATCHES(MolToRandomSmilesVect(rdmol, 2), ValueErrorException,
-                         message);
-  }
-  SECTION("bond") {
-    RDMol rdmol = toRDMol(*input);
-    auto query = std::make_unique<RDMol::QUERYBOND_QUERY>();
-    query->setDescription("BondOrder");
-    rdmol.setBondQuery(0, std::move(query));
-    const auto message =
-        Message("RDMol's SMILES writer does not support query bonds");
-    CHECK_THROWS_MATCHES(MolToSmiles(rdmol), ValueErrorException, message);
-    CHECK_THROWS_MATCHES(MolFragmentToSmiles(rdmol, {}, {1, 2}),
-                         ValueErrorException, message);
-    CHECK_THROWS_MATCHES(MolToRandomSmilesVect(rdmol, 2), ValueErrorException,
-                         message);
-  }
-}
-
 TEST_CASE("Legacy stereo perception changes ROMol's output but not RDMol's") {
   bool v1Changed = false;
   for (const char *smiles :

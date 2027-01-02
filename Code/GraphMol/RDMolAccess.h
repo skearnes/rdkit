@@ -52,6 +52,11 @@
 #include <vector>
 
 namespace RDKit {
+namespace Canon::details {
+// Defined in Canon.cpp.
+RDKIT_GRAPHMOL_EXPORT bool hasSingleHQuery(const RDMol::QUERYATOM_QUERY *q);
+}  // namespace Canon::details
+
 namespace detail {
 //! A conformer of an RDMol, or none. It reads like a Conformer pointer.
 class ConformerView {
@@ -838,13 +843,14 @@ class AtomHandle<Mol>
 
   // Queries.
   bool hasQuery() const { return constMol().hasAtomQuery(descriptor()); }
-  //! Whether the atom's query requires exactly one hydrogen. RDMol's SMILES
-  //! writer, the caller, rejects query atoms, so this requires an atom
-  //! without a query.
+  //! The atom's query, or null if it has none.
+  const RDMol::QUERYATOM_QUERY *getQuery() const {
+    return constMol().getAtomQuery(descriptor());
+  }
+  //! Whether the atom's query requires exactly one hydrogen, as the SMARTS
+  //! [C;H1] does.
   bool hasSingleHQuery() const {
-    PRECONDITION(!constMol().hasAtomQuery(descriptor()),
-                 "query atoms are not supported");
-    return false;
+    return hasQuery() && Canon::details::hasSingleHQuery(getQuery());
   }
   //! Whether the atom has a complex query, as QueryOps::isComplexQuery
   //! defines it.
@@ -1140,6 +1146,10 @@ class BondHandle<Mol>
 
   // Queries.
   bool hasQuery() const { return constMol().hasBondQuery(descriptor()); }
+  //! The bond's query, or null if it has none.
+  const RDMol::QUERYBOND_QUERY *getQuery() const {
+    return constMol().getBondQuery(descriptor());
+  }
   //! Whether the bond has a query that matches on bond type.
   bool hasBondTypeQuery() const {
     return QueryOps::hasBondTypeQuery(constMol().getBondQuery(descriptor()));

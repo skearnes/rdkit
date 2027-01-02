@@ -345,7 +345,8 @@ bool isUnsaturated(AtomHandle<Mol> atom, MolHandle<Mol> mol) {
   return false;
 }
 
-RDKIT_GRAPHMOL_EXPORT bool hasSingleHQuery(const Atom::QUERYATOM_QUERY *q) {
+template <class Target>
+bool hasSingleHQuery(const Queries::Query<int, Target, true> *q) {
   // list queries are series of nested ors of AtomAtomicNum queries
   PRECONDITION(q, "bad query");
   bool res = false;
@@ -355,7 +356,9 @@ RDKIT_GRAPHMOL_EXPORT bool hasSingleHQuery(const Atom::QUERYATOM_QUERY *q) {
       const auto &cDescr = (*cIt)->getDescription();
       if (cDescr == "AtomHCount") {
         return !(*cIt)->getNegation() &&
-               ((ATOM_EQUALS_QUERY *)(*cIt).get())->getVal() == 1;
+               static_cast<const Queries::EqualityQuery<int, Target, true> *>(
+                   (*cIt).get())
+                       ->getVal() == 1;
       } else if (cDescr == "AtomAnd") {
         res = hasSingleHQuery((*cIt).get());
         if (res) {
@@ -365,6 +368,12 @@ RDKIT_GRAPHMOL_EXPORT bool hasSingleHQuery(const Atom::QUERYATOM_QUERY *q) {
     }
   }
   return res;
+}
+RDKIT_GRAPHMOL_EXPORT bool hasSingleHQuery(const Atom::QUERYATOM_QUERY *q) {
+  return hasSingleHQuery<const Atom *>(q);
+}
+RDKIT_GRAPHMOL_EXPORT bool hasSingleHQuery(const RDMol::QUERYATOM_QUERY *q) {
+  return hasSingleHQuery<RDMol::ConstAtomHandle>(q);
 }
 
 template <class Mol>

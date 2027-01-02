@@ -20,6 +20,7 @@
 #include <GraphMol/new_canon.h>
 #include <GraphMol/FileParsers/FileWriters.h>
 #include <GraphMol/RWMol.h>
+#include <GraphMol/SmilesParse/SmartsWrite.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <RDGeneral/Exceptions.h>
@@ -343,6 +344,32 @@ std::string molToCXSmiles(MolHolder &holder, SmilesWriteParams params,
   });
 }
 
+//! The atoms and bonds of a fragment to write, read from Python's arguments.
+struct Fragment {
+  Fragment(const nb::object &atomsToUse, const nb::object &bondsToUse)
+      : atoms(readIndices(atomsToUse)) {
+    if (!bondsToUse.is_none()) {
+      bonds = readIndices(bondsToUse);
+    }
+  }
+  //! Makes v1's checks of the indices, in v1's order.
+  void check(const RDMol &mol) const {
+    checkIndices(atoms, mol.getNumAtoms());
+    if (atoms.empty()) {
+      throw ValueErrorException("atomsToUse must not be empty");
+    }
+    if (bonds) {
+      checkIndices(*bonds, mol.getNumBonds());
+    }
+  }
+  const std::vector<int> *bondsOrNull() const {
+    return bonds ? &*bonds : nullptr;
+  }
+
+  std::vector<int> atoms;
+  std::optional<std::vector<int>> bonds;
+};
+
 //! v2's MolFragmentToSmiles or MolFragmentToCXSmiles.
 using FragmentWriter = std::string (*)(const RDMol &, const SmilesWriteParams &,
                                        const std::vector<int> &,
@@ -361,21 +388,11 @@ std::string writeFragment(MolHolder &holder, const SmilesWriteParams &params,
                           const nb::object &atomSymbols,
                           const nb::object &bondSymbols,
                           SmilesOutputOrder *order) {
-  const std::vector<int> atoms = readIndices(atomsToUse);
-  std::optional<std::vector<int>> bonds;
-  if (!bondsToUse.is_none()) {
-    bonds = readIndices(bondsToUse);
-  }
+  const Fragment fragment(atomsToUse, bondsToUse);
   const auto atomStrings = readStrings(atomSymbols);
   const auto bondStrings = readStrings(bondSymbols);
   return writeSmiles(holder, params.doRandom, [&](const RDMol &mol) {
-    checkIndices(atoms, mol.getNumAtoms());
-    if (atoms.empty()) {
-      throw ValueErrorException("atomsToUse must not be empty");
-    }
-    if (bonds) {
-      checkIndices(*bonds, mol.getNumBonds());
-    }
+    fragment.check(mol);
     if (atomStrings && atomStrings->size() != mol.getNumAtoms()) {
       throw ValueErrorException(
           "length of atom symbol list != number of atoms");
@@ -384,7 +401,7 @@ std::string writeFragment(MolHolder &holder, const SmilesWriteParams &params,
       throw ValueErrorException(
           "length of bond symbol list != number of bonds");
     }
-    return write(mol, params, atoms, bonds ? &*bonds : nullptr,
+    return write(mol, params, fragment.atoms, fragment.bondsOrNull(),
                  atomStrings ? &*atomStrings : nullptr,
                  bondStrings ? &*bondStrings : nullptr, order);
   });
@@ -553,6 +570,125 @@ void defineWriters(nb::module_ &m) {
       m, "MolFragmentToCXSmilesWithOrder", molFragmentToCXSmilesWithOrderDoc);
 }
 
+const char *molToSmartsDoc =
+    R"DOC(Returns a v2 Mol's SMARTS, as v1's MolToSmarts does.
+
+Takes v1's MolToSmarts arguments, or a Chem.SmilesWriteParams. Other Python
+threads run while it writes.)DOC";
+
+const char *molToSmartsWithOrderDoc =
+    R"DOC(Returns a v2 Mol's SMARTS and the order it writes atoms and bonds in.
+
+Returns (smarts, atomOrder, bondOrder), as MolToSmilesWithOrder does, for the
+SMARTS that MolToSmarts writes. Takes what MolToSmarts takes.)DOC";
+
+const char *molFragmentToSmartsDoc =
+    R"DOC(Returns a fragment's SMARTS, as v1's MolFragmentToSmarts does.
+
+The fragment is the atoms in atomsToUse and the bonds in bondsToUse, or
+without it the bonds between those atoms. A negative index raises
+ValueError.)DOC";
+
+const char *molFragmentToSmartsWithOrderDoc =
+    R"DOC(Returns a fragment's SMARTS and the order it writes atoms and bonds in.
+
+Returns (smarts, atomOrder, bondOrder), as MolToSmilesWithOrder does, for the
+SMARTS that MolFragmentToSmarts writes. Takes what MolFragmentToSmarts
+takes.)DOC";
+
+const char *molToCXSmartsDoc =
+    R"DOC(Returns a v2 Mol's CXSMARTS, as v1's MolToCXSmarts does.)DOC";
+
+const char *molFragmentToCXSmartsDoc =
+    R"DOC(Returns a fragment's CXSMARTS, as v1's MolFragmentToCXSmarts does.
+
+Takes what MolFragmentToSmarts takes.)DOC";
+
+SmilesWithOrder molToSmartsWithOrder(MolHolder &holder,
+                                     SmilesWriteParams params) {
+  SmilesOutputOrder order;
+  auto smarts = readMol(holder, [&](const RDMol &mol) {
+    return MolToSmarts(mol, params, &order);
+  });
+  return withOrder(std::move(smarts), order);
+}
+std::string molToSmarts(MolHolder &holder, SmilesWriteParams params) {
+  return std::get<0>(molToSmartsWithOrder(holder, std::move(params)));
+}
+
+//! Defines \c writer under \c name with MolToSmarts's two overloads.
+template <auto writer>
+void defineSmartsWriter(nb::module_ &m, const char *name, const char *doc) {
+  m.def(
+      name,
+      [](MolHolder &holder, bool isomericSmiles, int rootedAtAtom) {
+        SmilesWriteParams params;
+        params.doIsomericSmiles = isomericSmiles;
+        params.rootedAtAtom = rootedAtAtom;
+        return writer(holder, params);
+      },
+      "mol"_a, "isomericSmiles"_a = true, "rootedAtAtom"_a = -1, doc);
+  m.def(name, writer, "mol"_a, "params"_a, doc);
+}
+
+//! v2's MolFragmentToSmarts or MolFragmentToCXSmarts.
+using FragmentSmartsWriter = std::string (*)(const RDMol &,
+                                             const SmilesWriteParams &,
+                                             const std::vector<int> &,
+                                             const std::vector<int> *,
+                                             SmilesOutputOrder *);
+
+template <FragmentSmartsWriter write>
+SmilesWithOrder molFragmentToSmartsWithOrder(MolHolder &holder,
+                                             const nb::object &atomsToUse,
+                                             const nb::object &bondsToUse,
+                                             bool isomericSmarts) {
+  const Fragment fragment(atomsToUse, bondsToUse);
+  SmilesWriteParams params;
+  params.doIsomericSmiles = isomericSmarts;
+  SmilesOutputOrder order;
+  auto smarts = readMol(holder, [&](const RDMol &mol) {
+    fragment.check(mol);
+    return write(mol, params, fragment.atoms, fragment.bondsOrNull(), &order);
+  });
+  return withOrder(std::move(smarts), order);
+}
+template <FragmentSmartsWriter write>
+std::string molFragmentToSmarts(MolHolder &holder, const nb::object &atomsToUse,
+                                const nb::object &bondsToUse,
+                                bool isomericSmarts) {
+  return std::get<0>(molFragmentToSmartsWithOrder<write>(
+      holder, atomsToUse, bondsToUse, isomericSmarts));
+}
+
+void defineSmartsWriters(nb::module_ &m) {
+  defineSmartsWriter<molToSmarts>(m, "MolToSmarts", molToSmartsDoc);
+  defineSmartsWriter<molToSmartsWithOrder>(m, "MolToSmartsWithOrder",
+                                           molToSmartsWithOrderDoc);
+  m.def(
+      "MolToCXSmarts",
+      [](MolHolder &holder, bool isomericSmiles) {
+        return readMol(holder, [isomericSmiles](const RDMol &mol) {
+          return MolToCXSmarts(mol, isomericSmiles);
+        });
+      },
+      "mol"_a, "isomericSmiles"_a = true, molToCXSmartsDoc);
+  const auto defineFragment = [&m](const char *name, auto writer,
+                                   const char *doc) {
+    m.def(name, writer, "mol"_a, "atomsToUse"_a, "bondsToUse"_a = nb::none(),
+          "isomericSmarts"_a = true, doc);
+  };
+  defineFragment("MolFragmentToSmarts",
+                 &molFragmentToSmarts<MolFragmentToSmarts>,
+                 molFragmentToSmartsDoc);
+  defineFragment("MolFragmentToSmartsWithOrder",
+                 &molFragmentToSmartsWithOrder<MolFragmentToSmarts>,
+                 molFragmentToSmartsWithOrderDoc);
+  defineFragment("MolFragmentToCXSmarts",
+                 &molFragmentToSmarts<MolFragmentToCXSmarts>,
+                 molFragmentToCXSmartsDoc);
+}
+
 // The mol block writers copy params with the GIL held, so another Python
 // thread cannot change them while they write with the GIL released.
 template <std::string (*write)(const RDMol &, const MolWriterParams &, int)>
@@ -660,7 +796,7 @@ void defineMolBlockWriters(nb::module_ &m) {
 
 NB_MODULE(rdmolfiles, m) {
   m.doc() =
-      "RDKit v2's molecule parsers, SMILES and mol block writers, and "
+      "RDKit v2's molecule parsers, SMILES, SMARTS, and mol block writers, and "
       "canonical ranking, with v1's Python names.";
   // registers v2's Mol
   nb::module_::import_("rdkit.V2.Chem.rdchem");
@@ -673,5 +809,6 @@ NB_MODULE(rdmolfiles, m) {
   RDKit::python::defineSmarts(m);
   RDKit::python::defineRanking(m);
   RDKit::python::defineWriters(m);
+  RDKit::python::defineSmartsWriters(m);
   RDKit::python::defineMolBlockWriters(m);
 }

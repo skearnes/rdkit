@@ -15,12 +15,28 @@
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/RDKitQueries.h>
 #include <GraphMol/Canon.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/RDMolQueries.h>
+#include <GraphMol/RDMolStackElem.h>
 #include <GraphMol/new_canon.h>
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/RDLog.h>
 
 namespace RDKit {
 using namespace Canon;
+using Shared::AtomHandle;
+using Shared::BondHandle;
+using Shared::MolHandle;
+
+namespace SmartsWrite {
+template <class Mol>
+std::string GetAtomSmarts(AtomHandle<Mol> atom,
+                          const SmilesWriteParams &params);
+template <class Mol>
+std::string GetBondSmarts(BondHandle<Mol> bond, const SmilesWriteParams &params,
+                          int atomToLeftIdx);
+}  // namespace SmartsWrite
 
 // local utility namespace
 namespace {
@@ -32,12 +48,12 @@ enum class QueryBoolFeatures {
   HAS_RECURSION = 0x8
 };
 
-std::string _recurseGetSmarts(const QueryAtom *qatom,
-                              const QueryAtom::QUERYATOM_QUERY *node,
+template <class Mol, class Query>
+std::string _recurseGetSmarts(AtomHandle<Mol> qatom, const Query *node,
                               bool negate, unsigned int &features,
                               const SmilesWriteParams &params);
-std::string _recurseBondSmarts(const Bond *bond,
-                               const QueryBond::QUERYBOND_QUERY *node,
+template <class Mol, class Query>
+std::string _recurseBondSmarts(BondHandle<Mol> bond, const Query *node,
                                bool negate, int atomToLeftIdx,
                                unsigned int &features,
                                const SmilesWriteParams &params);
@@ -101,13 +117,39 @@ void describeQuery(const T *query, std::string leader = "\t") {
 }
 
 const static std::string _qatomHasStereoSet = "_qatomHasStereoSet";
-std::string getAtomSmartsSimple(const QueryAtom *qatom,
-                                const Atom::QUERYATOM_QUERY *query,
+//! Returns whether to write the atom's chirality, and marks it as written. Only
+//! a molecule that is being written has the _doIsoSmiles property that asks for
+//! it.
+template <class Mol>
+bool startChirality(AtomHandle<Mol> atom) {
+  // the writer's molecules are copies, so a const RDMol is not being written
+  if constexpr (!std::is_same_v<Mol, const RDMol>) {
+    if (atom->hasOwningMol() &&
+        atom->getOwningMol().hasProp(common_properties::_doIsoSmiles)) {
+      if (atom->getChiralTag() != Atom::CHI_UNSPECIFIED &&
+          !atom->hasProp(_qatomHasStereoSet) &&
+          !atom->hasProp(common_properties::_brokenChirality)) {
+        if constexpr (std::is_const_v<Mol>) {
+          atom->descriptor()->setProp(_qatomHasStereoSet, 1);
+        } else {
+          atom->setProp(_qatomHasStereoSet, 1);
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+template <class Mol, class Query>
+std::string getAtomSmartsSimple(AtomHandle<Mol> qatom, const Query *query,
                                 bool &needParen, bool checkForSymbol,
                                 const SmilesWriteParams &) {
   PRECONDITION(query, "bad query");
 
-  auto *equery = dynamic_cast<const ATOM_EQUALS_QUERY *>(query);
+  using Target = typename Query::DATA_FUNC_ARG_TYPE;
+  auto *equery =
+      dynamic_cast<const Queries::EqualityQuery<int, Target, true> *>(query);
 
   std::string descrip = query->getDescription();
   bool hasVal = false;
@@ -284,7 +326,8 @@ std::string getAtomSmartsSimple(const QueryAtom *qatom,
         break;
       }
       case QueryOps::detail::RangeQueryType::RANGE: {
-        const auto *rquery = dynamic_cast<const ATOM_RANGE_QUERY *>(query);
+        const auto *rquery =
+            dynamic_cast<const Queries::RangeQuery<int, Target, true> *>(query);
         CHECK_INVARIANT(rquery, "query could not be converted to range query");
         res << rquery->getLower() << "-" << rquery->getUpper();
         break;
@@ -302,38 +345,40 @@ std::string getAtomSmartsSimple(const QueryAtom *qatom,
   }
 
   // handle atomic stereochemistry
-  if (qatom->hasOwningMol() &&
-      qatom->getOwningMol().hasProp(common_properties::_doIsoSmiles)) {
-    if (qatom->getChiralTag() != Atom::CHI_UNSPECIFIED &&
-        !qatom->hasProp(_qatomHasStereoSet) &&
-        !qatom->hasProp(common_properties::_brokenChirality)) {
-      qatom->setProp(_qatomHasStereoSet, 1);
-      switch (qatom->getChiralTag()) {
-        case Atom::CHI_TETRAHEDRAL_CW:
-          res << "@@";
-          needParen = true;
-          break;
-        case Atom::CHI_TETRAHEDRAL_CCW:
-          res << "@";
-          needParen = true;
-          break;
-        default:
-          break;
-      }
+  if (startChirality(qatom)) {
+    switch (qatom->getChiralTag()) {
+      case Atom::CHI_TETRAHEDRAL_CW:
+        res << "@@";
+        needParen = true;
+        break;
+      case Atom::CHI_TETRAHEDRAL_CCW:
+        res << "@";
+        needParen = true;
+        break;
+      default:
+        break;
     }
   }
 
   return res.str();
 }
 
-std::string getRecursiveStructureQuerySmarts(
-    const QueryAtom::QUERYATOM_QUERY *query, const SmilesWriteParams &params) {
+const ROMol &queryMolOf(const RecursiveStructureQuery &query) {
+  return *query.getQueryMol();
+}
+const RDMol &queryMolOf(const RDMolRecursiveStructureQuery &query) {
+  return query.getQueryMol();
+}
+
+template <class Query>
+std::string getRecursiveStructureQuerySmarts(const Query *query,
+                                             const SmilesWriteParams &params) {
   PRECONDITION(query, "bad query");
   PRECONDITION(query->getDescription() == "RecursiveStructure", "bad query");
-  const auto *rquery = dynamic_cast<const RecursiveStructureQuery *>(query);
+  const auto *rquery = dynamic_cast<const RDKit::detail::RecursiveQueryFor<
+      typename Query::DATA_FUNC_ARG_TYPE> *>(query);
   PRECONDITION(rquery, "could not convert query to RecursiveStructureQuery");
-  auto *qmol = const_cast<ROMol *>(rquery->getQueryMol());
-  std::string res = MolToSmarts(*qmol, params);
+  std::string res = MolToSmarts(queryMolOf(*rquery), params);
   res = "$(" + res + ")";
   if (rquery->getNegation()) {
     res = "!" + res;
@@ -396,14 +441,16 @@ std::string getBasicBondRepr(Bond::BondType typ, Bond::BondDir dir,
   return res;
 }  // namespace
 
-std::string getBondSmartsSimple(const Bond *bond,
-                                const QueryBond::QUERYBOND_QUERY *bquery,
+template <class Mol, class Query>
+std::string getBondSmartsSimple(BondHandle<Mol> bond, const Query *bquery,
                                 int atomToLeftIdx,
                                 const SmilesWriteParams &params) {
   PRECONDITION(bond, "bad bond");
   PRECONDITION(bquery, "bad query");
 
-  auto *equery = dynamic_cast<const BOND_EQUALS_QUERY *>(bquery);
+  using Target = typename Query::DATA_FUNC_ARG_TYPE;
+  auto *equery =
+      dynamic_cast<const Queries::EqualityQuery<int, Target, true> *>(bquery);
 
   std::string descrip = bquery->getDescription();
   QueryOps::detail::RangeQueryType bmods = QueryOps::detail::parseRangeQueryType(descrip);
@@ -427,7 +474,8 @@ std::string getBondSmartsSimple(const Bond *bond,
         }
         case QueryOps::detail::RangeQueryType::RANGE: {
           const auto *rquery =
-              dynamic_cast<const BOND_RANGE_QUERY *>(bquery);
+              dynamic_cast<const Queries::RangeQuery<int, Target, true> *>(
+                  bquery);
           CHECK_INVARIANT(rquery, "query could not be converted to range query");
           res += std::to_string(rquery->getLower()) + "-" +
                  std::to_string(rquery->getUpper());
@@ -485,8 +533,8 @@ std::string getBondSmartsSimple(const Bond *bond,
   return res;
 }
 
-std::string _recurseGetSmarts(const QueryAtom *qatom,
-                              const QueryAtom::QUERYATOM_QUERY *node,
+template <class Mol, class Query>
+std::string _recurseGetSmarts(AtomHandle<Mol> qatom, const Query *node,
                               bool negate, unsigned int &features,
                               const SmilesWriteParams &params) {
   PRECONDITION(node, "bad node");
@@ -583,8 +631,8 @@ std::string _recurseGetSmarts(const QueryAtom *qatom,
   return res;
 }
 
-std::string _recurseBondSmarts(const Bond *bond,
-                               const QueryBond::QUERYBOND_QUERY *node,
+template <class Mol, class Query>
+std::string _recurseBondSmarts(BondHandle<Mol> bond, const Query *node,
                                bool negate, int atomToLeftIdx,
                                unsigned int &features,
                                const SmilesWriteParams &params) {
@@ -613,11 +661,11 @@ std::string _recurseBondSmarts(const Bond *bond,
   std::string descrip = node->getDescription();
   std::string res = "";
 
-  const QueryBond::QUERYBOND_QUERY *child1;
-  const QueryBond::QUERYBOND_QUERY *child2;
+  const Query *child1;
+  const Query *child2;
   unsigned int child1Features = 0;
   unsigned int child2Features = 0;
-  QueryBond::QUERYBOND_QUERY::CHILD_VECT_CI chi;
+  typename Query::CHILD_VECT_CI chi;
 
   chi = node->beginChildren();
   child1 = chi->get();
@@ -678,10 +726,11 @@ std::string _recurseBondSmarts(const Bond *bond,
   return res;
 }
 
+template <class Mol>
 std::string FragmentSmartsConstruct(
-    ROMol &mol, unsigned int atomIdx, std::vector<Canon::AtomColors> &colors,
-    UINT_VECT &ranks, const SmilesWriteParams &params,
-    std::vector<unsigned int> &atomOrdering,
+    MolHandle<Mol> mol, unsigned int atomIdx,
+    std::vector<Canon::AtomColors> &colors, UINT_VECT &ranks,
+    const SmilesWriteParams &params, std::vector<unsigned int> &atomOrdering,
     std::vector<unsigned int> &bondOrdering,
     const boost::dynamic_bitset<> &atomsInPlay,
     const boost::dynamic_bitset<> *bondsInPlay) {
@@ -692,14 +741,18 @@ std::string FragmentSmartsConstruct(
 
   mol.getRingInfo()->reset();
   mol.getRingInfo()->initialize(FIND_RING_TYPE_SYMM_SSSR);
-  for (auto &atom : mol.atoms()) {
+  for (const auto atom : mol.atoms()) {
     atom->updatePropertyCache(false);
   }
 
   // For Smarts, we avoid reordering of chiral atoms in canonicalizeFragment.
   bool doRandom = false;
   bool doChiralInversions = true;
-  Canon::MolStack molStack;
+  // an element's obj holds an ROMol's atom or bond as a pointer and an RDMol's
+  // as a handle
+  std::vector<std::conditional_t<std::is_same_v<Mol, ROMol>,
+                                 Canon::MolStackElem, Canon::RDMolStackElem>>
+      molStack;
   molStack.reserve(mol.getNumAtoms() + mol.getNumBonds());
   Canon::canonicalizeFragment(
       mol, atomIdx, colors, ranks, molStack, &atomsInPlay, bondsInPlay, nullptr,
@@ -712,13 +765,13 @@ std::string FragmentSmartsConstruct(
   for (auto &msCI : molStack) {
     switch (msCI.type) {
       case Canon::MOL_STACK_ATOM: {
-        auto *atm = msCI.obj.atom;
+        const auto atm = mol.getAtomWithIdx(msCI.obj.atom->getIdx());
         res << SmartsWrite::GetAtomSmarts(atm, params);
         atomOrdering.push_back(atm->getIdx());
         break;
       }
       case Canon::MOL_STACK_BOND: {
-        auto *bnd = msCI.obj.bond;
+        const auto bnd = mol.getBondWithIdx(msCI.obj.bond->getIdx());
         res << SmartsWrite::GetBondSmarts(bnd, params, msCI.number);
         bondOrdering.push_back(bnd->getIdx());
         break;
@@ -748,7 +801,8 @@ std::string FragmentSmartsConstruct(
 
 // this is the used when converting a SMILES or
 // non-query atom from a mol file into SMARTS.
-std::string getNonQueryAtomSmarts(const Atom *atom) {
+template <class Mol>
+std::string getNonQueryAtomSmarts(AtomHandle<Mol> atom) {
   PRECONDITION(atom, "bad atom");
   PRECONDITION(!atom->hasQuery(), "atom should not have query");
   std::stringstream res;
@@ -768,24 +822,18 @@ std::string getNonQueryAtomSmarts(const Atom *atom) {
     res << atom->getSymbol();
   }
   bool addedChirality = false;
-  if (atom->hasOwningMol() &&
-      atom->getOwningMol().hasProp(common_properties::_doIsoSmiles)) {
-    if (atom->getChiralTag() != Atom::CHI_UNSPECIFIED &&
-        !atom->hasProp(_qatomHasStereoSet) &&
-        !atom->hasProp(common_properties::_brokenChirality)) {
-      atom->setProp(_qatomHasStereoSet, 1);
-      switch (atom->getChiralTag()) {
-        case Atom::CHI_TETRAHEDRAL_CW:
-          res << "@@";
-          addedChirality = true;
-          break;
-        case Atom::CHI_TETRAHEDRAL_CCW:
-          res << "@";
-          addedChirality = true;
-          break;
-        default:
-          break;
-      }
+  if (startChirality(atom)) {
+    switch (atom->getChiralTag()) {
+      case Atom::CHI_TETRAHEDRAL_CW:
+        res << "@@";
+        addedChirality = true;
+        break;
+      case Atom::CHI_TETRAHEDRAL_CCW:
+        res << "@";
+        addedChirality = true;
+        break;
+      default:
+        break;
     }
   }
 
@@ -818,7 +866,8 @@ std::string getNonQueryAtomSmarts(const Atom *atom) {
 
 // this is the used when converting a SMILES or
 // non-query bond from a mol file into SMARTS.
-std::string getNonQueryBondSmarts(const Bond *qbond, int atomToLeftIdx,
+template <class Mol>
+std::string getNonQueryBondSmarts(BondHandle<Mol> qbond, int atomToLeftIdx,
                                   const SmilesWriteParams &params) {
   PRECONDITION(qbond, "bad bond");
   std::string res;
@@ -844,27 +893,31 @@ std::string getNonQueryBondSmarts(const Bond *qbond, int atomToLeftIdx,
   return res;
 }
 
-std::string molToSmarts(const ROMol &inmol, const SmilesWriteParams &params,
+template <class Mol>
+std::string molToSmarts(MolHandle<Mol> inmol, const SmilesWriteParams &params,
                         std::vector<AtomColors> &&colors,
                         const boost::dynamic_bitset<> &atomsInPlay,
-                        const boost::dynamic_bitset<> *bondsInPlay) {
+                        const boost::dynamic_bitset<> *bondsInPlay,
+                        SmilesOutputOrder &order) {
   PRECONDITION(params.rootedAtAtom < static_cast<int>(inmol.getNumAtoms()),
                "bad atom index");
-  ROMol mol(inmol);
+  using Copy = std::remove_const_t<Mol>;
+  Copy copy(inmol.mol());
+  const MolHandle<Copy> mol(copy);
   const unsigned int nAtoms = mol.getNumAtoms();
   UINT_VECT ranks;
   ranks.reserve(nAtoms);
   // For smiles writing we would be canonicalizing but we will not do that
   // here. We will simply use the atom indices as the rank
-  for (const auto &atom : mol.atoms()) {
+  for (const auto atom : mol.atoms()) {
     ranks.push_back(atom->getIdx());
   }
 
   if (params.doIsomericSmiles) {
     mol.setProp(common_properties::_doIsoSmiles, 1);
   }
-  std::vector<unsigned int> atomOrdering;
-  std::vector<unsigned int> bondOrdering;
+  order.atoms.clear();
+  order.bonds.clear();
 
   std::string res;
   auto colorIt = std::find(colors.begin(), colors.end(), Canon::WHITE_NODE);
@@ -896,7 +949,7 @@ std::string molToSmarts(const ROMol &inmol, const SmilesWriteParams &params,
     }
 
     subSmi = FragmentSmartsConstruct(mol, nextAtomIdx, colors, ranks, params,
-                                     atomOrdering, bondOrdering, atomsInPlay,
+                                     order.atoms, order.bonds, atomsInPlay,
                                      bondsInPlay);
     res += subSmi;
 
@@ -905,16 +958,35 @@ std::string molToSmarts(const ROMol &inmol, const SmilesWriteParams &params,
       res += ".";
     }
   }
-  inmol.setProp(common_properties::_smilesAtomOutputOrder, atomOrdering, true);
-  inmol.setProp(common_properties::_smilesBondOutputOrder, bondOrdering, true);
   return res;
+}
+//! Stores the output order on the molecule.
+std::string molToSmarts(const ROMol &mol, const SmilesWriteParams &params,
+                        std::vector<AtomColors> &&colors,
+                        const boost::dynamic_bitset<> &atomsInPlay,
+                        const boost::dynamic_bitset<> *bondsInPlay,
+                        SmilesOutputOrder &order) {
+  auto res = molToSmarts(MolHandle(mol), params, std::move(colors), atomsInPlay,
+                         bondsInPlay, order);
+  mol.setProp(common_properties::_smilesAtomOutputOrder, order.atoms, true);
+  mol.setProp(common_properties::_smilesBondOutputOrder, order.bonds, true);
+  return res;
+}
+std::string molToSmarts(const RDMol &mol, const SmilesWriteParams &params,
+                        std::vector<AtomColors> &&colors,
+                        const boost::dynamic_bitset<> &atomsInPlay,
+                        const boost::dynamic_bitset<> *bondsInPlay,
+                        SmilesOutputOrder &order) {
+  return molToSmarts(MolHandle(mol), params, std::move(colors), atomsInPlay,
+                     bondsInPlay, order);
 }
 
 }  // namespace
 
 namespace SmartsWrite {
-std::string GetAtomSmarts(const Atom *atom, const SmilesWriteParams &params) {
-  PRECONDITION(atom, "bad atom");
+template <class Mol>
+std::string GetAtomSmarts(AtomHandle<Mol> atom,
+                          const SmilesWriteParams &params) {
   std::string res;
   bool needParen = false;
 
@@ -930,15 +1002,17 @@ std::string GetAtomSmarts(const Atom *atom, const SmilesWriteParams &params) {
   std::string descrip = query->getDescription();
   if (descrip.empty()) {
     // we have simple atom - just generate the smiles and return
-    res = SmilesWrite::GetAtomSmiles(atom);
+    if constexpr (std::is_same_v<std::remove_const_t<Mol>, ROMol>) {
+      res = SmilesWrite::GetAtomSmiles(atom->descriptor());
+    } else {
+      res = SmilesWrite::GetAtomSmiles(atom->mol(), atom->getIdx());
+    }
     return res;
   } else {
     if ((descrip == "AtomOr") || (descrip == "AtomAnd")) {
-      const QueryAtom *qatom = dynamic_cast<const QueryAtom *>(atom);
-      PRECONDITION(qatom, "could not convert atom to query atom");
       // we have a composite query
       needParen = true;
-      res = _recurseGetSmarts(qatom, query, query->getNegation(), queryFeatures,
+      res = _recurseGetSmarts(atom, query, query->getNegation(), queryFeatures,
                               params);
       if (res.length() == 1) {  // single atom symbol we don't need parens
         needParen = false;
@@ -948,9 +1022,7 @@ std::string GetAtomSmarts(const Atom *atom, const SmilesWriteParams &params) {
       res = getRecursiveStructureQuerySmarts(query, params);
       needParen = true;
     } else {  // we have a simple smarts
-      const QueryAtom *qatom = dynamic_cast<const QueryAtom *>(atom);
-      PRECONDITION(qatom, "could not convert atom to query atom");
-      res = getAtomSmartsSimple(qatom, query, needParen, true, params);
+      res = getAtomSmartsSimple(atom, query, needParen, true, params);
       if (query->getNegation()) {
         res = "!" + res;
         needParen = true;
@@ -977,14 +1049,12 @@ std::string GetAtomSmarts(const Atom *atom, const SmilesWriteParams &params) {
   }
 }
 
-std::string GetBondSmarts(const Bond *bond, const SmilesWriteParams &params,
+template <class Mol>
+std::string GetBondSmarts(BondHandle<Mol> bond, const SmilesWriteParams &params,
                           int atomToLeftIdx) {
-  PRECONDITION(bond, "bad bond");
-
   std::string res = "";
 
   // BOOST_LOG(rdInfoLog) << "bond: " << bond->getIdx() << std::endl;
-  ;
   // it is possible that we are regular single bond and we don't need to write
   // anything
   if (!bond->hasQuery()) {
@@ -993,15 +1063,7 @@ std::string GetBondSmarts(const Bond *bond, const SmilesWriteParams &params,
     return res;
   }
   // describeQuery(bond->getQuery());
-  auto qbond = dynamic_cast<const QueryBond *>(bond);
-  if (!qbond && ((bond->getBondType() == Bond::SINGLE) ||
-                 (bond->getBondType() == Bond::AROMATIC))) {
-    BOOST_LOG(rdInfoLog) << "\tbasic:" << res << std::endl;
-    return res;
-  }
-  CHECK_INVARIANT(qbond, "could not convert bond to QueryBond");
-
-  const auto query = qbond->getQuery();
+  const auto query = bond->getQuery();
   CHECK_INVARIANT(query, "bond has no query");
 
   unsigned int queryFeatures = 0;
@@ -1021,9 +1083,34 @@ std::string GetBondSmarts(const Bond *bond, const SmilesWriteParams &params,
   return res;
 }
 
+std::string GetAtomSmarts(const Atom *atom, const SmilesWriteParams &params) {
+  PRECONDITION(atom, "bad atom");
+  return GetAtomSmarts(
+      AtomHandle<const ROMol>(Shared::detail::owningMolOrEmpty(atom), atom),
+      params);
+}
+std::string GetAtomSmarts(const RDMol &mol, unsigned int atomIdx,
+                          const SmilesWriteParams &params) {
+  return GetAtomSmarts(MolHandle(mol).getAtomWithIdx(atomIdx), params);
+}
+
+std::string GetBondSmarts(const Bond *bond, const SmilesWriteParams &params,
+                          int atomToLeftIdx) {
+  PRECONDITION(bond, "bad bond");
+  return GetBondSmarts(Shared::detail::handleOf(bond), params, atomToLeftIdx);
+}
+std::string GetBondSmarts(const RDMol &mol, unsigned int bondIdx,
+                          const SmilesWriteParams &params, int atomToLeftIdx) {
+  return GetBondSmarts(MolHandle(mol).getBondWithIdx(bondIdx), params,
+                       atomToLeftIdx);
+}
+
 }  // end of namespace SmartsWrite
 
-std::string MolToSmarts(const ROMol &mol, const SmilesWriteParams &ps) {
+namespace {
+template <class Mol>
+std::string wholeMolToSmarts(const Mol &mol, const SmilesWriteParams &ps,
+                             SmilesOutputOrder &order) {
   const unsigned int nAtoms = mol.getNumAtoms();
   if (!nAtoms) {
     return "";
@@ -1032,13 +1119,14 @@ std::string MolToSmarts(const ROMol &mol, const SmilesWriteParams &ps) {
   std::vector<AtomColors> colors(nAtoms, Canon::WHITE_NODE);
   boost::dynamic_bitset<> atomsInPlay(nAtoms);
   atomsInPlay.set();  // all atoms are in play
-  return molToSmarts(mol, ps, std::move(colors), atomsInPlay, nullptr);
+  return molToSmarts(mol, ps, std::move(colors), atomsInPlay, nullptr, order);
 }
 
-std::string MolFragmentToSmarts(const ROMol &mol,
-                                const SmilesWriteParams &params,
-                                const std::vector<int> &atomsToUse,
-                                const std::vector<int> *bondsToUse) {
+template <class Mol>
+std::string fragmentToSmarts(const Mol &mol, const SmilesWriteParams &params,
+                             const std::vector<int> &atomsToUse,
+                             const std::vector<int> *bondsToUse,
+                             SmilesOutputOrder &order) {
   PRECONDITION(!atomsToUse.empty(), "no atoms provided");
   PRECONDITION(!bondsToUse || !bondsToUse->empty(), "no bonds provided");
 
@@ -1068,14 +1156,13 @@ std::string MolFragmentToSmarts(const ROMol &mol,
 
   SmilesWriteParams ps(params);
   ps.rootedAtAtom = -1;
-  return molToSmarts(mol, ps, std::move(colors), atomsInPlay,
-                     bondsInPlay.get());
+  return molToSmarts(mol, ps, std::move(colors), atomsInPlay, bondsInPlay.get(),
+                     order);
 }
 
-std::string MolToCXSmarts(const ROMol &mol, const SmilesWriteParams &params) {
-  SmilesWriteParams ps(params);
-  ps.includeDativeBonds = false;
-  auto res = MolToSmarts(mol, ps);
+//! Adds the molecule's CXSMILES extensions, if any, to its SMARTS.
+std::string addExtensions(std::string res, const ROMol &mol,
+                          const SmilesOutputOrder &) {
   if (!res.empty()) {
     auto cxext = SmilesWrite::getCXExtensions(mol);
     if (!cxext.empty()) {
@@ -1083,20 +1170,92 @@ std::string MolToCXSmarts(const ROMol &mol, const SmilesWriteParams &params) {
     }
   }
   return res;
+}
+std::string addExtensions(std::string res, const RDMol &mol,
+                          const SmilesOutputOrder &order) {
+  if (!res.empty()) {
+    // picking the wedges edits the molecule, so the extensions come from a copy
+    RDMol copy(mol);
+    auto cxext = SmilesWrite::getCXExtensions(copy, order);
+    if (!cxext.empty()) {
+      res += " " + cxext;
+    }
+  }
+  return res;
+}
+
+//! Throws PRECONDITION's Invariant for an index past the molecule's last one.
+void checkIndices(const std::vector<int> &indices, unsigned int count,
+                  const char *message) {
+  for (const auto idx : indices) {
+    PRECONDITION(idx >= 0 && static_cast<unsigned int>(idx) < count, message);
+  }
+}
+}  // namespace
+
+std::string MolToSmarts(const ROMol &mol, const SmilesWriteParams &ps) {
+  SmilesOutputOrder order;
+  return wholeMolToSmarts(mol, ps, order);
+}
+std::string MolToSmarts(const RDMol &mol, const SmilesWriteParams &ps,
+                        SmilesOutputOrder *order) {
+  SmilesOutputOrder localOrder;
+  return wholeMolToSmarts(mol, ps, order ? *order : localOrder);
+}
+
+std::string MolFragmentToSmarts(const ROMol &mol,
+                                const SmilesWriteParams &params,
+                                const std::vector<int> &atomsToUse,
+                                const std::vector<int> *bondsToUse) {
+  SmilesOutputOrder order;
+  return fragmentToSmarts(mol, params, atomsToUse, bondsToUse, order);
+}
+std::string MolFragmentToSmarts(const RDMol &mol,
+                                const SmilesWriteParams &params,
+                                const std::vector<int> &atomsToUse,
+                                const std::vector<int> *bondsToUse,
+                                SmilesOutputOrder *order) {
+  checkIndices(atomsToUse, mol.getNumAtoms(), "atom index out of range");
+  if (bondsToUse) {
+    checkIndices(*bondsToUse, mol.getNumBonds(), "bond index out of range");
+  }
+  SmilesOutputOrder localOrder;
+  return fragmentToSmarts(mol, params, atomsToUse, bondsToUse,
+                          order ? *order : localOrder);
+}
+
+std::string MolToCXSmarts(const ROMol &mol, const SmilesWriteParams &params) {
+  SmilesWriteParams ps(params);
+  ps.includeDativeBonds = false;
+  return addExtensions(MolToSmarts(mol, ps), mol, {});
+}
+std::string MolToCXSmarts(const RDMol &mol, const SmilesWriteParams &params,
+                          SmilesOutputOrder *order) {
+  SmilesWriteParams ps(params);
+  ps.includeDativeBonds = false;
+  SmilesOutputOrder localOrder;
+  auto &outputOrder = order ? *order : localOrder;
+  auto res = MolToSmarts(mol, ps, &outputOrder);
+  return addExtensions(std::move(res), mol, outputOrder);
 }
 
 std::string MolFragmentToCXSmarts(const ROMol &mol,
                                   const SmilesWriteParams &params,
                                   const std::vector<int> &atomsToUse,
                                   const std::vector<int> *bondsToUse) {
-  auto res = MolFragmentToSmarts(mol, params, atomsToUse, bondsToUse);
-  if (!res.empty()) {
-    auto cxext = SmilesWrite::getCXExtensions(mol);
-    if (!cxext.empty()) {
-      res += " " + cxext;
-    }
-  }
-  return res;
+  return addExtensions(MolFragmentToSmarts(mol, params, atomsToUse, bondsToUse),
+                       mol, {});
+}
+std::string MolFragmentToCXSmarts(const RDMol &mol,
+                                  const SmilesWriteParams &params,
+                                  const std::vector<int> &atomsToUse,
+                                  const std::vector<int> *bondsToUse,
+                                  SmilesOutputOrder *order) {
+  SmilesOutputOrder localOrder;
+  auto &outputOrder = order ? *order : localOrder;
+  auto res =
+      MolFragmentToSmarts(mol, params, atomsToUse, bondsToUse, &outputOrder);
+  return addExtensions(std::move(res), mol, outputOrder);
 }
 
 }  // namespace RDKit
