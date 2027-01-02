@@ -19,6 +19,7 @@ namespace RDKit {
 typedef std::vector<std::pair<int, int>> MatchVectType;
 
 class Conformer;
+class RDMol;
 class ROMol;
 class RWMol;
 namespace MolAlign {
@@ -424,6 +425,87 @@ RDKIT_MOLALIGN_EXPORT void alignMolConformers(
 RDKIT_MOLALIGN_EXPORT std::vector<double> getAllConformerBestRMSToRef(
     const ROMol &prbMol, const ROMol &refMol,
     const BestAlignmentParams &params);
+
+#ifndef SWIG
+//! \name Alignment of RDMols
+//! These do what the functions of the same names do for ROMols.
+//! @{
+RDKIT_MOLALIGN_EXPORT double getAlignmentTransform(
+    const RDMol &prbMol, const RDMol &refMol, RDGeom::Transform3D &trans,
+    int prbCid = -1, int refCid = -1, const MatchVectType *atomMap = nullptr,
+    const RDNumeric::DoubleVector *weights = nullptr, bool reflect = false,
+    unsigned int maxIters = 50);
+RDKIT_MOLALIGN_EXPORT double alignMol(
+    RDMol &prbMol, const RDMol &refMol, int prbCid = -1, int refCid = -1,
+    const MatchVectType *atomMap = nullptr,
+    const RDNumeric::DoubleVector *weights = nullptr, bool reflect = false,
+    unsigned int maxIters = 50);
+RDKIT_MOLALIGN_EXPORT double getBestAlignmentTransform(
+    const RDMol &prbMol, const RDMol &refMol, RDGeom::Transform3D &bestTrans,
+    MatchVectType &bestMatch, const BestAlignmentParams &params,
+    int prbCid = -1, int refCid = -1, bool reflect = false,
+    unsigned int maxIters = 50);
+inline double getBestAlignmentTransform(
+    const RDMol &prbMol, const RDMol &refMol, RDGeom::Transform3D &bestTrans,
+    MatchVectType &bestMatch, int prbCid = -1, int refCid = -1,
+    const std::vector<MatchVectType> &map = std::vector<MatchVectType>(),
+    int maxMatches = 1e6, bool symmetrizeConjugatedTerminalGroups = true,
+    const RDNumeric::DoubleVector *weights = nullptr, bool reflect = false,
+    unsigned int maxIters = 50, int numThreads = 1) {
+  bool ignoreHs = false;
+  return getBestAlignmentTransform(
+      prbMol, refMol, bestTrans, bestMatch,
+      BestAlignmentParams{maxMatches, symmetrizeConjugatedTerminalGroups,
+                          ignoreHs, numThreads, map, weights},
+      prbCid, refCid, reflect, maxIters);
+}
+RDKIT_MOLALIGN_EXPORT double getBestRMS(RDMol &prbMol, const RDMol &refMol,
+                                        const BestAlignmentParams &params,
+                                        int prbCid = -1, int refCid = -1);
+inline double getBestRMS(
+    RDMol &prbMol, const RDMol &refMol, int prbCid = -1, int refCid = -1,
+    const std::vector<MatchVectType> &map = std::vector<MatchVectType>(),
+    int maxMatches = 1e6, bool symmetrizeConjugatedTerminalGroups = true,
+    const RDNumeric::DoubleVector *weights = nullptr, int numThreads = 1) {
+  bool ignoreHs = false;
+  return getBestRMS(
+      prbMol, refMol,
+      BestAlignmentParams{maxMatches, symmetrizeConjugatedTerminalGroups,
+                          ignoreHs, numThreads, map, weights},
+      prbCid, refCid);
+}
+RDKIT_MOLALIGN_EXPORT std::vector<double> getAllConformerBestRMS(
+    const RDMol &mol, const BestAlignmentParams &params);
+inline std::vector<double> getAllConformerBestRMS(
+    const RDMol &mol, int numThreads = 1,
+    const std::vector<MatchVectType> &map = std::vector<MatchVectType>(),
+    int maxMatches = 1e6, bool symmetrizeConjugatedTerminalGroups = true,
+    const RDNumeric::DoubleVector *weights = nullptr) {
+  bool ignoreHs = false;
+  return getAllConformerBestRMS(
+      mol, BestAlignmentParams{maxMatches, symmetrizeConjugatedTerminalGroups,
+                               ignoreHs, numThreads, map, weights});
+}
+RDKIT_MOLALIGN_EXPORT std::vector<double> getAllConformerBestRMSToRef(
+    const RDMol &prbMol, const RDMol &refMol,
+    const BestAlignmentParams &params);
+RDKIT_MOLALIGN_EXPORT double CalcRMS(
+    const RDMol &prbMol, const RDMol &refMol, int prbCid = -1, int refCid = -1,
+    const std::vector<MatchVectType> &map = std::vector<MatchVectType>(),
+    int maxMatches = 1e6, bool symmetrizeConjugatedTerminalGroups = true,
+    const RDNumeric::DoubleVector *weights = nullptr);
+RDKIT_MOLALIGN_EXPORT double CalcRMS(const RDMol &prbMol, const RDMol &refMol,
+                                     int prbCid, int refCid,
+                                     const std::vector<MatchVectType> &map,
+                                     int maxMatches,
+                                     const RDNumeric::DoubleVector *weights);
+RDKIT_MOLALIGN_EXPORT void alignMolConformers(
+    RDMol &mol, const std::vector<unsigned int> *atomIds = nullptr,
+    const std::vector<unsigned int> *confIds = nullptr,
+    const RDNumeric::DoubleVector *weights = nullptr, bool reflect = false,
+    unsigned int maxIters = 50, std::vector<double> *RMSlist = nullptr);
+//! @}
+#endif
 
 namespace details {
 //! Converts terminal atoms in groups like nitro or carboxylate to be symmetry

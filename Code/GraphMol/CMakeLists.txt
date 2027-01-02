@@ -49,6 +49,7 @@ rdkit_headers(Atom.h
         RDKitQueries.h
         RDMol.h
         RDMolAccess.h
+        RDMolConformer.h
         RDMolConversion.h
         RDMolEnums.h
         RDMolQueries.h

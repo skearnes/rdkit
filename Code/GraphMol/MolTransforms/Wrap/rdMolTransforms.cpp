@@ -21,6 +21,16 @@
 namespace python = boost::python;
 
 namespace RDKit {
+//! Selects the overload of a function of MolTransforms that takes a Conformer.
+template <class Result, class... Args>
+auto forConformer(Result (*function)(Conformer &, Args...)) {
+  return function;
+}
+template <class Result, class... Args>
+auto forConformer(Result (*function)(const Conformer &, Args...)) {
+  return function;
+}
+
 PyObject *computeCanonTrans(const Conformer &conf,
                             const RDGeom::Point3D *center = nullptr,
                             bool normalizeCovar = false, bool ignoreHs = true) {
@@ -132,7 +142,7 @@ BOOST_PYTHON_MODULE(rdMolTransforms) {
       "Compute the centroid of the conformation - hydrogens are ignored and no attention\n\
                            is paid to the difference in sizes of the heavy atoms; however,\n\
                            an optional vector of weights can be passed.\n";
-  python::def("ComputeCentroid", MolTransforms::computeCentroid,
+  python::def("ComputeCentroid", forConformer(&MolTransforms::computeCentroid),
               (python::arg("conf"), python::arg("ignoreHs") = true,
                python::arg("weights") =
                    static_cast<const std::vector<double> *>(nullptr)),
@@ -204,64 +214,67 @@ BOOST_PYTHON_MODULE(rdMolTransforms) {
                           if not specified the centroid of the conformer will be used\n\
     - normalizeCovar : Optionally normalize the covariance matrix by the number of atoms\n";
   python::def(
-      "CanonicalizeConformer", MolTransforms::canonicalizeConformer,
+      "CanonicalizeConformer",
+      forConformer(&MolTransforms::canonicalizeConformer),
       (python::arg("conf"), python::arg("center") = (RDGeom::Point3D *)nullptr,
        python::arg("normalizeCovar") = false, python::arg("ignoreHs") = true),
       docString.c_str());
 
-  python::def("CanonicalizeMol", MolTransforms::canonicalizeMol,
+  python::def("CanonicalizeMol",
+              static_cast<void (*)(RDKit::ROMol &, bool, bool)>(
+                  &MolTransforms::canonicalizeMol),
               (python::arg("mol"), python::arg("normalizeCovar") = false,
                python::arg("ignoreHs") = true),
               "Loop over the conformers in a molecule and canonicalize their "
               "orientation");
 
   python::def(
-      "GetBondLength", &MolTransforms::getBondLength,
+      "GetBondLength", forConformer(&MolTransforms::getBondLength),
       (python::arg("conf"), python::arg("iAtomId"), python::arg("jAtomId")),
       "Returns the bond length in angstrom between atoms i, j\n");
-  python::def("SetBondLength", &MolTransforms::setBondLength,
+  python::def("SetBondLength", forConformer(&MolTransforms::setBondLength),
               (python::arg("conf"), python::arg("iAtomId"),
                python::arg("jAtomId"), python::arg("value")),
               "Sets the bond length in angstrom between atoms i, j; "
               "all atoms bonded to atom j are moved\n");
-  python::def("GetAngleRad", &MolTransforms::getAngleRad,
+  python::def("GetAngleRad", forConformer(&MolTransforms::getAngleRad),
               (python::arg("conf"), python::arg("iAtomId"),
                python::arg("jAtomId"), python::arg("kAtomId")),
               "Returns the angle in radians between atoms i, j, k\n");
-  python::def("GetAngleDeg", &MolTransforms::getAngleDeg,
+  python::def("GetAngleDeg", forConformer(&MolTransforms::getAngleDeg),
               (python::arg("conf"), python::arg("iAtomId"),
                python::arg("jAtomId"), python::arg("kAtomId")),
               "Returns the angle in degrees between atoms i, j, k\n");
   python::def(
-      "SetAngleRad", &MolTransforms::setAngleRad,
+      "SetAngleRad", forConformer(&MolTransforms::setAngleRad),
       (python::arg("conf"), python::arg("iAtomId"), python::arg("jAtomId"),
        python::arg("kAtomId"), python::arg("value")),
       "Sets the angle in radians between atoms i, j, k; "
       "all atoms bonded to atom k are moved\n");
   python::def(
-      "SetAngleDeg", &MolTransforms::setAngleDeg,
+      "SetAngleDeg", forConformer(&MolTransforms::setAngleDeg),
       (python::arg("conf"), python::arg("iAtomId"), python::arg("jAtomId"),
        python::arg("kAtomId"), python::arg("value")),
       "Sets the angle in degrees between atoms i, j, k; "
       "all atoms bonded to atom k are moved\n");
   python::def(
-      "GetDihedralRad", &MolTransforms::getDihedralRad,
+      "GetDihedralRad", forConformer(&MolTransforms::getDihedralRad),
       (python::arg("conf"), python::arg("iAtomId"), python::arg("jAtomId"),
        python::arg("kAtomId"), python::arg("lAtomId")),
       "Returns the dihedral angle in radians between atoms i, j, k, l\n");
   python::def(
-      "GetDihedralDeg", &MolTransforms::getDihedralDeg,
+      "GetDihedralDeg", forConformer(&MolTransforms::getDihedralDeg),
       (python::arg("conf"), python::arg("iAtomId"), python::arg("jAtomId"),
        python::arg("kAtomId"), python::arg("lAtomId")),
       "Returns the dihedral angle in degrees between atoms i, j, k, l\n");
   python::def(
-      "SetDihedralRad", &MolTransforms::setDihedralRad,
+      "SetDihedralRad", forConformer(&MolTransforms::setDihedralRad),
       (python::arg("conf"), python::arg("iAtomId"), python::arg("jAtomId"),
        python::arg("kAtomId"), python::arg("lAtomId"), python::arg("value")),
       "Sets the dihedral angle in radians between atoms i, j, k, l; "
       "all atoms bonded to atom l are moved\n");
   python::def(
-      "SetDihedralDeg", &MolTransforms::setDihedralDeg,
+      "SetDihedralDeg", forConformer(&MolTransforms::setDihedralDeg),
       python::args("conf", "iAtomId", "jAtomId", "kAtomId", "lAtomId", "value"),
       "Sets the dihedral angle in degrees between atoms i, j, k, l; "
       "all atoms bonded to atom l are moved\n");

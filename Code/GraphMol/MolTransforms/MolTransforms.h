@@ -14,6 +14,9 @@
 #include <Geometry/point.h>
 #include <Numerics/SymmMatrix.h>
 
+#include <memory>
+#include <vector>
+
 #ifdef RDK_HAS_EIGEN3
 // only the Matrix3d/Vector3d typedefs are needed in the declarations below;
 // Eigen/Core provides them and is far lighter than Eigen/Dense. The
@@ -25,6 +28,9 @@ namespace RDKit {
 class ROMol;
 class Atom;
 class Conformer;
+class RDMol;
+template <class Mol>
+class RDMolConformer;
 }  // namespace RDKit
 
 namespace RDGeom {
@@ -224,5 +230,89 @@ inline void setDihedralDeg(RDKit::Conformer &conf, unsigned int iAtomId,
                            unsigned int lAtomId, double value) {
   setDihedralRad(conf, iAtomId, jAtomId, kAtomId, lAtomId, value / 180. * M_PI);
 }
+
+#ifndef SWIG
+//! \name Conformers of an RDMol
+/*!
+  These do what the functions of the same names do for a Conformer. Include
+  RDMolConformer.h to name the conformer: <tt>getBondLength(RDMolConformer(mol,
+  confId), 0, 1)</tt>.
+
+  The principal axes and moments are not stored on the molecule, so each call
+  computes them.
+*/
+//! @{
+RDKIT_MOLTRANSFORMS_EXPORT RDGeom::Point3D computeCentroid(
+    const RDKit::RDMolConformer<const RDKit::RDMol> &conf, bool ignoreHs = true,
+    const std::vector<double> *weights = nullptr);
+#ifdef RDK_HAS_EIGEN3
+RDKIT_MOLTRANSFORMS_EXPORT bool computePrincipalAxesAndMoments(
+    const RDKit::RDMolConformer<const RDKit::RDMol> &conf,
+    Eigen::Matrix3d &axes, Eigen::Vector3d &moments, bool ignoreHs = false,
+    const std::vector<double> *weights = nullptr);
+RDKIT_MOLTRANSFORMS_EXPORT bool
+computePrincipalAxesAndMomentsFromGyrationMatrix(
+    const RDKit::RDMolConformer<const RDKit::RDMol> &conf,
+    Eigen::Matrix3d &axes, Eigen::Vector3d &moments, bool ignoreHs = false,
+    const std::vector<double> *weights = nullptr);
+#endif
+RDKIT_MOLTRANSFORMS_EXPORT std::unique_ptr<RDGeom::Transform3D>
+computeCanonicalTransform(const RDKit::RDMolConformer<const RDKit::RDMol> &conf,
+                          const RDGeom::Point3D *center = nullptr,
+                          bool normalizeCovar = false, bool ignoreHs = true,
+                          double *eigenVals = nullptr);
+RDKIT_MOLTRANSFORMS_EXPORT void transformConformer(
+    const RDKit::RDMolConformer<RDKit::RDMol> &conf,
+    const RDGeom::Transform3D &trans);
+RDKIT_MOLTRANSFORMS_EXPORT void canonicalizeConformer(
+    const RDKit::RDMolConformer<RDKit::RDMol> &conf,
+    const RDGeom::Point3D *center = nullptr, bool normalizeCovar = false,
+    bool ignoreHs = true);
+RDKIT_MOLTRANSFORMS_EXPORT void canonicalizeMol(RDKit::RDMol &mol,
+                                                bool normalizeCovar = false,
+                                                bool ignoreHs = true);
+RDKIT_MOLTRANSFORMS_EXPORT double getBondLength(
+    const RDKit::RDMolConformer<const RDKit::RDMol> &conf, unsigned int iAtomId,
+    unsigned int jAtomId);
+RDKIT_MOLTRANSFORMS_EXPORT void setBondLength(
+    const RDKit::RDMolConformer<RDKit::RDMol> &conf, unsigned int iAtomId,
+    unsigned int jAtomId, double value);
+RDKIT_MOLTRANSFORMS_EXPORT double getAngleRad(
+    const RDKit::RDMolConformer<const RDKit::RDMol> &conf, unsigned int iAtomId,
+    unsigned int jAtomId, unsigned int kAtomId);
+inline double getAngleDeg(const RDKit::RDMolConformer<const RDKit::RDMol> &conf,
+                          unsigned int iAtomId, unsigned int jAtomId,
+                          unsigned int kAtomId) {
+  return (180. / M_PI * getAngleRad(conf, iAtomId, jAtomId, kAtomId));
+}
+RDKIT_MOLTRANSFORMS_EXPORT void setAngleRad(
+    const RDKit::RDMolConformer<RDKit::RDMol> &conf, unsigned int iAtomId,
+    unsigned int jAtomId, unsigned int kAtomId, double value);
+inline void setAngleDeg(const RDKit::RDMolConformer<RDKit::RDMol> &conf,
+                        unsigned int iAtomId, unsigned int jAtomId,
+                        unsigned int kAtomId, double value) {
+  setAngleRad(conf, iAtomId, jAtomId, kAtomId, value / 180. * M_PI);
+}
+RDKIT_MOLTRANSFORMS_EXPORT double getDihedralRad(
+    const RDKit::RDMolConformer<const RDKit::RDMol> &conf, unsigned int iAtomId,
+    unsigned int jAtomId, unsigned int kAtomId, unsigned int lAtomId);
+inline double getDihedralDeg(
+    const RDKit::RDMolConformer<const RDKit::RDMol> &conf, unsigned int iAtomId,
+    unsigned int jAtomId, unsigned int kAtomId, unsigned int lAtomId) {
+  return (180. / M_PI *
+          getDihedralRad(conf, iAtomId, jAtomId, kAtomId, lAtomId));
+}
+RDKIT_MOLTRANSFORMS_EXPORT void setDihedralRad(
+    const RDKit::RDMolConformer<RDKit::RDMol> &conf, unsigned int iAtomId,
+    unsigned int jAtomId, unsigned int kAtomId, unsigned int lAtomId,
+    double value);
+inline void setDihedralDeg(const RDKit::RDMolConformer<RDKit::RDMol> &conf,
+                           unsigned int iAtomId, unsigned int jAtomId,
+                           unsigned int kAtomId, unsigned int lAtomId,
+                           double value) {
+  setDihedralRad(conf, iAtomId, jAtomId, kAtomId, lAtomId, value / 180. * M_PI);
+}
+//! @}
+#endif
 }  // namespace MolTransforms
 #endif

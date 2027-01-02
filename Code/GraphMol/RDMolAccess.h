@@ -27,6 +27,7 @@
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/RDMol.h>
+#include <GraphMol/RDMolConformer.h>
 #include <GraphMol/Rings.h>
 #include <GraphMol/RDMolSubstanceGroup.h>
 #include <GraphMol/new_canon.h>
@@ -80,38 +81,6 @@ class ConformerView {
   bool d_is3D = false;
 };
 
-//! A conformer of an RDMol by its index, to change unless \c Mol is const. It
-//! reads like a Conformer pointer.
-template <class Mol>
-class IndexedConformerView {
- public:
-  IndexedConformerView(Mol &mol, std::uint32_t index)
-      : d_positions(mol.getConformerPositionsByIndex(index)),
-        d_id(mol.getConformerId(index)),
-        d_is3D(mol.is3DConformerByIndex(index)) {}
-
-  const IndexedConformerView *operator->() const { return this; }
-
-  unsigned int getId() const { return d_id; }
-  bool is3D() const { return d_is3D; }
-  RDGeom::Point3D getAtomPos(unsigned int atomIdx) const {
-    return ConformerView(d_positions, d_is3D).getAtomPos(atomIdx);
-  }
-  void setAtomPos(unsigned int atomIdx, const RDGeom::Point3D &position) const
-    requires(!std::is_const_v<Mol>)
-  {
-    double *pos = d_positions + std::size_t(3) * atomIdx;
-    pos[0] = position.x;
-    pos[1] = position.y;
-    pos[2] = position.z;
-  }
-
- private:
-  std::conditional_t<std::is_const_v<Mol>, const double, double> *d_positions;
-  std::uint32_t d_id;
-  bool d_is3D;
-};
-
 //! Goes through the conformers of an RDMol by index, which, unlike an ID, is
 //! unique.
 template <class Mol>
@@ -120,7 +89,9 @@ class ConformerIterator {
   ConformerIterator(Mol &mol, std::uint32_t index)
       : d_mol(&mol), d_index(index) {}
 
-  IndexedConformerView<Mol> operator*() const { return {*d_mol, d_index}; }
+  RDMolConformer<Mol> operator*() const {
+    return RDMolConformer<Mol>::byIndex(*d_mol, d_index);
+  }
   ConformerIterator &operator++() {
     ++d_index;
     return *this;
@@ -403,7 +374,7 @@ class MolHandle<Mol> {
   }
 
   //! \name The conformers, to change unless the molecule is const, as
-  //! iterators to views
+  //! iterators to them
   //! @{
   RDKit::detail::ConformerIterator<Mol> beginConformers() const {
     return {mol(), 0};
@@ -414,21 +385,19 @@ class MolHandle<Mol> {
   //! @}
   //! The first conformer with the ID, to change. Throws ConformerException if
   //! there is no such conformer.
-  RDKit::detail::IndexedConformerView<Mol> editableConformer(
-      unsigned int confId) const
+  RDMolConformer<Mol> editableConformer(unsigned int confId) const
     requires(!std::is_const_v<Mol>)
   {
-    return {mol(), mol().findConformerIndex(static_cast<int32_t>(confId))};
+    return RDMolConformer<Mol>(mol(), static_cast<int>(confId));
   }
   //! Adds a conformer with every atom at the origin.
-  RDKit::detail::IndexedConformerView<Mol> addConformer(unsigned int confId,
-                                                        bool is3D) const
+  RDMolConformer<Mol> addConformer(unsigned int confId, bool is3D) const
     requires(!std::is_const_v<Mol>)
   {
     double *positions =
         mol().addConformer(static_cast<int32_t>(confId), is3D).second;
     std::fill_n(positions, std::size_t(3) * getNumAtoms(), 0.0);
-    return {mol(), mol().getNumConformers() - 1};
+    return RDMolConformer<Mol>::byIndex(mol(), mol().getNumConformers() - 1);
   }
   void clearConformers() const
     requires(!std::is_const_v<Mol>)
