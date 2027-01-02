@@ -794,9 +794,11 @@ void sanitizeMol(RDMol &mol, unsigned int &operationThatFailed,
   sanitizeMol(MolHandle(mol), operationThatFailed, sanitizeOps);
 }
 
-std::vector<std::unique_ptr<MolSanitizeException>> detectChemistryProblems(
-    const ROMol &imol, unsigned int sanitizeOps) {
-  RWMol mol(imol);
+namespace {
+//! Finds the problems in \c mol, which the search changes.
+template <class Mol>
+std::vector<std::unique_ptr<MolSanitizeException>> findChemistryProblems(
+    MolHandle<Mol> mol, unsigned int sanitizeOps) {
   std::vector<std::unique_ptr<MolSanitizeException>> res;
 
   // clear out any cached properties
@@ -812,7 +814,7 @@ std::vector<std::unique_ptr<MolSanitizeException>> detectChemistryProblems(
   // update computed properties on atoms and bonds:
   operation = SANITIZE_PROPERTIES;
   if (sanitizeOps & operation) {
-    for (auto &atom : mol.atoms()) {
+    for (auto atom : mol.atoms()) {
       try {
         bool strict = true;
         atom->updatePropertyCache(strict);
@@ -828,12 +830,24 @@ std::vector<std::unique_ptr<MolSanitizeException>> detectChemistryProblems(
   operation = SANITIZE_KEKULIZE;
   if (sanitizeOps & operation) {
     try {
-      kekulizeForSanitize(MolHandle(mol));
+      kekulizeForSanitize(mol);
     } catch (const MolSanitizeException &e) {
       res.emplace_back(e.copy());
     }
   }
   return res;
+}
+}  // namespace
+
+std::vector<std::unique_ptr<MolSanitizeException>> detectChemistryProblems(
+    const ROMol &mol, unsigned int sanitizeOps) {
+  RWMol copy(mol);
+  return findChemistryProblems(MolHandle(copy), sanitizeOps);
+}
+std::vector<std::unique_ptr<MolSanitizeException>> detectChemistryProblems(
+    const RDMol &mol, unsigned int sanitizeOps) {
+  RDMol copy(mol);
+  return findChemistryProblems(MolHandle(copy), sanitizeOps);
 }
 
 namespace {
@@ -1179,13 +1193,20 @@ template RDKIT_GRAPHMOL_EXPORT unsigned int getMolFragsWithQuery(
     std::map<unsigned int, std::unique_ptr<ROMol>> &molFrags,
     bool sanitizeFrags, const std::vector<unsigned int> *, bool);
 
-int getFormalCharge(const ROMol &mol) {
-  auto res = std::accumulate(mol.atoms().begin(), mol.atoms().end(), 0,
-                             [](int accum, const auto atom) {
-                               return accum + atom->getFormalCharge();
-                             });
+template <class Mol>
+int getFormalCharge(MolHandle<Mol> mol) {
+  int res = 0;
+  for (const auto atom : mol.atoms()) {
+    res += atom->getFormalCharge();
+  }
   return res;
-};
+}
+int getFormalCharge(const ROMol &mol) {
+  return getFormalCharge(MolHandle(mol));
+}
+int getFormalCharge(const RDMol &mol) {
+  return getFormalCharge(MolHandle(mol));
+}
 
 unsigned getNumAtomsWithDistinctProperty(const ROMol &mol,
                                          const std::string_view &prop) {

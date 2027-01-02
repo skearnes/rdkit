@@ -316,6 +316,36 @@ double *getDistanceMat(const ROMol &mol, const std::vector<int> &activeAtoms,
   return dMat;
 };
 
+namespace {
+//! Fills \c res, which holds the square of the number of atoms.
+template <class Mol>
+void fillAdjacencyMatrix(MolHandle<Mol> mol, bool useBO, int emptyVal,
+                         const boost::dynamic_bitset<> *bondsToUse,
+                         double *res) {
+  int nAts = mol.getNumAtoms();
+  std::fill(res, res + nAts * nAts, static_cast<double>(emptyVal));
+
+  for (const auto bond : mol.bonds()) {
+    if (bondsToUse && !(*bondsToUse)[bond->getIdx()]) {
+      continue;
+    }
+    if (!useBO) {
+      int beg = bond->getBeginAtomIdx();
+      int end = bond->getEndAtomIdx();
+      res[beg * nAts + end] = 1;
+      res[end * nAts + beg] = 1;
+    } else {
+      int begIdx = bond->getBeginAtomIdx();
+      int endIdx = bond->getEndAtomIdx();
+      const auto beg = mol.getAtomWithIdx(begIdx);
+      const auto end = mol.getAtomWithIdx(endIdx);
+      res[begIdx * nAts + endIdx] = bond->getValenceContrib(beg);
+      res[endIdx * nAts + begIdx] = bond->getValenceContrib(end);
+    }
+  }
+}
+}  // namespace
+
 // NOTE: do *not* delete results
 double *getAdjacencyMatrix(const ROMol &mol, bool useBO, int emptyVal,
                            bool force, const char *propNamePrefix,
@@ -349,33 +379,15 @@ double *getAdjacencyMatrix(const ROMol &mol, bool useBO, int emptyVal,
 
   int nAts = mol.getNumAtoms();
   auto *res = new double[nAts * nAts];
-  std::fill(res, res + nAts * nAts, static_cast<double>(emptyVal));
-
-  for (const auto bond : mol.bonds()) {
-    if (bondsToUse && !(*bondsToUse)[bond->getIdx()]) {
-      continue;
-    }
-    if (!useBO) {
-      int beg = bond->getBeginAtomIdx();
-      int end = bond->getEndAtomIdx();
-      res[beg * nAts + end] = 1;
-      res[end * nAts + beg] = 1;
-    } else {
-      int begIdx = bond->getBeginAtomIdx();
-      int endIdx = bond->getEndAtomIdx();
-      Atom const *beg = mol.getAtomWithIdx(begIdx);
-      Atom const *end = mol.getAtomWithIdx(endIdx);
-      res[begIdx * nAts + endIdx] = bond->getValenceContrib(beg);
-      res[endIdx * nAts + begIdx] = bond->getValenceContrib(end);
-    }
-  }
+  fillAdjacencyMatrix(MolHandle(mol), useBO, emptyVal, bondsToUse, res);
   sptr.reset(res);
   mol.setProp(propName, sptr, true);
 
   return res;
 };
 
-INT_LIST getShortestPath(const ROMol &mol, int aid1, int aid2) {
+template <class Mol>
+INT_LIST getShortestPath(MolHandle<Mol> mol, int aid1, int aid2) {
   int nats = mol.getNumAtoms();
   RANGE_CHECK(0, aid1, nats - 1);
   RANGE_CHECK(0, aid2, nats - 1);
@@ -389,25 +401,25 @@ INT_LIST getShortestPath(const ROMol &mol, int aid1, int aid2) {
 
   bfsQ.push_back(aid1);
   bool done = false;
-  ROMol::ADJ_ITER nbrIdx, endNbrs;
   while ((!done) && (bfsQ.size() > 0)) {
     int curAid = bfsQ.front();
-    boost::tie(nbrIdx, endNbrs) =
-        mol.getAtomNeighbors(mol.getAtomWithIdx(curAid));
-    while (!done && nbrIdx != endNbrs) {
-      switch (pred[*nbrIdx]) {
+    for (const auto nbr : mol.atomNeighbors(mol.getAtomWithIdx(curAid))) {
+      const unsigned int nbrIdx = nbr->getIdx();
+      switch (pred[nbrIdx]) {
         case -1:
-          pred[*nbrIdx] = curAid;
-          bfsQ.push_back(rdcast<int>(*nbrIdx));
+          pred[nbrIdx] = curAid;
+          bfsQ.push_back(rdcast<int>(nbrIdx));
           break;
         case -3:  // end found
-          pred[*nbrIdx] = curAid;
+          pred[nbrIdx] = curAid;
           done = true;
           break;
         default:  // already processed (or begin)
           break;
       }
-      ++nbrIdx;
+      if (done) {
+        break;
+      }
     }
     bfsQ.pop_front();
   }
@@ -428,6 +440,12 @@ INT_LIST getShortestPath(const ROMol &mol, int aid1, int aid2) {
     res.push_front(aid1);
   }
   return res;
+}
+INT_LIST getShortestPath(const ROMol &mol, int aid1, int aid2) {
+  return getShortestPath(MolHandle(mol), aid1, aid2);
+}
+INT_LIST getShortestPath(const RDMol &mol, int aid1, int aid2) {
+  return getShortestPath(MolHandle(mol), aid1, aid2);
 }
 
 double *get3DDistanceMat(const ROMol &mol, int confId, bool useAtomWts,
@@ -477,6 +495,15 @@ std::vector<double> getDistanceMat(const RDMol &mol, bool useBO,
   fillDistanceMat(MolHandle(mol), useBO, useAtomWts, distances.data(),
                   paths.data());
   return distances;
+}
+
+std::vector<double> getAdjacencyMatrix(
+    const RDMol &mol, bool useBO, int emptyVal,
+    const boost::dynamic_bitset<> *bondsToUse) {
+  const std::size_t numAtoms = mol.getNumAtoms();
+  std::vector<double> res(numAtoms * numAtoms);
+  fillAdjacencyMatrix(MolHandle(mol), useBO, emptyVal, bondsToUse, res.data());
+  return res;
 }
 
 std::vector<double> get3DDistanceMat(const RDMol &mol, int confId,

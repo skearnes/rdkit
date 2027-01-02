@@ -9,9 +9,12 @@
 //
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/unique_ptr.h>
 #include <nanobind/stl/vector.h>
 
+#include <GraphMol/Bridgeheads.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/GenericGroups/GenericGroups.h>
 #include <GraphMol/MolOps.h>
@@ -20,6 +23,7 @@
 #include <GraphMol/Atropisomers.h>
 #include <RDBoost/Wrap_nb.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -38,6 +42,16 @@ namespace RDKit::python {
 namespace {
 
 using RingList = std::vector<std::vector<int>>;
+
+//! Returns a tuple of the values.
+template <class Values>
+nb::tuple newTuple(Values values) {
+  nb::list res;
+  for (auto &value : values) {
+    res.append(std::move(value));
+  }
+  return nb::tuple(res);
+}
 
 //! Binds a function that changes a molecule in place and takes only the
 //! molecule, under v1's name.
@@ -484,6 +498,135 @@ void defineMatrices(nb::module_ &m) {
       "are 1e8 apart. The matrix is computed on each call and not stored on "
       "the molecule, so force and prefix, which name v1's stored matrix, "
       "change nothing.");
+  m.def(
+      "Get3DDistanceMatrix",
+      [](MolHolder &holder, int confId, bool useAtomWts, bool,
+         const std::string &) {
+        auto [distances, numAtoms] =
+            readMol(holder, [confId, useAtomWts](const RDMol &mol) {
+              return std::pair(
+                  MolOps::get3DDistanceMat(mol, confId, useAtomWts),
+                  std::size_t(mol.getNumAtoms()));
+            });
+        return newArray<double, 2>(std::move(distances), {numAtoms, numAtoms});
+      },
+      "mol"_a, "confId"_a = -1, "useAtomWts"_a = false, "force"_a = false,
+      "prefix"_a = "",
+      "Returns the distances between the atoms of a conformer as a (numAtoms, "
+      "numAtoms) array, as v1's Get3DDistanceMatrix does. useAtomWts, force, "
+      "and prefix are as for GetDistanceMatrix.");
+  m.def(
+      "GetAdjacencyMatrix",
+      [](MolHolder &holder, bool useBO, int emptyVal, bool,
+         const std::string &) {
+        auto [matrix, numAtoms] =
+            readMol(holder, [useBO, emptyVal](const RDMol &mol) {
+              return std::pair(MolOps::getAdjacencyMatrix(mol, useBO, emptyVal),
+                               std::size_t(mol.getNumAtoms()));
+            });
+        const std::array<std::size_t, 2> shape{numAtoms, numAtoms};
+        if (useBO) {
+          return nb::cast(newArray<double, 2>(std::move(matrix), shape));
+        }
+        return nb::cast(newArray<int, 2>(
+            std::vector<int>(matrix.begin(), matrix.end()), shape));
+      },
+      "mol"_a, "useBO"_a = false, "emptyVal"_a = 0, "force"_a = false,
+      "prefix"_a = "",
+      "Returns the adjacency matrix as a (numAtoms, numAtoms) array, as v1's "
+      "GetAdjacencyMatrix does.\n\n"
+      "Entries for bonded atoms are 1, in an array of ints, or with useBO the "
+      "bond's contribution to the atom's valence, in an array of floats. Other "
+      "entries are emptyVal. force and prefix are as for GetDistanceMatrix.");
+}
+
+nb::tuple getShortestPath(MolHolder &holder, int aid1, int aid2) {
+  const auto path = readMol(holder, [aid1, aid2](const RDMol &mol) {
+    const int numAtoms = mol.getNumAtoms();
+    if (aid1 < 0 || aid1 >= numAtoms || aid2 < 0 || aid2 >= numAtoms) {
+      throw ValueErrorException("bad atom index");
+    }
+    return MolOps::getShortestPath(mol, aid1, aid2);
+  });
+  return newTuple(path);
+}
+
+nb::tuple detectChemistryProblems(MolHolder &holder, unsigned int sanitizeOps) {
+  return newTuple(readMol(holder, [sanitizeOps](const RDMol &mol) {
+    return MolOps::detectChemistryProblems(mol, sanitizeOps);
+  }));
+}
+
+//! Binds functions that only read the molecule.
+void defineMoleculeQueries(nb::module_ &m) {
+  m.def(
+      "GetFormalCharge",
+      [](MolHolder &holder) {
+        return readMol(holder, [](const RDMol &mol) {
+          return MolOps::getFormalCharge(mol);
+        });
+      },
+      "mol"_a, "Returns the sum of the atoms' formal charges.");
+  m.def("GetShortestPath", &getShortestPath, "mol"_a, "aid1"_a, "aid2"_a,
+        "Returns the indices of the atoms on a shortest path between two "
+        "different atoms, from aid1 to aid2, or an empty tuple if no path "
+        "joins them.");
+  m.def("DetectChemistryProblems", &detectChemistryProblems, "mol"_a,
+        "sanitizeOps"_a = RDKit::MolOps::SANITIZE_ALL,
+        "Returns the problems that sanitization would raise for valences and "
+        "kekulization, all of them rather than the first, and leaves the "
+        "molecule as it is.");
+  m.def(
+      "FindBridgeheads",
+      [](MolHolder &holder, const std::vector<unsigned int> &onlyWithAtoms) {
+        return readMol(holder, [&onlyWithAtoms](const RDMol &mol) {
+          return MolOps::findBridgeheads(mol, onlyWithAtoms);
+        });
+      },
+      "mol"_a, "onlyWithAtoms"_a = nb::list(),
+      "Returns the pairs of bridgehead atoms and of rings that share them, as "
+      "v1's FindBridgeheads does. onlyWithAtoms limits them to pairs with at "
+      "least one of these atoms. Finds the rings if they are not known, "
+      "without storing them on the molecule.");
+  m.def(
+      "FindBridgeheadAtoms",
+      [](MolHolder &holder, const std::vector<unsigned int> &onlyWithAtoms) {
+        return readMol(holder, [&onlyWithAtoms](const RDMol &mol) {
+          return MolOps::findBridgeheadAtoms(mol, onlyWithAtoms);
+        });
+      },
+      "mol"_a, "onlyWithAtoms"_a = nb::list(),
+      "Returns the indices of the bridgehead atoms, or of those in "
+      "onlyWithAtoms. Finds the rings as FindBridgeheads does.");
+  m.def(
+      "FindMesoCenters",
+      [](MolHolder &holder, bool includeIsotopes, bool includeAtomMaps) {
+        return newTuple(readMol(
+            holder, [includeIsotopes, includeAtomMaps](const RDMol &mol) {
+              return Chirality::findMesoCenters(mol, includeIsotopes,
+                                                includeAtomMaps);
+            }));
+      },
+      "mol"_a, "includeIsotopes"_a = true, "includeAtomMaps"_a = false,
+      "Returns the pairs of atoms that are meso centers of each other, as v1's "
+      "FindMesoCenters does, without setting v1's _mesoOtherAtom properties.");
+  m.def(
+      "CountAtomElec",
+      [](AtomHandle &atom) {
+        return readHandle(atom, [](const RDMol &mol, uint32_t index) {
+          return MolOps::countAtomElec(mol, index);
+        });
+      },
+      "atom"_a,
+      "Returns the number of electrons the atom can donate for aromaticity.");
+  m.def(
+      "AtomHasConjugatedBond",
+      [](AtomHandle &atom) {
+        return readHandle(atom, [](const RDMol &mol, uint32_t index) {
+          return MolOps::atomHasConjugatedBond(mol, index);
+        });
+      },
+      "atom"_a, "Returns whether one of the atom's bonds is conjugated.");
 }
 
 }  // namespace
@@ -495,8 +638,8 @@ NB_MODULE(rdmolops, m) {
   nb::module_::import_("rdkit.V2.Chem.rdchem");
   RDKit::python::addV1Types(
       m, "rdkit.Chem.rdmolops",
-      {"AddHsParameters", "AromaticityModel", "RemoveHsParameters",
-       "SanitizeFlags", "SymmetrizeSSSRAlgorithm"});
+      {"AddHsParameters", "AromaticityModel", "Bridgehead",
+       "RemoveHsParameters", "SanitizeFlags", "SymmetrizeSSSRAlgorithm"});
   RDKit::python::defineSanitization(m);
   RDKit::python::defineRings(m);
   RDKit::python::defineHydrogens(m);
@@ -504,4 +647,5 @@ NB_MODULE(rdmolops, m) {
   RDKit::python::defineStereoGroupFunctions(m);
   RDKit::python::defineGenericGroups(m);
   RDKit::python::defineMatrices(m);
+  RDKit::python::defineMoleculeQueries(m);
 }

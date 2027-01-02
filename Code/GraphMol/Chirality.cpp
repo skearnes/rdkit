@@ -4189,13 +4189,13 @@ void simplifyEnhancedStereo(ROMol &mol, bool removeAffectedStereoGroups) {
   }
 }
 
+template <class Mol>
 std::vector<std::pair<unsigned int, unsigned int>> findMesoCenters(
-    const ROMol &mol, bool includeIsotopes, bool includeAtomMaps) {
+    MolHandle<Mol> mol, bool includeIsotopes, bool includeAtomMaps) {
   std::vector<std::pair<unsigned int, unsigned int>> res;
   boost::dynamic_bitset<> specifiedChiralAts(mol.getNumAtoms());
   std::vector<unsigned int> ringStereoAts(mol.getNumAtoms(), mol.getNumAtoms());
   for (const auto atom : mol.atoms()) {
-    atom->clearProp(common_properties::_mesoOtherAtom);
     if (atom->getChiralTag() > Atom::ChiralType::CHI_UNSPECIFIED) {
       specifiedChiralAts.set(atom->getIdx(), 1);
     }
@@ -4220,14 +4220,14 @@ std::vector<std::pair<unsigned int, unsigned int>> findMesoCenters(
   const bool useNonStereoRanks = false;
   bool includeChirality = true;
   std::vector<unsigned int> chiralRanks;
-  Canon::rankMolAtoms(mol, chiralRanks, breakTies, includeChirality,
-                      includeIsotopes, includeAtomMaps, includeChiralPresence,
-                      includeStereoGroups, useNonStereoRanks);
+  mol.rankMolAtoms(chiralRanks, breakTies, includeChirality, includeIsotopes,
+                   includeAtomMaps, includeChiralPresence, includeStereoGroups,
+                   useNonStereoRanks);
   includeChirality = false;
   std::vector<unsigned int> presenceRanks;
-  Canon::rankMolAtoms(mol, presenceRanks, breakTies, includeChirality,
-                      includeIsotopes, includeAtomMaps, includeChiralPresence,
-                      includeStereoGroups, useNonStereoRanks);
+  mol.rankMolAtoms(presenceRanks, breakTies, includeChirality, includeIsotopes,
+                   includeAtomMaps, includeChiralPresence, includeStereoGroups,
+                   useNonStereoRanks);
   for (auto i = 0u; i < mol.getNumAtoms(); ++i) {
     if (!specifiedChiralAts[i]) {
       continue;
@@ -4256,7 +4256,15 @@ std::vector<std::pair<unsigned int, unsigned int>> findMesoCenters(
       }
     }
   }
-
+  return res;
+}
+std::vector<std::pair<unsigned int, unsigned int>> findMesoCenters(
+    const ROMol &mol, bool includeIsotopes, bool includeAtomMaps) {
+  for (const auto atom : mol.atoms()) {
+    atom->clearProp(common_properties::_mesoOtherAtom);
+  }
+  const auto res =
+      findMesoCenters(MolHandle(mol), includeIsotopes, includeAtomMaps);
   for (const auto &[i, j] : res) {
     mol.getAtomWithIdx(i)->setProp<unsigned int>(
         common_properties::_mesoOtherAtom, j);
@@ -4264,6 +4272,10 @@ std::vector<std::pair<unsigned int, unsigned int>> findMesoCenters(
         common_properties::_mesoOtherAtom, i);
   }
   return res;
+}
+std::vector<std::pair<unsigned int, unsigned int>> findMesoCenters(
+    const RDMol &mol, bool includeIsotopes, bool includeAtomMaps) {
+  return findMesoCenters(MolHandle(mol), includeIsotopes, includeAtomMaps);
 }
 
 }  // namespace Chirality

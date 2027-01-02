@@ -65,6 +65,8 @@ RDKIT_GRAPHMOL_EXPORT int countAtomElec(const RDMol &mol, unsigned int atomIdx);
 
 //! sums up all atomic formal charges and returns the result
 RDKIT_GRAPHMOL_EXPORT int getFormalCharge(const ROMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT int getFormalCharge(const RDMol &mol);
 
 //! returns whether or not the given Atom is involved in a conjugated bond
 RDKIT_GRAPHMOL_EXPORT bool atomHasConjugatedBond(const Atom *at);
@@ -685,6 +687,10 @@ RDKIT_GRAPHMOL_EXPORT void sanitizeMol(RDMol &mol);
 RDKIT_GRAPHMOL_EXPORT
 std::vector<std::unique_ptr<MolSanitizeException>> detectChemistryProblems(
     const ROMol &mol, unsigned int sanitizeOps = SanitizeFlags::SANITIZE_ALL);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT
+std::vector<std::unique_ptr<MolSanitizeException>> detectChemistryProblems(
+    const RDMol &mol, unsigned int sanitizeOps = SanitizeFlags::SANITIZE_ALL);
 
 //! Possible aromaticity models
 /*!
@@ -1173,6 +1179,11 @@ RDKIT_GRAPHMOL_EXPORT double *getAdjacencyMatrix(
     const ROMol &mol, bool useBO = false, int emptyVal = 0, bool force = false,
     const char *propNamePrefix = nullptr,
     const boost::dynamic_bitset<> *bondsToUse = nullptr);
+//! \overload
+/// Computes the matrix on each call and stores nothing on the molecule
+RDKIT_GRAPHMOL_EXPORT std::vector<double> getAdjacencyMatrix(
+    const RDMol &mol, bool useBO = false, int emptyVal = 0,
+    const boost::dynamic_bitset<> *bondsToUse = nullptr);
 
 //! Computes the molecule's topological distance matrix
 /*!
@@ -1278,6 +1289,9 @@ RDKIT_GRAPHMOL_EXPORT std::vector<double> get3DDistanceMat(
 
 */
 RDKIT_GRAPHMOL_EXPORT std::list<int> getShortestPath(const ROMol &mol, int aid1,
+                                                     int aid2);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT std::list<int> getShortestPath(const RDMol &mol, int aid1,
                                                      int aid2);
 
 //! @}

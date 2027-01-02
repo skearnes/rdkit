@@ -182,15 +182,23 @@ std::vector<Bridgehead> findBridgeheads(
   return bridgeheadFinder(MolHandle(mol), mol.getRingInfo(), onlyWithAtoms);
 }
 
-std::vector<unsigned int> findBridgeheadAtoms(
-    const ROMol &mol, const std::vector<unsigned int> &onlyWithAtoms) {
-  // We can find all of the bridgehead atoms with only the SSSR rings, we don't
-  // need the symmetric set
-  if (!mol.getRingInfo()->isSssrOrBetter()) {
-    MolOps::findSSSR(mol);
+std::vector<Bridgehead> findBridgeheads(
+    const RDMol &mol, const std::vector<unsigned int> &onlyWithAtoms) {
+  RingInfo found;
+  const RingInfo *rings = &mol.getRingInfo();
+  if (!rings->isSymmSssr()) {
+    symmetrizeSSSR(mol, found);
+    rings = &found;
   }
-  auto bridgeheads =
-      bridgeheadFinder(MolHandle(mol), mol.getRingInfo(), onlyWithAtoms);
+  return bridgeheadFinder(MolHandle(mol), rings, onlyWithAtoms);
+}
+
+namespace {
+//! Returns the bridgehead atoms in \c bridgeheads that are in
+//! \c onlyWithAtoms, if it has any.
+std::vector<unsigned int> bridgeheadAtomsIn(
+    const std::vector<Bridgehead> &bridgeheads,
+    const std::vector<unsigned int> &onlyWithAtoms) {
   std::set<unsigned int> bridgeheadAtoms;
   for (const auto &bh : bridgeheads) {
     if (!onlyWithAtoms.empty()) {
@@ -208,6 +216,30 @@ std::vector<unsigned int> findBridgeheadAtoms(
   std::vector<unsigned int> result(bridgeheadAtoms.begin(),
                                    bridgeheadAtoms.end());
   return result;
+}
+}  // namespace
+
+std::vector<unsigned int> findBridgeheadAtoms(
+    const ROMol &mol, const std::vector<unsigned int> &onlyWithAtoms) {
+  // We can find all of the bridgehead atoms with only the SSSR rings, we don't
+  // need the symmetric set
+  if (!mol.getRingInfo()->isSssrOrBetter()) {
+    MolOps::findSSSR(mol);
+  }
+  return bridgeheadAtomsIn(
+      bridgeheadFinder(MolHandle(mol), mol.getRingInfo(), onlyWithAtoms),
+      onlyWithAtoms);
+}
+std::vector<unsigned int> findBridgeheadAtoms(
+    const RDMol &mol, const std::vector<unsigned int> &onlyWithAtoms) {
+  RingInfo found;
+  const RingInfo *rings = &mol.getRingInfo();
+  if (!rings->isSssrOrBetter()) {
+    symmetrizeSSSR(mol, found);
+    rings = &found;
+  }
+  return bridgeheadAtomsIn(
+      bridgeheadFinder(MolHandle(mol), rings, onlyWithAtoms), onlyWithAtoms);
 }
 
 }  // namespace MolOps

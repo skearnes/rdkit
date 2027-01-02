@@ -574,6 +574,12 @@ RDKIT_GRAPHMOL_EXPORT void simplifyEnhancedStereo(
 RDKIT_GRAPHMOL_EXPORT std::vector<std::pair<unsigned int, unsigned int>>
 findMesoCenters(const ROMol &mol, bool includeIsotopes = true,
                 bool includeAtomMaps = false);
+//! \overload
+/// Only returns the centers, where ROMol's also sets each one's
+/// _mesoOtherAtom property to the other's index
+RDKIT_GRAPHMOL_EXPORT std::vector<std::pair<unsigned int, unsigned int>>
+findMesoCenters(const RDMol &mol, bool includeIsotopes = true,
+                bool includeAtomMaps = false);
 
 }  // namespace Chirality
 }  // namespace RDKit
