@@ -1477,6 +1477,7 @@ TEST_CASE("Property registry") {
     CHECK(res[0] == calcChi2v(*mol));
     CHECK(res[1] == calcChi2n(*mol));
   }
+#ifdef RDK_HAS_EIGEN3
   SECTION("property versions") {
     Properties props({"exactmw", "tpsa", "BCUT2D_MWHI"});
     CHECK(props.getPropertyVersions() ==
@@ -1500,6 +1501,7 @@ TEST_CASE("Property registry") {
         makePropertyRangeQuery("fr_amide", 0.5, 1.5));
     CHECK(query->Match(*mol));
   }
+#endif
   SECTION("failures give the failure value") {
     struct Failing : public PropertyFunctor {
       Failing() : PropertyFunctor("_testAlwaysFails", "1.0.0") {}
