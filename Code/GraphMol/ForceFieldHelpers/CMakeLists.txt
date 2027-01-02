@@ -21,8 +21,8 @@ rdkit_catch_test(forceFieldHelpersCatch catch_tests.cpp
 LINK_LIBRARIES MolTransforms ForceFieldHelpers SmilesParse FileParsers ForceField )
 
 rdkit_catch_test(rdmolForceFieldHelpersCatch catch_rdmol_force_fields.cpp
-                 LINK_LIBRARIES DistGeomHelpers ForceFieldHelpers SmilesParse
-                 threadsTagCatch)
+                 LINK_LIBRARIES DistGeomHelpers FileParsers ForceFieldHelpers
+                 SmilesParse threadsTagCatch)
 
 add_subdirectory(MMFF)
 add_subdirectory(UFF)

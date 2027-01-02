@@ -15,6 +15,7 @@
 #include <GraphMol/RDMolConformer.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
+#include <GraphMol/ForceFieldHelpers/TorsionBonds.h>
 
 #include <ForceField/ForceField.h>
 #include <ForceField/UFF/Params.h>
@@ -529,33 +530,6 @@ const ROMol *DefaultTorsionBondSmarts::query() {
 }
 
 namespace {
-//! Every match of the SMARTS for the bonds of torsions.
-std::vector<MatchVectType> findTorsionBonds(
-    const ROMol &mol, const std::string &torsionBondSmarts) {
-  std::vector<MatchVectType> matchVect;
-  const ROMol *defaultQuery = DefaultTorsionBondSmarts::query();
-  const ROMol *query = (torsionBondSmarts == DefaultTorsionBondSmarts::string())
-                           ? defaultQuery
-                           : SmartsToMol(torsionBondSmarts);
-  TEST_ASSERT(query);
-  SubstructMatch(mol, *query, matchVect);
-  if (query != defaultQuery) {
-    delete query;
-  }
-  return matchVect;
-}
-std::vector<MatchVectType> findTorsionBonds(
-    const RDMol &mol, const std::string &torsionBondSmarts) {
-  static const std::unique_ptr<const RDMol> defaultQuery =
-      v2::SmilesParse::RDMolFromSmarts(DefaultTorsionBondSmarts::string());
-  if (torsionBondSmarts == DefaultTorsionBondSmarts::string()) {
-    return SubstructMatch(mol, *defaultQuery);
-  }
-  const auto query = v2::SmilesParse::RDMolFromSmarts(torsionBondSmarts);
-  TEST_ASSERT(query);
-  return SubstructMatch(mol, *query);
-}
-
 // ------------------------------------------------------------------------
 //
 //
@@ -569,7 +543,9 @@ void addTorsions(MolHandle<Mol> mol, const AtomicParamVect &params,
   PRECONDITION(field, "bad forcefield");
 
   // find all of the torsion bonds:
-  for (const auto &match : findTorsionBonds(mol, torsionBondSmarts)) {
+  for (const auto &match :
+       ForceFieldsHelper::findTorsionBonds<DefaultTorsionBondSmarts>(
+           mol, torsionBondSmarts)) {
     TEST_ASSERT(match.size() == 2);
     int idx1 = match[0].second;
     int idx2 = match[1].second;

@@ -11,17 +11,23 @@
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
+#include <nanobind/stl/string.h>
+#include <nanobind/stl/tuple.h>
 #include <nanobind/stl/unique_ptr.h>
 #include <nanobind/stl/vector.h>
 
 #include <ForceField/AngleConstraint.h>
 #include <ForceField/DistanceConstraint.h>
 #include <ForceField/ForceField.h>
+#include <ForceField/MMFF/Params.h>
 #include <ForceField/PositionConstraint.h>
 #include <ForceField/TorsionConstraint.h>
 #include <ForceField/UFF/Params.h>
 #include <Geometry/point.h>
 #include <GraphMol/ForceFieldHelpers/FFConvenience.h>
+#include <GraphMol/ForceFieldHelpers/MMFF/AtomTyper.h>
+#include <GraphMol/ForceFieldHelpers/MMFF/Builder.h>
+#include <GraphMol/ForceFieldHelpers/MMFF/MMFF.h>
 #include <GraphMol/ForceFieldHelpers/UFF/AtomTyper.h>
 #include <GraphMol/ForceFieldHelpers/UFF/Builder.h>
 #include <GraphMol/ForceFieldHelpers/UFF/UFF.h>
@@ -34,6 +40,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -440,6 +447,318 @@ Returns:
       "Waals energy of two atoms, or None without parameters.");
 }
 
+//! The C++ properties, whose own class is v1's in Python. They need the GIL.
+struct PyMMFFMolProperties : MMFF::MMFFMolProperties {
+  using MMFF::MMFFMolProperties::MMFFMolProperties;
+};
+
+void defineMMFFMolProperties(nb::module_ &m) {
+  using Properties = PyMMFFMolProperties;
+  nb::class_<Properties> cls(
+      m, "MMFFMolProperties",
+      R"DOC(The MMFF atom types and charges of a v2 Mol, and what its force field has.
+
+MMFFGetMoleculeProperties returns one. It holds no reference to the molecule,
+which the methods with a mol argument need.)DOC");
+  cls.def(
+         "GetMMFFAtomType",
+         [](const Properties &self, unsigned int idx) -> unsigned int {
+           return self.getMMFFAtomType(idx);
+         },
+         "idx"_a, "Returns the MMFF type of an atom.")
+      .def("GetMMFFFormalCharge", &Properties::getMMFFFormalCharge, "idx"_a,
+           "Returns the formal charge that MMFF gives an atom.")
+      .def("GetMMFFPartialCharge", &Properties::getMMFFPartialCharge, "idx"_a,
+           "Returns the partial charge that MMFF gives an atom.")
+      .def(
+          "GetMMFFBondStretchParams",
+          [](const Properties &self, MolHolder &holder, unsigned int idx1,
+             unsigned int idx2) {
+            unsigned int type = 0;
+            return findParams<ForceFields::MMFF::MMFFBond>(
+                holder,
+                [&](const auto &mol, auto &params) {
+                  return self.getMMFFBondStretchParams(mol, idx1, idx2, type,
+                                                       params);
+                },
+                [&](const auto &params) {
+                  return std::tuple(type, params.kb, params.r0);
+                });
+          },
+          "mol"_a, "idx1"_a, "idx2"_a,
+          "Returns the MMFF type, force constant kb, and length r0 of a bond, "
+          "or None without a bond or parameters.")
+      .def(
+          "GetMMFFAngleBendParams",
+          [](const Properties &self, MolHolder &holder, unsigned int idx1,
+             unsigned int idx2, unsigned int idx3) {
+            unsigned int type = 0;
+            return findParams<ForceFields::MMFF::MMFFAngle>(
+                holder,
+                [&](const auto &mol, auto &params) {
+                  return self.getMMFFAngleBendParams(mol, idx1, idx2, idx3,
+                                                     type, params);
+                },
+                [&](const auto &params) {
+                  return std::tuple(type, params.ka, params.theta0);
+                });
+          },
+          "mol"_a, "idx1"_a, "idx2"_a, "idx3"_a,
+          "Returns the MMFF type, force constant ka, and angle theta0, in "
+          "degrees, of two bonds, or None without the bonds or parameters.")
+      .def(
+          "GetMMFFStretchBendParams",
+          [](const Properties &self, MolHolder &holder, unsigned int idx1,
+             unsigned int idx2, unsigned int idx3) {
+            unsigned int type = 0;
+            return findParams<ForceFields::MMFF::MMFFStbn>(
+                holder,
+                [&](const auto &mol, auto &params) {
+                  ForceFields::MMFF::MMFFBond bonds[2];
+                  ForceFields::MMFF::MMFFAngle angle;
+                  return self.getMMFFStretchBendParams(
+                      mol, idx1, idx2, idx3, type, params, bonds, angle);
+                },
+                [&](const auto &params) {
+                  return std::tuple(type, params.kbaIJK, params.kbaKJI);
+                });
+          },
+          "mol"_a, "idx1"_a, "idx2"_a, "idx3"_a,
+          "Returns the MMFF type and the force constants kbaIJK and kbaKJI of "
+          "the stretch-bend term of two bonds, or None without the bonds or "
+          "parameters.")
+      .def(
+          "GetMMFFTorsionParams",
+          [](const Properties &self, MolHolder &holder, unsigned int idx1,
+             unsigned int idx2, unsigned int idx3, unsigned int idx4) {
+            unsigned int type = 0;
+            return findParams<ForceFields::MMFF::MMFFTor>(
+                holder,
+                [&](const auto &mol, auto &params) {
+                  return self.getMMFFTorsionParams(mol, idx1, idx2, idx3, idx4,
+                                                   type, params);
+                },
+                [&](const auto &params) {
+                  return std::tuple(type, params.V1, params.V2, params.V3);
+                });
+          },
+          "mol"_a, "idx1"_a, "idx2"_a, "idx3"_a, "idx4"_a,
+          "Returns the MMFF type and the constants V1, V2, and V3 of a "
+          "torsion, or None without its bonds or parameters.")
+      .def(
+          "GetMMFFOopBendParams",
+          [](const Properties &self, MolHolder &holder, unsigned int idx1,
+             unsigned int idx2, unsigned int idx3, unsigned int idx4) {
+            return findParams<ForceFields::MMFF::MMFFOop>(
+                holder,
+                [&](const auto &mol, auto &params) {
+                  return self.getMMFFOopBendParams(mol, idx1, idx2, idx3, idx4,
+                                                   params);
+                },
+                [](const auto &params) { return params.koop; });
+          },
+          "mol"_a, "idx1"_a, "idx2"_a, "idx3"_a, "idx4"_a,
+          "Returns the force constant koop of the out-of-plane bending of the "
+          "atom idx2, which has bonds to the others, or None without the bonds "
+          "or parameters.")
+      .def(
+          "GetMMFFVdWParams",
+          [](const Properties &self, unsigned int idx1, unsigned int idx2)
+              -> std::optional<std::tuple<double, double, double, double>> {
+            ForceFields::MMFF::MMFFVdWRijstarEps params;
+            if (!self.getMMFFVdWParams(idx1, idx2, params)) {
+              return std::nullopt;
+            }
+            return std::tuple(params.R_ij_starUnscaled, params.epsilonUnscaled,
+                              params.R_ij_star, params.epsilon);
+          },
+          "idx1"_a, "idx2"_a,
+          "Returns R_ij_starUnscaled, epsilonUnscaled, R_ij_star, and epsilon, "
+          "the distance and depth of the minimum of the van der Waals energy "
+          "of two atoms before and after MMFF scales them for hydrogen bonds, "
+          "or None without parameters.")
+      .def("SetMMFFDielectricModel", &Properties::setMMFFDielectricModel,
+           "dielModel"_a = 1,
+           "Makes the dielectric constant the same at all distances (1) or "
+           "proportional to the distance (2).")
+      .def("GetMMFFDielectricModel", &Properties::getMMFFDielectricModel,
+           "Returns the dielectric model, as SetMMFFDielectricModel takes it.")
+      .def("SetMMFFDielectricConstant", &Properties::setMMFFDielectricConstant,
+           "dielConst"_a = 1.0, "Sets the dielectric constant.")
+      .def("GetMMFFDielectricConstant", &Properties::getMMFFDielectricConstant,
+           "Returns the dielectric constant.")
+      .def("SetMMFFVariant", &Properties::setMMFFVariant,
+           "mmffVariant"_a = "MMFF94",
+           "Sets the variant of MMFF, \"MMFF94\" or \"MMFF94s\".")
+      .def("GetMMFFVariant", &Properties::getMMFFVariant,
+           "Returns the variant of MMFF, \"MMFF94\" or \"MMFF94s\".")
+      .def("SetMMFFVerbosity", &Properties::setMMFFVerbosity, "verbosity"_a = 0,
+           "Sets what building a force field prints: nothing (0), the energy "
+           "of each kind of term (1), or also each term (2).");
+
+  // the kinds of terms, each with a method that turns it on or off
+  const auto defineTerm = [&](const std::string &name, auto set, auto get,
+                              const std::string &description) {
+    cls.def(("SetMMFF" + name + "Term").c_str(), set, "state"_a = true,
+            ("Sets whether the force field has " + description + ".").c_str())
+        .def(("GetMMFF" + name + "Term").c_str(), get,
+             ("Returns whether the force field has " + description + ".")
+                 .c_str());
+  };
+  defineTerm("Bond", &Properties::setMMFFBondTerm, &Properties::getMMFFBondTerm,
+             "bond stretching terms");
+  defineTerm("Angle", &Properties::setMMFFAngleTerm,
+             &Properties::getMMFFAngleTerm, "angle bending terms");
+  defineTerm("StretchBend", &Properties::setMMFFStretchBendTerm,
+             &Properties::getMMFFStretchBendTerm, "stretch-bend terms");
+  defineTerm("Oop", &Properties::setMMFFOopTerm, &Properties::getMMFFOopTerm,
+             "out-of-plane bending terms");
+  defineTerm("Torsion", &Properties::setMMFFTorsionTerm,
+             &Properties::getMMFFTorsionTerm, "torsion terms");
+  defineTerm("VdW", &Properties::setMMFFVdWTerm, &Properties::getMMFFVdWTerm,
+             "van der Waals terms");
+  defineTerm("Ele", &Properties::setMMFFEleTerm, &Properties::getMMFFEleTerm,
+             "electrostatic terms");
+}
+
+void defineMMFF(nb::module_ &m) {
+  defineMMFFMolProperties(m);
+
+  m.def(
+      "MMFFOptimizeMolecule",
+      [](MolHolder &holder, const std::string &mmffVariant, int maxIters,
+         double nonBondedThresh, int confId, bool ignoreInterfragInteractions) {
+        return writeMol(holder, [&](RDMol &mol) {
+          return MMFF::MMFFOptimizeMolecule(mol, maxIters, mmffVariant,
+                                            nonBondedThresh, confId,
+                                            ignoreInterfragInteractions)
+              .first;
+        });
+      },
+      "mol"_a, "mmffVariant"_a = "MMFF94", "maxIters"_a = 200,
+      "nonBondedThresh"_a = 100.0, "confId"_a = -1,
+      "ignoreInterfragInteractions"_a = true,
+      R"DOC(Optimizes a conformer with MMFF.
+
+As in v1, the molecule's aromaticity becomes MMFF's.
+
+Args:
+    mol: the v2 Mol.
+    mmffVariant: "MMFF94" or "MMFF94s".
+    maxIters: how many iterations the minimization may take.
+    nonBondedThresh: leaves out the van der Waals and electrostatic interactions
+        of atoms that are farther apart than this.
+    confId: the conformer's ID, or -1 for the first one.
+    ignoreInterfragInteractions: leaves out these interactions between
+        fragments.
+
+Returns:
+    0 if the optimization converged, 1 if it needs more iterations, and -1 if
+    MMFF has no types for some of the atoms.
+
+Raises:
+    ConformerException: if the molecule has no conformer with the ID.)DOC");
+
+  m.def(
+      "MMFFOptimizeMoleculeConfs",
+      [](MolHolder &holder, int numThreads, int maxIters,
+         const std::string &mmffVariant, double nonBondedThresh,
+         bool ignoreInterfragInteractions) {
+        return writeMol(holder, [&](RDMol &mol) {
+          std::vector<std::pair<int, double>> res;
+          MMFF::MMFFOptimizeMoleculeConfs(mol, res, numThreads, maxIters,
+                                          mmffVariant, nonBondedThresh,
+                                          ignoreInterfragInteractions);
+          return res;
+        });
+      },
+      "mol"_a, "numThreads"_a = 1, "maxIters"_a = 200,
+      "mmffVariant"_a = "MMFF94", "nonBondedThresh"_a = 100.0,
+      "ignoreInterfragInteractions"_a = true,
+      R"DOC(Optimizes each of a molecule's conformers with MMFF.
+
+Args:
+    mol: the v2 Mol.
+    numThreads: how many threads to use, or 0 for as many as the system has.
+    maxIters, mmffVariant, nonBondedThresh, ignoreInterfragInteractions: as for
+        MMFFOptimizeMolecule. The first conformer decides which atoms are within
+        nonBondedThresh.
+
+Returns:
+    A tuple for each conformer, with what MMFFOptimizeMolecule returns and the
+    energy in kcal/mol, which is -1 if MMFF has no types for some of the
+    atoms.)DOC");
+
+  m.def(
+      "MMFFSanitizeMolecule",
+      [](MolHolder &holder) {
+        return writeMol(holder,
+                        [](RDMol &mol) { return MMFF::sanitizeMMFFMol(mol); });
+      },
+      "mol"_a,
+      "Sanitizes a molecule as MMFF needs it, and returns 0, or the "
+      "SanitizeFlags of the step that failed.");
+
+  m.def(
+      "MMFFGetMoleculeProperties",
+      [](MolHolder &holder, const std::string &mmffVariant,
+         unsigned int mmffVerbosity) {
+        auto res = writeMol(holder, [&](RDMol &mol) {
+          return std::make_unique<PyMMFFMolProperties>(mol, mmffVariant,
+                                                       mmffVerbosity);
+        });
+        return res->isValid() ? std::move(res) : nullptr;
+      },
+      "mol"_a, "mmffVariant"_a = "MMFF94", "mmffVerbosity"_a = 0,
+      R"DOC(Returns the MMFFMolProperties of a molecule.
+
+As in v1, the molecule's aromaticity becomes MMFF's.
+
+Args:
+    mol: the v2 Mol.
+    mmffVariant: "MMFF94" or "MMFF94s".
+    mmffVerbosity: what to print: nothing (0), the energy of each kind of term
+        when a force field is built (1), or also the atoms' types and charges
+        and each term (2).
+
+Returns:
+    The MMFFMolProperties, or None if MMFF has no types for some of the
+    atoms.)DOC");
+
+  m.def(
+      "MMFFGetMoleculeForceField",
+      [](MolHolder &holder, const PyMMFFMolProperties *properties,
+         double nonBondedThresh, int confId,
+         bool ignoreInterfragInteractions) -> std::unique_ptr<MolForceField> {
+        if (!properties) {
+          return nullptr;
+        }
+        // other threads may change the properties once this one drops the GIL
+        auto copy = *properties;
+        return std::make_unique<MolForceField>(
+            holder, confId, [&](const RDMol &mol, auto &points) {
+              return MMFF::constructForceField(mol, points, &copy,
+                                               nonBondedThresh, confId,
+                                               ignoreInterfragInteractions);
+            });
+      },
+      "mol"_a, "MMFFMolProperties"_a.none(), "nonBondedThresh"_a = 100.0,
+      "confId"_a = -1, "ignoreInterfragInteractions"_a = true,
+      "Returns the MMFF ForceField of a conformer, or None without "
+      "MMFFMolProperties. Changing the properties later does not change the "
+      "force field. The other arguments are those of MMFFOptimizeMolecule.");
+
+  m.def(
+      "MMFFHasAllMoleculeParams",
+      [](MolHolder &holder) {
+        return readMol(holder, [](const RDMol &mol) {
+          RDMol copy(mol);
+          return MMFF::MMFFMolProperties(copy).isValid();
+        });
+      },
+      "mol"_a, "Returns whether MMFF has types for all of the atoms.");
+}
+
 }  // namespace
 }  // namespace RDKit::python
 
@@ -455,6 +774,7 @@ NB_MODULE(rdForceFieldHelpers, m) {
 
   defineForceField(m);
   defineUFF(m);
+  defineMMFF(m);
 
   m.def(
       "CreateEmptyForceFieldForMol",

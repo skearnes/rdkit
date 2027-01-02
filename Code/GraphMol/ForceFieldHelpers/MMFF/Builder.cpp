@@ -9,25 +9,33 @@
 #include <cmath>
 
 #include <RDGeneral/Invariant.h>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/RDMolConformer.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
+#include <GraphMol/ForceFieldHelpers/TorsionBonds.h>
 #include <ForceField/MMFF/Params.h>
 #include <ForceField/MMFF/Contribs.h>
 #include "AtomTyper.h"
 #include "Builder.h"
 
 namespace RDKit {
+using Shared::AtomHandle;
+using Shared::MolHandle;
 namespace MMFF {
 using namespace ForceFields::MMFF;
 
 namespace Tools {
+namespace {
 // ------------------------------------------------------------------------
 //
 //
 //
 // ------------------------------------------------------------------------
-void addBonds(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+template <class Mol>
+void addBonds(MolHandle<Mol> mol, MMFFMolProperties *mmffMolProperties,
               ForceFields::ForceField *field) {
   PRECONDITION(field, "bad ForceField");
   PRECONDITION(mmffMolProperties, "bad MMFFMolProperties");
@@ -57,15 +65,15 @@ void addBonds(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
     unsigned int idx2 = bond->getEndAtomIdx();
     unsigned int bondType;
     MMFFBond mmffBondParams;
-    if (mmffMolProperties->getMMFFBondStretchParams(mol, idx1, idx2, bondType,
-                                                    mmffBondParams)) {
+    if (mmffMolProperties->getMMFFBondStretchParams(mol.mol(), idx1, idx2,
+                                                    bondType, mmffBondParams)) {
       contrib->addTerm(idx1, idx2, &mmffBondParams);
       hasContrib = true;
       if (mmffMolProperties->getMMFFVerbosity()) {
         unsigned int iAtomType = mmffMolProperties->getMMFFAtomType(idx1);
         unsigned int jAtomType = mmffMolProperties->getMMFFAtomType(idx2);
-        const Atom *iAtom = bond->getBeginAtom();
-        const Atom *jAtom = bond->getEndAtom();
+        const auto iAtom = bond->getBeginAtom();
+        const auto jAtom = bond->getEndAtom();
         const double dist = field->distance(idx1, idx2);
         const double bondStretchEnergy = MMFF::Utils::calcBondStretchEnergy(
             mmffBondParams.r0, mmffBondParams.kb, dist);
@@ -98,6 +106,17 @@ void addBonds(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
   }
 }
 
+}  // namespace
+
+void addBonds(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+              ForceFields::ForceField *field) {
+  addBonds(MolHandle(mol), mmffMolProperties, field);
+}
+void addBonds(const RDMol &mol, MMFFMolProperties *mmffMolProperties,
+              ForceFields::ForceField *field) {
+  addBonds(MolHandle(mol), mmffMolProperties, field);
+}
+
 unsigned int twoBitCellPos(unsigned int N, int i, int j) {
   if (j < i) {
     std::swap(i, j);
@@ -116,6 +135,7 @@ std::uint8_t getTwoBitCell(boost::shared_array<std::uint8_t> &res,
   return res[pos];
 }
 
+namespace {
 // ------------------------------------------------------------------------
 //
 // the two-bit matrix returned by this contains:
@@ -125,7 +145,8 @@ std::uint8_t getTwoBitCell(boost::shared_array<std::uint8_t> &res,
 //   3: otherwise
 //
 // ------------------------------------------------------------------------
-boost::shared_array<std::uint8_t> buildNeighborMatrix(const ROMol &mol) {
+template <class Mol>
+boost::shared_array<std::uint8_t> buildNeighborMatrix(MolHandle<Mol> mol) {
   const std::uint8_t RELATION_1_X_INIT = RELATION_1_X | (RELATION_1_X << 2) |
                                          (RELATION_1_X << 4) |
                                          (RELATION_1_X << 6);
@@ -161,7 +182,8 @@ boost::shared_array<std::uint8_t> buildNeighborMatrix(const ROMol &mol) {
 //
 //
 // ------------------------------------------------------------------------
-void addAngles(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+template <class Mol>
+void addAngles(MolHandle<Mol> mol, MMFFMolProperties *mmffMolProperties,
                ForceFields::ForceField *field) {
   PRECONDITION(field, "bad ForceField");
   PRECONDITION(mmffMolProperties, "bad MMFFMolProperties");
@@ -171,10 +193,6 @@ void addAngles(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
   std::ostream &oStream = mmffMolProperties->getMMFFOStream();
   unsigned int idx[3];
   const MMFFPropCollection *mmffProp = DefaultParameters::getMMFFProp();
-  ROMol::ADJ_ITER nbr1Idx;
-  ROMol::ADJ_ITER end1Nbrs;
-  ROMol::ADJ_ITER nbr2Idx;
-  ROMol::ADJ_ITER end2Nbrs;
 
   unsigned int nAtoms = mol.getNumAtoms();
   double totalAngleBendEnergy = 0.0;
@@ -196,27 +214,24 @@ void addAngles(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
   auto contrib = std::make_unique<AngleBendContrib>(field);
   bool hasContrib = false;
   for (idx[1] = 0; idx[1] < nAtoms; ++idx[1]) {
-    const Atom *jAtom = mol.getAtomWithIdx(idx[1]);
+    const auto jAtom = mol.getAtomWithIdx(idx[1]);
     if (jAtom->getDegree() == 1) {
       continue;
     }
     unsigned int jAtomType = mmffMolProperties->getMMFFAtomType(idx[1]);
     const MMFFProp *mmffPropParamsCentralAtom = (*mmffProp)(jAtomType);
-    boost::tie(nbr1Idx, end1Nbrs) = mol.getAtomNeighbors(jAtom);
-    for (; nbr1Idx != end1Nbrs; ++nbr1Idx) {
-      const Atom *iAtom = mol[*nbr1Idx];
+    auto nbrs = mol.atomNeighbors(jAtom);
+    for (auto nbr1 = nbrs.begin(); nbr1 != nbrs.end(); ++nbr1) {
+      const auto iAtom = *nbr1;
       idx[0] = iAtom->getIdx();
-      boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(jAtom);
-      for (; nbr2Idx != end2Nbrs; ++nbr2Idx) {
-        if (nbr2Idx < (nbr1Idx + 1)) {
-          continue;
-        }
-        const Atom *kAtom = mol[*nbr2Idx];
+      for (auto nbr2 = std::ranges::next(nbr1); nbr2 != nbrs.end(); ++nbr2) {
+        const auto kAtom = *nbr2;
         idx[2] = kAtom->getIdx();
         unsigned int angleType;
         MMFFAngle mmffAngleParams;
-        if (mmffMolProperties->getMMFFAngleBendParams(
-                mol, idx[0], idx[1], idx[2], angleType, mmffAngleParams)) {
+        if (mmffMolProperties->getMMFFAngleBendParams(mol.mol(), idx[0], idx[1],
+                                                      idx[2], angleType,
+                                                      mmffAngleParams)) {
           hasContrib = true;
           contrib->addTerm(idx[0], idx[1], idx[2], &mmffAngleParams,
                            mmffPropParamsCentralAtom);
@@ -278,7 +293,8 @@ void addAngles(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
 //
 //
 // ------------------------------------------------------------------------
-void addStretchBend(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+template <class Mol>
+void addStretchBend(MolHandle<Mol> mol, MMFFMolProperties *mmffMolProperties,
                     ForceFields::ForceField *field) {
   PRECONDITION(field, "bad ForceField");
   PRECONDITION(mmffMolProperties, "bad MMFFMolProperties");
@@ -288,10 +304,6 @@ void addStretchBend(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
   std::ostream &oStream = mmffMolProperties->getMMFFOStream();
   unsigned int idx[3];
   const MMFFPropCollection *mmffProp = DefaultParameters::getMMFFProp();
-  ROMol::ADJ_ITER nbr1Idx;
-  ROMol::ADJ_ITER end1Nbrs;
-  ROMol::ADJ_ITER nbr2Idx;
-  ROMol::ADJ_ITER end2Nbrs;
 
   unsigned int nAtoms = mol.getNumAtoms();
   double totalStretchBendEnergy = 0.0;
@@ -315,7 +327,7 @@ void addStretchBend(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
   bool contribAdded = false;
 
   for (idx[1] = 0; idx[1] < nAtoms; ++idx[1]) {
-    const Atom *jAtom = mol.getAtomWithIdx(idx[1]);
+    const auto jAtom = mol.getAtomWithIdx(idx[1]);
     if (jAtom->getDegree() == 1) {
       continue;
     }
@@ -324,14 +336,10 @@ void addStretchBend(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
     if (mmffPropParamsCentralAtom->linh) {
       continue;
     }
-    boost::tie(nbr1Idx, end1Nbrs) = mol.getAtomNeighbors(jAtom);
     unsigned int i = 0;
-    for (; nbr1Idx != end1Nbrs; ++nbr1Idx) {
-      const Atom *iAtom = mol[*nbr1Idx];
-      boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(jAtom);
+    for (const auto iAtom : mol.atomNeighbors(jAtom)) {
       unsigned int j = 0;
-      for (; nbr2Idx != end2Nbrs; ++nbr2Idx) {
-        const Atom *kAtom = mol[*nbr2Idx];
+      for (const auto kAtom : mol.atomNeighbors(jAtom)) {
         if (j < (i + 1)) {
           ++j;
           continue;
@@ -343,8 +351,8 @@ void addStretchBend(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
         MMFFBond mmffBondParams[2];
         MMFFAngle mmffAngleParams;
         if (mmffMolProperties->getMMFFStretchBendParams(
-                mol, idx[0], idx[1], idx[2], stretchBendType, mmffStbnParams,
-                mmffBondParams, mmffAngleParams)) {
+                mol.mol(), idx[0], idx[1], idx[2], stretchBendType,
+                mmffStbnParams, mmffBondParams, mmffAngleParams)) {
           contribAdded = true;
           contrib->addTerm(idx[0], idx[1], idx[2], &mmffStbnParams,
                            &mmffAngleParams, &mmffBondParams[0],
@@ -429,7 +437,8 @@ void addStretchBend(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
   }
 }
 
-void addOop(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+template <class Mol>
+void addOop(MolHandle<Mol> mol, MMFFMolProperties *mmffMolProperties,
             ForceFields::ForceField *field) {
   PRECONDITION(field, "bad ForceField");
   PRECONDITION(mmffMolProperties, "bad MMFFMolProperties");
@@ -440,9 +449,7 @@ void addOop(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
   unsigned int idx[4];
   unsigned int atomType[4];
   unsigned int n[4];
-  const Atom *atom[4];
-  ROMol::ADJ_ITER nbrIdx;
-  ROMol::ADJ_ITER endNbrs;
+  AtomHandle<Mol> atom[4];
 
   double totalOopBendEnergy = 0.0;
   RDGeom::PointPtrVect points;
@@ -468,10 +475,9 @@ void addOop(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
       continue;
     }
     atomType[1] = mmffMolProperties->getMMFFAtomType(idx[1]);
-    boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom[1]);
     unsigned int i = 0;
-    for (; nbrIdx != endNbrs; ++nbrIdx) {
-      atom[i] = mol[*nbrIdx];
+    for (const auto nbr : mol.atomNeighbors(atom[1])) {
+      atom[i] = nbr;
       idx[i] = atom[i]->getIdx();
       atomType[i] = mmffMolProperties->getMMFFAtomType(idx[i]);
       if (!i) {
@@ -481,8 +487,8 @@ void addOop(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
     }
     MMFFOop mmffOopParams;
     // if no parameters could be found, we exclude this term (SURDOX02)
-    if (!(mmffMolProperties->getMMFFOopBendParams(mol, idx[0], idx[1], idx[2],
-                                                  idx[3], mmffOopParams))) {
+    if (!(mmffMolProperties->getMMFFOopBendParams(
+            mol.mol(), idx[0], idx[1], idx[2], idx[3], mmffOopParams))) {
       continue;
     }
     for (unsigned int i = 0; i < 3; ++i) {
@@ -556,6 +562,42 @@ void addOop(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
   }
 }
 
+}  // namespace
+
+boost::shared_array<std::uint8_t> buildNeighborMatrix(const ROMol &mol) {
+  return buildNeighborMatrix(MolHandle(mol));
+}
+boost::shared_array<std::uint8_t> buildNeighborMatrix(const RDMol &mol) {
+  return buildNeighborMatrix(MolHandle(mol));
+}
+
+void addAngles(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+               ForceFields::ForceField *field) {
+  addAngles(MolHandle(mol), mmffMolProperties, field);
+}
+void addAngles(const RDMol &mol, MMFFMolProperties *mmffMolProperties,
+               ForceFields::ForceField *field) {
+  addAngles(MolHandle(mol), mmffMolProperties, field);
+}
+
+void addStretchBend(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+                    ForceFields::ForceField *field) {
+  addStretchBend(MolHandle(mol), mmffMolProperties, field);
+}
+void addStretchBend(const RDMol &mol, MMFFMolProperties *mmffMolProperties,
+                    ForceFields::ForceField *field) {
+  addStretchBend(MolHandle(mol), mmffMolProperties, field);
+}
+
+void addOop(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+            ForceFields::ForceField *field) {
+  addOop(MolHandle(mol), mmffMolProperties, field);
+}
+void addOop(const RDMol &mol, MMFFMolProperties *mmffMolProperties,
+            ForceFields::ForceField *field) {
+  addOop(MolHandle(mol), mmffMolProperties, field);
+}
+
 // ------------------------------------------------------------------------
 //
 //
@@ -585,7 +627,9 @@ const ROMol *DefaultTorsionBondSmarts::query() {
   return ds_instance.get();
 }
 
-void addTorsions(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+namespace {
+template <class Mol>
+void addTorsions(MolHandle<Mol> mol, MMFFMolProperties *mmffMolProperties,
                  ForceFields::ForceField *field,
                  const std::string &torsionBondSmarts) {
   PRECONDITION(field, "bad ForceField");
@@ -594,10 +638,6 @@ void addTorsions(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
                "missing atom types - invalid force-field");
 
   std::ostream &oStream = mmffMolProperties->getMMFFOStream();
-  ROMol::ADJ_ITER nbr1Idx;
-  ROMol::ADJ_ITER end1Nbrs;
-  ROMol::ADJ_ITER nbr2Idx;
-  ROMol::ADJ_ITER end2Nbrs;
   double totalTorsionEnergy = 0.0;
   RDGeom::PointPtrVect points;
   if (mmffMolProperties->getMMFFVerbosity()) {
@@ -614,43 +654,27 @@ void addTorsions(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
     }
     points = field->positions();
   }
-  std::vector<MatchVectType> matchVect;
-  const ROMol *defaultQuery = DefaultTorsionBondSmarts::query();
-  const ROMol *query = (torsionBondSmarts == DefaultTorsionBondSmarts::string())
-                           ? defaultQuery
-                           : SmartsToMol(torsionBondSmarts);
-  TEST_ASSERT(query);
-  unsigned int nHits = SubstructMatch(mol, *query, matchVect);
-  if (query != defaultQuery) {
-    delete query;
-  }
-
   auto contrib = std::make_unique<TorsionAngleContrib>(field);
   bool contribAdded = false;
 
-  for (unsigned int i = 0; i < nHits; ++i) {
-    MatchVectType match = matchVect[i];
+  for (const auto &match :
+       ForceFieldsHelper::findTorsionBonds<DefaultTorsionBondSmarts>(
+           mol, torsionBondSmarts)) {
     TEST_ASSERT(match.size() == 2);
     int idx2 = match[0].second;
     int idx3 = match[1].second;
-    const Bond *bond = mol.getBondBetweenAtoms(idx2, idx3);
+    const auto bond = mol.getBondBetweenAtoms(idx2, idx3);
     TEST_ASSERT(bond);
-    const Atom *jAtom = mol.getAtomWithIdx(idx2);
-    const Atom *kAtom = mol.getAtomWithIdx(idx3);
+    const auto jAtom = mol.getAtomWithIdx(idx2);
+    const auto kAtom = mol.getAtomWithIdx(idx3);
     if (((jAtom->getHybridization() == Atom::SP2) ||
          (jAtom->getHybridization() == Atom::SP3)) &&
         ((kAtom->getHybridization() == Atom::SP2) ||
          (kAtom->getHybridization() == Atom::SP3))) {
-      ROMol::OEDGE_ITER beg1, end1;
-      boost::tie(beg1, end1) = mol.getAtomBonds(jAtom);
-      while (beg1 != end1) {
-        const Bond *tBond1 = mol[*beg1];
+      for (const auto tBond1 : mol.atomBonds(jAtom)) {
         if (tBond1 != bond) {
           int idx1 = tBond1->getOtherAtomIdx(idx2);
-          ROMol::OEDGE_ITER beg2, end2;
-          boost::tie(beg2, end2) = mol.getAtomBonds(kAtom);
-          while (beg2 != end2) {
-            const Bond *tBond2 = mol[*beg2];
+          for (const auto tBond2 : mol.atomBonds(kAtom)) {
             if ((tBond2 != bond) && (tBond2 != tBond1)) {
               int idx4 = tBond2->getOtherAtomIdx(idx3);
               // make sure this isn't a three-membered ring:
@@ -660,12 +684,13 @@ void addTorsions(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
                 unsigned int torType;
                 MMFFTor mmffTorParams;
                 if (mmffMolProperties->getMMFFTorsionParams(
-                        mol, idx1, idx2, idx3, idx4, torType, mmffTorParams)) {
+                        mol.mol(), idx1, idx2, idx3, idx4, torType,
+                        mmffTorParams)) {
                   contrib->addTerm(idx1, idx2, idx3, idx4, &mmffTorParams);
                   contribAdded = true;
                   if (mmffMolProperties->getMMFFVerbosity()) {
-                    const Atom *iAtom = mol.getAtomWithIdx(idx1);
-                    const Atom *lAtom = mol.getAtomWithIdx(idx4);
+                    const auto iAtom = mol.getAtomWithIdx(idx1);
+                    const auto lAtom = mol.getAtomWithIdx(idx4);
                     unsigned int iAtomType =
                         mmffMolProperties->getMMFFAtomType(idx1);
                     unsigned int jAtomType =
@@ -715,10 +740,8 @@ void addTorsions(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
                 }
               }
             }
-            beg2++;
           }
         }
-        beg1++;
       }
     }
   }
@@ -740,7 +763,9 @@ void addTorsions(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
 //
 //
 // ------------------------------------------------------------------------
-void addVdW(const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
+template <class Mol>
+void addVdW(MolHandle<Mol> mol, int confId,
+            MMFFMolProperties *mmffMolProperties,
             ForceFields::ForceField *field,
             boost::shared_array<std::uint8_t> neighborMatrix,
             double nonBondedThresh, bool ignoreInterfragInteractions) {
@@ -770,7 +795,7 @@ void addVdW(const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
               << std::endl;
     }
   }
-  const Conformer &conf = mol.getConformer(confId);
+  const auto conf = mol.getConformer(confId);
   auto contrib = std::make_unique<VdWContrib>(field);
   bool hasContrib = false;
   for (unsigned int i = 0; i < nAtoms; ++i) {
@@ -780,7 +805,7 @@ void addVdW(const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
       }
       if (getTwoBitCell(neighborMatrix, twoBitCellPos(nAtoms, i, j)) >=
           RELATION_1_4) {
-        double dist = (conf.getAtomPos(i) - conf.getAtomPos(j)).length();
+        double dist = (conf->getAtomPos(i) - conf->getAtomPos(j)).length();
         if (dist > nonBondedThresh) {
           continue;
         }
@@ -789,8 +814,8 @@ void addVdW(const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
           contrib->addTerm(i, j, &mmffVdWConstants);
           hasContrib = true;
           if (mmffMolProperties->getMMFFVerbosity()) {
-            const Atom *iAtom = mol.getAtomWithIdx(i);
-            const Atom *jAtom = mol.getAtomWithIdx(j);
+            const auto iAtom = mol.getAtomWithIdx(i);
+            const auto jAtom = mol.getAtomWithIdx(j);
             const double vdWEnergy = MMFF::Utils::calcVdWEnergy(
                 dist, mmffVdWConstants.R_ij_star, mmffVdWConstants.epsilon);
             if (mmffMolProperties->getMMFFVerbosity() == MMFF_VERBOSITY_HIGH) {
@@ -829,7 +854,9 @@ void addVdW(const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
 //
 //
 // ------------------------------------------------------------------------
-void addEle(const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
+template <class Mol>
+void addEle(MolHandle<Mol> mol, int confId,
+            MMFFMolProperties *mmffMolProperties,
             ForceFields::ForceField *field,
             boost::shared_array<std::uint8_t> neighborMatrix,
             double nonBondedThresh, bool ignoreInterfragInteractions) {
@@ -855,7 +882,7 @@ void addEle(const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
               << std::endl;
     }
   }
-  const Conformer &conf = mol.getConformer(confId);
+  const auto conf = mol.getConformer(confId);
   double dielConst = mmffMolProperties->getMMFFDielectricConstant();
   std::uint8_t dielModel = mmffMolProperties->getMMFFDielectricModel();
   auto contrib = std::make_unique<EleContrib>(field);
@@ -873,7 +900,7 @@ void addEle(const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
             isDoubleZero(mmffMolProperties->getMMFFPartialCharge(j))) {
           continue;
         }
-        double dist = (conf.getAtomPos(i) - conf.getAtomPos(j)).length();
+        double dist = (conf->getAtomPos(i) - conf->getAtomPos(j)).length();
         if (dist > nonBondedThresh) {
           continue;
         }
@@ -886,8 +913,8 @@ void addEle(const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
         if (mmffMolProperties->getMMFFVerbosity()) {
           const unsigned int iAtomType = mmffMolProperties->getMMFFAtomType(i);
           const unsigned int jAtomType = mmffMolProperties->getMMFFAtomType(j);
-          const Atom *iAtom = mol.getAtomWithIdx(i);
-          const Atom *jAtom = mol.getAtomWithIdx(j);
+          const auto iAtom = mol.getAtomWithIdx(i);
+          const auto jAtom = mol.getAtomWithIdx(j);
           const double eleEnergy = MMFF::Utils::calcEleEnergy(
               i, j, dist, chargeTerm, dielModel, is1_4);
           if (mmffMolProperties->getMMFFVerbosity() == MMFF_VERBOSITY_HIGH) {
@@ -917,7 +944,8 @@ void addEle(const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
   }
 }
 
-void addNonbonded(const ROMol &mol, int confId,
+template <class Mol>
+void addNonbonded(MolHandle<Mol> mol, int confId,
                   MMFFMolProperties *mmffMolProperties,
                   ForceFields::ForceField *field,
                   boost::shared_array<std::uint8_t> neighborMatrix,
@@ -961,7 +989,7 @@ void addNonbonded(const ROMol &mol, int confId,
                 << std::endl;
     }
   }
-  const Conformer &conf = mol.getConformer(confId);
+  const auto conf = mol.getConformer(confId);
   auto contrib = std::make_unique<NonbondedContrib>(field);
   bool hasContrib = false;
   for (unsigned int i = 0; i < nAtoms; ++i) {
@@ -980,7 +1008,7 @@ void addNonbonded(const ROMol &mol, int confId,
 #endif
       if (cell >= RELATION_1_4) {
         bool is1_4 = (cell == RELATION_1_4);
-        double dist = (conf.getAtomPos(i) - conf.getAtomPos(j)).length();
+        double dist = (conf->getAtomPos(i) - conf->getAtomPos(j)).length();
         if (dist > nonBondedThresh) {
           continue;
         }
@@ -991,8 +1019,8 @@ void addNonbonded(const ROMol &mol, int confId,
           vdwConstants = &mmffVdWConstants;
           hasContrib = true;
           if (mmffMolProperties->getMMFFVerbosity()) {
-            const Atom *iAtom = mol.getAtomWithIdx(i);
-            const Atom *jAtom = mol.getAtomWithIdx(j);
+            const auto iAtom = mol.getAtomWithIdx(i);
+            const auto jAtom = mol.getAtomWithIdx(j);
             const double vdWEnergy = MMFF::Utils::calcVdWEnergy(
                 dist, mmffVdWConstants.R_ij_star, mmffVdWConstants.epsilon);
             if (mmffMolProperties->getMMFFVerbosity() == MMFF_VERBOSITY_HIGH) {
@@ -1032,8 +1060,8 @@ void addNonbonded(const ROMol &mol, int confId,
                 mmffMolProperties->getMMFFAtomType(i);
             const unsigned int jAtomType =
                 mmffMolProperties->getMMFFAtomType(j);
-            const Atom *iAtom = mol.getAtomWithIdx(i);
-            const Atom *jAtom = mol.getAtomWithIdx(j);
+            const auto iAtom = mol.getAtomWithIdx(i);
+            const auto jAtom = mol.getAtomWithIdx(j);
             const double eleEnergy = MMFF::Utils::calcEleEnergy(
                 i, j, dist, chargeTerm, dielModel, is1_4);
             if (mmffMolProperties->getMMFFVerbosity() == MMFF_VERBOSITY_HIGH) {
@@ -1079,6 +1107,49 @@ void addNonbonded(const ROMol &mol, int confId,
   }
 }
 
+}  // namespace
+
+void addTorsions(const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+                 ForceFields::ForceField *field,
+                 const std::string &torsionBondSmarts) {
+  addTorsions(MolHandle(mol), mmffMolProperties, field, torsionBondSmarts);
+}
+void addTorsions(const RDMol &mol, MMFFMolProperties *mmffMolProperties,
+                 ForceFields::ForceField *field,
+                 const std::string &torsionBondSmarts) {
+  addTorsions(MolHandle(mol), mmffMolProperties, field, torsionBondSmarts);
+}
+
+void addVdW(const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
+            ForceFields::ForceField *field,
+            boost::shared_array<std::uint8_t> neighborMatrix,
+            double nonBondedThresh, bool ignoreInterfragInteractions) {
+  addVdW(MolHandle(mol), confId, mmffMolProperties, field, neighborMatrix,
+         nonBondedThresh, ignoreInterfragInteractions);
+}
+void addVdW(const RDMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
+            ForceFields::ForceField *field,
+            boost::shared_array<std::uint8_t> neighborMatrix,
+            double nonBondedThresh, bool ignoreInterfragInteractions) {
+  addVdW(MolHandle(mol), confId, mmffMolProperties, field, neighborMatrix,
+         nonBondedThresh, ignoreInterfragInteractions);
+}
+
+void addEle(const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
+            ForceFields::ForceField *field,
+            boost::shared_array<std::uint8_t> neighborMatrix,
+            double nonBondedThresh, bool ignoreInterfragInteractions) {
+  addEle(MolHandle(mol), confId, mmffMolProperties, field, neighborMatrix,
+         nonBondedThresh, ignoreInterfragInteractions);
+}
+void addEle(const RDMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
+            ForceFields::ForceField *field,
+            boost::shared_array<std::uint8_t> neighborMatrix,
+            double nonBondedThresh, bool ignoreInterfragInteractions) {
+  addEle(MolHandle(mol), confId, mmffMolProperties, field, neighborMatrix,
+         nonBondedThresh, ignoreInterfragInteractions);
+}
+
 }  // end of namespace Tools
 
 // ------------------------------------------------------------------------
@@ -1104,19 +1175,15 @@ ForceFields::ForceField *constructForceField(ROMol &mol, double nonBondedThresh,
 //
 //
 // ------------------------------------------------------------------------
-ForceFields::ForceField *constructForceField(
-    ROMol &mol, MMFFMolProperties *mmffMolProperties, double nonBondedThresh,
-    int confId, bool ignoreInterfragInteractions) {
-  PRECONDITION(mmffMolProperties, "bad MMFFMolProperties");
-  PRECONDITION(mmffMolProperties->isValid(),
-               "missing atom types - invalid force-field");
-
-  std::unique_ptr<ForceFields::ForceField> res(new ForceFields::ForceField());
-  // add the atomic positions:
-  Conformer &conf = mol.getConformer(confId);
-  for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
-    res->positions().push_back(&(conf.getAtomPos(i)));
-  }
+namespace {
+//! \param positions  the atoms' positions, for the force field to change
+template <class Mol>
+std::unique_ptr<ForceFields::ForceField> constructForceField(
+    MolHandle<Mol> mol, MMFFMolProperties *mmffMolProperties,
+    RDGeom::PointPtrVect &&positions, double nonBondedThresh, int confId,
+    bool ignoreInterfragInteractions) {
+  auto res = std::make_unique<ForceFields::ForceField>();
+  res->positions() = std::move(positions);
 
   res->initialize();
   if (mmffMolProperties->getMMFFBondTerm()) {
@@ -1142,7 +1209,49 @@ ForceFields::ForceField *constructForceField(
                         nonBondedThresh, ignoreInterfragInteractions);
   }
 
-  return res.release();
+  return res;
+}
+}  // namespace
+
+ForceFields::ForceField *constructForceField(
+    ROMol &mol, MMFFMolProperties *mmffMolProperties, double nonBondedThresh,
+    int confId, bool ignoreInterfragInteractions) {
+  PRECONDITION(mmffMolProperties, "bad MMFFMolProperties");
+  PRECONDITION(mmffMolProperties->isValid(),
+               "missing atom types - invalid force-field");
+  RDGeom::PointPtrVect points;
+  Conformer &conf = mol.getConformer(confId);
+  for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
+    points.push_back(&(conf.getAtomPos(i)));
+  }
+  return constructForceField(MolHandle(std::as_const(mol)), mmffMolProperties,
+                             std::move(points), nonBondedThresh, confId,
+                             ignoreInterfragInteractions)
+      .release();
+}
+std::unique_ptr<ForceFields::ForceField> constructForceField(
+    const RDMol &mol, RDGeom::POINT3D_VECT &positions,
+    MMFFMolProperties *mmffMolProperties, double nonBondedThresh, int confId,
+    bool ignoreInterfragInteractions) {
+  PRECONDITION(mmffMolProperties, "bad MMFFMolProperties");
+  PRECONDITION(mmffMolProperties->isValid(),
+               "missing atom types - invalid force-field");
+  positions = RDMolConformer(mol, confId).copyPositions();
+  RDGeom::PointPtrVect points;
+  for (auto &position : positions) {
+    points.push_back(&position);
+  }
+  return constructForceField(MolHandle(mol), mmffMolProperties,
+                             std::move(points), nonBondedThresh, confId,
+                             ignoreInterfragInteractions);
+}
+std::unique_ptr<ForceFields::ForceField> constructForceField(
+    RDMol &mol, RDGeom::POINT3D_VECT &positions, double nonBondedThresh,
+    int confId, bool ignoreInterfragInteractions) {
+  MMFFMolProperties mmffMolProperties(mol);
+  return constructForceField(mol, positions, &mmffMolProperties,
+                             nonBondedThresh, confId,
+                             ignoreInterfragInteractions);
 }
 }  // namespace MMFF
 }  // namespace RDKit
