@@ -198,8 +198,8 @@ void defineSubstanceGroups(nb::module_ &m) {
       .def(
           "GetOwningMol",
           [](const SubstanceGroupHandle &self) { return self.owner; },
-          "Returns the molecule that the group is part of, or a copy of a "
-          "group of.")
+          "Returns the group's molecule: for a copy, the one it was copied "
+          "from.")
       .def("GetIndexInMol", &groupField<&Group::getIndexInMol>,
            "Returns the group's index in its molecule. Raises RuntimeError for "
            "a copy.")

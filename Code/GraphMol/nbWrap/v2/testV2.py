@@ -1418,7 +1418,6 @@ class TestSubstanceGroups(unittest.TestCase):
     v1 = ChemV1.RWMol(ChemV1.MolFromSmiles("CCOC"))
     mol = ChemV2.Mol(v1)
     for chem, molecule in ((ChemV1, v1), (ChemV2, mol)):
-      molecule.GetAtomWithIdx(2)
       group = chem.CreateMolSubstanceGroup(molecule, "GEN")
       for name in ("AddAtomWithBookmark", "AddParentAtomWithBookmark", "AddBondWithBookmark"):
         with self.assertRaisesRegex(RuntimeError, "bookmark not found"):
