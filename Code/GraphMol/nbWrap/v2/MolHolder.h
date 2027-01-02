@@ -69,6 +69,13 @@ auto writeMolFrom(MolHolder &target, MolHolder &source, F &&f,
   return detail::writeMolFrom<nanobind::gil_scoped_release>(
       target, source, std::forward<F>(f), releaseGil);
 }
+
+template <class F>
+auto writeMols(const std::vector<MolHolder *> &targets,
+               const std::vector<MolHolder *> &sources, F &&f) {
+  return detail::writeMols<nanobind::gil_scoped_release>(targets, sources,
+                                                         std::forward<F>(f));
+}
 //! @}
 
 }  // namespace RDKit::python

@@ -96,19 +96,33 @@ bool ChemicalReaction::runReactant(RWMol &reactant,
 }
 
 RDMolReaction::RDMolReaction(const RDMolReaction &other)
-    : RDProps(other),
-      df_needsInit(other.df_needsInit),
-      df_implicitProperties(other.df_implicitProperties),
-      d_substructParams(other.d_substructParams) {
-  copyTemplates(other.d_reactantTemplates, d_reactantTemplates);
-  copyTemplates(other.d_productTemplates, d_productTemplates);
-  copyTemplates(other.d_agentTemplates, d_agentTemplates);
-}
+    : RDMolReaction(other.withTemplates(
+          [](const auto &mol) { return std::make_shared<RDMol>(*mol); })) {}
 RDMolReaction &RDMolReaction::operator=(const RDMolReaction &other) {
   if (this != &other) {
     *this = RDMolReaction(other);
   }
   return *this;
+}
+
+RDMolReaction RDMolReaction::withTemplates(
+    const std::function<std::shared_ptr<RDMol>(const std::shared_ptr<RDMol> &)>
+        &f) const {
+  RDMolReaction res;
+  static_cast<RDProps &>(res) = *this;
+  for (const auto &mol : d_reactantTemplates) {
+    res.addReactantTemplate(f(mol));
+  }
+  for (const auto &mol : d_productTemplates) {
+    res.addProductTemplate(f(mol));
+  }
+  for (const auto &mol : d_agentTemplates) {
+    res.addAgentTemplate(f(mol));
+  }
+  res.df_needsInit = df_needsInit;
+  res.df_implicitProperties = df_implicitProperties;
+  res.d_substructParams = d_substructParams;
+  return res;
 }
 
 RDMolReaction toRDMolReaction(const ChemicalReaction &rxn) {

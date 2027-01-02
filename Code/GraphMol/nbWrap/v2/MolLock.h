@@ -24,7 +24,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <shared_mutex>
 #include <utility>
@@ -45,11 +47,11 @@ struct Removals {
 //! An RDMol shared with Python, with a lock that keeps writers from racing
 //! readers once bindings release the GIL.
 /*!
-  Bindings reach the molecule only through readMol, readMols, writeMol, and
-  writeMolFrom in MolHolder.h. None waits on a lock while holding the GIL, and
-  each drops its locks before taking the GIL back: RDKit's log can be redirected
-  to Python, so a C++ call that holds the lock may need the GIL, and a thread
-  waiting on the lock with the GIL held would deadlock against it.
+  Bindings reach the molecule only through readMol, readMols, writeMol,
+  writeMols, and writeMolFrom in MolHolder.h. None waits on a lock while holding
+  the GIL, and each drops its locks before taking the GIL back: RDKit's log can
+  be redirected to Python, so a C++ call that holds the lock may need the GIL,
+  and a thread waiting on the lock with the GIL held would deadlock against it.
 */
 struct MolHolder {
   explicit MolHolder(RDMol &&rdmol) : mol(std::move(rdmol)) {}
@@ -214,6 +216,44 @@ auto writeMolFrom(MolHolder &target, MolHolder &source, F &&f,
   std::lock(targetGuard, sourceGuard);
   RemovalCounter counter(target);
   return f(target.mol, std::as_const(source.mol));
+}
+
+//! Calls \c f with the molecules of \c targets under their exclusive locks and
+//! those of \c sources under their shared locks, and returns its result.
+/*!
+  \c f receives the pointers in the order of the holders. One holder may be
+  there several times, and its lock is exclusive if it is a target. The locks
+  are taken in address order, as for readMols, with the GIL released. \c f must
+  keep the rules for writeMol.
+*/
+template <class GilRelease, class F>
+auto writeMols(const std::vector<MolHolder *> &targets,
+               const std::vector<MolHolder *> &sources, F &&f) {
+  std::map<MolHolder *, bool, std::less<MolHolder *>> isTarget;
+  std::vector<const RDMol *> sourceMols;
+  for (MolHolder *holder : sources) {
+    isTarget[holder] = false;
+    sourceMols.push_back(&holder->mol);
+  }
+  std::vector<RDMol *> targetMols;
+  for (MolHolder *holder : targets) {
+    isTarget[holder] = true;
+    targetMols.push_back(&holder->mol);
+  }
+  const GilRelease release;
+  std::vector<std::shared_lock<std::shared_mutex>> sharedGuards;
+  std::vector<std::unique_lock<std::shared_mutex>> exclusiveGuards;
+  // Destroyed before the locks, which guard the counts.
+  std::deque<RemovalCounter> counters;
+  for (const auto &[holder, exclusive] : isTarget) {
+    if (exclusive) {
+      exclusiveGuards.emplace_back(holder->lock);
+      counters.emplace_back(*holder);
+    } else {
+      sharedGuards.emplace_back(holder->lock);
+    }
+  }
+  return f(std::as_const(targetMols), std::as_const(sourceMols));
 }
 
 }  // namespace detail
