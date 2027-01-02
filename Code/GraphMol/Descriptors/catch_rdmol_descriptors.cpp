@@ -25,6 +25,8 @@
 #include <GraphMol/test_fixtures.h>
 #include <RDGeneral/Invariant.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <map>
 #include <memory>
@@ -211,14 +213,21 @@ Results compute(const Mol &mol) {
   return res;
 }
 
+//! Whether the values are equal, or both are not a number, which is the surface
+//! area of dummy atoms that are bonded to each other.
+bool sameValue(double value1, double value2) {
+  return value1 == value2 || (std::isnan(value1) && std::isnan(value2));
+}
+
 void checkEqual(const Results &results, const Results &expected) {
   for (const auto &[name, value] : expected.values) {
-    CAPTURE(name);
-    CHECK(results.values.at(name) == value);
+    CAPTURE(name, value, results.values.at(name));
+    CHECK(sameValue(results.values.at(name), value));
   }
   for (const auto &[name, values] : expected.contributions) {
-    CAPTURE(name);
-    CHECK(results.contributions.at(name) == values);
+    CAPTURE(name, values, results.contributions.at(name));
+    CHECK(
+        std::ranges::equal(results.contributions.at(name), values, sameValue));
   }
   CHECK(results.formulas == expected.formulas);
   CHECK(results.crippenTypes == expected.crippenTypes);
