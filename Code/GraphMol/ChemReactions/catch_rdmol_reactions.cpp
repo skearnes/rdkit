@@ -581,6 +581,31 @@ TEST_CASE("Copies of a reaction of RDMols have their own templates") {
   CHECK(moved.runReactants(setup.pointers()).size() == 1);
 }
 
+TEST_CASE("A copy of a reaction of RDMols can share its templates") {
+  auto setup = setUp({"[C:1][O:2]>CC>[C:1][N:2]", {"CCO"}}, true);
+  auto &rxn = setup.rxn;
+  rxn.setProp("name", "value");
+  rxn.getSubstructParams().useChirality = true;
+  std::vector<std::shared_ptr<RDMol>> seen;
+  const auto shared = rxn.withTemplates(
+      [&seen](const auto &mol) { return seen.emplace_back(mol); });
+  CHECK(seen == std::vector<std::shared_ptr<RDMol>>{rxn.getReactants()[0],
+                                                    rxn.getProducts()[0],
+                                                    rxn.getAgents()[0]});
+  CHECK(shared.getReactants() == rxn.getReactants());
+  CHECK(shared.getProducts() == rxn.getProducts());
+  CHECK(shared.getAgents() == rxn.getAgents());
+  CHECK(shared.isInitialized());
+  CHECK(shared.getImplicitPropertiesFlag());
+  CHECK(shared.getSubstructParams().useChirality);
+  CHECK(shared.getProp<std::string>("name") == "value");
+  CHECK(!RDMolReaction()
+             .withTemplates([](const auto &mol) { return mol; })
+             .isInitialized());
+  CHECK_THROWS_WITH(rxn.withTemplates([](const auto &) { return nullptr; }),
+                    ContainsSubstring("bad molecule"));
+}
+
 TEST_CASE("Threads share one const reaction and its reactants", "[threads]") {
   const auto setup =
       setUp({"[C:1](=[O:2])O.[N:3][C:4]>>[C:1](=[O:2])[N:3][C:4]",

@@ -319,6 +319,26 @@ Three cases raise `ValueError` where v1 gives an answer:
 - `useGenericMatchers` is set and a generic atom needs rings that have not been found. Call `ChemV2.FastFindRings(mol)` first.
 - `Match` is called on an atom with a recursive query, for which v1 returns `False`. Search for the query instead.
 
+## Reactions
+
+`rdkit.V2.Chem.rdChemReactions` has v1's `ChemicalReaction`, its SMARTS, SMILES, and RXN readers and writers, and the functions that compare reactions. They take and return v2 molecules:
+
+```pycon
+>>> from rdkit.V2.Chem import rdChemReactions
+>>> rxn = rdChemReactions.ReactionFromSmarts("[C:1](=[O:2])[OH].[N;H2:3]>>[C:1](=[O:2])[N:3]")
+>>> reactants = [ChemV2.MolFromSmiles(smiles) for smiles in ("CC(=O)O", "NCC")]
+>>> [[ChemV2.MolToSmiles(product) for product in products] for products in rxn.RunReactants(reactants)]
+[['CCNC(C)=O']]
+```
+
+`ChemicalReaction(v1_reaction)` converts a v1 reaction. As in v1, a reaction shares its templates with Python, so editing one changes the reaction. These differ from v1:
+
+- `RunReactants`, `RunReactant`, and the writers leave the reactants unchanged. Only `Initialize`, which running a reaction calls if needed, and the functions whose names say so change a template.
+- `ReactionToRxnBlock` raises `ValueError` for a template without a conformer, since v2 has no depictor. `forceV3000=True` and `ReactionToV3KRxnBlock` write zeros for its coordinates.
+- Running a reaction raises `ValueError` if `GetSubstructParams()` has a Python function, as a substructure search does.
+
+These are not in v2: pickling, fingerprints, `SanitizeRxn`, `PreprocessReaction`, `AddRecursiveQueriesToReaction`, `Compute2DCoordsForReaction`, library enumeration, and the MRV, CDXML, and PNG formats.
+
 ## Stereo and CIP labels
 
 `AssignStereochemistry`, `SetBondStereoFromDirections`, and `FindPotentialStereo` run v1's perception without legacy stereo perception, whatever `ChemV1.SetUseLegacyStereoPerception` says. `AssignCIPLabels`, also in `rdkit.V2.Chem.rdCIPLabeler`, stores v1's CIP labels as properties:

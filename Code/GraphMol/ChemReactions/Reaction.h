@@ -39,6 +39,7 @@
 #include <GraphMol/RDKitBase.h>
 #include <RDGeneral/RDProps.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
+#include <functional>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -397,6 +398,12 @@ class RDKIT_CHEMREACTIONS_EXPORT RDMolReaction : public RDProps {
   RDMolReaction(RDMolReaction &&other) = default;
   RDMolReaction &operator=(RDMolReaction &&other) = default;
   ~RDMolReaction() = default;
+
+  //! Returns a copy whose templates are what \c f returns for this reaction's
+  //! reactants, products, and agents, in that order. The copy shares those that
+  //! \c f returns unchanged.
+  RDMolReaction withTemplates(const std::function<std::shared_ptr<RDMol>(
+                                  const std::shared_ptr<RDMol> &)> &f) const;
 
   //! Adds a template and returns how many of its kind there are.
   unsigned int addReactantTemplate(std::shared_ptr<RDMol> mol);

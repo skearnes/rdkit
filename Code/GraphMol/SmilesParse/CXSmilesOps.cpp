@@ -2586,16 +2586,17 @@ void appendToCXExtension(const std::string &addition, std::string &base) {
 
 }  // namespace
 
-void checkCXFeatures(const ROMol &mol) {
+template <class Mol>
+void checkCXFeatures(MolHandle<Mol> mol) {
   std::string lns;
   if (mol.getPropIfPresent(common_properties::molFileLinkNodes, lns)) {
     BOOST_LOG(rdWarningLog)
         << "CX Extensions: mol has link nodes which are not currently supported"
         << std::endl;
   }
-  const auto &sgs = getSubstanceGroups(mol);
+  const auto &sgs = mol.getSubstanceGroups();
   auto parent_check =
-      std::any_of(sgs.cbegin(), sgs.cend(), [&](const SubstanceGroup &sg) {
+      std::any_of(sgs.cbegin(), sgs.cend(), [&](const auto &sg) {
         if (sg.hasProp("PARENT")) {
           return true;
         }
@@ -2606,51 +2607,6 @@ void checkCXFeatures(const ROMol &mol) {
         << "CX Extensions: Substance group hierarchy is not always preserved."
         << std::endl;
   }
-}
-
-std::string getCXExtensions(const std::vector<ROMol *> &mols,
-                            std::uint32_t flags) {
-  for (const auto &mol : mols) {
-    checkCXFeatures(*mol);
-    if (!mol->hasProp(RDKit::common_properties::_smilesAtomOutputOrder) ||
-        !mol->hasProp(RDKit::common_properties::_smilesBondOutputOrder)) {
-      throw ValueErrorException(
-          "Input molecule does not have the required "
-          "smiles ordering properties set");
-    }
-  }
-  RDKit::RWMol rwmol;
-
-  std::vector<unsigned int> atomOrdering;
-  std::vector<unsigned int> bondOrdering;
-
-  for (const auto &mol : mols) {
-    const auto at_count = rwmol.getNumAtoms();
-    const auto bond_count = rwmol.getNumBonds();
-
-    std::vector<unsigned int> prevAtomOrdering;
-    std::vector<unsigned int> prevBondOrdering;
-
-    rwmol.insertMol(*mol);
-
-    mol->getProp(RDKit::common_properties::_smilesAtomOutputOrder,
-                 prevAtomOrdering);
-    mol->getProp(RDKit::common_properties::_smilesBondOutputOrder,
-                 prevBondOrdering);
-    for (auto i : prevAtomOrdering) {
-      atomOrdering.push_back(i + at_count);
-    }
-    for (auto i : prevBondOrdering) {
-      bondOrdering.push_back(i + bond_count);
-    }
-  }
-
-  rwmol.setProp(RDKit::common_properties::_smilesAtomOutputOrder, atomOrdering,
-                true);
-  rwmol.setProp(RDKit::common_properties::_smilesBondOutputOrder, bondOrdering,
-                true);
-
-  return getCXExtensions(rwmol, flags);
 }
 
 template <class Mol>
@@ -2800,6 +2756,58 @@ std::string getCXExtensions(RDMol &mol, const SmilesOutputOrder &order,
                             std::uint32_t flags) {
   return getCXExtensions(MolHandle(mol), order.atoms, order.bonds, flags);
 }
+
+namespace {
+//! Returns the extensions of one molecule that combines the molecules, whose
+//! atoms and bonds were written in the given orders.
+template <class Combined, class Mol>
+std::string getCombinedCXExtensions(
+    const std::vector<Mol *> &mols,
+    const std::vector<SmilesOutputOrder> &orders, std::uint32_t flags) {
+  Combined rwmol;
+  SmilesOutputOrder ordering;
+  for (size_t i = 0; i < mols.size(); ++i) {
+    const auto at_count = rwmol.getNumAtoms();
+    const auto bond_count = rwmol.getNumBonds();
+    rwmol.insertMol(*mols[i]);
+    for (auto idx : orders[i].atoms) {
+      ordering.atoms.push_back(idx + at_count);
+    }
+    for (auto idx : orders[i].bonds) {
+      ordering.bonds.push_back(idx + bond_count);
+    }
+  }
+  return getCXExtensions(rwmol, ordering, flags);
+}
+}  // namespace
+
+std::string getCXExtensions(const std::vector<ROMol *> &mols,
+                            std::uint32_t flags) {
+  std::vector<SmilesOutputOrder> orders;
+  for (const auto &mol : mols) {
+    checkCXFeatures(MolHandle(*mol));
+    auto &order = orders.emplace_back();
+    if (!mol->getPropIfPresent(common_properties::_smilesAtomOutputOrder,
+                               order.atoms) ||
+        !mol->getPropIfPresent(common_properties::_smilesBondOutputOrder,
+                               order.bonds)) {
+      throw ValueErrorException(
+          "Input molecule does not have the required "
+          "smiles ordering properties set");
+    }
+  }
+  return getCombinedCXExtensions<RWMol>(mols, orders, flags);
+}
+std::string getCXExtensions(const std::vector<const RDMol *> &mols,
+                            const std::vector<SmilesOutputOrder> &orders,
+                            std::uint32_t flags) {
+  PRECONDITION(mols.size() == orders.size(), "each molecule needs an order");
+  for (const auto &mol : mols) {
+    checkCXFeatures(MolHandle(*mol));
+  }
+  return getCombinedCXExtensions<RDMol>(mols, orders, flags);
+}
+
 std::string getCXExtensions(const ROMol &mol, std::uint32_t flags) {
   return getCXExtensions(MolHandle(mol),
                          mol.getProp<std::vector<unsigned int>>(

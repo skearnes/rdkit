@@ -81,6 +81,18 @@ void runThreads(const std::vector<std::function<void()>> &functions) {
   }
 }
 
+//! Whether another thread can take the holder's lock.
+bool canLock(MolHolder &holder, bool exclusive) {
+  bool res = false;
+  runThreads({[&] {
+    res = exclusive ? holder.lock.try_lock() : holder.lock.try_lock_shared();
+    if (res) {
+      exclusive ? holder.lock.unlock() : holder.lock.unlock_shared();
+    }
+  }});
+  return res;
+}
+
 }  // namespace
 
 TEMPLATE_TEST_CASE("Using molecules from several threads", "[threads]", NoGil,
@@ -163,6 +175,32 @@ TEMPLATE_TEST_CASE("Using molecules from several threads", "[threads]", NoGil,
     }
   };
 
+  auto writeBoth = [&](const std::vector<MolHolder *> &targets,
+                       const std::vector<MolHolder *> &sources) {
+    for (int i = 0; i < numRepeats; ++i) {
+      const Hold hold;
+      numInconsistent += !python::detail::writeMols<Release>(
+          targets, sources,
+          [](const std::vector<RDMol *> &written,
+             const std::vector<const RDMol *> &read) {
+            const Hold holdForLog;
+            bool res = true;
+            for (const RDMol *mol : read) {
+              res = res && isConsistent(*mol);
+            }
+            for (RDMol *mol : written) {
+              mol->addAtom();
+              res = res && isConsistent(*mol);
+            }
+            return res;
+          });
+      for (MolHolder *target : targets) {
+        python::detail::writeMol<Release>(
+            *target, [](RDMol &mol) { mol.removeAtom(mol.getNumAtoms() - 1); });
+      }
+    }
+  };
+
   runThreads({
       [&] { read(first, true); },
       [&] { read(second, false); },
@@ -177,6 +215,8 @@ TEMPLATE_TEST_CASE("Using molecules from several threads", "[threads]", NoGil,
       [&] { addAndRemove(first, second, false); },
       [&] { addAndRemove(second, first, false); },
       [&] { addAndRemove(first, first, false); },
+      [&] { writeBoth({&first, &second}, {}); },
+      [&] { writeBoth({&second}, {&first, &second, &first}); },
   });
 
   CHECK(numInconsistent == 0);
@@ -184,9 +224,35 @@ TEMPLATE_TEST_CASE("Using molecules from several threads", "[threads]", NoGil,
   CHECK(second.mol.getNumAtoms() == 2);
   CHECK(first.mol.getAtom(0).getIsotope() == 2 * numRepeats);
   CHECK(second.mol.getAtom(0).getIsotope() == numRepeats);
-  CHECK(first.removals.atoms == 3 * numRepeats);
-  CHECK(second.removals.atoms == 2 * numRepeats);
+  CHECK(first.removals.atoms == 4 * numRepeats);
+  CHECK(second.removals.atoms == 4 * numRepeats);
   CHECK(first.removals.bonds == 0);
+}
+
+TEST_CASE("Writing several molecules gives them in the holders' order",
+          "[threads]") {
+  MolHolder holders[] = {MolHolder(makeMol()), MolHolder(makeMol()),
+                         MolHolder(makeMol())};
+  auto &[first, second, third] = holders;
+  python::detail::writeMols<NoGil::Release>(
+      {&third, &first}, {&second, &first, &second},
+      [&](const std::vector<RDMol *> &written,
+          const std::vector<const RDMol *> &read) {
+        CHECK(written == std::vector<RDMol *>{&third.mol, &first.mol});
+        CHECK(read ==
+              std::vector<const RDMol *>{&second.mol, &first.mol, &second.mol});
+        // A molecule to write is locked exclusively, and one to read is shared.
+        CHECK(!canLock(first, false));
+        CHECK(!canLock(third, false));
+        CHECK(canLock(second, false));
+        CHECK(!canLock(second, true));
+        written[0]->removeAtom(1);
+      });
+  CHECK(third.removals.atoms == 1);
+  CHECK(first.removals.atoms == 0);
+  for (auto &holder : holders) {
+    CHECK(canLock(holder, true));
+  }
 }
 
 TEST_CASE("Removals are counted") {

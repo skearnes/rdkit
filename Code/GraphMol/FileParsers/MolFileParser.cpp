@@ -3793,14 +3793,18 @@ ParsedMol parseUnsanitizedMol(std::istream &inStream, unsigned int &line,
   Utils::LocaleSwitcher ls;
   auto res = parseMolDataStream(inStream, line, params);
   if (res.mol) {
-    FileParserUtils::processCTABFlags(*res.mol, params);
-    // ProcessMolProps reads the explicit valences and then sets hydrogens,
-    // which toRDMol needs them to count.
-    for (auto atom : res.mol->atoms()) {
-      atom->calcExplicitValence(false);
-    }
+    prepareForRDMol(*res.mol, params);
   }
   return res;
+}
+
+void prepareForRDMol(RWMol &mol, const MolFileParserParams &params) {
+  FileParserUtils::processCTABFlags(mol, params);
+  // ProcessMolProps reads the explicit valences and then sets hydrogens,
+  // which toRDMol needs them to count.
+  for (auto atom : mol.atoms()) {
+    atom->calcExplicitValence(false);
+  }
 }
 
 void finishParsedMol(RDMol &mol, bool chiralityPossible,

@@ -1382,6 +1382,11 @@ RDKIT_GRAPHMOL_EXPORT void completeMolQueries(
 // a copy of the given atom.  Returns a pointer to that atom.
 // if the atom already has a query, nothing will be changed
 RDKIT_GRAPHMOL_EXPORT Atom *replaceAtomWithQueryAtom(RWMol *mol, Atom *atom);
+#ifndef SWIG
+//! Gives an atom of an RDMol the query that v1's function gives an Atom.
+RDKIT_GRAPHMOL_EXPORT void replaceAtomWithQueryAtom(RDMol &mol,
+                                                    unsigned int atomIdx);
+#endif
 
 RDKIT_GRAPHMOL_EXPORT void finalizeQueryFromDescription(
     Queries::Query<int, Atom const *, true> *query, Atom const *owner);

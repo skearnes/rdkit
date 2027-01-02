@@ -128,6 +128,9 @@ struct ParsedMol {
 RDKIT_FILEPARSERS_EXPORT ParsedMol
 parseUnsanitizedMol(std::istream &inStream, unsigned int &line,
                     const MolFileParserParams &params);
+//! What parseUnsanitizedMol does to the molecule of a CTAB before toRDMol.
+RDKIT_FILEPARSERS_EXPORT void prepareForRDMol(
+    RWMol &mol, const MolFileParserParams &params);
 //! Perceives stereo, and sanitizes and removes hydrogens as \c params says.
 RDKIT_FILEPARSERS_EXPORT void finishParsedMol(
     RDMol &mol, bool chiralityPossible, const MolFileParserParams &params);

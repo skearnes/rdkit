@@ -933,7 +933,8 @@ of the replacements argument.)DOC",
         "sanitize"_a = false, "removeHs"_a = false,
         "construct a tuple of ChemicalReactions from a string in CDXML format");
 
-  m.def("ReactionToRxnBlock", RDKit::ChemicalReactionToRxnBlock, "reaction"_a,
+  m.def("ReactionToRxnBlock",
+        reactionOverload(RDKit::ChemicalReactionToRxnBlock), "reaction"_a,
         "separateAgents"_a = false, "forceV3000"_a = false,
         "construct a string in MDL rxn format for a ChemicalReaction");
 
@@ -945,8 +946,9 @@ of the replacements argument.)DOC",
         "filename"_a, "prettyPrint"_a = false,
         "write a Marvin (MRV) rxn file for a ChemicalReaction");
 
-  m.def("ReactionToV3KRxnBlock", RDKit::ChemicalReactionToV3KRxnBlock,
-        "reaction"_a, "separateAgents"_a = false,
+  m.def("ReactionToV3KRxnBlock",
+        reactionOverload(RDKit::ChemicalReactionToV3KRxnBlock), "reaction"_a,
+        "separateAgents"_a = false,
         "construct a string in MDL v3000 rxn format for a ChemicalReaction");
 
 #ifdef RDK_USE_BOOST_IOSTREAMS
@@ -974,13 +976,17 @@ it. The modified file contents are returned.)DOC");
 The modified string is returned.)DOC");
 #endif
 
-  m.def("ReactionFromMolecule", RDKit::RxnMolToChemicalReaction, "mol"_a,
+  m.def("ReactionFromMolecule",
+        static_cast<RDKit::ChemicalReaction *(*)(const RDKit::ROMol &)>(
+            RDKit::RxnMolToChemicalReaction),
+        "mol"_a,
         "construct a ChemicalReaction from an molecule if the RXN role "
         "property of the molecule is set",
         nb::rv_policy::take_ownership);
 
   m.def(
-      "ReactionToMolecule", RDKit::ChemicalReactionToRxnMol, "reaction"_a,
+      "ReactionToMolecule", reactionOverload(RDKit::ChemicalReactionToRxnMol),
+      "reaction"_a,
       "construct a molecule for a ChemicalReaction with RXN role property set",
       nb::rv_policy::take_ownership);
 
@@ -1055,7 +1061,9 @@ concatenating the reactant fingerprint and the product fingerprint)DOC",
         "the reactants of a reaction");
 
   m.def(
-      "UpdateProductsStereochemistry", RDKit::updateProductsStereochem,
+      "UpdateProductsStereochemistry",
+      static_cast<void (*)(RDKit::ChemicalReaction *)>(
+          RDKit::updateProductsStereochem),
       "reaction"_a,
       R"DOC(Caution: This is an expert-user function which will change a property (molInversionFlag) of your products.
           This function is called by default using the RXN or SMARTS parser for reactions and should really only be called if reactions have been constructed some other way.

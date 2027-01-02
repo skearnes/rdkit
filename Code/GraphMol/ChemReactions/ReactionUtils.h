@@ -96,6 +96,10 @@ RDKIT_CHEMREACTIONS_EXPORT bool isReactionTemplateMoleculeAgent(
 #endif
 
 RDKIT_CHEMREACTIONS_EXPORT void updateProductsStereochem(ChemicalReaction *rxn);
+#ifndef SWIG
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT void updateProductsStereochem(RDMolReaction &rxn);
+#endif
 
 RDKIT_CHEMREACTIONS_EXPORT void removeMappingNumbersFromReactions(
     const ChemicalReaction &rxn);

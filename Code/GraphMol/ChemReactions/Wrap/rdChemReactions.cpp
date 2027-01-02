@@ -1005,7 +1005,8 @@ of the replacements argument.",
        python::arg("removeHs") = false),
       "construct a tuple of ChemicalReactions from a string in CDXML format");
 
-  python::def("ReactionToRxnBlock", RDKit::ChemicalReactionToRxnBlock,
+  python::def("ReactionToRxnBlock",
+              reactionOverload(RDKit::ChemicalReactionToRxnBlock),
               (python::arg("reaction"), python::arg("separateAgents") = false,
                python::arg("forceV3000") = false),
               "construct a string in MDL rxn format for a ChemicalReaction");
@@ -1020,7 +1021,8 @@ of the replacements argument.",
               "write a Marvin (MRV) rxn file for a ChemicalReaction");
 
   python::def(
-      "ReactionToV3KRxnBlock", RDKit::ChemicalReactionToV3KRxnBlock,
+      "ReactionToV3KRxnBlock",
+      reactionOverload(RDKit::ChemicalReactionToV3KRxnBlock),
       (python::arg("reaction"), python::arg("separateAgents") = false),
       "construct a string in MDL v3000 rxn format for a ChemicalReaction");
 
@@ -1048,13 +1050,15 @@ of the replacements argument.",
       "Adds metadata about a reaction to the PNG string passed in."
       "The modified string is returned.");
 #endif
-  python::def("ReactionFromMolecule", RDKit::RxnMolToChemicalReaction,
+  python::def("ReactionFromMolecule",
+              static_cast<RDKit::ChemicalReaction *(*)(const RDKit::ROMol &)>(
+                  RDKit::RxnMolToChemicalReaction),
               "construct a ChemicalReaction from an molecule if the RXN role "
               "property of the molecule is set",
               python::return_value_policy<python::manage_new_object>(),
               python::args("mol"));
   python::def(
-      "ReactionToMolecule", RDKit::ChemicalReactionToRxnMol,
+      "ReactionToMolecule", reactionOverload(RDKit::ChemicalReactionToRxnMol),
       (python::arg("reaction")),
       "construct a molecule for a ChemicalReaction with RXN role property set",
       python::return_value_policy<python::manage_new_object>());
@@ -1136,7 +1140,9 @@ of the replacements argument.",
               "tests if the reactants of a queryReaction are substructures of "
               "the reactants of a reaction");
   python::def(
-      "UpdateProductsStereochemistry", RDKit::updateProductsStereochem,
+      "UpdateProductsStereochemistry",
+      static_cast<void (*)(RDKit::ChemicalReaction *)>(
+          RDKit::updateProductsStereochem),
       (python::arg("reaction")),
       "Caution: This is an expert-user function which will change a property (molInversionFlag) of your products.\
           This function is called by default using the RXN or SMARTS parser for reactions and should really only be called if reactions have been constructed some other way.\

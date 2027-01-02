@@ -39,6 +39,8 @@
 #include <cmath>
 
 namespace RDKit {
+using Shared::AtomHandle;
+using Shared::MolHandle;
 
 MOL_SPTR_VECT::const_iterator getStartIterator(const ChemicalReaction &rxn,
                                                ReactionMoleculeType t) {
@@ -199,11 +201,11 @@ bool isReactionTemplateMoleculeAgent(const RDMol &mol, double agentThreshold) {
 
 namespace {
 
+template <class Mol, class Reaction>
 void getMappingNumAtomIdxMapReactants(
-    const ChemicalReaction &rxn, std::map<int, Atom *> &reactantAtomMapping) {
-  for (auto reactIt = rxn.beginReactantTemplates();
-       reactIt != rxn.endReactantTemplates(); ++reactIt) {
-    for (const auto atom : (*reactIt)->atoms()) {
+    const Reaction &rxn, std::map<int, AtomHandle<Mol>> &reactantAtomMapping) {
+  for (const auto &mol : rxn.getReactants()) {
+    for (const auto atom : MolHandle(*mol).atoms()) {
       int reactMapNum;
       if (atom->getPropIfPresent(common_properties::molAtomMapNumber,
                                  reactMapNum)) {
@@ -216,12 +218,13 @@ void getMappingNumAtomIdxMapReactants(
 // returns the atom map numbers of the neighbors of atom1 in the order in which
 // the neighbors are attached. -1 in the vector for unmapped atoms,
 // -1 at the end of the vector if the degree of atom1 < the degree of atom 2
-std::pair<unsigned int, std::vector<int>> getNbrOrder(const Atom *atom1,
-                                                      const Atom *atom2) {
+template <class Mol>
+std::pair<unsigned int, std::vector<int>> getNbrOrder(AtomHandle<Mol> atom1,
+                                                      AtomHandle<Mol> atom2) {
   std::vector<int> order;
   order.reserve(atom1->getDegree());
   unsigned nUnmapped = 0;
-  for (const auto nbrAtom : atom1->getOwningMol().atomNeighbors(atom1)) {
+  for (const auto nbrAtom : atom1->neighbors()) {
     if (nbrAtom->getAtomMapNum() > 0) {
       order.push_back(nbrAtom->getAtomMapNum());
     } else {
@@ -262,11 +265,9 @@ bool checkOrderOverlap(std::vector<int> &order, unsigned int nUnmapped,
   return allFound;
 }
 
-}  // namespace
-
 // returns -1 if we don't find a good match
-int countSwapsBetweenReactantAndProduct(const Atom *reactAtom,
-                                        const Atom *prodAtom) {
+template <class Mol>
+int countSwaps(AtomHandle<Mol> reactAtom, AtomHandle<Mol> prodAtom) {
   PRECONDITION(reactAtom, "bad atom");
   PRECONDITION(prodAtom, "bad atom");
   if (reactAtom->getDegree() >= 3 && prodAtom->getDegree() >= 3 &&
@@ -295,12 +296,13 @@ int countSwapsBetweenReactantAndProduct(const Atom *reactAtom,
   return -1;
 }
 
-void updateProductsStereochem(ChemicalReaction *rxn) {
-  std::map<int, Atom *> reactantMapping;
-  getMappingNumAtomIdxMapReactants(*rxn, reactantMapping);
-  for (MOL_SPTR_VECT::const_iterator prodIt = rxn->beginProductTemplates();
-       prodIt != rxn->endProductTemplates(); ++prodIt) {
-    for (auto prodAtom : (*prodIt)->atoms()) {
+//! The body of updateProductsStereochem.
+template <class Mol, class Reaction>
+void updateInversionFlags(const Reaction &rxn) {
+  std::map<int, AtomHandle<Mol>> reactantMapping;
+  getMappingNumAtomIdxMapReactants(rxn, reactantMapping);
+  for (const auto &prod : rxn.getProducts()) {
+    for (const auto prodAtom : MolHandle(*prod).atoms()) {
       if (prodAtom->hasProp(common_properties::molInversionFlag)) {
         continue;
       }
@@ -310,8 +312,8 @@ void updateProductsStereochem(ChemicalReaction *rxn) {
         prodAtom->setProp(common_properties::molInversionFlag, 4);
         continue;
       }
-      int mapNum;
-      prodAtom->getProp(common_properties::molAtomMapNumber, mapNum);
+      const auto mapNum =
+          prodAtom->template getProp<int>(common_properties::molAtomMapNumber);
       if (reactantMapping.find(mapNum) != reactantMapping.end()) {
         const auto reactAtom = reactantMapping[mapNum];
         if (prodAtom->getChiralTag() != Atom::CHI_UNSPECIFIED &&
@@ -334,11 +336,10 @@ void updateProductsStereochem(ChemicalReaction *rxn) {
             // last thing to check here: if the ordering of the bonds
             // around the atom changed from reactants->products then we
             // may need to adjust the inversion flag
-            int nSwaps =
-                countSwapsBetweenReactantAndProduct(reactAtom, prodAtom);
+            int nSwaps = countSwaps(reactAtom, prodAtom);
             if (nSwaps >= 0 && nSwaps % 2) {
-              auto mival =
-                  prodAtom->getProp<int>(common_properties::molInversionFlag);
+              auto mival = prodAtom->template getProp<int>(
+                  common_properties::molInversionFlag);
               if (mival == 1) {
                 prodAtom->setProp(common_properties::molInversionFlag, 2);
               } else if (mival == 2) {
@@ -364,6 +365,22 @@ void updateProductsStereochem(ChemicalReaction *rxn) {
     }
   }
 }
+}  // namespace
+
+int countSwapsBetweenReactantAndProduct(const Atom *reactAtom,
+                                        const Atom *prodAtom) {
+  PRECONDITION(reactAtom, "bad atom");
+  PRECONDITION(prodAtom, "bad atom");
+  return countSwaps<const ROMol>({reactAtom->getOwningMol(), reactAtom},
+                                 {prodAtom->getOwningMol(), prodAtom});
+}
+
+void updateProductsStereochem(ChemicalReaction *rxn) {
+  updateInversionFlags<ROMol>(*rxn);
+}
+void updateProductsStereochem(RDMolReaction &rxn) {
+  updateInversionFlags<RDMol>(rxn);
+}
 
 namespace {
 
@@ -371,7 +388,7 @@ template <class MolPtr>
 void removeMappingNumbersFromReactionMoleculeTemplate(
     const std::vector<MolPtr> &molVec) {
   for (const auto &mol : molVec) {
-    for (const auto atom : Shared::MolHandle(*mol).atoms()) {
+    for (const auto atom : MolHandle(*mol).atoms()) {
       if (atom->hasProp(common_properties::molAtomMapNumber)) {
         atom->clearProp(common_properties::molAtomMapNumber);
       }

@@ -715,6 +715,29 @@ TEST_CASE("Atom lists match ROMol's") {
   CHECK(!isAtomListQuery(toRDMol(*mol), 0));
 }
 
+TEST_CASE("Replacing an atom with a query atom matches ROMol") {
+  const auto check = [](std::unique_ptr<RWMol> mol) {
+    REQUIRE(mol);
+    mol->getAtomWithIdx(0)->setProp(common_properties::_hasMassQuery, 1);
+    auto rdmol = toRDMol(*mol);
+    for (unsigned int i = 0; i < mol->getNumAtoms(); ++i) {
+      QueryOps::replaceAtomWithQueryAtom(mol.get(), mol->getAtomWithIdx(i));
+      QueryOps::replaceAtomWithQueryAtom(rdmol, i);
+    }
+    checkSameQueries(*mol, rdmol);
+  };
+  for (const char *smiles :
+       {"CCO", "[13CH3][O-]", "[CH2]C", "c1ccccc1", "[2H]*"}) {
+    INFO(smiles);
+    check(std::unique_ptr<RWMol>(SmilesToMol(smiles)));
+  }
+  // an atom that has a query keeps it
+  check(std::unique_ptr<RWMol>(SmartsToMol("[#6;R]-[N,O]")));
+
+  RDMol mol = toRDMol(*std::unique_ptr<RWMol>(SmilesToMol("CO")));
+  CHECK_THROWS_AS(QueryOps::replaceAtomWithQueryAtom(mol, 2), Invar::Invariant);
+}
+
 TEST_CASE("Converting a query RDKit does not define throws") {
   using Catch::Matchers::ContainsSubstring;
   AtomQuery atomQuery(makeAtomNumQuery(6));
