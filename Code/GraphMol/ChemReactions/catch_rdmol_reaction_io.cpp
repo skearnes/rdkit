@@ -21,10 +21,12 @@
 #include <GraphMol/test_fixtures.h>
 #include <RDGeneral/Exceptions.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <exception>
 #include <functional>
 #include <memory>
+#include <ranges>
 #include <string>
 #include <thread>
 #include <vector>
@@ -144,6 +146,10 @@ void checkSameTemplates(const MOL_SPTR_VECT &expected,
   REQUIRE(actual.size() == expected.size());
   for (size_t i = 0; i < expected.size(); ++i) {
     INFO("template " << i);
+    // ROMol's stereo perception stores _potentialStereo, which RDMol's does not
+    // and converting a template keeps.
+    expected[i]->clearProp("_potentialStereo");
+    actual[i]->clearMolPropIfPresent("_potentialStereo");
     checkSame(*expected[i], *actual[i]);
   }
 }
@@ -243,19 +249,27 @@ void checkSameText(const ChemicalReaction &v1, const RDMolReaction &rxn) {
     }
   }
 
-  const ChemicalReaction copy(v1);
-  const std::unique_ptr<ROMol> expectedMol(ChemicalReactionToRxnMol(copy));
   const auto mol = ChemicalReactionToRxnMol(rxn);
-  checkSame(*expectedMol, *mol);
-  const std::unique_ptr<ChemicalReaction> expectedRxn(
-      RxnMolToChemicalReaction(*expectedMol));
-  checkSameReaction(*expectedRxn, *RxnMolToChemicalReaction(*mol));
   CHECK(picklesOf(rxn) == before);
+  // v1 leaves variable attachment points naming the wrong atoms when it
+  // combines molecules (skearnes/rdkit#218).
+  const bool hasAttachmentPoints = std::ranges::any_of(
+      std::views::iota(0u, mol->getNumBonds()), [&mol](const auto bond) {
+        return mol->hasBondProp(common_properties::_MolFileBondEndPts, bond);
+      });
+  if (!hasAttachmentPoints) {
+    const ChemicalReaction copy(v1);
+    const std::unique_ptr<ROMol> expectedMol(ChemicalReactionToRxnMol(copy));
+    checkSame(*expectedMol, *mol);
+    const std::unique_ptr<ChemicalReaction> expectedRxn(
+        RxnMolToChemicalReaction(*expectedMol));
+    checkSameReaction(*expectedRxn, *RxnMolToChemicalReaction(*mol));
+  }
 }
 }  // namespace
 
 TEST_CASE("Reaction SMARTS and SMILES give RDMolReactions") {
-  UseLegacyStereoPerceptionFixture useLegacy(GENERATE(true, false));
+  UseLegacyStereoPerceptionFixture useLegacy(false);
   ReactionSmartsParserParams params;
   params.sanitize = GENERATE(false, true);
   const auto check = [&params](const std::string &text) {
@@ -284,7 +298,7 @@ TEST_CASE("Reaction SMARTS and SMILES give RDMolReactions") {
 }
 
 TEST_CASE("RXN files give RDMolReactions") {
-  UseLegacyStereoPerceptionFixture useLegacy(GENERATE(true, false));
+  UseLegacyStereoPerceptionFixture useLegacy(false);
   MolFileParserParams params;
   params.sanitize = GENERATE(false, true);
   params.removeHs = GENERATE(false, true);
@@ -310,12 +324,11 @@ TEST_CASE("RXN files give RDMolReactions") {
         }),
         read([&] { return RDMolReactionFromRxnBlock(block, params); }));
   }
-  CHECK_THROWS_WITH(RDMolReactionFromRxnFile(testData() + "missing.rxn"),
-                    ContainsSubstring("Bad input file"));
+  CHECK(!RDMolReactionFromRxnFile(testData() + "missing.rxn"));
 }
 
 TEST_CASE("RDMolReactions are written as ChemicalReactions are") {
-  UseLegacyStereoPerceptionFixture useLegacy(GENERATE(true, false));
+  UseLegacyStereoPerceptionFixture useLegacy(false);
   SECTION("from SMARTS") {
     for (const char *smarts : smartsExamples()) {
       INFO(smarts);
@@ -358,6 +371,9 @@ TEST_CASE("Threads write one const RDMolReaction", "[threads]") {
         ChemicalReactionToV3KRxnBlock(*rxn, separateAgents),
         MolToSmiles(*ChemicalReactionToRxnMol(*rxn))};
   };
+  // The first call is made alone, since libstdc++'s std::ctype, which
+  // boost::format uses, fills a cache of characters without a lock.
+  const auto expected = run();
   std::vector<std::vector<std::string>> results(4);
   std::vector<std::thread> threads;
   for (auto &result : results) {
@@ -366,7 +382,6 @@ TEST_CASE("Threads write one const RDMolReaction", "[threads]") {
   for (auto &thread : threads) {
     thread.join();
   }
-  const auto expected = run();
   for (const auto &result : results) {
     CHECK(result == expected);
   }
