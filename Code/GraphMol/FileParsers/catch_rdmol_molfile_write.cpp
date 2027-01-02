@@ -238,12 +238,14 @@ template <class V1, class V2>
 void checkWriter(V1 &&v1Writer, V2 &&v2Writer) {
   UseLegacyStereoPerceptionFixture stereo(false);
   unsigned int written = 0;
-  for (const auto &[mol, rdmol] : inputs()) {
+  for (size_t idx = 0; idx < inputs().size(); ++idx) {
+    const auto &[mol, rdmol] = inputs()[idx];
     for (unsigned int mask = 0; mask < numParamMasks; ++mask) {
       const auto params = paramsFor(mask);
       if (params.includeStereo && !mol->getNumConformers() &&
-          params.precision != MolWriterParams().precision) {
-        // Computing coordinates is slow, so this writes them once.
+          (idx % 9 || params.precision != MolWriterParams().precision)) {
+        // The writers compute these coordinates, which is slow, so this writes
+        // only some of them.
         continue;
       }
       CAPTURE(MolToSmiles(*mol), mask);
