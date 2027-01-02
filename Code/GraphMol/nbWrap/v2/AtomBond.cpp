@@ -22,6 +22,8 @@
 #include <GraphMol/PeriodicTable.h>
 #include <GraphMol/RDMol.h>
 #include <GraphMol/RingInfo.h>
+#include <GraphMol/SmilesParse/SmartsWrite.h>
+#include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <RDGeneral/Exceptions.h>
 
 #include <cstdint>
@@ -119,6 +121,34 @@ std::string describeAtomQuery(AtomHandle &atom) {
 std::string describeBondQuery(BondHandle &bond) {
   return readHandle(bond, [](const RDMol &mol, uint32_t index) {
     return RDKit::detail::qhelper(mol.getBondQuery(index), 0);
+  });
+}
+
+//! The SMARTS of the atom's query, or its SMILES if it has none. As in v1,
+//! only the SMILES reads the other arguments.
+std::string atomSmarts(AtomHandle &atom, bool doKekule, bool allHsExplicit,
+                       bool isomericSmiles) {
+  SmilesWriteParams params;
+  params.doKekule = doKekule;
+  params.allHsExplicit = allHsExplicit;
+  params.doIsomericSmiles = isomericSmiles;
+  return readHandle(atom, [&params](const RDMol &mol, uint32_t index) {
+    return mol.hasAtomQuery(index)
+               ? SmartsWrite::GetAtomSmarts(mol, index)
+               : SmilesWrite::GetAtomSmiles(mol, index, params);
+  });
+}
+
+//! The SMARTS of the bond's query, or its SMILES if it has none. Only the
+//! SMILES reads allBondsExplicit.
+std::string bondSmarts(BondHandle &bond, bool allBondsExplicit) {
+  SmilesWriteParams params;
+  params.doIsomericSmiles = false;
+  params.allBondsExplicit = allBondsExplicit;
+  return readHandle(bond, [&params](const RDMol &mol, uint32_t index) {
+    return mol.hasBondQuery(index)
+               ? SmartsWrite::GetBondSmarts(mol, index, params)
+               : SmilesWrite::GetBondSmiles(mol, index, params);
   });
 }
 
@@ -394,6 +424,10 @@ void defineAtom(nb::module_ &m) {
       .def("DescribeQuery", &describeAtomQuery,
            "Returns a description of the atom's query for debugging, or an "
            "empty string without one.")
+      .def("GetSmarts", &atomSmarts, "doKekule"_a = false,
+           "allHsExplicit"_a = false, "isomericSmiles"_a = true,
+           "Returns the SMARTS of the atom's query, or the atom's SMILES "
+           "without one. The arguments apply to the SMILES.")
       .def(
           "GetQueryType",
           [](AtomHandle &atom) {
@@ -633,6 +667,9 @@ void defineBond(nb::module_ &m) {
       .def("DescribeQuery", &describeBondQuery,
            "Returns a description of the bond's query for debugging, or an "
            "empty string without one.")
+      .def("GetSmarts", &bondSmarts, "allBondsExplicit"_a = false,
+           "Returns the SMARTS of the bond's query, or the bond's SMILES "
+           "without one. The argument applies to the SMILES.")
       .def("Match", &matches<Shared::BondHandle, BondHandle>, "what"_a,
            "Returns whether another bond matches this bond's query, or this "
            "bond if it has no query.");

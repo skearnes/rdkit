@@ -21,6 +21,7 @@
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/RDMolAccess.h>
+#include <GraphMol/RDMolQueries.h>
 #include <RDGeneral/Ranking.h>
 #include <RDGeneral/LocaleSwitcher.h>
 
@@ -59,37 +60,39 @@ namespace {
 constexpr double MAX_V2000_COORD = 100000.;
 constexpr double MIN_V2000_COORD = -10000.;
 
-//! The ROMol atom whose query to read. An RDMol's atom never gets here, since
-//! the writers reject an RDMol that has queries.
-template <class Mol>
-const Atom *queryAtom(AtomHandle<Mol> atom) {
-  if constexpr (std::is_same_v<std::remove_const_t<Mol>, ROMol>) {
-    return atom.descriptor();
-  } else {
-    throw ValueErrorException("the writers do not read an RDMol's queries");
-  }
-}
-
-//! \overload
-template <class Mol>
-const Bond *queryBond(BondHandle<Mol> bond) {
-  if constexpr (std::is_same_v<std::remove_const_t<Mol>, ROMol>) {
-    return bond.descriptor();
-  } else {
-    throw ValueErrorException("the writers do not read an RDMol's queries");
-  }
+//! The value that \c query, an equality query, compares with.
+template <class Target>
+int getQueryVal(const Queries::Query<int, Target, true> *query) {
+  return static_cast<const Queries::EqualityQuery<int, Target, true> *>(query)
+      ->getVal();
 }
 
 template <class Mol>
 bool isAtomListQuery(AtomHandle<Mol> atom) {
-  return atom.hasQuery() && RDKit::isAtomListQuery(queryAtom(atom));
+  if constexpr (std::is_same_v<std::remove_const_t<Mol>, ROMol>) {
+    return RDKit::isAtomListQuery(atom.descriptor());
+  } else {
+    return RDKit::isAtomListQuery(atom.mol(), atom.getIdx());
+  }
 }
 
-int getQueryBondTopology(const Bond *bond) {
+//! The SMARTS of a query atom.
+template <class Mol>
+std::string getAtomSmarts(AtomHandle<Mol> atom) {
+  if constexpr (std::is_same_v<std::remove_const_t<Mol>, ROMol>) {
+    return SmartsWrite::GetAtomSmarts(
+        static_cast<const QueryAtom *>(atom.descriptor()));
+  } else {
+    return SmartsWrite::GetAtomSmarts(atom.mol(), atom.getIdx());
+  }
+}
+
+template <class Mol>
+int getQueryBondTopology(BondHandle<Mol> bond) {
   PRECONDITION(bond, "no bond");
   PRECONDITION(bond->hasQuery(), "no query");
   int res = 0;
-  Bond::QUERYBOND_QUERY *qry = bond->getQuery();
+  const auto *qry = bond->getQuery();
   // start by catching combined bond order + bond topology queries
 
   if (qry->getDescription() == "BondAnd" && !qry->getNegation() &&
@@ -115,12 +118,13 @@ int getQueryBondTopology(const Bond *bond) {
 }
 
 // returns 0 if there's a basic bond-order query
-int getQueryBondSymbol(const Bond *bond) {
+template <class Mol>
+int getQueryBondSymbol(BondHandle<Mol> bond) {
   PRECONDITION(bond, "no bond");
   PRECONDITION(bond->hasQuery(), "no query");
   int res = 8;
 
-  Bond::QUERYBOND_QUERY *qry = bond->getQuery();
+  const auto *qry = bond->getQuery();
   if (qry->getDescription() == "BondOrder" || getQueryBondTopology(bond)) {
     // trap the simple bond-order query
     res = 0;
@@ -145,8 +149,8 @@ int getQueryBondSymbol(const Bond *bond) {
             (*child2)->getDescription() == "BondOrder" &&
             !(*child2)->getNegation()) {
           // ok, it's a bond query we have a chance of dealing with
-          int t1 = static_cast<BOND_EQUALS_QUERY *>(child1->get())->getVal();
-          int t2 = static_cast<BOND_EQUALS_QUERY *>(child2->get())->getVal();
+          int t1 = getQueryVal(child1->get());
+          int t2 = getQueryVal(child2->get());
           if (t1 > t2) {
             std::swap(t1, t2);
           }
@@ -253,13 +257,12 @@ bool hasComplexQuery(AtomHandle<Mol> atom) {
     //  2) the smarts parser inserts AtomAnd queries
     //     for "C" or "c":
     //
-    std::string descr = queryAtom(atom)->getQuery()->getDescription();
+    std::string descr = atom->getQuery()->getDescription();
     if (descr == "AtomAtomicNum" &&
-        static_cast<ATOM_EQUALS_QUERY *>(queryAtom(atom)->getQuery())
-                ->getVal() == atom->getAtomicNum()) {
+        getQueryVal(atom->getQuery()) == atom->getAtomicNum()) {
       res = false;
     } else if (descr == "AtomAnd") {
-      if ((*queryAtom(atom)->getQuery()->beginChildren())->getDescription() ==
+      if ((*atom->getQuery()->beginChildren())->getDescription() ==
           "AtomAtomicNum") {
         res = false;
       }
@@ -282,8 +285,7 @@ const std::string GetMolFileQueryInfo(
     bool wrote_query = false;
     if (!listQs[atom->getIdx()] && !queryListAtoms[atom->getIdx()] &&
         hasComplexQuery(atom)) {
-      std::string sma = SmartsWrite::GetAtomSmarts(
-          static_cast<const QueryAtom *>(queryAtom(atom)));
+      std::string sma = getAtomSmarts(atom);
       ss << "V  " << std::setw(3) << atom->getIdx() + 1 << " " << sma << "\n";
       wrote_query = true;
     }
@@ -297,10 +299,10 @@ const std::string GetMolFileQueryInfo(
   for (const auto atom : mol.atoms()) {
     if (listQs[atom->getIdx()]) {
       INT_VECT vals;
-      getAtomListQueryVals(queryAtom(atom)->getQuery(), vals);
+      getAtomListQueryVals(atom->getQuery(), vals);
       ss << "M  ALS " << std::setw(3) << atom->getIdx() + 1 << " ";
       ss << std::setw(2) << vals.size();
-      if (queryAtom(atom)->getQuery()->getNegation()) {
+      if (atom->getQuery()->getNegation()) {
         ss << " T ";
       } else {
         ss << " F ";
@@ -438,55 +440,45 @@ const std::string AtomGetMolFileSymbol(
   } else {
     if (!atom->hasProp(common_properties::dummyLabel)) {
       if (atom->hasQuery() &&
-          (queryAtom(atom)->getQuery()->getTypeLabel() == "A" ||
-           (queryAtom(atom)->getQuery()->getNegation() &&
-            queryAtom(atom)->getQuery()->getDescription() == "AtomAtomicNum" &&
-            static_cast<ATOM_EQUALS_QUERY *>(queryAtom(atom)->getQuery())
-                    ->getVal() == 1))) {
+          (atom->getQuery()->getTypeLabel() == "A" ||
+           (atom->getQuery()->getNegation() &&
+            atom->getQuery()->getDescription() == "AtomAtomicNum" &&
+            getQueryVal(atom->getQuery()) == 1))) {
         res = "A";
         queryListAtoms.set(atom->getIdx());
       } else if (atom->hasQuery() &&
-                 (queryAtom(atom)->getQuery()->getTypeLabel() == "Q" ||
-                  (queryAtom(atom)->getQuery()->getNegation() &&
-                   queryAtom(atom)->getQuery()->getDescription() == "AtomOr" &&
-                   queryAtom(atom)->getQuery()->endChildren() -
-                           queryAtom(atom)->getQuery()->beginChildren() ==
+                 (atom->getQuery()->getTypeLabel() == "Q" ||
+                  (atom->getQuery()->getNegation() &&
+                   atom->getQuery()->getDescription() == "AtomOr" &&
+                   atom->getQuery()->endChildren() -
+                           atom->getQuery()->beginChildren() ==
                        2 &&
-                   (*queryAtom(atom)->getQuery()->beginChildren())
-                           ->getDescription() == "AtomAtomicNum" &&
-                   static_cast<ATOM_EQUALS_QUERY *>(
-                       (*queryAtom(atom)->getQuery()->beginChildren()).get())
-                           ->getVal() == 6 &&
-                   (*++(queryAtom(atom)->getQuery()->beginChildren()))
-                           ->getDescription() == "AtomAtomicNum" &&
-                   static_cast<ATOM_EQUALS_QUERY *>(
-                       (*++(queryAtom(atom)->getQuery()->beginChildren()))
-                           .get())
-                           ->getVal() == 1))) {
+                   (*atom->getQuery()->beginChildren())->getDescription() ==
+                       "AtomAtomicNum" &&
+                   getQueryVal((*atom->getQuery()->beginChildren()).get()) ==
+                       6 &&
+                   (*++(atom->getQuery()->beginChildren()))->getDescription() ==
+                       "AtomAtomicNum" &&
+                   getQueryVal(
+                       (*++(atom->getQuery()->beginChildren())).get()) == 1))) {
         res = "Q";
         queryListAtoms.set(atom->getIdx());
-      } else if (atom->hasQuery() &&
-                 queryAtom(atom)->getQuery()->getTypeLabel() == "X") {
+      } else if (atom->hasQuery() && atom->getQuery()->getTypeLabel() == "X") {
         res = "X";
         queryListAtoms.set(atom->getIdx());
-      } else if (atom->hasQuery() &&
-                 queryAtom(atom)->getQuery()->getTypeLabel() == "M") {
+      } else if (atom->hasQuery() && atom->getQuery()->getTypeLabel() == "M") {
         res = "M";
         queryListAtoms.set(atom->getIdx());
-      } else if (atom->hasQuery() &&
-                 queryAtom(atom)->getQuery()->getTypeLabel() == "AH") {
+      } else if (atom->hasQuery() && atom->getQuery()->getTypeLabel() == "AH") {
         res = "AH";
         queryListAtoms.set(atom->getIdx());
-      } else if (atom->hasQuery() &&
-                 queryAtom(atom)->getQuery()->getTypeLabel() == "QH") {
+      } else if (atom->hasQuery() && atom->getQuery()->getTypeLabel() == "QH") {
         res = "QH";
         queryListAtoms.set(atom->getIdx());
-      } else if (atom->hasQuery() &&
-                 queryAtom(atom)->getQuery()->getTypeLabel() == "XH") {
+      } else if (atom->hasQuery() && atom->getQuery()->getTypeLabel() == "XH") {
         res = "XH";
         queryListAtoms.set(atom->getIdx());
-      } else if (atom->hasQuery() &&
-                 queryAtom(atom)->getQuery()->getTypeLabel() == "MH") {
+      } else if (atom->hasQuery() && atom->getQuery()->getTypeLabel() == "MH") {
         res = "MH";
         queryListAtoms.set(atom->getIdx());
       } else if (hasComplexQuery(atom)) {
@@ -710,7 +702,7 @@ int BondGetMolFileSymbol(BondHandle<Mol> bond) {
   // FIX: should eventually recognize queries
   int res = 0;
   if (bond->hasQuery()) {
-    res = getQueryBondSymbol(queryBond(bond));
+    res = getQueryBondSymbol(bond);
   }
   if (!res) {
     switch (bond->getBondType()) {
@@ -779,7 +771,7 @@ const std::string GetMolFileBondLine(
   ss << " " << std::setw(2) << dirCode;
 
   if (bond->hasQuery()) {
-    int topol = getQueryBondTopology(queryBond(bond));
+    int topol = getQueryBondTopology(bond);
     if (topol) {
       ss << " " << std::setw(2) << 0 << " " << std::setw(2) << topol;
     }
@@ -807,8 +799,8 @@ const std::string GetV3000MolFileAtomLine(
     ss << " " << symbol;
   } else {
     INT_VECT vals;
-    getAtomListQueryVals(queryAtom(atom)->getQuery(), vals);
-    if (queryAtom(atom)->getQuery()->getNegation()) {
+    getAtomListQueryVals(atom->getQuery(), vals);
+    if (atom->getQuery()->getNegation()) {
       ss << " "
          << "\"NOT";
     }
@@ -820,7 +812,7 @@ const std::string GetV3000MolFileAtomLine(
       ss << PeriodicTable::getTable()->getElementSymbol(vals[i]);
     }
     ss << "]";
-    if (queryAtom(atom)->getQuery()->getNegation()) {
+    if (atom->getQuery()->getNegation()) {
       ss << "\"";
     }
   }
@@ -941,7 +933,7 @@ int GetV3000BondCode(BondHandle<Mol> bond) {
   int res = 0;
   // FIX: should eventually recognize queries
   if (bond->hasQuery()) {
-    res = getQueryBondSymbol(queryBond(bond));
+    res = getQueryBondSymbol(bond);
   }
   if (!res) {
     switch (bond->getBondType()) {
@@ -1001,7 +993,8 @@ int BondStereoCodeV2000ToV3000(int dirCode) {
 }
 
 namespace {
-void createSMARTSQSubstanceGroups(ROMol &mol) {
+template <class Mol>
+void createSMARTSQSubstanceGroups(MolHandle<Mol> mol) {
   auto isRedundantQuery = [](const auto query) {
     if (query->getDescription() == "AtomAnd" &&
         (query->endChildren() - query->beginChildren() == 2) &&
@@ -1030,16 +1023,16 @@ void createSMARTSQSubstanceGroups(ROMol &mol) {
           !boost::starts_with(atom->getQuery()->getDescription(),
                               "AtomAtomicNum") &&
           !isRedundantQuery(atom->getQuery())) {
-        sma = SmartsWrite::GetAtomSmarts(static_cast<const QueryAtom *>(atom));
+        sma = getAtomSmarts(atom);
       }
       if (!sma.empty()) {
-        SubstanceGroup sg(&mol, "DAT");
+        auto sg = mol.newSubstanceGroup("DAT");
         sg.setProp("QUERYTYPE", "SMARTSQ");
         sg.setProp("QUERYOP", "=");
         std::vector<std::string> dataFields{sma};
         sg.setProp("DATAFIELDS", dataFields);
         sg.addAtomWithIdx(atom->getIdx());
-        addSubstanceGroup(mol, sg);
+        mol.addSubstanceGroup(std::move(sg));
       }
     }
   }
@@ -1099,9 +1092,7 @@ void createZBOSubstanceGroups(MolHandle<Mol> mol) {
 template <class Mol>
 void addAdditionalSubstanceGroups(MolHandle<Mol> mol) {
   GenericGroups::convertGenericQueriesToSubstanceGroups(mol);
-  if constexpr (std::is_same_v<Mol, ROMol>) {
-    createSMARTSQSubstanceGroups(mol);
-  }
+  createSMARTSQSubstanceGroups(mol);
   createZBOSubstanceGroups(mol);
 }
 }  // namespace
@@ -1141,7 +1132,7 @@ const std::string GetV3000MolFileBondLine(
     ss << " CFG=" << BondStereoCodeV2000ToV3000(dirCode);
   }
   if (bond->hasQuery()) {
-    int topol = getQueryBondTopology(queryBond(bond));
+    int topol = getQueryBondTopology(bond);
     if (topol) {
       ss << " TOPO=" << topol;
     }
@@ -1529,17 +1520,6 @@ std::string writeMolBlock(const ROMol &mol, const MolWriterParams &params,
 
 std::string writeMolBlock(const RDMol &mol, const MolWriterParams &params,
                           int confId, MolFileFormat whichFormat) {
-  const MolHandle handle(mol);
-  if (std::ranges::any_of(handle.atoms(),
-                          [](const auto atom) { return atom.hasQuery(); })) {
-    throw ValueErrorException(
-        "RDMol's mol block writer does not support query atoms");
-  }
-  if (std::ranges::any_of(handle.bonds(),
-                          [](const auto bond) { return bond.hasQuery(); })) {
-    throw ValueErrorException(
-        "RDMol's mol block writer does not support query bonds");
-  }
   if (params.includeStereo && !mol.getNumConformers()) {
     throw ValueErrorException(
         "RDMol's mol block writer cannot compute coordinates: the molecule needs "

@@ -13,7 +13,9 @@
 #include <array>
 #include <RDGeneral/types.h>
 #include <GraphMol/QueryAtom.h>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDMolAccess.h>
+#include <GraphMol/RDMolQueries.h>
 #include <boost/range/iterator_range.hpp>
 #include <boost/dynamic_bitset.hpp>
 #include <boost/algorithm/string.hpp>
@@ -752,9 +754,14 @@ bool _atomListQueryHelper(const T query, bool ignoreNegation) {
   }
   return false;
 }
-}  // namespace
-bool isAtomListQuery(const Atom *a) {
-  PRECONDITION(a, "bad atom");
+
+template <class Mol>
+bool isAtomListQuery(Shared::AtomHandle<Mol> a) {
+  using EqualsQuery =
+      Queries::EqualityQuery<int,
+                             typename std::remove_cvref_t<
+                                 decltype(*a->getQuery())>::DATA_FUNC_ARG_TYPE,
+                             true>;
   if (!a->hasQuery()) {
     return false;
   }
@@ -772,7 +779,7 @@ bool isAtomListQuery(const Atom *a) {
     // being lost on output
     return true;
   } else if (a->getQuery()->getDescription() == "AtomAtomicNum" &&
-             static_cast<ATOM_EQUALS_QUERY *>(a->getQuery())->getVal() !=
+             static_cast<const EqualsQuery *>(a->getQuery())->getVal() !=
                  a->getAtomicNum()) {
     // when reading single-member atom lists from CTABs we end up with simple
     // AtomAtomicNum queries where the atomic number of the atom itself is zero.
@@ -782,8 +789,10 @@ bool isAtomListQuery(const Atom *a) {
   return false;
 }
 
-void getAtomListQueryVals(const Atom::QUERYATOM_QUERY *q,
+template <class Target>
+void getAtomListQueryVals(const Queries::Query<int, Target, true> *q,
                           std::vector<int> &vals) {
+  using EqualsQuery = Queries::EqualityQuery<int, Target, true>;
   // list queries are series of nested ors of AtomAtomicNum queries
   PRECONDITION(q, "bad query");
   auto descr = q->getDescription();
@@ -798,11 +807,11 @@ void getAtomListQueryVals(const Atom::QUERYATOM_QUERY *q,
       }
       // we don't allow negation of any children of the query:
       if (descr == "AtomOr") {
-        getAtomListQueryVals(child.get(), vals);
+        getAtomListQueryVals<Target>(child.get(), vals);
       } else if (descr == "AtomAtomicNum") {
-        vals.push_back(static_cast<ATOM_EQUALS_QUERY *>(child.get())->getVal());
+        vals.push_back(static_cast<const EqualsQuery *>(child.get())->getVal());
       } else if (descr == "AtomType") {
-        auto v = static_cast<ATOM_EQUALS_QUERY *>(child.get())->getVal();
+        auto v = static_cast<const EqualsQuery *>(child.get())->getVal();
         // aromatic AtomType queries add 1000 to the atomic number;
         // correct for that:
         if (v >= 1000) {
@@ -812,9 +821,9 @@ void getAtomListQueryVals(const Atom::QUERYATOM_QUERY *q,
       }
     }
   } else if (descr == "AtomAtomicNum") {
-    vals.push_back(static_cast<const ATOM_EQUALS_QUERY *>(q)->getVal());
+    vals.push_back(static_cast<const EqualsQuery *>(q)->getVal());
   } else if (descr == "AtomType") {
-    auto v = static_cast<const ATOM_EQUALS_QUERY *>(q)->getVal();
+    auto v = static_cast<const EqualsQuery *>(q)->getVal();
     // aromatic AtomType queries add 1000 to the atomic number;
     // correct for that:
     if (v >= 1000) {
@@ -824,6 +833,26 @@ void getAtomListQueryVals(const Atom::QUERYATOM_QUERY *q,
   } else {
     CHECK_INVARIANT(0, "bad query type");
   }
+}
+}  // namespace
+
+bool isAtomListQuery(const Atom *a) {
+  PRECONDITION(a, "bad atom");
+  return isAtomListQuery(
+      Shared::AtomHandle<const ROMol>(Shared::detail::owningMolOrEmpty(a), a));
+}
+bool isAtomListQuery(const RDMol &mol, unsigned int atomIdx) {
+  return isAtomListQuery(
+      Shared::MolHandle<const RDMol>(mol).getAtomWithIdx(atomIdx));
+}
+
+void getAtomListQueryVals(const Atom::QUERYATOM_QUERY *q,
+                          std::vector<int> &vals) {
+  getAtomListQueryVals<const Atom *>(q, vals);
+}
+void getAtomListQueryVals(const RDMol::QUERYATOM_QUERY *q,
+                          std::vector<int> &vals) {
+  getAtomListQueryVals<RDMol::ConstAtomHandle>(q, vals);
 }
 
 bool isComplexQuery(const Atom *a) {

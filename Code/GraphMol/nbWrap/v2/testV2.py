@@ -3064,6 +3064,109 @@ class TestWriting(unittest.TestCase):
           getattr(ChemV2, name)(mol, *args, rootedAtAtom=rootedAtAtom)
 
 
+# SMARTS with chirality, recursion, atom maps, logic on atoms and bonds, bond
+# directions, and CXSMARTS extensions.
+WRITING_SMARTS = [
+  "[C@H](F)(Cl)[#6]",
+  "F[C@&H1,C@@&H1](Cl)Br",
+  "[$([C@@H](F)Cl),$(CN):3]C",
+  "[C&D2,N;!R:1]-,=;!@[#6]",
+  "[D{2-3}]~[!#6]",
+  "C->[Cu]<-N",
+  "CC[C@H](F)O |&1:2|",
+  "*C* |$_AP1;;Q_e$|",
+]
+
+
+class TestSmartsWriting(unittest.TestCase):
+
+  def setUp(self):
+    previous = ChemV1.GetUseLegacyStereoPerception()
+    ChemV1.SetUseLegacyStereoPerception(False)
+    self.addCleanup(ChemV1.SetUseLegacyStereoPerception, previous)
+    queries = [(sma, ChemV1.MolFromSmarts(sma)) for sma in SMARTS + WRITING_SMARTS]
+    self.mols = writing_mols() + [(sma, v1, ChemV2.Mol(v1)) for sma, v1 in queries]
+
+  def test_mol_to_smarts_matches_v1(self):
+    params = ChemV1.SmilesWriteParams()
+    params.includeDativeBonds = False
+    for label, v1, mol in self.mols:
+      for args, kwargs in (((), {}), ((False, ), {}), ((True, 0), {}),
+                           ((), dict(isomericSmiles=False, rootedAtAtom=v1.GetNumAtoms() - 1)),
+                           ((params, ), {}), ((), dict(params=params))):
+        with self.subTest(mol=label, args=args, kwargs=kwargs):
+          expected = ChemV1.MolToSmarts(v1, *args, **kwargs)
+          self.assertEqual(ChemV2.MolToSmarts(mol, *args, **kwargs), expected)
+          self.assertEqual(ChemV2.MolToSmartsWithOrder(mol, *args, **kwargs),
+                           (expected, *v1_output_order(v1)))
+      for args, kwargs in (((), {}), ((False, ), {}), ((), dict(isomericSmiles=False))):
+        with self.subTest(mol=label, args=args, kwargs=kwargs):
+          self.assertEqual(ChemV2.MolToCXSmarts(mol, *args, **kwargs),
+                           ChemV1.MolToCXSmarts(v1, *args, **kwargs))
+
+  def test_mol_fragment_to_smarts_matches_v1(self):
+    for label, v1, mol in self.mols:
+      atoms = range(0, v1.GetNumAtoms(), 2)
+      cases = [((atoms, ), {}), ((atoms, None, False), {}),
+               ((), dict(atomsToUse=atoms, isomericSmarts=False))]
+      if v1.GetNumBonds():
+        bonds = range(0, v1.GetNumBonds(), 2)
+        atoms = range(v1.GetNumAtoms())
+        cases += [((atoms, bonds), {}), ((), dict(atomsToUse=atoms, bondsToUse=bonds))]
+      for args, kwargs in cases:
+        with self.subTest(mol=label, args=args, kwargs=kwargs):
+          expected = ChemV1.MolFragmentToSmarts(v1, *args, **kwargs)
+          self.assertEqual(ChemV2.MolFragmentToSmarts(mol, *args, **kwargs), expected)
+          self.assertEqual(ChemV2.MolFragmentToSmartsWithOrder(mol, *args, **kwargs),
+                           (expected, *v1_output_order(v1)))
+          self.assertEqual(ChemV2.MolFragmentToCXSmarts(mol, *args, **kwargs),
+                           ChemV1.MolFragmentToCXSmarts(v1, *args, **kwargs))
+
+  def test_atoms_and_bonds_match_v1(self):
+    atom_cases = (((), {}), ((True, True, False), {}), ((), dict(doKekule=True)),
+                  ((), dict(allHsExplicit=True)), ((), dict(isomericSmiles=False)))
+    for label, v1, mol in self.mols:
+      for args, kwargs in atom_cases:
+        with self.subTest(mol=label, args=args, kwargs=kwargs):
+          self.assertEqual([atom.GetSmarts(*args, **kwargs) for atom in mol.GetAtoms()],
+                           [atom.GetSmarts(*args, **kwargs) for atom in v1.GetAtoms()])
+      for args, kwargs in (((), {}), ((True, ), {}), ((), dict(allBondsExplicit=True))):
+        with self.subTest(mol=label, args=args, kwargs=kwargs):
+          self.assertEqual([bond.GetSmarts(*args, **kwargs) for bond in mol.GetBonds()],
+                           [bond.GetSmarts(*args, **kwargs) for bond in v1.GetBonds()])
+
+  def test_smiles_of_queries_match_v1(self):
+    for sma in SMARTS + WRITING_SMARTS:
+      v1 = ChemV1.MolFromSmarts(sma)
+      mol = ChemV2.MolFromSmarts(sma)
+      with self.subTest(smarts=sma):
+        self.assertEqual(ChemV2.MolToSmiles(mol), ChemV1.MolToSmiles(v1))
+        self.assertEqual(ChemV2.MolToCXSmiles(mol), ChemV1.MolToCXSmiles(v1))
+
+  def test_writing_leaves_the_molecule_as_it_is(self):
+    for label, _, mol in self.mols:
+      with self.subTest(mol=label):
+        before = mol.ToBinary(int(ChemV1.PropertyPickleOptions.AllProps))
+        ChemV2.MolToSmarts(mol)
+        ChemV2.MolToCXSmarts(mol)
+        ChemV2.MolFragmentToSmarts(mol, [0])
+        [atom.GetSmarts() for atom in mol.GetAtoms()]
+        self.assertEqual(mol.ToBinary(int(ChemV1.PropertyPickleOptions.AllProps)), before)
+
+  def test_fragment_errors(self):
+    mol = ChemV2.MolFromSmarts("CCO")
+    for atoms, bonds, message in (([], None, "atomsToUse must not be empty"),
+                                  ([0, 3], None, "list element larger than allowed value"),
+                                  ([-1], None, "list element is negative"),
+                                  ([0, 1], [2], "list element larger than allowed value"),
+                                  ([0, 1], [-1], "list element is negative")):
+      for write in (ChemV2.MolFragmentToSmarts, ChemV2.MolFragmentToSmartsWithOrder,
+                    ChemV2.MolFragmentToCXSmarts):
+        with self.subTest(atoms=atoms, bonds=bonds, write=write.__name__):
+          with self.assertRaisesRegex(ValueError, re.escape(message)):
+            write(mol, atoms, bonds)
+
+
 class TestCXSmilesWriting(unittest.TestCase):
 
   KEYWORDS = TestWriting.FRAGMENT_KEYWORDS
@@ -3205,9 +3308,11 @@ def mol_block_writing_mols():
   """Returns (label, v1 molecule, v2 copy) for each input of the mol block writers' tests.
 
   Each molecule has a conformer, since v2's writers do not compute coordinates. The CXSMILES and
-  mol files add substance groups, enhanced stereo, and wedged bonds; one molecule is 3D.
+  mol files add substance groups, enhanced stereo, and wedged bonds; one molecule is 3D. The SMARTS
+  hold queries that mol blocks have fields for, and others.
   """
   labeled = [(label, v1) for label, v1, _ in writing_mols() + cx_writing_mols()]
+  labeled += [(smarts, ChemV1.MolFromSmarts(smarts)) for smarts in SMARTS + WRITING_SMARTS]
   for _, v1 in labeled:
     if not v1.GetNumConformers():
       rdDepictor.Compute2DCoords(v1)
