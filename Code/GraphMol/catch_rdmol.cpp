@@ -1689,6 +1689,18 @@ TEST_CASE("Conformers") {
     CHECK(positions == mol.getConformerPositionsByIndex(1));
   }
 
+  SECTION("Add a copy of one of the molecule's own conformers") {
+    mol.addConformer(conf0.data());
+    mol.addConformer(conf1.data());
+    // Adding a conformer moves the others once they fill the memory they have.
+    for (uint32_t i = 2; i < 10; ++i) {
+      mol.addConformer(mol.getConformerPositionsByIndex(i % 2));
+      const double *added = mol.getConformerPositionsByIndex(i);
+      CHECK(std::vector<double>(added, added + numDoublesInConf) ==
+            (i % 2 == 0 ? conf0 : conf1));
+    }
+  }
+
   SECTION("Access by index") {
     mol.addConformer(conf1.data(), 7);
     mol.addConformer(conf0.data(), 4, false);

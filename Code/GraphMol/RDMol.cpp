@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <numeric>
 #include <string>
@@ -2497,7 +2498,16 @@ void RDMol::removeConformer(uint32_t id) {
 }
 
 uint32_t RDMol::addConformer(const double *positions, int32_t id, bool is3D) {
+  const double *data = conformerPositionData.data();
+  const bool isOwn =
+      std::greater_equal<>()(positions, data) &&
+      std::less<>()(positions, data + conformerPositionData.size());
+  const size_t ownOffset = isOwn ? positions - data : 0;
   allocateConformers(numConformers + 1);
+  if (isOwn) {
+    // Allocating may have moved them.
+    positions = conformerPositionData.data() + ownOffset;
+  }
   const size_t numConformersPrev = numConformers;
   ++numConformers;
 

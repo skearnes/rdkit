@@ -260,12 +260,9 @@ uint32_t addConformer(MolHolder &self, ConformerHandle &conf, bool assignId) {
       self, conf, [assignId](RDMol &mol, const RDMol &source, uint32_t index) {
         PRECONDITION(source.getNumAtoms() == mol.getNumAtoms(),
                      "Number of atom mismatch");
-        // A copy, since the source may be the molecule itself, whose positions
-        // move as it grows.
-        const auto positions = copyPositions(source, index);
         const int32_t id =
             assignId ? -1 : static_cast<int32_t>(source.getConformerId(index));
-        return mol.addConformer(positions.data(), id,
+        return mol.addConformer(source.getConformerPositionsByIndex(index), id,
                                 source.is3DConformerByIndex(index));
       });
 }

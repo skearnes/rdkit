@@ -70,4 +70,4 @@ Each has a test in one of the `catch_rdmol*.cpp` files.
 - As in v1, a bookmark goes when its last atom or bond does; `clearComputedProps` resets `isStereochemDone`; a batch edit that removes anything clears computed properties; and `removeConformer` keeps the other conformers in order ([#140](https://github.com/skearnes/rdkit/pull/140)).
 - Setting a property with an empty name throws `ValueErrorException`, as in v1 ([#157](https://github.com/skearnes/rdkit/pull/157)).
 - Moving a substance group keeps whether it is valid ([#190](https://github.com/skearnes/rdkit/pull/190)).
-- `insertMol` and the `addConformer` that returns positions use the right conformer when several share an ID ([#197](https://github.com/skearnes/rdkit/pull/197)).
+- `insertMol` and the `addConformer` that returns positions use the right conformer when several share an ID, and `addConformer` can copy one of the molecule's own ([#197](https://github.com/skearnes/rdkit/pull/197)).

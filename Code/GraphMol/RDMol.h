@@ -1649,7 +1649,8 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   //! Removes the first conformer with ID \c id, if there is one, keeping the
   //! others in order.
   void removeConformer(uint32_t id);
-  //! Adds a conformer and returns its ID, assigning one if \c id < 0.
+  //! Adds a conformer and returns its ID, assigning one if \c id < 0. The
+  //! positions may be those of one of this molecule's conformers.
   uint32_t addConformer(const double *positions, int32_t id = -1,
                         bool is3D = true);
   //! Adds an unset conformer and returns its ID and positions, assigning an
