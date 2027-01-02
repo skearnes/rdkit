@@ -21,7 +21,7 @@ v1's molecule, `ROMol` (and `RWMol`), is a graph of `Atom` and `Bond` objects. v
 
 ## What v2 adds
 
-In C++, v1 and v2 differ only in the molecule type, `ROMol` or `RDMol`, so `RDMol` and its overloads are in the `RDKit` namespace, in v1's headers and libraries. A type of `RDMol`'s own is named after it, such as `RDMolSubstanceGroup`. The `RDKit::v2` namespace is v1's newer parser API, whose functions return `RWMol`; `RDMolFromSmiles` and `RDMolFromSmarts` are in `RDKit::v2::SmilesParse` beside it.
+In C++, v1 and v2 differ only in the molecule type, `ROMol` or `RDMol`, so `RDMol` and its overloads are in the `RDKit` namespace, in v1's headers and libraries. A type of `RDMol`'s own is named after it, such as `RDMolSubstanceGroup`. The `RDKit::v2` namespace is v1's newer parser API, whose functions return `RWMol`; `RDMolFromSmiles` and `RDMolFromMolBlock`, for example, are in `RDKit::v2::SmilesParse` and `RDKit::v2::FileParsers` beside them.
 
 - `RDMol` (`Code/GraphMol/RDMol.h`): atoms and bonds as records addressed by index, with compressed adjacency lists, conformers in one buffer, and properties stored per property.
 - Handles (`RDMol::AtomHandle` and `RDMol::BondHandle`, in `Code/GraphMol/RDMolAccess.h`): an atom or bond as its molecule and an index, with v1's member names. `RDMol`'s `atoms()`, `bonds()`, `atomNeighbors()`, and `atomBonds()` return them, and the shared bodies read and edit both molecule types through them.
@@ -71,10 +71,10 @@ Bugs found in v1 along the way are filed as issues on the fork.
 
 `rdkit.V1` is another name for `rdkit`, for code that uses both versions: `rdkit.V1.Chem` is `rdkit.Chem`, the same module. Code that says `rdkit.V1` will keep its meaning if `rdkit.Chem` becomes v2. Compared with v1, where `ChemV1` is `rdkit.V1.Chem` and `ChemV2` is `rdkit.V2.Chem`:
 
-- **Molecules come from v1's parser.** `ChemV2.MolFromSmiles` parses as `ChemV1.MolFromSmiles` does, but sanitizes and perceives stereo with v2, which has no legacy modes. `ChemV2.Mol(mol)` converts a `ChemV1.Mol`, and `ToV1()` converts back.
+- **Molecules come from v1's parsers.** `ChemV2.MolFromSmiles`, `MolFromMolBlock`, `MolFromMolFile`, and the SD file suppliers parse as v1's do, but sanitize and perceive stereo with v2, which has no legacy modes. `ChemV2.Mol(mol)` converts a `ChemV1.Mol`, and `ToV1()` converts back.
 - **One hydrogen count.** `GetNumImplicitHs()` counts every hydrogen outside the graph, and `GetNumExplicitHs` and `GetNoImplicit` are gone.
 - **Atoms, bonds, conformers, stereo groups, and substance groups are handles.** A `ChemV2.Atom`, for example, holds its molecule and an index, so it keeps the molecule alive, and two handles to the same item compare equal. `IsInRing` and `IsInRingSize` raise until the rings are found, where v1 finds them. `GetRingInfo()`, `GetMonomerInfo()`, and `GetMolSubstanceGroups()` return copies.
-- **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types. Each v2 module exports the ones it uses, so `ChemV2.BondType` is `ChemV1.BondType`.
+- **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types. Each v2 module exports the ones it uses, so `ChemV2.BondType` is `ChemV1.BondType`, and the enum values that v1 exports by name, such as `ChemV2.SANITIZE_ALL`.
 - **Properties** have v1's methods, conversions, and errors. `_StereochemDone` and `__computedProps` are not among them, since v2 keeps what they hold outside its properties.
 - **Functions release the GIL.** Calls that read a molecule run in parallel, and a call that changes it waits for them.
 - **Inputs stay unchanged.** Where v1 stores results on a molecule it only reads, v2 leaves the molecule as it is. The SMILES and SMARTS writers' output order comes from `MolToSmilesWithOrder`, `MolToSmartsWithOrder`, and their fragment versions.

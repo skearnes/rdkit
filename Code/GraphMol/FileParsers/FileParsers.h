@@ -94,6 +94,46 @@ RDKIT_FILEPARSERS_EXPORT std::unique_ptr<RWMol> MolFromMolFile(
     const std::string &fName,
     const MolFileParserParams &params = MolFileParserParams());
 
+//! \name Readers for an RDMol
+/*!
+  They parse as v1's readers above do, but sanitize, remove hydrogens, and
+  perceive stereo with RDMol's functions, which have no legacy modes. Each
+  returns null or throws where v1's does, and throws ValueErrorException if
+  toRDMol does.
+*/
+//! @{
+RDKIT_FILEPARSERS_EXPORT std::unique_ptr<RDMol> RDMolFromMolDataStream(
+    std::istream &inStream, unsigned int &line,
+    const MolFileParserParams &params = MolFileParserParams());
+RDKIT_FILEPARSERS_EXPORT std::unique_ptr<RDMol> RDMolFromMolBlock(
+    const std::string &molBlock,
+    const MolFileParserParams &params = MolFileParserParams());
+RDKIT_FILEPARSERS_EXPORT std::unique_ptr<RDMol> RDMolFromMolFile(
+    const std::string &fName,
+    const MolFileParserParams &params = MolFileParserParams());
+//! @}
+
+namespace detail {
+//! \name The steps of RDMolFromMolDataStream before and after toRDMol
+//! @{
+
+//! What parseUnsanitizedMol reads.
+struct ParsedMol {
+  //! Null where MolFromMolDataStream returns null.
+  std::unique_ptr<RWMol> mol;
+  //! Whether the mol block has anything that can make an atom chiral.
+  bool chiralityPossible = false;
+};
+//! MolFromMolDataStream without what finishParsedMol does.
+RDKIT_FILEPARSERS_EXPORT ParsedMol
+parseUnsanitizedMol(std::istream &inStream, unsigned int &line,
+                    const MolFileParserParams &params);
+//! Perceives stereo, and sanitizes and removes hydrogens as \c params says.
+RDKIT_FILEPARSERS_EXPORT void finishParsedMol(
+    RDMol &mol, bool chiralityPossible, const MolFileParserParams &params);
+//! @}
+}  // namespace detail
+
 RDKIT_FILEPARSERS_EXPORT std::unique_ptr<RDKit::RWMol> MolFromSCSRDataStream(
     std::istream &inStream, unsigned int &line,
     const MolFileParserParams &molFileParserParams = MolFileParserParams(),

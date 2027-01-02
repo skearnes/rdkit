@@ -19,10 +19,12 @@
 #include "MolSupplier.h"
 #include "FileParsers.h"
 #include "FileParserUtils.h"
+#include <GraphMol/RDMolAccess.h>
 
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <type_traits>
 
 namespace RDKit {
 std::string strip(const std::string &orig) {
@@ -60,7 +62,12 @@ void ForwardSDMolSupplier::reset() {
   UNDER_CONSTRUCTION("reset() not supported for ForwardSDMolSuppliers();");
 }
 
-void ForwardSDMolSupplier::readMolProps(ROMol &mol) {
+void ForwardSDMolSupplier::readMolProps(ROMol &mol) { readDataFields(mol); }
+
+//! Sets the record's data fields as properties of \c mol, an ROMol or an
+//! RDMol's handle.
+template <class Mol>
+void ForwardSDMolSupplier::readDataFields(Mol &mol) {
   PRECONDITION(dp_inStream, "no stream");
   d_line++;
   bool hasProp = false;
@@ -183,6 +190,15 @@ void ForwardSDMolSupplier::readMolProps(ROMol &mol) {
 }
 
 std::unique_ptr<RWMol> ForwardSDMolSupplier::next() {
+  return nextRecord<RWMol>();
+}
+
+std::unique_ptr<RDMol> ForwardSDMolSupplier::nextRDMol() {
+  return nextRecord<RDMol>();
+}
+
+template <class Mol>
+std::unique_ptr<Mol> ForwardSDMolSupplier::nextRecord() {
   PRECONDITION(dp_inStream, "no stream");
 
   if (dp_inStream->eof()) {
@@ -191,14 +207,15 @@ std::unique_ptr<RWMol> ForwardSDMolSupplier::next() {
     return nullptr;
   }
 
-  return _next();
+  return _next<Mol>();
 }
 
-std::unique_ptr<RWMol> ForwardSDMolSupplier::_next() {
+template <class Mol>
+std::unique_ptr<Mol> ForwardSDMolSupplier::_next() {
   PRECONDITION(dp_inStream, "no stream");
 
   std::string tempStr;
-  std::unique_ptr<RWMol> res;
+  std::unique_ptr<Mol> res;
   if (dp_inStream->eof()) {
     df_end = true;
     return res;
@@ -207,7 +224,11 @@ std::unique_ptr<RWMol> ForwardSDMolSupplier::_next() {
   df_eofHitOnRead = false;
   unsigned int line = d_line;
   try {
-    MolFromMolDataStream(*dp_inStream, line, d_params).swap(res);
+    if constexpr (std::is_same_v<Mol, RDMol>) {
+      res = RDMolFromMolDataStream(*dp_inStream, line, d_params);
+    } else {
+      res = MolFromMolDataStream(*dp_inStream, line, d_params);
+    }
     // there's a special case when trying to read an empty string that
     // we get an empty molecule after only reading a single line without any
     // additional error state.
@@ -216,7 +237,12 @@ std::unique_ptr<RWMol> ForwardSDMolSupplier::_next() {
     }
     d_line = line;
     if (res) {
-      this->readMolProps(*res);
+      if constexpr (std::is_same_v<Mol, RDMol>) {
+        const Shared::MolHandle handle(*res);
+        readDataFields(handle);
+      } else {
+        this->readMolProps(*res);
+      }
     } else if (!dp_inStream->eof()) {
       // FIX: report files missing the $$$$ marker
       std::getline(*dp_inStream, tempStr);
@@ -301,6 +327,10 @@ std::unique_ptr<RWMol> ForwardSDMolSupplier::_next() {
   }
   return res;
 }
+
+// for SDMolSupplier
+template std::unique_ptr<RWMol> ForwardSDMolSupplier::_next<RWMol>();
+template std::unique_ptr<RDMol> ForwardSDMolSupplier::_next<RDMol>();
 
 void ForwardSDMolSupplier::checkForEnd() {
   PRECONDITION(dp_inStream, "no stream");
