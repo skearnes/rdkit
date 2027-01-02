@@ -2632,6 +2632,66 @@ TEST_CASE("Inserting a molecule") {
   CHECK(added.getAttachPoints()[1].lvIdx == -1);
 }
 
+TEST_CASE("Adding a substance group checks its atoms and bonds") {
+  RDMol source;
+  RDMol mol;
+  for (int i = 0; i < 4; ++i) {
+    source.addAtom().setAtomicNum(6);
+    if (i) {
+      source.addBond(i - 1, i, BondEnums::BondType::SINGLE);
+    }
+  }
+  mol.addAtom().setAtomicNum(6);
+  mol.addAtom().setAtomicNum(6);
+  mol.addBond(0, 1, BondEnums::BondType::SINGLE);
+
+  RDMolSubstanceGroup group(&source, "GEN");
+  std::string message;
+  SECTION("Atom") {
+    group.setAtoms({0, 2});
+    message = "Atom index 2 is out of range";
+  }
+  SECTION("Parent atom") {
+    group.setParentAtoms({3});
+    message = "Atom index 3 is out of range";
+  }
+  SECTION("Bond") {
+    group.setBonds({0, 1});
+    message = "Bond index 1 is out of range";
+  }
+  SECTION("CState") {
+    group.setAtoms({0, 1});
+    group.setBonds({1});
+    group.addCState(1, {});
+    group.setBonds({});
+    message = "Bond index 1 is out of range";
+  }
+  SECTION("Attachment point") {
+    group.addAttachPoint(2, -1, "");
+    message = "Atom index 2 is out of range";
+  }
+  SECTION("Leaving atom") {
+    group.addAttachPoint(0, 3, "");
+    message = "Atom index 3 is out of range";
+  }
+  SECTION("All in range") {
+    group.setAtoms({0});
+    group.setParentAtoms({0});
+    group.setBonds({0});
+    group.addCState(0, {});
+    group.addAttachPoint(0, -1, "");
+    group.addAttachPoint(0, 1, "");
+  }
+  if (message.empty()) {
+    CHECK(addSubstanceGroup(mol, group) == 0);
+    REQUIRE(mol.getSubstanceGroups().size() == 1);
+    CHECK(&mol.getSubstanceGroups()[0].getOwningMol() == &mol);
+  } else {
+    CHECK_THROWS_WITH(addSubstanceGroup(mol, group), message);
+    CHECK(mol.getSubstanceGroups().empty());
+  }
+}
+
 TEST_CASE("Stereo groups") {
   SECTION("Absolute groups are merged") {
     RDMol mol;
