@@ -11,7 +11,6 @@
 
 #include <nanobind/stl/filesystem.h>
 #include <nanobind/stl/string.h>
-#include <nanobind/stl/variant.h>
 #include <nanobind/stl/vector.h>
 
 #include <GraphMol/FileParsers/MolSupplier.h>
@@ -31,10 +30,10 @@
 #include <string>
 #include <type_traits>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "MolHolder.h"
+#include "Text.h"
 
 namespace nb = nanobind;
 using namespace nb::literals;
@@ -269,15 +268,9 @@ void defineSDMolSupplier(nb::module_ &m) {
           "Returns to the first record.")
       .def(
           "SetData",
-          [](Holder &holder, const std::variant<std::string, nb::bytes> &data,
-             bool sanitize, bool removeHs, bool strictParsing) {
-            std::string text;
-            if (const auto *str = std::get_if<std::string>(&data)) {
-              text = *str;
-            } else {
-              const auto &bytes = std::get<nb::bytes>(data);
-              text.assign(bytes.c_str(), bytes.size());
-            }
+          [](Holder &holder, const Text &data, bool sanitize, bool removeHs,
+             bool strictParsing) {
+            const std::string text = toString(data);
             const auto params = parserParams(sanitize, removeHs, strictParsing);
             useSupplier(holder, [&](SDMolSupplier &supplier) {
               supplier.setData(text, params);

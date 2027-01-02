@@ -11,6 +11,7 @@
 
 import contextlib
 import copy
+import enum
 import gc
 import gzip
 import importlib
@@ -2001,6 +2002,16 @@ class TestParsing(unittest.TestCase):
         self.assertEqual(atom_props(v1), atom_props(expected))
         self.assertEqual(ChemV1.MolToCXSmiles(v1), ChemV1.MolToCXSmiles(expected))
 
+  def test_parsers_take_bytes(self):
+    for args in ((), (ChemV1.SmilesParserParams(), )):
+      with self.subTest(parser="SMILES", arguments=args):
+        mol = ChemV2.MolFromSmiles("C[C@H](F)Cl".encode(), *args)
+        self.assertEqual(ChemV2.MolToSmiles(mol), "C[C@H](F)Cl")
+    for args in ((), (ChemV1.SmartsParserParams(), )):
+      with self.subTest(parser="SMARTS", arguments=args):
+        query = ChemV2.MolFromSmarts("[#6]O".encode(), *args)
+        self.assertEqual(ChemV1.MolToSmarts(query.ToV1()), "[#6]O")
+
   def test_mol_from_mol_block_takes_bytes(self):
     block = ChemV1.MolToMolBlock(ChemV1.MolFromSmiles("CCO"))
     self.assertEqual(ChemV2.MolToSmiles(ChemV2.MolFromMolBlock(block.encode())), "CCO")
@@ -3974,7 +3985,7 @@ class TestSignatures(unittest.TestCase):
                    "KekulizeException", "MolSanitizeException", "StereoDescriptor",
                    "StereoGroupType", "StereoSpecified", "StereoType"))
     used.update((("rdmolfiles", "BadFileException"), ("rdmolfiles", "CXSmilesFields"),
-                 ("rdCIPLabeler", "MaxIterationsExceeded")))
+                 ("rdmolfiles", "FileParseException"), ("rdCIPLabeler", "MaxIterationsExceeded")))
     used.update(
       ("rdFingerprintGenerator", name)
       for name in ("AdditionalOutput", "AtomPairFingerprintOptions", "MorganFingerprintOptions",
@@ -3986,6 +3997,24 @@ class TestSignatures(unittest.TestCase):
                       expected)
         if hasattr(ChemV1, name):
           self.assertIs(getattr(ChemV2, name, None), expected)
+
+  def test_exports_the_values_of_v1s_enums(self):
+    exported = set()
+    for module in ("rdchem", "rdmolfiles", "rdmolops", "rdFingerprintGenerator", "rdCIPLabeler"):
+      v1 = importlib.import_module(f"rdkit.V1.Chem.{module}")
+      v2 = importlib.import_module(f"rdkit.V2.Chem.{module}")
+      for enumeration in vars(v2).copy().values():
+        if not (isinstance(enumeration, type) and issubclass(enumeration, enum.Enum)):
+          continue
+        for name, value in enumeration.__members__.items():
+          if getattr(v1, name, None) is value:
+            with self.subTest(module=module, name=name):
+              self.assertIs(getattr(v2, name, None), value)
+              exported.add(name)
+    self.assertLessEqual({"SANITIZE_ALL", "CHI_TETRAHEDRAL_CW", "AROMATICITY_MDL", "STEREO_OR"},
+                         exported)
+    self.assertIs(ChemV2.SANITIZE_ALL, ChemV1.SANITIZE_ALL)
+    self.assertFalse(hasattr(ChemV2, "SINGLE"))
 
   def test_methods_take_v1s_arguments(self):
     """Each method v2 shares with v1 binds v1's overloads, with v1's names and defaults."""
