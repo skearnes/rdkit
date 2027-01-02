@@ -33,6 +33,7 @@
 
 #include <GraphMol/ChemReactions/Reaction.h>
 #include <GraphMol/ChemReactions/ReactionParser.h>
+#include <GraphMol/RDMolConversion.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesParseOps.h>
 #include <boost/range/iterator_range.hpp>
@@ -317,4 +318,17 @@ std::unique_ptr<ChemicalReaction> ReactionFromSmiles(
 }
 }  // namespace ReactionParser
 }  // namespace v2
+
+std::unique_ptr<RDMolReaction> RDMolReactionFromSmarts(
+    const std::string &text,
+    const v2::ReactionParser::ReactionSmartsParserParams &params) {
+  return std::make_unique<RDMolReaction>(
+      toRDMolReaction(*v2::ReactionParser::ReactionFromSmarts(text, params)));
+}
+std::unique_ptr<RDMolReaction> RDMolReactionFromSmiles(
+    const std::string &text,
+    const v2::ReactionParser::ReactionSmartsParserParams &params) {
+  return std::make_unique<RDMolReaction>(
+      toRDMolReaction(*v2::ReactionParser::ReactionFromSmiles(text, params)));
+}
 }  // namespace RDKit

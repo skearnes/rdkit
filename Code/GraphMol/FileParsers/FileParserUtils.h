@@ -75,6 +75,16 @@ inline std::string getV3000CTAB(const ROMol &tmol, int confId = -1,
   boost::dynamic_bitset<> wasAromatic(tmol.getNumBonds());
   return getV3000CTAB(tmol, wasAromatic, confId, precision);
 };
+#ifndef SWIG
+//! \overload
+//! Picking the bonds to wedge finds rings and can set bond directions.
+RDKIT_FILEPARSERS_EXPORT std::string getV3000CTAB(
+    RDMol &tmol, const boost::dynamic_bitset<> &wasAromatic, int confId = -1,
+    unsigned int precision = 6);
+//! \overload
+RDKIT_FILEPARSERS_EXPORT std::string getV3000CTAB(RDMol &tmol, int confId = -1,
+                                                  unsigned int precision = 6);
+#endif
 // reads a line from an MDL v3K CTAB
 RDKIT_FILEPARSERS_EXPORT std::string getV3000Line(std::istream *inStream,
                                                   unsigned int &line);
@@ -372,6 +382,10 @@ inline void createBondStringPropertyList(
 }
 
 RDKIT_FILEPARSERS_EXPORT void moveAdditionalPropertiesToSGroups(RWMol &mol);
+#ifndef SWIG
+//! \overload
+RDKIT_FILEPARSERS_EXPORT void moveAdditionalPropertiesToSGroups(RDMol &mol);
+#endif
 
 }  // namespace FileParserUtils
 }  // namespace RDKit

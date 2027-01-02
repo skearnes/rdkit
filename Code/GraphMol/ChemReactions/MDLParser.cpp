@@ -37,6 +37,9 @@
 #include <GraphMol/ChemReactions/ReactionParser.h>
 #include <GraphMol/FileParsers/FileParsers.h>
 #include <GraphMol/FileParsers/FileParserUtils.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/RDMolConversion.h>
 #include <sstream>
 #include <RDGeneral/StreamOps.h>
 #include <RDGeneral/FileParseException.h>
@@ -55,9 +58,53 @@ namespace RDKit {
 using namespace v2::FileParsers;
 
 namespace {
+//! Reads a template's mol block.
+void readTemplate(std::istream &inStream, unsigned int &line,
+                  const MolFileParserParams &params, ROMOL_SPTR &res) {
+  res = ROMOL_SPTR(MolFromMolDataStream(inStream, line, params).release());
+}
+void readTemplate(std::istream &inStream, unsigned int &line,
+                  const MolFileParserParams &params,
+                  std::shared_ptr<RDMol> &res) {
+  res = RDMolFromMolDataStream(inStream, line, params);
+}
+
+//! Does to a template what follows reading its CTAB.
+void finishTemplate(std::unique_ptr<RWMol> mol, bool chiralityPossible,
+                    const MolFileParserParams &params, ROMOL_SPTR &res) {
+  FileParserUtils::finishMolProcessing(mol.get(), chiralityPossible, params);
+  res = ROMOL_SPTR(mol.release());
+}
+void finishTemplate(std::unique_ptr<RWMol> mol, bool chiralityPossible,
+                    const MolFileParserParams &params,
+                    std::shared_ptr<RDMol> &res) {
+  v2::FileParsers::detail::prepareForRDMol(*mol, params);
+  res = std::make_shared<RDMol>(toRDMol(*mol));
+  v2::FileParsers::detail::finishParsedMol(*res, chiralityPossible, params);
+}
+
+void replaceAtomWithQueryAtom(Shared::MolHandle<ROMol> mol,
+                              Shared::AtomHandle<ROMol> atom) {
+  QueryOps::replaceAtomWithQueryAtom(static_cast<RWMol *>(&mol.mol()),
+                                     atom.descriptor());
+}
+void replaceAtomWithQueryAtom(Shared::MolHandle<RDMol> mol,
+                              Shared::AtomHandle<RDMol> atom) {
+  QueryOps::replaceAtomWithQueryAtom(mol.mol(), atom->getIdx());
+}
+
+void updateStereo(ChemicalReaction &rxn) { updateProductsStereochem(&rxn); }
+void updateStereo(RDMolReaction &rxn) { updateProductsStereochem(rxn); }
+
+//! The type of the pointers that a reaction holds its templates by.
+template <class Reaction>
+using TemplatePtr =
+    std::remove_cvref_t<decltype(std::declval<Reaction>().getReactants()[0])>;
+
+template <class Reaction>
 void ParseV2000RxnBlock(std::istream &inStream, unsigned int &line,
                         const MolFileParserParams &params,
-                        std::unique_ptr<ChemicalReaction> &rxn) {
+                        std::unique_ptr<Reaction> &rxn) {
   std::string tempStr;
   // FIX: parse name and comment fields
   line++;
@@ -77,7 +124,7 @@ void ParseV2000RxnBlock(std::istream &inStream, unsigned int &line,
   if (tempStr.size() < 6) {
     throw ChemicalReactionParserException("rxn counts line is too short");
   }
-  rxn.reset(new ChemicalReaction());
+  rxn = std::make_unique<Reaction>();
   try {
     nReacts =
         FileParserUtils::stripSpacesAndCast<unsigned int>(tempStr.substr(0, 3));
@@ -109,9 +156,9 @@ void ParseV2000RxnBlock(std::istream &inStream, unsigned int &line,
     if (tempStr.substr(0, 4) != "$MOL") {
       throw ChemicalReactionParserException("$MOL header not found");
     }
-    ROMol *react;
+    TemplatePtr<Reaction> react;
     try {
-      react = MolFromMolDataStream(inStream, line, params).release();
+      readTemplate(inStream, line, params, react);
     } catch (FileParseException &e) {
       std::ostringstream errout;
       errout << "Cannot parse reactant " << i << ". The error was:\n\t"
@@ -121,7 +168,7 @@ void ParseV2000RxnBlock(std::istream &inStream, unsigned int &line,
     if (!react) {
       throw ChemicalReactionParserException("Null reactant in reaction file.");
     }
-    rxn->addReactantTemplate(ROMOL_SPTR(react));
+    rxn->addReactantTemplate(std::move(react));
   }
   for (unsigned int i = 0; i < nProds; ++i) {
     line++;
@@ -132,9 +179,9 @@ void ParseV2000RxnBlock(std::istream &inStream, unsigned int &line,
     if (tempStr.substr(0, 4) != "$MOL") {
       throw ChemicalReactionParserException("$MOL header not found");
     }
-    ROMol *prod;
+    TemplatePtr<Reaction> prod;
     try {
-      prod = MolFromMolDataStream(inStream, line, params).release();
+      readTemplate(inStream, line, params, prod);
     } catch (FileParseException &e) {
       std::ostringstream errout;
       errout << "Cannot parse product " << i << ". The error was:\n\t"
@@ -144,7 +191,7 @@ void ParseV2000RxnBlock(std::istream &inStream, unsigned int &line,
     if (!prod) {
       throw ChemicalReactionParserException("Null product in reaction file.");
     }
-    rxn->addProductTemplate(ROMOL_SPTR(prod));
+    rxn->addProductTemplate(std::move(prod));
   }
 
   for (unsigned int i = 0; i < nAgents; ++i) {
@@ -161,22 +208,23 @@ void ParseV2000RxnBlock(std::istream &inStream, unsigned int &line,
     agentParams.sanitize = false;
     agentParams.removeHs = false;
     agentParams.strictParsing = params.strictParsing;
-    ROMol *agent;
+    TemplatePtr<Reaction> agent;
     try {
-      agent = MolFromMolDataStream(inStream, line, agentParams).release();
+      readTemplate(inStream, line, agentParams, agent);
     } catch (FileParseException &e) {
       std::ostringstream errout;
       errout << "Cannot parse agent " << i << ". The error was:\n\t"
              << e.what();
       throw ChemicalReactionParserException(errout.str());
     }
-    rxn->addAgentTemplate(ROMOL_SPTR(agent));
+    rxn->addAgentTemplate(std::move(agent));
   }
 }
 
+template <class Reaction>
 void ParseV3000RxnBlock(std::istream &inStream, unsigned int &line,
                         const MolFileParserParams &params,
-                        std::unique_ptr<ChemicalReaction> &rxn) {
+                        std::unique_ptr<Reaction> &rxn) {
   std::string tempStr;
 
   // skip the header block:
@@ -209,30 +257,29 @@ void ParseV3000RxnBlock(std::istream &inStream, unsigned int &line,
   if (tempStr.length() < 14 || tempStr.substr(0, 14) != "BEGIN REACTANT") {
     throw FileParseException("BEGIN REACTANT line not found");
   }
-  rxn.reset(new ChemicalReaction());
+  rxn = std::make_unique<Reaction>();
   const bool expectMEND = false;
   for (unsigned int i = 0; i < nReacts; ++i) {
-    RWMol *react;
+    TemplatePtr<Reaction> react;
     unsigned int natoms, nbonds;
     bool chiralityPossible = false;
     Conformer *conf = nullptr;
-    react = new RWMol();
+    auto mol = std::make_unique<RWMol>();
     try {
-      FileParserUtils::ParseV3000CTAB(&inStream, line, react, conf,
+      FileParserUtils::ParseV3000CTAB(&inStream, line, mol.get(), conf,
                                       chiralityPossible, natoms, nbonds,
                                       params.strictParsing, expectMEND);
-      FileParserUtils::finishMolProcessing(react, chiralityPossible, params);
+      finishTemplate(std::move(mol), chiralityPossible, params, react);
     } catch (FileParseException &e) {
       std::ostringstream errout;
       errout << "Cannot parse reactant " << i << ". The error was:\n\t"
              << e.what();
-      delete react;
       throw ChemicalReactionParserException(errout.str());
     }
     if (!react) {
       throw ChemicalReactionParserException("Null reactant in reaction file.");
     }
-    rxn->addReactantTemplate(ROMOL_SPTR(dynamic_cast<ROMol *>(react)));
+    rxn->addReactantTemplate(std::move(react));
   }
   tempStr = FileParserUtils::getV3000Line(&inStream, line);
   boost::to_upper(tempStr);
@@ -245,27 +292,26 @@ void ParseV3000RxnBlock(std::istream &inStream, unsigned int &line,
     throw FileParseException("BEGIN PRODUCT line not found");
   }
   for (unsigned int i = 0; i < nProds; ++i) {
-    RWMol *prod;
+    TemplatePtr<Reaction> prod;
     unsigned int natoms, nbonds;
     bool chiralityPossible = false;
     Conformer *conf = nullptr;
-    prod = new RWMol();
+    auto mol = std::make_unique<RWMol>();
     try {
-      FileParserUtils::ParseV3000CTAB(&inStream, line, prod, conf,
+      FileParserUtils::ParseV3000CTAB(&inStream, line, mol.get(), conf,
                                       chiralityPossible, natoms, nbonds,
                                       params.strictParsing, expectMEND);
-      FileParserUtils::finishMolProcessing(prod, chiralityPossible, params);
+      finishTemplate(std::move(mol), chiralityPossible, params, prod);
     } catch (FileParseException &e) {
       std::ostringstream errout;
       errout << "Cannot parse product " << i << ". The error was:\n\t"
              << e.what();
-      delete prod;
       throw ChemicalReactionParserException(errout.str());
     }
     if (!prod) {
       throw ChemicalReactionParserException("Null product in reaction file.");
     }
-    rxn->addProductTemplate(ROMOL_SPTR(dynamic_cast<ROMol *>(prod)));
+    rxn->addProductTemplate(std::move(prod));
   }
   tempStr = FileParserUtils::getV3000Line(&inStream, line);
   boost::to_upper(tempStr);
@@ -281,25 +327,24 @@ void ParseV3000RxnBlock(std::istream &inStream, unsigned int &line,
     }
   }
   for (unsigned int i = 0; i < nAgents; ++i) {
-    RWMol *agent;
+    TemplatePtr<Reaction> agent;
     unsigned int natoms, nbonds;
     bool chiralityPossible = false;
     Conformer *conf = nullptr;
-    agent = new RWMol();
+    auto mol = std::make_unique<RWMol>();
     try {
-      FileParserUtils::ParseV3000CTAB(&inStream, line, agent, conf,
+      FileParserUtils::ParseV3000CTAB(&inStream, line, mol.get(), conf,
                                       chiralityPossible, natoms, nbonds, true,
                                       false);
-      FileParserUtils::finishMolProcessing(agent, chiralityPossible, params);
+      finishTemplate(std::move(mol), chiralityPossible, params, agent);
 
     } catch (FileParseException &e) {
       std::ostringstream errout;
       errout << "Cannot parse agent " << i << ". The error was:\n\t"
              << e.what();
-      delete agent;
       throw ChemicalReactionParserException(errout.str());
     }
-    rxn->addAgentTemplate(ROMOL_SPTR(dynamic_cast<ROMol *>(agent)));
+    rxn->addAgentTemplate(std::move(agent));
   }
   if (nAgents) {
     tempStr = FileParserUtils::getV3000Line(&inStream, line);
@@ -309,15 +354,23 @@ void ParseV3000RxnBlock(std::istream &inStream, unsigned int &line,
     }
   }
 }
-}  // namespace
 
-namespace v2 {
-namespace ReactionParser {
+//! Gives every atom of the templates a query.
+template <class Templates>
+void convertAtomsToQueries(const Templates &templates) {
+  for (const auto &templ : templates) {
+    const Shared::MolHandle mol(*templ);
+    for (const auto atom : mol.atoms()) {
+      replaceAtomWithQueryAtom(mol, atom);
+    }
+  }
+}
 
-//! Parse a text stream in MDL rxn format into a ChemicalReaction
-std::unique_ptr<ChemicalReaction> ReactionFromRxnDataStream(
-    std::istream &inStream, unsigned int &line,
-    const MolFileParserParams &params) {
+//! The body of ReactionFromRxnDataStream.
+template <class Reaction>
+std::unique_ptr<Reaction> readReaction(std::istream &inStream,
+                                       unsigned int &line,
+                                       const MolFileParserParams &params) {
   std::string tempStr;
 
   // header line
@@ -334,7 +387,7 @@ std::unique_ptr<ChemicalReaction> ReactionFromRxnDataStream(
     version = 3000;
   }
 
-  std::unique_ptr<ChemicalReaction> res;
+  std::unique_ptr<Reaction> res;
   try {
     if (version == 2000) {
       ParseV2000RxnBlock(inStream, line, params, res);
@@ -347,43 +400,65 @@ std::unique_ptr<ChemicalReaction> ReactionFromRxnDataStream(
     throw e;
   }
   // convert atoms to queries:
-  for (MOL_SPTR_VECT::const_iterator iter = res->beginReactantTemplates();
-       iter != res->endReactantTemplates(); ++iter) {
-    // to write the mol block, we need ring information:
-    for (auto atom : (*iter)->atoms()) {
-      QueryOps::replaceAtomWithQueryAtom((RWMol *)iter->get(), atom);
-    }
-  }
-  for (MOL_SPTR_VECT::const_iterator iter = res->beginProductTemplates();
-       iter != res->endProductTemplates(); ++iter) {
-    // to write the mol block, we need ring information:
-    for (auto atom : (*iter)->atoms()) {
-      QueryOps::replaceAtomWithQueryAtom((RWMol *)iter->get(), atom);
-    }
-  }
-  updateProductsStereochem(res.get());
+  convertAtomsToQueries(res->getReactants());
+  convertAtomsToQueries(res->getProducts());
+  updateStereo(*res);
 
   // RXN-based reactions do not have implicit properties
   res->setImplicitPropertiesFlag(false);
   return res;
-};
+}
 
-std::unique_ptr<ChemicalReaction> ReactionFromRxnBlock(
-    const std::string &rxnBlock, const MolFileParserParams &params) {
+//! The body of ReactionFromRxnBlock.
+template <class Reaction>
+std::unique_ptr<Reaction> readRxnBlock(const std::string &rxnBlock,
+                                       const MolFileParserParams &params) {
   std::istringstream inStream(rxnBlock);
   unsigned int line = 0;
-  return ReactionFromRxnDataStream(inStream, line, params);
-};
+  return readReaction<Reaction>(inStream, line, params);
+}
 
-std::unique_ptr<ChemicalReaction> ReactionFromRxnFile(
-    const std::string &fName, const MolFileParserParams &params) {
+//! The body of ReactionFromRxnFile.
+template <class Reaction>
+std::unique_ptr<Reaction> readRxnFile(const std::string &fName,
+                                      const MolFileParserParams &params) {
   std::ifstream inStream(fName.c_str());
   if (!inStream || inStream.eof()) {
     return nullptr;
   }
   unsigned int line = 0;
-  return ReactionFromRxnDataStream(inStream, line, params);
-};
+  return readReaction<Reaction>(inStream, line, params);
+}
+}  // namespace
+
+std::unique_ptr<RDMolReaction> RDMolReactionFromRxnBlock(
+    const std::string &rxnBlock, const MolFileParserParams &params) {
+  return readRxnBlock<RDMolReaction>(rxnBlock, params);
+}
+std::unique_ptr<RDMolReaction> RDMolReactionFromRxnFile(
+    const std::string &fileName, const MolFileParserParams &params) {
+  return readRxnFile<RDMolReaction>(fileName, params);
+}
+
+namespace v2 {
+namespace ReactionParser {
+
+//! Parse a text stream in MDL rxn format into a ChemicalReaction
+std::unique_ptr<ChemicalReaction> ReactionFromRxnDataStream(
+    std::istream &inStream, unsigned int &line,
+    const MolFileParserParams &params) {
+  return readReaction<ChemicalReaction>(inStream, line, params);
+}
+
+std::unique_ptr<ChemicalReaction> ReactionFromRxnBlock(
+    const std::string &rxnBlock, const MolFileParserParams &params) {
+  return readRxnBlock<ChemicalReaction>(rxnBlock, params);
+}
+
+std::unique_ptr<ChemicalReaction> ReactionFromRxnFile(
+    const std::string &fName, const MolFileParserParams &params) {
+  return readRxnFile<ChemicalReaction>(fName, params);
+}
 }  // namespace ReactionParser
 }  // namespace v2
 }  // namespace RDKit

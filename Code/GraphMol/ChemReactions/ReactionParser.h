@@ -275,6 +275,55 @@ RDKIT_CHEMREACTIONS_EXPORT std::string ChemicalReactionToV3KRxnBlock(
 
 //! @}
 
+#ifndef SWIG
+//---------------------------------------------------------------------------
+//! \name Readers and writers for a reaction of RDMols
+/*!
+  Each does what the function for a ChemicalReaction does, and the writers
+  leave the templates unchanged. ChemicalReactionToRxnBlock throws
+  ValueErrorException for a template without a conformer unless \c forceV3000
+  is set, since the writer cannot compute coordinates for an RDMol.
+*/
+//! @{
+RDKIT_CHEMREACTIONS_EXPORT std::unique_ptr<RDMolReaction>
+RDMolReactionFromSmarts(
+    const std::string &smarts,
+    const v2::ReactionParser::ReactionSmartsParserParams &params = {});
+RDKIT_CHEMREACTIONS_EXPORT std::unique_ptr<RDMolReaction>
+RDMolReactionFromSmiles(
+    const std::string &smiles,
+    const v2::ReactionParser::ReactionSmartsParserParams &params = {});
+RDKIT_CHEMREACTIONS_EXPORT std::unique_ptr<RDMolReaction>
+RDMolReactionFromRxnBlock(
+    const std::string &rxnBlock,
+    const v2::FileParsers::MolFileParserParams &params = {});
+RDKIT_CHEMREACTIONS_EXPORT std::unique_ptr<RDMolReaction>
+RDMolReactionFromRxnFile(
+    const std::string &fileName,
+    const v2::FileParsers::MolFileParserParams &params = {});
+RDKIT_CHEMREACTIONS_EXPORT std::unique_ptr<RDMolReaction>
+RxnMolToChemicalReaction(const RDMol &mol);
+
+RDKIT_CHEMREACTIONS_EXPORT std::string ChemicalReactionToRxnSmarts(
+    const RDMolReaction &rxn, const SmilesWriteParams &params);
+RDKIT_CHEMREACTIONS_EXPORT std::string ChemicalReactionToRxnSmiles(
+    const RDMolReaction &rxn, const SmilesWriteParams &params = {});
+RDKIT_CHEMREACTIONS_EXPORT std::string ChemicalReactionToCXRxnSmarts(
+    const RDMolReaction &rxn, const SmilesWriteParams &params,
+    std::uint32_t flags = SmilesWrite::CXSmilesFields::CX_ALL);
+RDKIT_CHEMREACTIONS_EXPORT std::string ChemicalReactionToCXRxnSmiles(
+    const RDMolReaction &rxn, const SmilesWriteParams &params,
+    std::uint32_t flags = SmilesWrite::CXSmilesFields::CX_ALL);
+RDKIT_CHEMREACTIONS_EXPORT std::string ChemicalReactionToRxnBlock(
+    const RDMolReaction &rxn, bool separateAgents = false,
+    bool forceV3000 = false);
+RDKIT_CHEMREACTIONS_EXPORT std::string ChemicalReactionToV3KRxnBlock(
+    const RDMolReaction &rxn, bool separateAgents = false);
+RDKIT_CHEMREACTIONS_EXPORT std::unique_ptr<RDMol> ChemicalReactionToRxnMol(
+    const RDMolReaction &rxn);
+//! @}
+#endif
+
 //---------------------------------------------------------------------------
 //! \name PNG Support
 //! @{

@@ -34,13 +34,14 @@
 #include <GraphMol/ROMol.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/ChemReactions/ReactionParser.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 namespace {
 
-bool testForSameRXNRoleOfAllMoleculeAtoms(const RDKit::ROMol &mol, int role) {
-  RDKit::ROMol::ATOM_ITER_PAIR atItP = mol.getVertices();
-  while (atItP.first != atItP.second) {
-    const RDKit::Atom *oAtom = mol[*(atItP.first++)];
+template <class Mol>
+bool testForSameRXNRoleOfAllMoleculeAtoms(const Mol &mol, int role) {
+  for (const auto oAtom : RDKit::Shared::MolHandle(mol).atoms()) {
     int current_role;
     if (oAtom->getPropIfPresent(RDKit::common_properties::molRxnRole,
                                 current_role) &&
@@ -51,10 +52,9 @@ bool testForSameRXNRoleOfAllMoleculeAtoms(const RDKit::ROMol &mol, int role) {
   return true;
 }
 
-int getRXNRoleOfMolecule(const RDKit::ROMol &mol) {
-  RDKit::ROMol::ATOM_ITER_PAIR atItP = mol.getVertices();
-  while (atItP.first != atItP.second) {
-    const RDKit::Atom *oAtom = mol[*(atItP.first++)];
+template <class Mol>
+int getRXNRoleOfMolecule(const Mol &mol) {
+  for (const auto oAtom : RDKit::Shared::MolHandle(mol).atoms()) {
     int molRxnRole;
     if (oAtom->getPropIfPresent(RDKit::common_properties::molRxnRole,
                                 molRxnRole)) {
@@ -67,29 +67,30 @@ int getRXNRoleOfMolecule(const RDKit::ROMol &mol) {
 
 namespace RDKit {
 
-ChemicalReaction *RxnMolToChemicalReaction(const ROMol &mol) {
-  auto *rxn = new ChemicalReaction();
-
-  MOL_SPTR_VECT fragments = MolOps::getMolFrags(mol);
+namespace {
+//! The body of RxnMolToChemicalReaction.
+template <class Reaction, class Fragments>
+std::unique_ptr<Reaction> reactionFromFragments(Fragments fragments) {
+  auto rxn = std::make_unique<Reaction>();
 
   unsigned countFragments = 0;
   for (auto iter = fragments.begin(); iter != fragments.end();
        ++iter, countFragments++) {
-    int role = getRXNRoleOfMolecule(*iter->get());
-    if (!testForSameRXNRoleOfAllMoleculeAtoms(*iter->get(), role)) {
+    int role = getRXNRoleOfMolecule(**iter);
+    if (!testForSameRXNRoleOfAllMoleculeAtoms(**iter, role)) {
       BOOST_LOG(rdWarningLog)
           << ">> Atoms within one molecule have different RXN roles.\n";
       continue;
     }
     switch (role) {
       case 1:
-        rxn->addReactantTemplate(*iter);
+        rxn->addReactantTemplate(std::move(*iter));
         break;
       case 2:
-        rxn->addProductTemplate(*iter);
+        rxn->addProductTemplate(std::move(*iter));
         break;
       case 3:
-        rxn->addAgentTemplate(*iter);
+        rxn->addAgentTemplate(std::move(*iter));
         break;
       default:
         BOOST_LOG(rdWarningLog) << ">> Fragment " << countFragments
@@ -98,5 +99,14 @@ ChemicalReaction *RxnMolToChemicalReaction(const ROMol &mol) {
     }
   }
   return rxn;
+}
+}  // namespace
+
+ChemicalReaction *RxnMolToChemicalReaction(const ROMol &mol) {
+  return reactionFromFragments<ChemicalReaction>(MolOps::getMolFrags(mol))
+      .release();
+}
+std::unique_ptr<RDMolReaction> RxnMolToChemicalReaction(const RDMol &mol) {
+  return reactionFromFragments<RDMolReaction>(MolOps::getMolFrags(mol));
 }
 }  // namespace RDKit

@@ -1100,6 +1100,9 @@ namespace FileParserUtils {
 void moveAdditionalPropertiesToSGroups(RWMol &mol) {
   addAdditionalSubstanceGroups(MolHandle<ROMol>(mol));
 }
+void moveAdditionalPropertiesToSGroups(RDMol &mol) {
+  addAdditionalSubstanceGroups(MolHandle(mol));
+}
 }  // namespace FileParserUtils
 template <class Mol>
 const std::string GetV3000MolFileBondLine(
@@ -1292,6 +1295,15 @@ std::string getV3000CTAB(const ROMol &tmol,
                          const boost::dynamic_bitset<> &wasAromatic, int confId,
                          unsigned int precision) {
   return RDKit::getV3000CTAB(MolHandle(tmol), wasAromatic, confId, precision);
+}
+std::string getV3000CTAB(RDMol &tmol,
+                         const boost::dynamic_bitset<> &wasAromatic, int confId,
+                         unsigned int precision) {
+  return RDKit::getV3000CTAB(MolHandle(tmol), wasAromatic, confId, precision);
+}
+std::string getV3000CTAB(RDMol &tmol, int confId, unsigned int precision) {
+  boost::dynamic_bitset<> wasAromatic(tmol.getNumBonds());
+  return getV3000CTAB(tmol, wasAromatic, confId, precision);
 }
 }  // namespace FileParserUtils
 enum class MolFileFormat {

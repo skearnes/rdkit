@@ -101,7 +101,12 @@ RDKIT_SMILESPARSE_EXPORT std::string getCXExtensions(
 //! \brief returns the cxsmiles data for a vector of molecules
 RDKIT_SMILESPARSE_EXPORT std::string getCXExtensions(
   const std::vector<ROMol *> &mols, std::uint32_t flags);
-  
+//! \overload
+//! Takes each molecule's output order from \c orders.
+RDKIT_SMILESPARSE_EXPORT std::string getCXExtensions(
+    const std::vector<const RDMol *> &mols,
+    const std::vector<SmilesOutputOrder> &orders, std::uint32_t flags);
+
 //! \brief returns true if the atom number is in the SMILES organic subset
 RDKIT_SMILESPARSE_EXPORT bool inOrganicSubset(int atomicNumber);
 
