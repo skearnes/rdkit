@@ -14,11 +14,13 @@ flowchart LR
   body -->|"Mol = RDMol"| v2acc["handles for RDMol<br/>RDMolAccess.h"]
 ```
 
+An algorithm gets [a version of its own for `RDMol`](#when-rdmol-gets-its-own-version) only when a benchmark shows that it pays.
+
 The functions that read the value a query tests, such as `queryAtomAromatic`, are templates in `QueryOps.h`, in the namespace `QueryFunctions`. The functions that take `Atom` and `Bond` pointers forward to them under the same names: code passes those by address, which an overload for `RDMol` would make ambiguous.
 
 ## Why one body
 
-- **A v2 copy of each algorithm** never conflicts with upstream changes to v1's file, but misses them without notice. In a shared body, upstream's change merges into the code that both types run.
+- **A v2 copy of each algorithm** never conflicts with upstream changes to v1's file, but misses them without notice. In a shared body, upstream's change merges into the code that both types run. Between NVIDIA's branch point (2026-05-22) and the last merge of `master` (2026-12-30), upstream made 71 commits to the 54 v1 files that build code for `RDMol`, many of them bug fixes. One of them replaced the SSSR algorithm (rdkit/rdkit#9105) a month after NVIDIA's snapshot, so NVIDIA's port of ring finding was already out of date when this branch needed it (skearnes/rdkit#16).
 - **A standalone v2 codebase** would duplicate most of v1's core and drift from v1's fixes.
 - **NVIDIA's design, `ROMol` as a view over `RDMol` storage,** conflicts across the core files when merged into `master`, and ties `RDMol` to `ROMol`'s semantics.
 - **Converting an `RDMol` to `ROMol`, running v1, and converting back** copies the molecule twice per call, and gives v2 none of `RDMol`'s speed or its thread-safety rule.
@@ -78,6 +80,34 @@ From lightest to heaviest:
 
 Sharing pays while the types differ at a few call sites of a long body. It stops paying where each type would keep more of its own code than it shares, which is level 5.
 
+## When `RDMol` gets its own version
+
+Every algorithm starts as a shared body. An `RDMol`-only version replaces it when:
+
+- **A benchmark shows a gain that users would notice**, in work such as parsing or searching rather than in one fast step of it.
+- **The gain needs `RDMol`'s layout.** If a better algorithm gives most of the gain on `ROMol` too, it belongs in the shared body, and in rdkit/rdkit first, so that upstream's text and the body stay the same.
+- **The v1-versus-v2 comparisons stay**, since upstream's changes no longer reach `RDMol`.
+
+Starting shared keeps the choice open. Giving `RDMol` its own version later replaces the code behind one overload and changes no caller. Going from two versions to one means finding and settling every difference between them.
+
+### Measurements
+
+Shared code costs `RDMol` little speed, and the one algorithm rewritten as a test got faster on both types:
+
+| Question | Result |
+|---|---|
+| Is the shared code slow on `RDMol`? | Of 19 operations, 16 take 0.84 to 1.18 times as long on `RDMol` as on `ROMol`. The others are `setConjugation` (0.78), `removeHs` (0.74), and RDKit fingerprints (1.31, skearnes/rdkit#184). `sanitizeMol` takes 25 µs on both. |
+| Are NVIDIA's hand-written ports, as this branch adapted them, faster? | `setAromaticity`: 2.26 µs, against 2.10 µs shared. `setConjugation`: 1.02 against 1.24 µs. `setHybridization`: 0.48 against 0.63 µs. |
+| Does a faster algorithm need `RDMol`? | A Morgan fingerprint rewritten to use a few buffers, in place of about 700 allocations, went from 14.9 to 5.3 µs on `ROMol` and from 15.0 to 4.7 µs on `RDMol`, with the same bits. |
+
+These are times per molecule for 300 molecules from `Code/Bench/data` (`rings_2`, `rings_4`, and `rings_6`), averaging 36 atoms, on one thread of an Apple M5 Pro on 2027-01-01, at 93f462f5c with v1's legacy modes off. They cover three ports and one rewrite. The rewrite supports only the default options, so its gain is an upper bound.
+
+### Candidates
+
+- **Building molecules.** `RDMolFromSmiles` parses into an `ROMol` and converts it. Copying a molecule shows what the layout saves: 0.6 µs and 34 allocations for an `RDMol`, against 5.4 µs and 364 for an `ROMol`.
+- **Pickling**, whose format follows `RDMol`'s arrays (skearnes/rdkit#183).
+- **Substructure search**, which takes 9–18% longer on `RDMol`, if fixing the handles (skearnes/rdkit#184) doesn't close the gap.
+
 ## Rules, and what checks them
 
 | Rule | Check |
@@ -94,11 +124,10 @@ Sharing pays while the types differ at a few call sites of a long body. It stops
 - **An overload makes the function's bare name ambiguous** where code takes its address, as `m.def("FastFindRings", MolOps::fastFindRings)` does. The Python wrappers cast it to the `ROMol` overload's type, and so must code outside RDKit.
 - **The handles grow with each port**, and a member added for one body must be added for each type.
 - **Templates are harder to read and debug** than plain functions.
-- **A port keeps v1's structure** to keep v1's speed, so a shared body can't be restructured around `RDMol`'s flat arrays.
+- **A shared body keeps v1's structure**, so that upstream's changes merge and v1 keeps its speed. Code written around `RDMol`'s flat arrays needs [a version of its own](#when-rdmol-gets-its-own-version).
 
 ## What would change the design
 
 - **Once v1's functions take `RDMol` and `ROMol` is retired**, the bodies need only `RDMol` and can be rewritten for flat arrays (README-v2.md's "Temporary code"). Retiring it removes the members in `V1ModelAtomHandleApi` and `V1ModelMolHandleApi`, and the body code that calls them.
 - **If upstream won't take templates in v1's files**, the fallback is a v2 copy of each body, with a CI check that flags upstream changes to the v1 files that have copies.
 - **If upstream wants legacy modes in v2**, `hasLegacyModes` becomes `true` for `RDMol` and its switch members read v1's switches, and the shared bodies build v1's legacy paths for v2 as they are.
-- **If an algorithm's speed matters more for v2 than for v1**, it can move to an implementation of `RDMol`'s own, with the v1-versus-v2 comparisons kept as the guard.
