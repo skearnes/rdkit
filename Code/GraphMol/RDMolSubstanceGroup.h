@@ -291,6 +291,9 @@ getSubstanceGroups(const RDMol &mol);
 //! Add a new RDMolSubstanceGroup. A copy is added, so we can be sure that no
 //! other references to the RDMolSubstanceGroup exist.
 /*!
+  Throws ValueErrorException, and leaves the molecule as it is, for a group with
+  atoms or bonds that the molecule does not have.
+
   \param sgroup - RDMolSubstanceGroup to be added to the molecule.
 */
 RDKIT_GRAPHMOL_EXPORT unsigned int addSubstanceGroup(

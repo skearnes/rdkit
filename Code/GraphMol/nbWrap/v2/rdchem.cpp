@@ -28,6 +28,7 @@
 #include "MolHolder.h"
 #include "Properties.h"
 #include "StereoGroups.h"
+#include "SubstanceGroups.h"
 #include "Substruct.h"
 #include "V1Types.h"
 
@@ -393,6 +394,7 @@ NB_MODULE(rdchem, m) {
   RDKit::python::defineAtomsAndBonds(m, mol);
   RDKit::python::defineConformers(m, mol);
   RDKit::python::defineStereoGroups(m, mol);
+  RDKit::python::defineSubstanceGroups(m);
   RDKit::python::definePickling(mol);
   RDKit::python::defineEditing(mol);
   RDKit::python::defineArrays(mol);

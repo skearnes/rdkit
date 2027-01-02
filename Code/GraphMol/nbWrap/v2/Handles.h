@@ -9,8 +9,8 @@
 //
 /*! \file Handles.h
 
-  \brief The atoms, bonds, conformers, and stereo groups of a Python v2 Mol, and
-  how to read and change the molecule through them.
+  \brief The atoms, bonds, conformers, stereo groups, and substance groups of a
+  Python v2 Mol, and how to read and change the molecule through them.
 */
 #ifndef RD_V2_PYTHON_HANDLES_H
 #define RD_V2_PYTHON_HANDLES_H
@@ -18,6 +18,7 @@
 #include <nanobind/nanobind.h>
 
 #include <GraphMol/RDMol.h>
+#include <GraphMol/RDMolSubstanceGroup.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -87,12 +88,12 @@ struct StereoGroupHandle {
   uint32_t index;
   Removals removals;
   //! Holds only the group, for one that is not part of the molecule.
-  std::optional<StereoGroups> created = std::nullopt;
+  std::optional<StereoGroups> detached = std::nullopt;
 
   bool isCurrent(const Removals &current) const {
-    return created ? removals.atoms == current.atoms &&
-                         removals.bonds == current.bonds
-                   : removals.stereoGroups == current.stereoGroups;
+    return detached ? removals.atoms == current.atoms &&
+                          removals.bonds == current.bonds
+                    : removals.stereoGroups == current.stereoGroups;
   }
   static constexpr const char *staleMessage =
       "The molecule's stereo groups have been replaced or removed since this "
@@ -100,11 +101,36 @@ struct StereoGroupHandle {
       "this one was created. Get it from the molecule or create it again.";
 };
 
+//! A substance group of a v2 Mol, held as AtomHandle holds an atom, or a copy
+//! of one.
+struct SubstanceGroupHandle {
+  nanobind::object owner;
+  uint32_t index;
+  Removals removals;
+  //! The group itself, for a copy. It is not part of the molecule, so the
+  //! handle never becomes stale.
+  std::optional<RDMolSubstanceGroup> detached = std::nullopt;
+
+  bool isCurrent(const Removals &current) const {
+    return detached || removals.substanceGroups == current.substanceGroups;
+  }
+  static constexpr const char *staleMessage =
+      "Substance groups have been removed from the molecule since this one was "
+      "obtained from it, so its index may have changed. Get it from the "
+      "molecule again.";
+};
+
 //! Returns whether two handles name the same index of the same Python
 //! molecule, as v1's atoms are equal when they are the same object. A stale
-//! handle does not equal a current one.
+//! handle does not equal a current one, and a handle that holds a group of its
+//! own equals only itself.
 template <class Handle>
 bool sameHandle(const Handle &handle, const Handle &other) {
+  if constexpr (requires { handle.detached; }) {
+    if (handle.detached || other.detached) {
+      return &handle == &other;
+    }
+  }
   return handle.owner.is(other.owner) && handle.index == other.index &&
          handle.isCurrent(other.removals);
 }
@@ -205,6 +231,32 @@ auto writeFromHandle(MolHolder &target, Handle &handle, F &&f) {
         return f(mol, source, handle.index);
       },
       false);
+}
+
+//! Returns the group that the handle holds, or the molecule's.
+inline const RDMolSubstanceGroup &substanceGroupOf(
+    const SubstanceGroupHandle &group, const RDMol &mol, uint32_t index) {
+  return group.detached ? *group.detached : mol.getSubstanceGroups()[index];
+}
+inline RDMolSubstanceGroup &substanceGroupOf(SubstanceGroupHandle &group,
+                                             RDMol &mol, uint32_t index) {
+  return group.detached ? *group.detached : mol.getSubstanceGroups()[index];
+}
+
+//! Calls \c f with the substance group as readHandle does.
+template <class F>
+auto readSubstanceGroup(SubstanceGroupHandle &group, F &&f) {
+  return readHandle(group, [&](const RDMol &mol, uint32_t index) {
+    return f(substanceGroupOf(group, mol, index));
+  });
+}
+
+//! Calls \c f with the substance group as writeHandle does.
+template <class F>
+auto writeSubstanceGroup(SubstanceGroupHandle &group, F &&f) {
+  return writeHandle(group, [&](RDMol &mol, uint32_t index) {
+    return f(substanceGroupOf(group, mol, index));
+  });
 }
 
 }  // namespace RDKit::python

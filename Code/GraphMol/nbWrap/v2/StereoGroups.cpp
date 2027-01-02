@@ -34,10 +34,10 @@ namespace {
 
 //! Returns the stereo groups that the handle's index refers to.
 const StereoGroups &groupsOf(const StereoGroupHandle &group, const RDMol &mol) {
-  return group.created ? *group.created : *mol.getStereoGroups();
+  return group.detached ? *group.detached : *mol.getStereoGroups();
 }
 StereoGroups &groupsOf(StereoGroupHandle &group, RDMol &mol) {
-  return group.created ? *group.created : *mol.getStereoGroups();
+  return group.detached ? *group.detached : *mol.getStereoGroups();
 }
 
 //! Returns a value of the group, read by one of StereoGroups' getters.
@@ -76,15 +76,6 @@ void setWriteId(StereoGroupHandle &group, uint32_t id) {
   writeHandle(group, [&group, id](RDMol &mol, uint32_t index) {
     groupsOf(group, mol).setWriteID(index, id);
   });
-}
-
-//! Returns whether two handles name the same group of the same Python molecule.
-//! A created group equals only itself.
-bool sameGroup(const StereoGroupHandle &group, const StereoGroupHandle &other) {
-  if (group.created || other.created) {
-    return &group == &other;
-  }
-  return sameHandle(group, other);
 }
 
 std::vector<StereoGroupHandle> getStereoGroups(MolHolder &self) {
@@ -173,7 +164,7 @@ does once atoms or bonds have been removed from its molecule.)DOC";
 
 void defineStereoGroups(nb::module_ &m, nb::class_<MolHolder> &mol) {
   nb::class_<StereoGroupHandle>(m, "StereoGroup", stereoGroupDoc)
-      .def("__eq__", &sameGroup, nb::is_operator())
+      .def("__eq__", &sameHandle<StereoGroupHandle>, nb::is_operator())
       .def("__hash__", &hashHandle<StereoGroupHandle>)
       .def("GetGroupType", &groupField<&StereoGroups::getGroupType>,
            "Returns whether the group is absolute, AND, or OR.")

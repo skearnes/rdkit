@@ -15,6 +15,8 @@
 #include <algorithm>
 #include <map>
 #include <sstream>
+#include <string>
+#include <utility>
 
 namespace RDKit {
 
@@ -40,6 +42,20 @@ unsigned int getUniqueBondWithBookmark(RDMol &mol, int mark) {
   auto bonds = mol.getAllBondsWithBookmarks(mark);
   PRECONDITION(bonds.size() == 1, "multiple bonds with same bookmark");
   return bonds.front();
+}
+
+//! Throws ValueErrorException for an index that is not below \c count.
+void checkIndex(unsigned int idx, unsigned int count, const char *typeName) {
+  if (idx >= count) {
+    throw ValueErrorException(std::string(typeName) + " index " +
+                              std::to_string(idx) + " is out of range");
+  }
+}
+void checkIndices(const std::vector<unsigned int> &indices, unsigned int count,
+                  const char *typeName) {
+  for (const auto idx : indices) {
+    checkIndex(idx, count, typeName);
+  }
 }
 }  // namespace
 
@@ -72,9 +88,8 @@ unsigned int RDMolSubstanceGroup::getIndexInMol() const {
 
   if (sgroupItr == sgroups.end()) {
     std::ostringstream errout;
-    errout
-        << "Unable to find own index in owning mol RDMolSubstanceGroup collection"
-        << std::endl;
+    errout << "Unable to find own index in owning mol SubstanceGroup collection"
+           << std::endl;
     throw SubstanceGroupException(errout.str());
   }
 
@@ -83,38 +98,17 @@ unsigned int RDMolSubstanceGroup::getIndexInMol() const {
 
 void RDMolSubstanceGroup::setAtoms(std::vector<unsigned int> atoms) {
   PRECONDITION(dp_mol, "bad mol");
-  auto natoms = dp_mol->getNumAtoms();
-  for (auto atomIdx : atoms) {
-    if (atomIdx >= natoms) {
-      std::ostringstream errout;
-      errout << "Atom index " << atomIdx << " is out of range";
-      throw ValueErrorException(errout.str());
-    }
-  }
+  checkIndices(atoms, dp_mol->getNumAtoms(), "Atom");
   d_atoms = std::move(atoms);
 }
 void RDMolSubstanceGroup::setParentAtoms(std::vector<unsigned int> patoms) {
   PRECONDITION(dp_mol, "bad mol");
-  auto natoms = dp_mol->getNumAtoms();
-  for (auto atomIdx : patoms) {
-    if (atomIdx >= natoms) {
-      std::ostringstream errout;
-      errout << "Atom index " << atomIdx << " is out of range";
-      throw ValueErrorException(errout.str());
-    }
-  }
+  checkIndices(patoms, dp_mol->getNumAtoms(), "Atom");
   d_patoms = std::move(patoms);
 }
 void RDMolSubstanceGroup::setBonds(std::vector<unsigned int> bonds) {
   PRECONDITION(dp_mol, "bad mol");
-  auto nbonds = dp_mol->getNumBonds();
-  for (auto bondIdx : bonds) {
-    if (bondIdx >= nbonds) {
-      std::ostringstream errout;
-      errout << "Bond index " << bondIdx << " is out of range";
-      throw ValueErrorException(errout.str());
-    }
-  }
+  checkIndices(bonds, dp_mol->getNumBonds(), "Bond");
   d_bonds = std::move(bonds);
 }
 
@@ -138,8 +132,7 @@ void RDMolSubstanceGroup::addParentAtomWithIdx(unsigned int idx) {
   }
   if (std::find(d_atoms.begin(), d_atoms.end(), idx) == d_atoms.end()) {
     std::ostringstream errout;
-    errout << "Atom " << idx
-           << " is not a member of current RDMolSubstanceGroup";
+    errout << "Atom " << idx << " is not a member of current SubstanceGroup";
     throw SubstanceGroupException(errout.str());
   }
 
@@ -153,7 +146,7 @@ void RDMolSubstanceGroup::addParentAtomWithBookmark(int mark) {
   if (std::find(d_atoms.begin(), d_atoms.end(), idx) == d_atoms.end()) {
     std::ostringstream errout;
     errout << "Atom with bookmark " << mark
-           << " is not a member of current RDMolSubstanceGroup ";
+           << " is not a member of current SubstanceGroup ";
     throw SubstanceGroupException(errout.str());
   }
 
@@ -202,7 +195,7 @@ void RDMolSubstanceGroup::addCState(unsigned int bondIdx,
   if (getBondType(bondIdx) != RDMolSubstanceGroup::BondType::XBOND) {
     std::ostringstream errout;
     errout << "Bond with index " << bondIdx
-           << " is not an XBOND for current RDMolSubstanceGroup";
+           << " is not an XBOND for current SubstanceGroup";
     throw SubstanceGroupException(errout.str());
   }
   d_cstates.push_back({bondIdx, vector});
@@ -218,7 +211,7 @@ RDMolSubstanceGroup::BondType RDMolSubstanceGroup::getBondType(
     unsigned int bondIdx) const {
   PRECONDITION(
       std::find(d_bonds.begin(), d_bonds.end(), bondIdx) != d_bonds.end(),
-      "bond is not part of the RDMolSubstanceGroup")
+      "bond is not part of the SubstanceGroup")
 
   const auto &bond = dp_mol->getBond(bondIdx);
   bool begin_atom_in_sgroup =
@@ -234,7 +227,7 @@ RDMolSubstanceGroup::BondType RDMolSubstanceGroup::getBondType(
   } else {
     std::ostringstream errout;
     errout << "Neither beginning nor ending atoms of bond " << bondIdx
-           << " is in this RDMolSubstanceGroup.";
+           << " is in this SubstanceGroup.";
     throw SubstanceGroupException(errout.str());
   }
 }
@@ -244,7 +237,7 @@ bool RDMolSubstanceGroup::adjustToRemovedAtom(unsigned int atomIdx) {
   for (auto &aid : d_atoms) {
     if (aid == atomIdx) {
       throw SubstanceGroupException(
-          "adjustToRemovedAtom() called on RDMolSubstanceGroup which contains the "
+          "adjustToRemovedAtom() called on SubstanceGroup which contains the "
           "atom");
     }
     if (aid > atomIdx) {
@@ -255,7 +248,7 @@ bool RDMolSubstanceGroup::adjustToRemovedAtom(unsigned int atomIdx) {
   for (auto &aid : d_patoms) {
     if (aid == atomIdx) {
       throw SubstanceGroupException(
-          "adjustToRemovedAtom() called on RDMolSubstanceGroup which contains the "
+          "adjustToRemovedAtom() called on SubstanceGroup which contains the "
           "atom");
     }
     if (aid > atomIdx) {
@@ -266,7 +259,7 @@ bool RDMolSubstanceGroup::adjustToRemovedAtom(unsigned int atomIdx) {
   for (auto &ap : d_saps) {
     if (ap.aIdx == atomIdx || ap.lvIdx == rdcast<int>(atomIdx)) {
       throw SubstanceGroupException(
-          "adjustToRemovedAtom() called on RDMolSubstanceGroup which contains the "
+          "adjustToRemovedAtom() called on SubstanceGroup which contains the "
           "atom");
     }
     if (ap.aIdx > atomIdx) {
@@ -287,7 +280,7 @@ bool RDMolSubstanceGroup::adjustToRemovedBond(unsigned int bondIdx) {
   for (auto &bid : d_bonds) {
     if (bid == bondIdx) {
       throw SubstanceGroupException(
-          "adjustToRemovedBond() called on RDMolSubstanceGroup which contains the "
+          "adjustToRemovedBond() called on SubstanceGroup which contains the "
           "bond");
     }
     if (bid > bondIdx) {
@@ -298,7 +291,7 @@ bool RDMolSubstanceGroup::adjustToRemovedBond(unsigned int bondIdx) {
   for (auto &cs : d_cstates) {
     if (cs.bondIdx == bondIdx) {
       throw SubstanceGroupException(
-          "adjustToRemovedBond() called on RDMolSubstanceGroup which contains the "
+          "adjustToRemovedBond() called on SubstanceGroup which contains the "
           "bond");
     }
     if (cs.bondIdx > bondIdx) {
@@ -360,7 +353,7 @@ bool RDMolSubstanceGroup::adjustToRemovedAtoms(
   auto adjust = [&atomIndices, &res](unsigned int &aid) {
     if (containsIdx(atomIndices, aid)) {
       throw SubstanceGroupException(
-          "adjustToRemovedAtoms() called on RDMolSubstanceGroup which contains "
+          "adjustToRemovedAtoms() called on SubstanceGroup which contains "
           "one of the atoms");
     }
     const auto newIdx = adjustedIdx(atomIndices, aid);
@@ -420,7 +413,7 @@ bool RDMolSubstanceGroup::adjustToRemovedBonds(
   auto adjust = [&bondIndices, &res](unsigned int &bid) {
     if (containsIdx(bondIndices, bid)) {
       throw SubstanceGroupException(
-          "adjustToRemovedBonds() called on RDMolSubstanceGroup which contains "
+          "adjustToRemovedBonds() called on SubstanceGroup which contains "
           "one of the bonds");
     }
     const auto newIdx = adjustedIdx(bondIndices, bid);
@@ -477,6 +470,20 @@ const std::vector<RDMolSubstanceGroup> &getSubstanceGroups(const RDMol &mol) {
 }
 
 unsigned int addSubstanceGroup(RDMol &mol, RDMolSubstanceGroup sgroup) {
+  const auto numAtoms = mol.getNumAtoms();
+  const auto numBonds = mol.getNumBonds();
+  checkIndices(sgroup.getAtoms(), numAtoms, "Atom");
+  checkIndices(sgroup.getParentAtoms(), numAtoms, "Atom");
+  checkIndices(sgroup.getBonds(), numBonds, "Bond");
+  for (const auto &cstate : std::as_const(sgroup).getCStates()) {
+    checkIndex(cstate.bondIdx, numBonds, "Bond");
+  }
+  for (const auto &point : std::as_const(sgroup).getAttachPoints()) {
+    checkIndex(point.aIdx, numAtoms, "Atom");
+    if (point.lvIdx >= 0) {
+      checkIndex(point.lvIdx, numAtoms, "Atom");
+    }
+  }
   sgroup.setOwningMol(&mol);
 
   auto &&sgroups = getSubstanceGroups(mol);
@@ -492,7 +499,7 @@ bool removedParentInHierarchy(
     unsigned int idx, const std::vector<RDMolSubstanceGroup> &sgs,
     const boost::dynamic_bitset<> &toRemove,
     const std::map<unsigned int, unsigned int> &indexLookup) {
-  PRECONDITION(idx < sgs.size(), "cannot find RDMolSubstanceGroup");
+  PRECONDITION(idx < sgs.size(), "cannot find SubstanceGroup");
   if (toRemove[idx]) {
     return true;
   }

@@ -1301,6 +1301,360 @@ class TestStereoGroups(unittest.TestCase):
     self.assertEqual(created.GetAtoms()[0].GetSymbol(), "O")
 
 
+# A mol block whose substance groups together have each field.
+SUBSTANCE_GROUP_MOL_BLOCK = """
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 6 5 3 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C 0.000000 0.000000 0.000000 0
+M  V30 2 C 1.299038 0.750000 0.000000 0
+M  V30 3 C 2.598076 -0.000000 0.000000 0
+M  V30 4 C 3.897114 0.750000 0.000000 0
+M  V30 5 C 5.196152 -0.000000 0.000000 0
+M  V30 6 C 6.495191 0.750000 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 1 2 3
+M  V30 3 1 3 4
+M  V30 4 1 4 5
+M  V30 5 1 5 6
+M  V30 END BOND
+M  V30 BEGIN SGROUP
+M  V30 1 MUL 0 ATOMS=(3 1 2 3) XBONDS=(1 3) CBONDS=(2 1 2) PATOMS=(3 1 2 3) -
+M  V30 SUBTYPE=BLO MULT=n CONNECT=HH COMPNO=7 -
+M  V30 BRKXYZ=(9 1.0000 3.0000 0 5.0000 7.0000 0 0 0 0) BRKXYZ=(9 2.0000 4.000-
+M  V30 0 0 6.0000 8.0000 0 0 0 0) ESTATE=E CSTATE=(1 3) CLASS=DNA -
+M  V30 SAP=(3 1 aidx XX) BRKTYP=PAREN
+M  V30 2 SUP 0 ATOMS=(3 4 5 6) XBONDS=(1 3) CBONDS=(2 4 5) PATOMS=(3 4 5 6) -
+M  V30 PARENT=1 LABEL="TEST LABEL" CSTATE=(4 3 3.0000 4.0000 0) -
+M  V30 SAP=(3 4 0 YY)
+M  V30 3 DAT 0 FIELDNAME="SAMPLE FIELD NAME" FIELDINFO="SAMPLE FIELD INFO" -
+M  V30 FIELDDISP="SAMPLE FIELD DISP" QUERYTYPE=PQ QUERYOP="SAMPLE QUERY OP" -
+M  V30 FIELDDATA="SAMPLE DATA FIELD 1" FIELDDATA="SAMPLE DATA FIELD 2" FIELDDA-
+M  V30 TA="SAMPLE DATA FIELD 3"
+M  V30 END SGROUP
+M  V30 END CTAB
+M  END
+"""
+
+# Mol files in Code/GraphMol/test_data with copolymer, repeating unit, and superatom groups.
+SUBSTANCE_GROUP_MOL_FILES = ["sgroups_copolymer.mol", "sgroups_and_remove_atoms_3.mol"]
+
+
+def substance_group_state(group):
+  """Returns everything that a v1 or v2 substance group holds."""
+  return {
+    "atoms": group.GetAtoms(),
+    "parent atoms": group.GetParentAtoms(),
+    "bonds": group.GetBonds(),
+    "brackets": [[tuple(point) for point in bracket] for bracket in group.GetBrackets()],
+    "cstates": [(state.bondIdx, tuple(state.vector)) for state in group.GetCStates()],
+    "attach points": [(point.aIdx, point.lvIdx, point.id) for point in group.GetAttachPoints()],
+    "properties": group.GetPropsAsDict(),
+  }
+
+
+class TestSubstanceGroups(unittest.TestCase):
+
+  def read(self, file_name=None):
+    """Returns a v1 molecule from the file, or from SUBSTANCE_GROUP_MOL_BLOCK, and a v2 copy."""
+    if file_name is None:
+      v1 = ChemV1.MolFromMolBlock(SUBSTANCE_GROUP_MOL_BLOCK)
+    else:
+      v1 = ChemV1.MolFromMolFile(
+        os.path.join(RDConfig.RDBaseDir, "Code", "GraphMol", "test_data", file_name))
+    return ChemV1.RWMol(v1), ChemV2.Mol(v1)
+
+  def assert_same_groups(self, v1, mol):
+    self.assertEqual([substance_group_state(group) for group in ChemV2.GetMolSubstanceGroups(mol)],
+                     [substance_group_state(group) for group in ChemV1.GetMolSubstanceGroups(v1)])
+
+  def assert_stale(self, group):
+    other = ChemV2.MolFromSmiles("CCCCCCCCCC")
+    for use in (substance_group_state, ChemV2.SubstanceGroup.GetIndexInMol,
+                ChemV2.SubstanceGroup.ClearBrackets, lambda group: group.SetAtoms([0]),
+                lambda group: group.HasProp("TYPE"), lambda group: group.SetProp("TYPE", "GEN"),
+                lambda group: group.ClearProp("TYPE"), lambda group: group.GetPropNames(),
+                lambda group: ChemV2.AddMolSubstanceGroup(other, group)):
+      with self.assertRaisesRegex(RuntimeError, "Get it from the molecule again"):
+        use(group)
+    self.assertEqual(ChemV2.GetMolSubstanceGroups(other), [])
+
+  def test_groups_match_v1(self):
+    for file_name in (None, *SUBSTANCE_GROUP_MOL_FILES):
+      with self.subTest(file=file_name):
+        v1, mol = self.read(file_name)
+        self.assert_same_groups(v1, mol)
+        self.assert_same_groups(mol.ToV1(), mol)
+        for index, copied in enumerate(ChemV2.GetMolSubstanceGroups(mol)):
+          group = ChemV2.GetMolSubstanceGroupWithIdx(mol, index)
+          self.assertEqual(substance_group_state(group), substance_group_state(copied))
+          self.assertEqual(group.GetIndexInMol(), index)
+          for value in (group, copied):
+            self.assertIs(value.GetOwningMol(), mol)
+            self.assertIsInstance(value.GetAtoms(), list)
+            self.assertIsInstance(value.GetBrackets(), tuple)
+            self.assertIsInstance(value.GetCStates(), tuple)
+            self.assertIsInstance(value.GetAttachPoints(), tuple)
+    self.assertEqual(ChemV2.GetMolSubstanceGroups(ChemV2.MolFromSmiles("CO")), [])
+
+  def test_sample_has_each_field(self):
+    states = [
+      substance_group_state(group) for group in ChemV2.GetMolSubstanceGroups(self.read()[1])
+    ]
+    for field in states[0]:
+      self.assertTrue(any(state[field] for state in states), field)
+
+  def test_copies_do_not_change_the_mol(self):
+    _, mol = self.read()
+    expected = [substance_group_state(group) for group in ChemV2.GetMolSubstanceGroups(mol)]
+    for group in ChemV2.GetMolSubstanceGroups(mol):
+      group.SetAtoms([0])
+      group.SetProp("TYPE", "GEN")
+      group.ClearBrackets()
+      self.assertEqual((group.GetAtoms(), group.GetProp("TYPE"), group.GetBrackets()),
+                       ([0], "GEN", ()))
+    self.assertEqual([substance_group_state(group) for group in ChemV2.GetMolSubstanceGroups(mol)],
+                     expected)
+
+  def test_create_and_edit_match_v1(self):
+    v1 = ChemV1.MolFromSmiles("CCOC")
+    mol = ChemV2.Mol(v1)
+    for chem, molecule in ((ChemV1, v1), (ChemV2, mol)):
+      group = chem.CreateMolSubstanceGroup(mol=molecule, type="SRU")
+      self.assertEqual((group.GetProp("TYPE"), group.GetIndexInMol()), ("SRU", 0))
+      group.AddAtomWithIdx(idx=1)
+      group.AddAtomWithIdx(2)
+      group.AddParentAtomWithIdx(idx=2)
+      group.AddBondWithIdx(idx=0)
+      group.AddBondWithIdx(2)
+      group.AddBracket(pts=(Point3D(1, 2, 3), Point3D(4, 5, 6)))
+      group.AddBracket([Point3D(1, 2, 3), Point3D(4, 5, 6), Point3D(7, 8, 9)])
+      group.AddCState(bondIdx=2, vector=Point3D(1, 2, 3))
+      group.AddAttachPoint(aIdx=1, lvIdx=0, idStr="1")
+      group.AddAttachPoint(2, -1, "")
+      data = chem.CreateMolDataSubstanceGroup(mol=molecule, fieldName="pKa", value="4.5")
+      data.SetAtoms(iterable=(3, 1))
+      data.SetParentAtoms(iterable=iter([0, 2]))
+      data.SetBonds(iterable=np.array([1, 0]))
+      self.assertEqual(data.GetIndexInMol(), 1)
+    self.assert_same_groups(v1, mol)
+    self.assertEqual(ChemV2.MolToCXSmiles(mol), ChemV1.MolToCXSmiles(v1))
+    for chem, molecule in ((ChemV1, v1), (ChemV2, mol)):
+      group = chem.GetMolSubstanceGroupWithIdx(mol=molecule, idx=0)
+      group.ClearBrackets()
+      group.ClearCStates()
+      group.ClearAttachPoints()
+    self.assert_same_groups(v1, mol)
+    state = substance_group_state(ChemV2.GetMolSubstanceGroupWithIdx(mol, 0))
+    self.assertFalse(state["brackets"] or state["cstates"] or state["attach points"])
+
+  def test_bookmarks_match_v1(self):
+    v1 = ChemV1.RWMol(ChemV1.MolFromSmiles("CCOC"))
+    mol = ChemV2.Mol(v1)
+    for chem, molecule in ((ChemV1, v1), (ChemV2, mol)):
+      group = chem.CreateMolSubstanceGroup(molecule, "GEN")
+      for name in ("AddAtomWithBookmark", "AddParentAtomWithBookmark", "AddBondWithBookmark"):
+        with self.assertRaisesRegex(RuntimeError, "bookmark not found"):
+          getattr(group, name)(mark=3)
+
+  def test_errors_match_v1(self):
+    calls = [
+      ("AddAtomWithIdx", 9),
+      ("AddBondWithIdx", 9),
+      ("AddParentAtomWithIdx", 0),
+      ("AddParentAtomWithIdx", 9),
+      ("AddCState", 1, Point3D()),
+      ("AddBracket", []),
+      ("AddBracket", [Point3D()] * 4),
+      ("AddBracket", [1, 2]),
+      ("AddBracket", 5),
+      ("SetAtoms", [0, 9]),
+      ("SetAtoms", [-1]),
+      ("SetAtoms", ["text"]),
+      ("SetAtoms", 3),
+      ("SetParentAtoms", [9]),
+      ("SetBonds", [9]),
+      ("GetProp", "missing"),
+    ]
+    v1 = ChemV1.MolFromSmiles("CCOC")
+    mol = ChemV2.Mol(v1)
+    groups = []
+    for chem, molecule in ((ChemV1, v1), (ChemV2, mol)):
+      groups.append(chem.CreateMolSubstanceGroup(molecule, "SRU"))
+      groups[-1].SetAtoms([1, 2])
+      groups[-1].SetBonds([0, 1, 2])
+    for name, *args in calls:
+      with self.subTest(name=name, args=args):
+        expected, actual = (outcome(getattr(group, name), *args) for group in groups)
+        self.assertIsInstance(expected, tuple)
+        self.assertEqual(actual, expected)
+    for group in groups:
+      group.SetBonds([])
+      with self.assertRaisesRegex(RuntimeError, "no bonds"):
+        group.AddCState(0, Point3D())
+    self.assert_same_groups(v1, mol)
+    self.assertEqual(outcome(ChemV2.GetMolSubstanceGroupWithIdx, mol, 5),
+                     outcome(ChemV1.GetMolSubstanceGroupWithIdx, v1, 5))
+    with self.assertRaisesRegex(TypeError, "GetMolSubstanceGroupWithIdx"):
+      ChemV2.GetMolSubstanceGroupWithIdx(mol, -1)
+    copies = ChemV1.GetMolSubstanceGroups(v1), ChemV2.GetMolSubstanceGroups(mol)
+    self.assertEqual(outcome(copies[1][0].GetIndexInMol), outcome(copies[0][0].GetIndexInMol))
+
+  def test_properties_match_v1(self):
+    v1, mol = self.read()
+    v1_group, group = (chem.GetMolSubstanceGroupWithIdx(molecule, 0)
+                       for chem, molecule in ((ChemV1, v1), (ChemV2, mol)))
+    for target in (v1_group, group):
+      target.SetProp("string", "1.5")
+      target.SetProp(key="computed", val="text", computed=True)
+      target.SetIntProp(key="int", val=-3)
+      target.SetUnsignedProp(key="unsigned", val=4000000000)
+      target.SetDoubleProp(key="double", val=2.5)
+      target.SetBoolProp(key="bool", val=True)
+      target.SetProp("_private", "text")
+      target.SetIntProp("removed", 1, True)
+      target.ClearProp(key="removed")
+      target.ClearProp("missing")
+    for private, computed in itertools.product((True, False), repeat=2):
+      self.assertEqual(sorted(group.GetPropNames(private, computed)),
+                       sorted(v1_group.GetPropNames(private, computed)))
+      self.assertEqual(group.GetPropsAsDict(private, computed),
+                       v1_group.GetPropsAsDict(private, computed))
+    self.assertEqual(sorted(group.GetPropNames()), sorted(v1_group.GetPropNames()))
+    self.assertEqual(group.GetPropsAsDict(), v1_group.GetPropsAsDict())
+    self.assertEqual(group.GetPropsAsDict(autoConvertStrings=False),
+                     v1_group.GetPropsAsDict(autoConvertStrings=False))
+    names = [*v1_group.GetPropNames(True, True), "missing"]
+    for name in names:
+      self.assertEqual(group.HasProp(name), v1_group.HasProp(name))
+      for getter in ("GetProp", "GetIntProp", "GetUnsignedProp", "GetDoubleProp", "GetBoolProp",
+                     "GetUnsignedVectProp", "GetStringVectProp"):
+        with self.subTest(name=name, getter=getter):
+          expected = outcome(getattr(v1_group, getter), name)
+          actual = outcome(getattr(group, getter), name)
+          if isinstance(expected, tuple) and expected[0] is RuntimeError:
+            # v1's atoms raise ValueError with the same reason
+            self.assertIs(actual[0], ValueError)
+            self.assertTrue(actual[1].endswith(f"reason: {expected[1]}"), actual[1])
+          elif isinstance(expected, tuple):
+            self.assertEqual(actual[0], expected[0])
+          else:
+            self.assertEqual(actual, expected)
+            self.assertIs(type(actual), type(expected))
+      self.assertEqual(outcome(group.GetProp, name, autoConvert=True),
+                       outcome(v1_group.GetProp, name, autoConvert=True))
+    for getter in ("GetProp", "GetIntProp", "GetUnsignedProp", "GetDoubleProp", "GetBoolProp"):
+      self.assertEqual(getattr(group, getter)("missing", default=7), 7)
+
+  def test_add_copies_groups(self):
+    v1, mol = self.read()
+    v1_target, target = ChemV1.RWMol(v1), ChemV2.Mol(mol)
+    for chem, source, molecule in ((ChemV1, v1, v1_target), (ChemV2, mol, target)):
+      groups = chem.GetMolSubstanceGroups(molecule)
+      chem.ClearMolSubstanceGroups(mol=molecule)
+      self.assertEqual(chem.GetMolSubstanceGroups(molecule), [])
+      added = chem.AddMolSubstanceGroup(mol=molecule, sgroup=groups[2])
+      added.SetProp("TYPE", "GEN")
+      self.assertEqual((groups[2].GetProp("TYPE") == "GEN", added.GetIndexInMol()), (False, 0))
+      added = chem.AddMolSubstanceGroup(molecule, chem.GetMolSubstanceGroupWithIdx(source, 1))
+      self.assertEqual(added.GetIndexInMol(), 1)
+      self.assertEqual(added.GetOwningMol().GetNumAtoms(), source.GetNumAtoms())
+      chem.AddMolSubstanceGroup(molecule, added)
+    self.assert_same_groups(v1_target, target)
+    self.assertEqual(len(ChemV2.GetMolSubstanceGroups(target)), 3)
+    self.assertEqual(ChemV2.GetMolSubstanceGroupWithIdx(mol, 1).GetOwningMol(), mol)
+
+  def test_add_checks_atoms_and_bonds(self):
+    source = ChemV2.MolFromSmiles("CCCC")
+    small = ChemV2.MolFromSmiles("CC")
+
+    def add_parent(group):
+      group.SetAtoms([3])
+      group.AddParentAtomWithIdx(3)
+      group.SetAtoms([])
+
+    def add_state(group):
+      group.SetAtoms([0])
+      group.SetBonds([0])
+      group.AddCState(0, Point3D())
+
+    for edit, message in ((lambda group: group.SetAtoms([0, 2]), "Atom index 2 is out of range"),
+                          (add_parent, "Atom index 3 is out of range"),
+                          (lambda group: group.SetBonds([0, 1]), "Bond index 1 is out of range"),
+                          (lambda group: group.AddAttachPoint(2, -1, ""), "Atom index 2 is out"),
+                          (lambda group: group.AddAttachPoint(0, 3, ""), "Atom index 3 is out")):
+      group = ChemV2.CreateMolSubstanceGroup(source, "GEN")
+      edit(group)
+      with self.assertRaisesRegex(ValueError, message):
+        ChemV2.AddMolSubstanceGroup(small, group)
+      self.assertEqual(ChemV2.GetMolSubstanceGroups(small), [])
+    group = ChemV2.CreateMolSubstanceGroup(source, "GEN")
+    add_state(group)
+    group.AddAttachPoint(1, -1, "")
+    ChemV2.AddMolSubstanceGroup(small, group)
+    with self.assertRaisesRegex(ValueError, "Bond index 0 is out of range|Atom index"):
+      ChemV2.AddMolSubstanceGroup(ChemV2.MolFromSmiles("C.C"), group)
+
+  def test_removals(self):
+    v1, mol = self.read("sgroups_and_remove_atoms_3.mol")
+    ChemV1.CreateMolDataSubstanceGroup(v1, "name", "value").SetAtoms([0])
+    ChemV2.CreateMolDataSubstanceGroup(mol, "name", "value").SetAtoms([0])
+    first, second = (ChemV2.GetMolSubstanceGroupWithIdx(mol, index) for index in range(2))
+    copied = ChemV2.GetMolSubstanceGroups(mol)[0]
+    expected = substance_group_state(copied)
+    ChemV2.CreateMolSubstanceGroup(mol, "GEN")
+    ChemV1.CreateMolSubstanceGroup(v1, "GEN")
+    self.assertEqual(substance_group_state(first), expected)
+    for molecule in (v1, mol):
+      molecule.RemoveAtom(2)  # which neither group has
+    self.assert_same_groups(v1, mol)
+    self.assertEqual(substance_group_state(first),
+                     substance_group_state(ChemV2.GetMolSubstanceGroups(mol)[0]))
+    self.assertEqual(second.GetAtoms(), [0])
+    for molecule in (v1, mol):
+      molecule.RemoveAtom(0)
+    self.assert_same_groups(v1, mol)
+    self.assert_stale(first)
+    self.assert_stale(second)
+    self.assertEqual(substance_group_state(copied), expected)
+    group = ChemV2.GetMolSubstanceGroupWithIdx(mol, 0)
+    ChemV2.ClearMolSubstanceGroups(mol)
+    self.assert_stale(group)
+
+  def test_groups_compare_by_mol_and_index(self):
+    _, mol = self.read()
+    first, second = (ChemV2.GetMolSubstanceGroupWithIdx(mol, index) for index in range(2))
+    self.assertEqual(first, ChemV2.GetMolSubstanceGroupWithIdx(mol, 0))
+    self.assertNotEqual(first, second)
+    self.assertNotEqual(first, ChemV2.GetMolSubstanceGroupWithIdx(ChemV2.Mol(mol), 0))
+    self.assertEqual(len({first, second, ChemV2.GetMolSubstanceGroupWithIdx(mol, 0)}), 2)
+    # as in v1, a copy equals only itself
+    copied, other = (ChemV2.GetMolSubstanceGroups(mol)[0] for _ in range(2))
+    self.assertEqual(copied, copied)
+    self.assertNotEqual(copied, other)
+    self.assertNotEqual(copied, first)
+    self.assertNotEqual(first, copied)
+    self.assertEqual(len({copied, other, first}), 3)
+
+  def test_group_keeps_mol_alive(self):
+    group = ChemV2.CreateMolSubstanceGroup(ChemV2.MolFromSmiles("CO"), "GEN")
+    copied = ChemV2.GetMolSubstanceGroups(ChemV2.MolFromSmiles("CO |SgD:1:a:b::::|"))[0]
+    gc.collect()
+    group.AddAtomWithIdx(1)
+    copied.AddAtomWithIdx(0)
+    self.assertEqual((group.GetAtoms(), copied.GetAtoms()), ([1], [1, 0]))
+    self.assertEqual(group.GetOwningMol().GetNumAtoms(), 2)
+
+  def test_default_fields(self):
+    self.assertEqual(ChemV2.SubstanceGroupCState().bondIdx, 0)
+    self.assertEqual(ChemV2.SubstanceGroupAttach().id, "")
+
+
 class TestParsing(unittest.TestCase):
 
   CXSMILES = [
