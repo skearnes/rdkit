@@ -108,7 +108,7 @@ Pickling had its own version from the start. `RDMol`'s format follows its arrays
 
 ### Parsing
 
-`RDMolFromSmiles` parses into an `ROMol`, converts it, and then removes hydrogens, sanitizes, and perceives stereo on the `RDMol`. Parsing takes 8.8 µs and converting 1.0, of 52.7 in all, so a grammar that built an `RDMol` directly could save only part of those 9.8 µs. Finding ring families and ranking atoms take about a fifth of the time each, and their bodies are shared. These are for the same molecules, machine, and date as above, at skearnes/rdkit#193.
+`RDMolFromSmiles` parses into an `ROMol`, converts it, and then removes hydrogens, sanitizes, and perceives stereo on the `RDMol`. Parsing takes 8.9 µs and converting 1.0, of 53.1 in all, so a grammar that built an `RDMol` directly could save only part of those 9.9 µs. Finding ring families and ranking atoms take about a fifth of the time each, and their bodies are shared. These are for the same molecules, machine, and date as above, at skearnes/rdkit#194.
 
 ## Rules, and what checks them
 
