@@ -190,17 +190,19 @@ std::string join(const std::vector<unsigned int> &values) {
   return out.str();
 }
 
-//! ROMol's output order, which MolFragmentToCXSmiles stores on the molecule.
-std::string v1Order(const ROMol &mol) {
+//! A writer's text, then the output order that it stored on an ROMol. Taking
+//! the text as an argument has the writer finish before the order is read.
+std::string withOrder(const std::string &text, const ROMol &mol) {
   std::vector<unsigned int> atoms;
   std::vector<unsigned int> bonds;
   mol.getPropIfPresent(common_properties::_smilesAtomOutputOrder, atoms);
   mol.getPropIfPresent(common_properties::_smilesBondOutputOrder, bonds);
-  return "|" + join(atoms) + "|" + join(bonds);
+  return text + "|" + join(atoms) + "|" + join(bonds);
 }
 
-std::string v2Order(const SmilesOutputOrder &order) {
-  return "|" + join(order.atoms) + "|" + join(order.bonds);
+//! A writer's text, then the output order that it gave for an RDMol.
+std::string withOrder(const std::string &text, const SmilesOutputOrder &order) {
+  return text + "|" + join(order.atoms) + "|" + join(order.bonds);
 }
 
 //! The function's result, or the text of the exception it throws. A failed
@@ -361,15 +363,15 @@ TEST_CASE("MolFragmentToCXSmiles matches ROMol") {
         const auto *bondSyms = (variant & 2) ? &bondSymbols : nullptr;
         RWMol mol(input);
         const auto expected = resultOrError([&] {
-          return MolFragmentToCXSmiles(mol, params, atoms, bonds, atomSyms,
-                                       bondSyms) +
-                 v1Order(mol);
+          return withOrder(MolFragmentToCXSmiles(mol, params, atoms, bonds,
+                                                 atomSyms, bondSyms),
+                           mol);
         });
         SmilesOutputOrder order;
         const auto actual = resultOrError([&] {
-          return MolFragmentToCXSmiles(rdmol, params, atoms, bonds, atomSyms,
-                                       bondSyms, &order) +
-                 v2Order(order);
+          return withOrder(MolFragmentToCXSmiles(rdmol, params, atoms, bonds,
+                                                 atomSyms, bondSyms, &order),
+                           order);
         });
         CHECK(actual == expected);
       }

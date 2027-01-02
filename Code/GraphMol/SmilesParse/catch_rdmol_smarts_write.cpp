@@ -220,12 +220,13 @@ std::string asText(const SmilesOutputOrder &order) {
   return "|" + join(order.atoms) + "|" + join(order.bonds);
 }
 
-//! ROMol's output order, which the writers store on the molecule.
-std::string v1Order(const ROMol &mol) {
+//! A writer's text, then the output order that it stored on an ROMol. Taking
+//! the text as an argument has the writer finish before the order is read.
+std::string withOrder(const std::string &text, const ROMol &mol) {
   SmilesOutputOrder order;
   mol.getPropIfPresent(common_properties::_smilesAtomOutputOrder, order.atoms);
   mol.getPropIfPresent(common_properties::_smilesBondOutputOrder, order.bonds);
-  return asText(order);
+  return text + asText(order);
 }
 
 //! The function's result, or the text of the exception it throws. A failed
@@ -297,7 +298,7 @@ void checkMolecule(const RWMol &input) {
       checkWriters(
           input, rdmol,
           [&](const ROMol &mol) {
-            return MolToSmarts(mol, params) + v1Order(mol);
+            return withOrder(MolToSmarts(mol, params), mol);
           },
           [&](const RDMol &mol) {
             SmilesOutputOrder order;
@@ -307,7 +308,7 @@ void checkMolecule(const RWMol &input) {
       checkWriters(
           input, rdmol,
           [&](const ROMol &mol) {
-            return MolToCXSmarts(mol, params) + v1Order(mol);
+            return withOrder(MolToCXSmarts(mol, params), mol);
           },
           [&](const RDMol &mol) {
             SmilesOutputOrder order;
@@ -317,7 +318,7 @@ void checkMolecule(const RWMol &input) {
       checkWriters(
           input, rdmol,
           [&](const ROMol &mol) {
-            return MolToSmiles(mol, params) + v1Order(mol);
+            return withOrder(MolToSmiles(mol, params), mol);
           },
           [&](const RDMol &mol) {
             SmilesOutputOrder order;
@@ -336,8 +337,8 @@ void checkMolecule(const RWMol &input) {
         checkWriters(
             input, rdmol,
             [&](const ROMol &mol) {
-              return MolFragmentToSmarts(mol, params, *atoms, bonds) +
-                     v1Order(mol);
+              return withOrder(MolFragmentToSmarts(mol, params, *atoms, bonds),
+                               mol);
             },
             [&](const RDMol &mol) {
               SmilesOutputOrder order;
@@ -348,8 +349,8 @@ void checkMolecule(const RWMol &input) {
         checkWriters(
             input, rdmol,
             [&](const ROMol &mol) {
-              return MolFragmentToCXSmarts(mol, params, *atoms, bonds) +
-                     v1Order(mol);
+              return withOrder(
+                  MolFragmentToCXSmarts(mol, params, *atoms, bonds), mol);
             },
             [&](const RDMol &mol) {
               SmilesOutputOrder order;
@@ -360,8 +361,8 @@ void checkMolecule(const RWMol &input) {
         checkWriters(
             input, rdmol,
             [&](const ROMol &mol) {
-              return MolFragmentToSmiles(mol, params, *atoms, bonds) +
-                     v1Order(mol);
+              return withOrder(MolFragmentToSmiles(mol, params, *atoms, bonds),
+                               mol);
             },
             [&](const RDMol &mol) {
               SmilesOutputOrder order;
