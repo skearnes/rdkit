@@ -47,27 +47,63 @@ RDKIT_CHEMREACTIONS_EXPORT MOL_SPTR_VECT::const_iterator getEndIterator(
 
 RDKIT_CHEMREACTIONS_EXPORT bool hasReactantTemplateSubstructMatch(
     const ChemicalReaction &rxn, const ChemicalReaction &query_rxn);
+#ifndef SWIG
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool hasReactantTemplateSubstructMatch(
+    const RDMolReaction &rxn, const RDMolReaction &query_rxn);
+#endif
 
 RDKIT_CHEMREACTIONS_EXPORT bool hasProductTemplateSubstructMatch(
     const ChemicalReaction &rxn, const ChemicalReaction &query_rxn);
+#ifndef SWIG
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool hasProductTemplateSubstructMatch(
+    const RDMolReaction &rxn, const RDMolReaction &query_rxn);
+#endif
 
 RDKIT_CHEMREACTIONS_EXPORT bool hasAgentTemplateSubstructMatch(
     const ChemicalReaction &rxn, const ChemicalReaction &query_rxn);
+#ifndef SWIG
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool hasAgentTemplateSubstructMatch(
+    const RDMolReaction &rxn, const RDMolReaction &query_rxn);
+#endif
 
 RDKIT_CHEMREACTIONS_EXPORT bool hasReactionSubstructMatch(
     const ChemicalReaction &rxn, const ChemicalReaction &query_rxn,
     bool includeAgents = false);
+#ifndef SWIG
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool hasReactionSubstructMatch(
+    const RDMolReaction &rxn, const RDMolReaction &query_rxn,
+    bool includeAgents = false);
+#endif
 
 RDKIT_CHEMREACTIONS_EXPORT bool hasReactionAtomMapping(
     const ChemicalReaction &rxn);
+#ifndef SWIG
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool hasReactionAtomMapping(
+    const RDMolReaction &rxn);
+#endif
 
 RDKIT_CHEMREACTIONS_EXPORT bool isReactionTemplateMoleculeAgent(
     const ROMol &mol, double agentThreshold);
+#ifndef SWIG
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool isReactionTemplateMoleculeAgent(
+    const RDMol &mol, double agentThreshold);
+#endif
 
 RDKIT_CHEMREACTIONS_EXPORT void updateProductsStereochem(ChemicalReaction *rxn);
 
 RDKIT_CHEMREACTIONS_EXPORT void removeMappingNumbersFromReactions(
     const ChemicalReaction &rxn);
+#ifndef SWIG
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT void removeMappingNumbersFromReactions(
+    RDMolReaction &rxn);
+#endif
 
 }  // namespace RDKit
 

@@ -602,6 +602,24 @@ class MolHandle<Mol> {
     MolOps::setHybridization(mol());
   }
 
+  // Bookmarks.
+  bool hasAtomBookmark(int mark) const {
+    return constMol().hasAtomBookmark(mark);
+  }
+  //! The atoms with the mark, in the order they got it, as handles.
+  std::vector<AtomHandle<Mol>> getAllAtomsWithBookmark(int mark) const {
+    std::vector<AtomHandle<Mol>> res;
+    for (const int atomIdx : constMol().getAllAtomsWithBookmarks(mark)) {
+      res.push_back(getAtomWithIdx(atomIdx));
+    }
+    return res;
+  }
+  void setAtomBookmark(AtomHandle<Mol> atom, int mark) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().setAtomBookmark(static_cast<int>(atom.descriptor()), mark);
+  }
+
   // Editing.
   bool isInBatchEdit() const { return constMol().isInBatchEdit(); }
   //! Starts a batch edit, in which removeAtom marks the atom for removal
@@ -634,6 +652,8 @@ class MolHandle<Mol> {
   {
     mol().addBond(beginAtomIdx, endAtomIdx,
                   static_cast<BondEnums::BondType>(type));
+    mol().getAtom(beginAtomIdx).clearPropertyCache();
+    mol().getAtom(endAtomIdx).clearPropertyCache();
   }
   //! Removes the bond between two atoms, if there is one. In a batch edit,
   //! marks it for removal.
@@ -920,6 +940,11 @@ class AtomHandle<Mol>
         what.mol().getAtomQuery(what.descriptor()));
   }
 
+  //! The atom's monomer information, or null.
+  auto *getMonomerInfo() const {
+    return mol().getAtomMonomerInfo(descriptor());
+  }
+
   // Properties.
   bool hasProp(std::string_view key) const {
     return constMol().hasAtomProp(key, descriptor());
@@ -976,12 +1001,6 @@ class AtomHandle<Mol>
     requires(!std::is_const_v<Mol>)
   {
     mol().getAtom(descriptor()).setIsotope(isotope);
-  }
-  //! The atom's monomer information, or null.
-  AtomMonomerInfo *getMonomerInfo() const
-    requires(!std::is_const_v<Mol>)
-  {
-    return mol().getAtomMonomerInfo(descriptor());
   }
   void setMonomerInfo(std::unique_ptr<AtomMonomerInfo> info) const
     requires(!std::is_const_v<Mol>)
@@ -1075,6 +1094,13 @@ class AtomHandle<Mol>
     requires(!std::is_const_v<Mol>)
   {
     mol().getAtom(descriptor()).setImplicitHsFixed(false);
+  }
+  //! Sets whether the atom's hydrogen count is fixed. Fixing it needs the
+  //! current count.
+  void setNoImplicit(bool noImplicit) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().getAtom(descriptor()).setImplicitHsFixed(noImplicit);
   }
   //! Updates the atom's cached valences.
   void updatePropertyCache(bool strict = true) const
@@ -1325,6 +1351,16 @@ class BondHandle<Mol>
     requires(!std::is_const_v<Mol>)
   {
     mol().clearSingleBondProp(key, descriptor());
+  }
+  //! Gives the bond the properties of \c other, which may be of another
+  //! molecule. The bond keeps its others only with \c preserveExisting.
+  template <class OtherMol>
+  void updateProps(BondHandle<OtherMol> other,
+                   bool preserveExisting = false) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().updateBondProps(descriptor(), other.mol(), other.descriptor(),
+                          preserveExisting);
   }
 
  private:

@@ -526,6 +526,13 @@ SubstructMatchParameters *getParamsHelper(ChemicalReaction &rxn) {
 
 }  // namespace RDKit
 
+//! The overload of a function for a ChemicalReaction.
+template <class Result, class... Args>
+constexpr auto reactionOverload(Result (*func)(const RDKit::ChemicalReaction &,
+                                               Args...)) {
+  return func;
+}
+
 void wrap_enumeration();
 
 BOOST_PYTHON_MODULE(rdChemReactions) {
@@ -1100,29 +1107,31 @@ of the replacements argument.",
       python::return_value_policy<python::manage_new_object>());
 
   python::def("IsReactionTemplateMoleculeAgent",
-              RDKit::isReactionTemplateMoleculeAgent,
+              static_cast<bool (*)(const RDKit::ROMol &, double)>(
+                  RDKit::isReactionTemplateMoleculeAgent),
               (python::arg("molecule"), python::arg("agentThreshold")),
               "tests if a molecule can be classified as an agent depending on "
               "the ratio of mapped atoms and a give threshold");
-  python::def("HasReactionAtomMapping", RDKit::hasReactionAtomMapping,
-              python::args("rxn"),
-              "tests if a reaction obtains any atom mapping");
-  python::def("HasReactionSubstructMatch", RDKit::hasReactionSubstructMatch,
+  python::def(
+      "HasReactionAtomMapping", reactionOverload(RDKit::hasReactionAtomMapping),
+      python::args("rxn"), "tests if a reaction obtains any atom mapping");
+  python::def("HasReactionSubstructMatch",
+              reactionOverload(RDKit::hasReactionSubstructMatch),
               (python::arg("reaction"), python::arg("queryReaction"),
                python::arg("includeAgents") = false),
               "tests if the queryReaction is a substructure of a reaction");
   python::def("HasAgentTemplateSubstructMatch",
-              RDKit::hasAgentTemplateSubstructMatch,
+              reactionOverload(RDKit::hasAgentTemplateSubstructMatch),
               (python::arg("reaction"), python::arg("queryReaction")),
               "tests if the agents of a queryReaction are the same as those of "
               "a reaction");
   python::def("HasProductTemplateSubstructMatch",
-              RDKit::hasProductTemplateSubstructMatch,
+              reactionOverload(RDKit::hasProductTemplateSubstructMatch),
               (python::arg("reaction"), python::arg("queryReaction")),
               "tests if the products of a queryReaction are substructures of "
               "the products of a reaction");
   python::def("HasReactantTemplateSubstructMatch",
-              RDKit::hasReactantTemplateSubstructMatch,
+              reactionOverload(RDKit::hasReactantTemplateSubstructMatch),
               (python::arg("reaction"), python::arg("queryReaction")),
               "tests if the reactants of a queryReaction are substructures of "
               "the reactants of a reaction");
@@ -1134,7 +1143,9 @@ of the replacements argument.",
           The function updates the stereochemistry of the product by considering 4 different cases: inversion, retention, removal, and introduction");
 
   python::def(
-      "ReduceProductToSideChains", RDKit::reduceProductToSideChains,
+      "ReduceProductToSideChains",
+      static_cast<RDKit::ROMol *(*)(const RDKit::ROMOL_SPTR &, bool)>(
+          RDKit::reduceProductToSideChains),
       (python::arg("product"), python::arg("addDummyAtoms") = true),
       "reduce the product of a reaction to the side chains added by the reaction.\
               The output is a molecule with attached wildcards indicating where the product was attached.\
@@ -1142,7 +1153,7 @@ of the replacements argument.",
       python::return_value_policy<python::manage_new_object>());
 
   python::def("RemoveMappingNumbersFromReactions",
-              RDKit::removeMappingNumbersFromReactions,
+              reactionOverload(RDKit::removeMappingNumbersFromReactions),
               (python::arg("reaction")),
               "Removes the mapping numbers from the molecules of a reaction");
 

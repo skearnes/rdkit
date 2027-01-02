@@ -485,6 +485,26 @@ class MolHandle<Mol> {
     MolOps::setHybridization(mol());
   }
 
+  // Bookmarks.
+  bool hasAtomBookmark(int mark) const {
+    return constMol().hasAtomBookmark(mark);
+  }
+  //! The atoms with the mark, in the order they got it, as handles.
+  std::vector<AtomHandle<Mol>> getAllAtomsWithBookmark(int mark) const
+    requires(!std::is_const_v<Mol>)
+  {
+    std::vector<AtomHandle<Mol>> res;
+    for (auto atom : mol().getAllAtomsWithBookmark(mark)) {
+      res.emplace_back(mol(), atom);
+    }
+    return res;
+  }
+  void setAtomBookmark(AtomHandle<Mol> atom, int mark) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().setAtomBookmark(atom.descriptor(), mark);
+  }
+
   // Editing an RWMol.
   //! Whether the molecule is an RWMol with a batch edit in progress.
   bool isInBatchEdit() const {
@@ -717,12 +737,21 @@ class AtomHandle<Mol>
   //! Whether the atom has a complex query, as isComplexQuery defines it.
   bool isComplexQuery() const { return RDKit::isComplexQuery(atom()); }
 
+  //! The atom's monomer information, or null.
+  auto *getMonomerInfo() const { return descriptor()->getMonomerInfo(); }
+
   // Properties.
   bool hasProp(std::string_view key) const { return atom()->hasProp(key); }
   //! Reads the atom's property into \c value, if the atom has it.
   template <class T>
   bool getPropIfPresent(std::string_view key, T &value) const {
     return atom()->getPropIfPresent(key, value);
+  }
+  //! The atom's property, by value even for a \c T that is a reference.
+  //! \throws KeyErrorException if the atom does not have it.
+  template <class T>
+  std::remove_cvref_t<T> getProp(std::string_view key) const {
+    return atom()->template getProp<std::remove_cvref_t<T>>(key);
   }
   //! The atom's property as a string, converting a value of another type.
   std::string propString(const std::string &key) const {
@@ -763,12 +792,6 @@ class AtomHandle<Mol>
     requires(!std::is_const_v<Mol>)
   {
     descriptor()->setIsotope(isotope);
-  }
-  //! The atom's monomer information, or null.
-  AtomMonomerInfo *getMonomerInfo() const
-    requires(!std::is_const_v<Mol>)
-  {
-    return descriptor()->getMonomerInfo();
   }
   void setMonomerInfo(std::unique_ptr<AtomMonomerInfo> info) const
     requires(!std::is_const_v<Mol>)
@@ -850,6 +873,12 @@ class AtomHandle<Mol>
   {
     descriptor()->setNoImplicit(false);
     descriptor()->setNumExplicitHs(0);
+  }
+  //! Sets whether the atom has only its stored hydrogens.
+  void setNoImplicit(bool noImplicit) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setNoImplicit(noImplicit);
   }
   //! Updates the atom's cached valences.
   void updatePropertyCache(bool strict = true) const
@@ -1060,6 +1089,15 @@ class BondHandle<Mol>
     requires(!std::is_const_v<Mol>)
   {
     descriptor()->clearProp(key);
+  }
+  //! Gives the bond the properties of \c other, which may be of another
+  //! molecule. The bond keeps its others only with \c preserveExisting.
+  template <class OtherMol>
+  void updateProps(BondHandle<OtherMol> other,
+                   bool preserveExisting = false) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->updateProps(*other.descriptor(), preserveExisting);
   }
 
  private:

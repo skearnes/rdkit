@@ -266,9 +266,12 @@ concept AtomHandleApi = requires(
   { atom.hasQuery() } -> std::same_as<bool>;
   { static_cast<bool>(atom.getQuery()) };
   { atom.isComplexQuery() } -> std::same_as<bool>;
+  // Residue.
+  { atom.getMonomerInfo() } -> std::convertible_to<const AtomMonomerInfo *>;
   // Properties.
   { atom.hasProp(key) } -> std::same_as<bool>;
   { atom.getPropIfPresent(key, value) } -> std::same_as<bool>;
+  { atom.template getProp<int>(key) } -> std::same_as<int>;
   { atom.propString(name) } -> std::same_as<std::string>;
   { atom.getPropList(false, false) } -> std::same_as<STR_VECT>;
   // The graph, as handles.
@@ -306,6 +309,7 @@ concept WritableAtomHandleApi =
       { atom.addExplicitHs(1u) } -> std::same_as<void>;
       { atom.setNumExplicitHs(1u) } -> std::same_as<void>;
       { atom.clearExplicitHs() } -> std::same_as<void>;
+      { atom.setNoImplicit(true) } -> std::same_as<void>;
       { atom.updatePropertyCache(true) } -> std::same_as<void>;
     };
 
@@ -368,6 +372,7 @@ concept WritableBondHandleApi =
       { bond.setEndAtom(atom) } -> std::same_as<void>;
       { bond.setProp(key, 0, true) } -> std::same_as<void>;
       { bond.clearProp(key) } -> std::same_as<void>;
+      { bond.updateProps(bond, true) } -> std::same_as<void>;
     };
 
 //! The molecule handle's members for ROMol: its legacy switches, and atoms and
@@ -546,6 +551,13 @@ concept EditableMolHandleApi =
     requires(const MolHandle<Mol> molecule,
              typename MolHandle<Mol>::AtomDescriptor atom,
              unsigned int &operationThatFailed) {
+      { molecule.hasAtomBookmark(1) } -> std::same_as<bool>;
+      {
+        molecule.getAllAtomsWithBookmark(1)
+      } -> std::same_as<std::vector<AtomHandle<Mol>>>;
+      {
+        molecule.setAtomBookmark(molecule.getAtomWithIdx(0u), 1)
+      } -> std::same_as<void>;
       { molecule.beginBatchEdit() } -> std::same_as<void>;
       { molecule.commitBatchEdit() } -> std::same_as<void>;
       { molecule.rollbackBatchEdit() } -> std::same_as<void>;

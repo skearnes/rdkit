@@ -2985,12 +2985,19 @@ void GetMolFileBondStereoInfo(
       MolHandle<Mol>::ConformerRef, int &, bool &);                           \
   template RDKIT_GRAPHMOL_EXPORT void GetMolFileBondStereoInfo(               \
       BondHandle<Mol>, const std::map<int, std::unique_ptr<WedgeInfoBase>> &, \
-      MolHandle<Mol>::ConformerRef, Bond::BondDir &, bool &);
+      MolHandle<Mol>::ConformerRef, Bond::BondDir &, bool &);                 \
+  template RDKIT_GRAPHMOL_EXPORT bool hasStereoBondDir(BondHandle<Mol>);      \
+  template RDKIT_GRAPHMOL_EXPORT BondHandle<Mol> getNeighboringDirectedBond(  \
+      MolHandle<Mol>, AtomHandle<Mol>);
 INSTANTIATE(ROMol)
 INSTANTIATE(const ROMol)
 INSTANTIATE(RDMol)
 INSTANTIATE(const RDMol)
 #undef INSTANTIATE
+// The reaction runner builds its products as RWMols.
+template RDKIT_GRAPHMOL_EXPORT bool hasStereoBondDir(BondHandle<RWMol>);
+template RDKIT_GRAPHMOL_EXPORT BondHandle<RWMol> getNeighboringDirectedBond(
+    MolHandle<RWMol>, AtomHandle<RWMol>);
 
 void removeNonExplicit3DChirality(ROMol &mol) {
   for (auto atom : mol.atoms()) {

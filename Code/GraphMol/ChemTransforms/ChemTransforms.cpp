@@ -234,18 +234,6 @@ std::unique_ptr<EditableMol<Mol>> deleteMatches(const Mol &mol,
   return res;
 }
 
-//! Adds a bond and drops the valences its atoms had without it, which
-//! RDMol::addBond, unlike RWMol's, leaves alone.
-template <class Mol>
-void addBondToAtoms(MolHandle<Mol> mol, unsigned int beginAtomIdx,
-                    unsigned int endAtomIdx, Bond::BondType type) {
-  mol.addBond(beginAtomIdx, endAtomIdx, type);
-  if constexpr (std::is_same_v<Mol, RDMol>) {
-    mol.mol().getAtom(beginAtomIdx).clearPropertyCache();
-    mol.mol().getAtom(endAtomIdx).clearPropertyCache();
-  }
-}
-
 //! The body of RDKit::replaceSubstructs. \c MolPtr is the type of the pointers
 //! it returns.
 template <class MolPtr, class Mol>
@@ -308,8 +296,8 @@ std::vector<MolPtr> replaceMatches(const Mol &mol, const Mol &query,
                               int(nbrIdx))) {
         const auto oBond = newMolHandle.getBondBetweenAtoms(match[0], nbrIdx);
         CHECK_INVARIANT(oBond, "required bond not found");
-        addBondToAtoms(newMolHandle, numOrigAtoms + replacementConnectionPoint,
-                       nbrIdx, oBond->getBondType());
+        newMolHandle.addBond(numOrigAtoms + replacementConnectionPoint, nbrIdx,
+                             oBond->getBondType());
       }
     }
 

@@ -38,6 +38,7 @@
 #include <boost/dynamic_bitset.hpp>
 #include <map>
 #include <algorithm>
+#include <optional>
 #include <GraphMol/ChemTransforms/ChemTransforms.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include "GraphMol/ChemReactions/ReactionRunner.h"
@@ -46,8 +47,14 @@
 #include <GraphMol/Chirality.h>
 #include <GraphMol/QueryAtom.h>
 #include <GraphMol/QueryBond.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 namespace RDKit {
+using Shared::AtomHandle;
+using Shared::BondHandle;
+using Shared::MolHandle;
+
 typedef std::vector<MatchVectType> VectMatchVectType;
 typedef std::vector<VectMatchVectType> VectVectMatchVectType;
 
@@ -57,6 +64,103 @@ const std::string WAS_DUMMY =
 
 // Intended as a temporary mark, will be removed from final reaction products.
 const std::string _UnknownStereoRxnBond = "_UnknownStereoRxnBond";
+
+//! The type of a product made from a template of type \c Mol.
+template <class Mol>
+using ProductOf = std::conditional_t<std::is_same_v<Mol, RDMol>, RDMol, RWMol>;
+
+//! The type of the pointers that a reaction holds its templates by, and gives
+//! its products by.
+template <class Mol>
+using MolPtr = std::conditional_t<std::is_same_v<Mol, RDMol>,
+                                  std::shared_ptr<RDMol>, ROMOL_SPTR>;
+
+//! The pointers to the molecules, without a share in them.
+std::vector<const ROMol *> pointersTo(const MOL_SPTR_VECT &mols) {
+  std::vector<const ROMol *> res;
+  res.reserve(mols.size());
+  for (const auto &mol : mols) {
+    res.push_back(mol.get());
+  }
+  return res;
+}
+
+// The steps below depend on how each molecule type stores its queries.
+
+//! Adds a copy of an atom, without its query, to the molecule.
+AtomHandle<RWMol> addAtomWithoutQuery(MolHandle<RWMol> mol,
+                                      AtomHandle<const ROMol> atom) {
+  auto *newAtom = new Atom(*atom.descriptor());
+  mol.mol().addAtom(newAtom, false, true);
+  return {mol.mol(), newAtom};
+}
+AtomHandle<RDMol> addAtomWithoutQuery(MolHandle<RDMol> mol,
+                                      AtomHandle<const RDMol> atom) {
+  const auto atomIdx = mol.mol().addAtom(atom.mol(), atom.descriptor());
+  mol.mol().setAtomQuery(atomIdx, nullptr);
+  return mol.getAtomWithIdx(atomIdx);
+}
+
+//! Adds a copy of an atom, with any query, to the molecule.
+AtomHandle<RWMol> addAtomCopy(MolHandle<RWMol> mol,
+                              AtomHandle<const ROMol> atom) {
+  Atom *newAtom = nullptr;
+  if (!atom->hasQuery()) {
+    newAtom = new Atom(*atom.descriptor());
+  } else {
+    newAtom =
+        new QueryAtom(dynamic_cast<const QueryAtom &>(*atom.descriptor()));
+  }
+  mol.mol().addAtom(newAtom, false, true);
+  return {mol.mol(), newAtom};
+}
+AtomHandle<RDMol> addAtomCopy(MolHandle<RDMol> mol,
+                              AtomHandle<const RDMol> atom) {
+  return mol.getAtomWithIdx(mol.mol().addAtom(atom.mol(), atom.descriptor()));
+}
+
+//! Gives an atom the query of another.
+void copyAtomQuery(AtomHandle<RWMol> to, AtomHandle<const ROMol> from) {
+  // Only a QueryAtom holds a query, so we need to replace the atom.
+  QueryAtom newAtom(*to.descriptor());
+  newAtom.setQuery(from->getQuery()->copy());
+  // replaceAtom copies
+  to.mol().replaceAtom(to->getIdx(), &newAtom);
+}
+void copyAtomQuery(AtomHandle<RDMol> to, AtomHandle<const RDMol> from) {
+  to.mol().setAtomQuery(
+      to.descriptor(),
+      std::unique_ptr<RDMol::QUERYATOM_QUERY>(from->getQuery()->copy()));
+}
+
+//! Gives a bond the type and query of another, and nothing else of either.
+void replaceWithQueryBond(BondHandle<RWMol> to, BondHandle<const ROMol> from) {
+  QueryBond qBond(from->getBondType());
+  qBond.setQuery(from->getQuery()->copy());
+  // replaceBond copies, so we are safe passing a pointer
+  // to a local:
+  to.mol().replaceBond(to->getIdx(), &qBond);
+}
+void replaceWithQueryBond(BondHandle<RDMol> to, BondHandle<const RDMol> from) {
+  to.mol().replaceBond(to.descriptor(), from.mol(), from.descriptor());
+  to->clearStereoAtoms();
+  to->setStereo(Bond::BondStereo::STEREONONE);
+  to->setBondDir(Bond::BondDir::NONE);
+  to->setIsConjugated(false);
+}
+
+//! Gives the molecule a conformer.
+void addConformer(RWMol &mol, std::unique_ptr<Conformer> conformer) {
+  mol.addConformer(conformer.release(), true);
+}
+void addConformer(RDMol &mol, std::unique_ptr<Conformer> conformer) {
+  std::vector<double> positions;
+  positions.reserve(3 * mol.getNumAtoms());
+  for (const auto &position : conformer->getPositions()) {
+    positions.insert(positions.end(), {position.x, position.y, position.z});
+  }
+  mol.addConformer(positions.data(), -1, conformer->is3D());
+}
 }  // namespace
 
 namespace ReactionRunnerUtils {
@@ -90,44 +194,41 @@ const unsigned int MatchAll = UINT_MAX;
  *
  * The class is agnostic about the stereo type of the bond (E/Z or CIS/TRANS)
  */
+template <class Mol>
 class StereoBondEndCap {
  private:
   unsigned m_anchor;
-  const Atom *mp_nonAnchor = nullptr;
+  AtomHandle<const Mol> m_nonAnchor;
 
   StereoBondEndCap() = delete;
   StereoBondEndCap(const StereoBondEndCap &) = delete;
   StereoBondEndCap &operator=(const StereoBondEndCap &) = delete;
 
  public:
-  StereoBondEndCap(const ROMol &mol, const Atom *atom,
-                   const Atom *otherDblBndAtom, const unsigned stereoAtomIdx)
+  StereoBondEndCap(AtomHandle<const Mol> atom,
+                   AtomHandle<const Mol> otherDblBndAtom,
+                   const unsigned stereoAtomIdx)
       : m_anchor(stereoAtomIdx) {
     PRECONDITION(atom, "no atom");
     PRECONDITION(otherDblBndAtom, "no atom");
     PRECONDITION(atom->getTotalDegree() <= 3,
                  "Stereo Bond extremes must have less than four neighbors");
 
-    const auto nbrIdxItr = mol.getAtomNeighbors(atom);
     const unsigned otherIdx = otherDblBndAtom->getIdx();
-
-    auto isNonAnchor = [otherIdx, stereoAtomIdx](const unsigned &nbrIdx) {
-      return nbrIdx != otherIdx && nbrIdx != stereoAtomIdx;
-    };
-
-    auto nonAnchorItr =
-        std::find_if(nbrIdxItr.first, nbrIdxItr.second, isNonAnchor);
-    if (nonAnchorItr != nbrIdxItr.second) {
-      mp_nonAnchor = mol.getAtomWithIdx(*nonAnchorItr);
+    for (const auto nbr : atom->neighbors()) {
+      if (nbr->getIdx() != otherIdx && nbr->getIdx() != stereoAtomIdx) {
+        m_nonAnchor = nbr;
+        break;
+      }
     }
   }
 
   StereoBondEndCap(StereoBondEndCap &&) = default;
   StereoBondEndCap &operator=(StereoBondEndCap &&) = default;
 
-  bool hasNonAnchor() const { return mp_nonAnchor != nullptr; }
+  bool hasNonAnchor() const { return bool(m_nonAnchor); }
   unsigned getAnchorIdx() const { return m_anchor; }
-  unsigned getNonAnchorIdx() const { return mp_nonAnchor->getIdx(); }
+  unsigned getNonAnchorIdx() const { return m_nonAnchor->getIdx(); }
 
   std::pair<UINT_VECT, bool> getProductAnchorCandidates(
       ReactantProductAtomMapping *mapping) {
@@ -153,9 +254,11 @@ class StereoBondEndCap {
 };
 }  // namespace
 
-VectMatchVectType getReactantMatchesToTemplate(
-    const ROMol &reactant, const ROMol &templ, unsigned int maxMatches,
-    const SubstructMatchParameters &ssparams) {
+template <class Mol, class Params>
+VectMatchVectType getReactantMatchesToTemplate(const Mol &reactant,
+                                               const Mol &templ,
+                                               unsigned int maxMatches,
+                                               const Params &ssparams) {
   // NOTE that we are *not* uniquifying the results.
   //   This is because we need multiple matches in reactions. For example,
   //   The ring-closure coded as:
@@ -176,7 +279,7 @@ VectMatchVectType getReactantMatchesToTemplate(
   //   with uniquifying their results.
   VectMatchVectType res;
 
-  SubstructMatchParameters ssps = ssparams;
+  Params ssps = ssparams;
   ssps.uniquify = false;
   ssps.maxMatches = maxMatches;
   auto matchesHere = SubstructMatch(reactant, templ, ssps);
@@ -184,7 +287,7 @@ VectMatchVectType getReactantMatchesToTemplate(
   for (const auto &match : matchesHere) {
     bool keep = true;
     for (const auto &pr : match) {
-      if (reactant.getAtomWithIdx(pr.second)->hasProp(
+      if (MolHandle(reactant).getAtomWithIdx(pr.second)->hasProp(
               common_properties::_protected)) {
         keep = false;
         break;
@@ -197,8 +300,9 @@ VectMatchVectType getReactantMatchesToTemplate(
   return res;
 }
 
-bool getReactantMatches(const MOL_SPTR_VECT &reactants,
-                        const ChemicalReaction &rxn,
+template <class Mol, class Reaction>
+bool getReactantMatches(const std::vector<const Mol *> &reactants,
+                        const Reaction &rxn,
                         VectVectMatchVectType &matchesByReactant,
                         unsigned int maxMatches,
                         unsigned int matchSingleReactant = MatchAll) {
@@ -209,13 +313,11 @@ bool getReactantMatches(const MOL_SPTR_VECT &reactants,
   matchesByReactant.resize(reactants.size());
 
   bool res = true;
-  unsigned int i = 0;
-  for (auto iter = rxn.beginReactantTemplates();
-       iter != rxn.endReactantTemplates(); ++iter, i++) {
+  for (unsigned int i = 0; i < rxn.getNumReactantTemplates(); i++) {
     if (matchSingleReactant == MatchAll || matchSingleReactant == i) {
-      auto matches =
-          getReactantMatchesToTemplate(*reactants[i].get(), *iter->get(),
-                                       maxMatches, rxn.getSubstructParams());
+      auto matches = getReactantMatchesToTemplate<Mol>(
+          *reactants[i], *rxn.getReactants()[i], maxMatches,
+          rxn.getSubstructParams());
       if (matches.empty()) {
         // no point continuing if we don't match one of the reactants:
         res = false;
@@ -263,7 +365,9 @@ bool recurseOverReactantCombinations(
   return keepGoing;
 }  // end of recurseOverReactantCombinations
 
-void updateImplicitAtomProperties(Atom *prodAtom, const Atom *reactAtom) {
+template <class Product, class Mol>
+void updateImplicitAtomProperties(AtomHandle<Product> prodAtom,
+                                  AtomHandle<Mol> reactAtom) {
   PRECONDITION(prodAtom, "no product atom");
   PRECONDITION(reactAtom, "no reactant atom");
   if (prodAtom->getAtomicNum() != reactAtom->getAtomicNum()) {
@@ -299,7 +403,9 @@ void generateReactantCombinations(
   }
 }  // end of generateReactantCombinations()
 
-bool updatePropsFromImplicitProps(Atom *templateAtom, Atom *atom) {
+template <class TemplateMol, class Mol>
+bool updatePropsFromImplicitProps(AtomHandle<TemplateMol> templateAtom,
+                                  AtomHandle<Mol> atom) {
   PRECONDITION(templateAtom, "no atom");
   PRECONDITION(atom, "no atom");
   bool res = false;
@@ -330,9 +436,11 @@ bool updatePropsFromImplicitProps(Atom *templateAtom, Atom *atom) {
   return res;
 }
 
-RWMOL_SPTR convertTemplateToMol(const ROMOL_SPTR prodTemplateSptr) {
-  const ROMol *prodTemplate = prodTemplateSptr.get();
-  auto *res = new RWMol();
+//! The body of convertTemplateToMol.
+template <class Mol>
+std::unique_ptr<ProductOf<Mol>> templateToMol(const Mol &prodTemplate) {
+  auto res = std::make_unique<ProductOf<Mol>>();
+  const MolHandle resHandle(*res);
 
   // --------- --------- --------- --------- --------- ---------
   // Initialize by making a copy of the product template as a normal molecule.
@@ -340,20 +448,17 @@ RWMOL_SPTR convertTemplateToMol(const ROMOL_SPTR prodTemplateSptr) {
   // with query atoms or bonds in the product.
 
   // copy in the atoms:
-  ROMol::ATOM_ITER_PAIR atItP = prodTemplate->getVertices();
-  while (atItP.first != atItP.second) {
-    const Atom *oAtom = (*prodTemplate)[*(atItP.first++)];
-    auto *newAtom = new Atom(*oAtom);
-    res->addAtom(newAtom, false, true);
+  for (const auto oAtom : MolHandle(prodTemplate).atoms()) {
+    const auto newAtom = addAtomWithoutQuery(resHandle, oAtom);
     int mapNum;
     if (newAtom->getPropIfPresent(common_properties::molAtomMapNumber,
                                   mapNum)) {
       // set bookmarks for the mapped atoms:
-      res->setAtomBookmark(newAtom, mapNum);
+      resHandle.setAtomBookmark(newAtom, mapNum);
       // now clear the molAtomMapNumber property so that it doesn't
       // end up in the products (this was bug 3140490):
       newAtom->clearProp(common_properties::molAtomMapNumber);
-      newAtom->setProp<int>(common_properties::reactionMapNum, mapNum);
+      newAtom->setProp(common_properties::reactionMapNum, mapNum);
     }
 
     newAtom->setChiralTag(Atom::CHI_UNSPECIFIED);
@@ -371,15 +476,11 @@ RWMOL_SPTR convertTemplateToMol(const ROMOL_SPTR prodTemplateSptr) {
     updatePropsFromImplicitProps(newAtom, newAtom);
   }
   // and the bonds:
-  ROMol::BOND_ITER_PAIR bondItP = prodTemplate->getEdges();
-  while (bondItP.first != bondItP.second) {
-    const Bond *oldB = (*prodTemplate)[*(bondItP.first++)];
-    unsigned int bondIdx;
-    bondIdx = res->addBond(oldB->getBeginAtomIdx(), oldB->getEndAtomIdx(),
-                           oldB->getBondType()) -
-              1;
+  for (const auto oldB : MolHandle(prodTemplate).bonds()) {
+    resHandle.addBond(oldB->getBeginAtomIdx(), oldB->getEndAtomIdx(),
+                      oldB->getBondType());
     // make sure we don't lose the bond dir information:
-    Bond *newB = res->getBondWithIdx(bondIdx);
+    const auto newB = resHandle.getBondWithIdx(res->getNumBonds() - 1);
     newB->setBondDir(oldB->getBondDir());
     // Special case/hack:
     //  The product has been processed by the SMARTS parser.
@@ -411,38 +512,40 @@ RWMOL_SPTR convertTemplateToMol(const ROMOL_SPTR prodTemplateSptr) {
     // it reset later on. This has to be done before the reactant atoms are
     // added,
     if (oldB->getBondType() == Bond::BondType::DOUBLE) {
-      const Atom *startAtom = oldB->getBeginAtom();
-      const Atom *endAtom = oldB->getEndAtom();
+      const auto startAtom = oldB->getBeginAtom();
+      const auto endAtom = oldB->getEndAtom();
 
       if (startAtom->getDegree() > 1 && endAtom->getDegree() > 1 &&
-          (Chirality::getNeighboringDirectedBond(*prodTemplate, startAtom) ==
-               nullptr ||
-           Chirality::getNeighboringDirectedBond(*prodTemplate, endAtom) ==
-               nullptr)) {
+          (!Chirality::getNeighboringDirectedBond(MolHandle(prodTemplate),
+                                                  startAtom) ||
+           !Chirality::getNeighboringDirectedBond(MolHandle(prodTemplate),
+                                                  endAtom))) {
         newB->setProp(_UnknownStereoRxnBond, 1);
       }
     }
 
     // copy properties over:
     bool preserveExisting = true;
-    newB->updateProps(*static_cast<const RDProps *>(oldB), preserveExisting);
+    newB->updateProps(oldB, preserveExisting);
   }
-  return RWMOL_SPTR(res);
-}  // end of convertTemplateToMol()
+  return res;
+}  // end of templateToMol()
 
+RWMOL_SPTR convertTemplateToMol(const ROMOL_SPTR prodTemplateSptr) {
+  return RWMOL_SPTR(templateToMol(*prodTemplateSptr).release());
+}
+
+template <class Mol, class Product>
 ReactantProductAtomMapping *getAtomMappingsReactantProduct(
-    const MatchVectType &match, const ROMol &reactantTemplate,
-    RWMOL_SPTR product, unsigned numReactAtoms) {
+    const MatchVectType &match, const Mol &reactantTemplate,
+    MolHandle<Product> product, unsigned numReactAtoms) {
   auto *mapping = new ReactantProductAtomMapping(numReactAtoms);
 
   // keep track of which mapped atoms in the reactant template are bonded to
   // each other.
   // This is part of the fix for #1387
   {
-    ROMol::EDGE_ITER firstB, lastB;
-    boost::tie(firstB, lastB) = reactantTemplate.getEdges();
-    while (firstB != lastB) {
-      const Bond *bond = reactantTemplate[*firstB];
+    for (const auto bond : MolHandle(reactantTemplate).bonds()) {
       // this will put in pairs with 0s for things that aren't mapped, but we
       // don't care about that
       int a1mapidx = bond->getBeginAtom()->getAtomMapNum();
@@ -452,19 +555,18 @@ ReactantProductAtomMapping *getAtomMappingsReactantProduct(
       }
       mapping->reactantTemplateAtomBonds[std::make_pair(a1mapidx, a2mapidx)] =
           1;
-      ++firstB;
     }
   }
 
   for (const auto &i : match) {
-    const Atom *templateAtom = reactantTemplate.getAtomWithIdx(i.first);
+    const auto templateAtom =
+        MolHandle(reactantTemplate).getAtomWithIdx(i.first);
     int molAtomMapNumber;
     if (templateAtom->getPropIfPresent(common_properties::molAtomMapNumber,
                                        molAtomMapNumber)) {
       if (product->hasAtomBookmark(molAtomMapNumber)) {
-        RWMol::ATOM_PTR_LIST atomIdxs =
-            product->getAllAtomsWithBookmark(molAtomMapNumber);
-        for (auto a : atomIdxs) {
+        for (const auto &a :
+             product->getAllAtomsWithBookmark(molAtomMapNumber)) {
           unsigned int pIdx = a->getIdx();
           mapping->reactProdAtomMap[i.second].push_back(pIdx);
           mapping->mappedAtoms[i.second] = 1;
@@ -485,17 +587,19 @@ ReactantProductAtomMapping *getAtomMappingsReactantProduct(
 }
 
 namespace {
-unsigned reactProdMapAnchorIdx(Atom *atom, const RDKit::UINT_VECT &pMatches) {
+template <class Product>
+unsigned reactProdMapAnchorIdx(MolHandle<Product> pMol,
+                               AtomHandle<Product> atom,
+                               const RDKit::UINT_VECT &pMatches) {
   PRECONDITION(atom, "no atom");
   if (pMatches.size() == 1) {
     return pMatches[0];
   }
 
-  const auto &pMol = atom->getOwningMol();
   const unsigned atomIdx = atom->getIdx();
 
   auto areAtomsBonded = [&pMol, atomIdx](const unsigned &pAnchor) {
-    return pMol.getBondBetweenAtoms(atomIdx, pAnchor) != nullptr;
+    return bool(pMol.getBondBetweenAtoms(atomIdx, pAnchor));
   };
 
   auto match = std::find_if(pMatches.begin(), pMatches.end(), areAtomsBonded);
@@ -504,8 +608,11 @@ unsigned reactProdMapAnchorIdx(Atom *atom, const RDKit::UINT_VECT &pMatches) {
   return *match;
 }
 
-void forwardReactantBondStereo(ReactantProductAtomMapping *mapping, Bond *pBond,
-                               const ROMol &reactant, const Bond *rBond) {
+template <class Product, class Mol>
+void forwardReactantBondStereo(ReactantProductAtomMapping *mapping,
+                               MolHandle<Product> product,
+                               BondHandle<Product> pBond,
+                               BondHandle<const Mol> rBond) {
   PRECONDITION(mapping, "no mapping");
   PRECONDITION(pBond, "no bond");
   PRECONDITION(rBond, "no bond");
@@ -514,8 +621,8 @@ void forwardReactantBondStereo(ReactantProductAtomMapping *mapping, Bond *pBond,
 
   auto &prod2React = mapping->prodReactAtomMap;
 
-  const Atom *rStart = rBond->getBeginAtom();
-  const Atom *rEnd = rBond->getEndAtom();
+  const auto rStart = rBond->getBeginAtom();
+  const auto rEnd = rBond->getEndAtom();
   const auto rStereoAtoms = Chirality::findStereoAtoms(rBond);
   if (rStereoAtoms.size() != 2) {
     BOOST_LOG(rdWarningLog)
@@ -526,8 +633,8 @@ void forwardReactantBondStereo(ReactantProductAtomMapping *mapping, Bond *pBond,
     return;
   }
 
-  StereoBondEndCap start(reactant, rStart, rEnd, rStereoAtoms[0]);
-  StereoBondEndCap end(reactant, rEnd, rStart, rStereoAtoms[1]);
+  StereoBondEndCap<Mol> start(rStart, rEnd, rStereoAtoms[0]);
+  StereoBondEndCap<Mol> end(rEnd, rStart, rStereoAtoms[1]);
 
   // The bond might be matched backwards in the reaction
   if (prod2React[pBond->getBeginAtomIdx()] == rEnd->getIdx()) {
@@ -591,14 +698,12 @@ void forwardReactantBondStereo(ReactantProductAtomMapping *mapping, Bond *pBond,
   }
 
   unsigned pStartAnchorIdx = reactProdMapAnchorIdx(
-      pBond->getBeginAtom(), pStartAnchorCandidates.first);
-  unsigned pEndAnchorIdx =
-      reactProdMapAnchorIdx(pBond->getEndAtom(), pEndAnchorCandidates.first);
+      product, pBond->getBeginAtom(), pStartAnchorCandidates.first);
+  unsigned pEndAnchorIdx = reactProdMapAnchorIdx(product, pBond->getEndAtom(),
+                                                 pEndAnchorCandidates.first);
 
-  const ROMol &m = pBond->getOwningMol();
-  if (m.getBondBetweenAtoms(pBond->getBeginAtomIdx(), pStartAnchorIdx) ==
-          nullptr ||
-      m.getBondBetweenAtoms(pBond->getEndAtomIdx(), pEndAnchorIdx) == nullptr) {
+  if (!product.getBondBetweenAtoms(pBond->getBeginAtomIdx(), pStartAnchorIdx) ||
+      !product.getBondBetweenAtoms(pBond->getEndAtomIdx(), pEndAnchorIdx)) {
     BOOST_LOG(rdWarningLog) << "stereo atoms in input cannot be mapped to "
                                "output (atoms are no longer bonded)\n";
   } else {
@@ -623,8 +728,10 @@ void forwardReactantBondStereo(ReactantProductAtomMapping *mapping, Bond *pBond,
   }
 }
 
-void translateProductStereoBondDirections(Bond *pBond, const Bond *start,
-                                          const Bond *end) {
+template <class Product>
+void translateProductStereoBondDirections(BondHandle<Product> pBond,
+                                          BondHandle<Product> start,
+                                          BondHandle<Product> end) {
   PRECONDITION(pBond, "no bond");
   PRECONDITION(start && end && Chirality::hasStereoBondDir(start) &&
                    Chirality::hasStereoBondDir(end),
@@ -668,9 +775,11 @@ void translateProductStereoBondDirections(Bond *pBond, const Bond *start,
  * see if the reactant's stereochemistry is preserved.
  * 4- in any other case, keep the STEREONONE label.
  */
-void updateStereoBonds(RWMOL_SPTR product, const ROMol &reactant,
+template <class Product, class Mol>
+void updateStereoBonds(MolHandle<Product> product,
+                       MolHandle<const Mol> reactant,
                        ReactantProductAtomMapping *mapping) {
-  for (Bond *pBond : product->bonds()) {
+  for (const auto pBond : product->bonds()) {
     // We are only interested in double bonds
     if (pBond->getBondType() != Bond::BondType::DOUBLE) {
       continue;
@@ -684,11 +793,11 @@ void updateStereoBonds(RWMOL_SPTR product, const ROMol &reactant,
     // use bond directions for this, and both sides of the double bond must have
     // them, else they will be ignored, as there is no reference to decide the
     // stereo.
-    const auto *pBondStartDirBond =
-        Chirality::getNeighboringDirectedBond(*product, pBond->getBeginAtom());
-    const auto *pBondEndDirBond =
-        Chirality::getNeighboringDirectedBond(*product, pBond->getEndAtom());
-    if (pBondStartDirBond != nullptr && pBondEndDirBond != nullptr) {
+    const auto pBondStartDirBond =
+        Chirality::getNeighboringDirectedBond(product, pBond->getBeginAtom());
+    const auto pBondEndDirBond =
+        Chirality::getNeighboringDirectedBond(product, pBond->getEndAtom());
+    if (pBondStartDirBond && pBondEndDirBond) {
       translateProductStereoBondDirections(pBond, pBondStartDirBond,
                                            pBondEndDirBond);
     } else {
@@ -707,7 +816,7 @@ void updateStereoBonds(RWMOL_SPTR product, const ROMol &reactant,
         continue;
       }
 
-      const Bond *rBond =
+      const auto rBond =
           reactant.getBondBetweenAtoms(begIdxItr->second, endIdxItr->second);
 
       if (rBond && rBond->getBondType() == Bond::BondType::DOUBLE) {
@@ -715,7 +824,7 @@ void updateStereoBonds(RWMOL_SPTR product, const ROMol &reactant,
         // might have changed
         if (rBond->getStereo() > Bond::BondStereo::STEREOANY) {
           // If the bond had stereo, forward it
-          forwardReactantBondStereo(mapping, pBond, reactant, rBond);
+          forwardReactantBondStereo(mapping, product, pBond, rBond);
         } else if (rBond->getStereo() == Bond::BondStereo::STEREOANY) {
           pBond->setStereo(Bond::BondStereo::STEREOANY);
         }
@@ -726,8 +835,9 @@ void updateStereoBonds(RWMOL_SPTR product, const ROMol &reactant,
 }
 }  // namespace
 
-void setReactantBondPropertiesToProduct(RWMOL_SPTR product,
-                                        const ROMol &reactant,
+template <class Product, class Mol>
+void setReactantBondPropertiesToProduct(MolHandle<Product> product,
+                                        MolHandle<const Mol> reactant,
                                         ReactantProductAtomMapping *mapping) {
   for (unsigned int bidx = 0; bidx < product->getNumBonds(); ++bidx) {
     auto pBond = product->getBondWithIdx(bidx);
@@ -740,7 +850,7 @@ void setReactantBondPropertiesToProduct(RWMOL_SPTR product,
     }
 
     // the bond is between two mapped atoms from this reactant:
-    const Bond *rBond =
+    const auto rBond =
         reactant.getBondBetweenAtoms(rBondBegin->second, rBondEnd->second);
     if (!rBond) {
       continue;
@@ -754,11 +864,7 @@ void setReactantBondPropertiesToProduct(RWMOL_SPTR product,
     if (!rBond->hasQuery()) {
       pBond->setBondType(rBond->getBondType());
     } else {
-      QueryBond qBond(rBond->getBondType());
-      qBond.setQuery(rBond->getQuery()->copy());
-      // replaceBond copies, so we are safe passing a pointer
-      // to a local:
-      product->replaceBond(bidx, &qBond);
+      replaceWithQueryBond(pBond, rBond);
       pBond = product->getBondWithIdx(bidx);
     }
     if (rBond->getBondType() == Bond::DOUBLE &&
@@ -768,17 +874,18 @@ void setReactantBondPropertiesToProduct(RWMOL_SPTR product,
 
     pBond->setIsAromatic(rBond->getIsAromatic());
 
-    pBond->updateProps(*rBond);
+    pBond->updateProps(rBond);
     if (pBond->hasProp(common_properties::NullBond)) {
       pBond->clearProp(common_properties::NullBond);
     }
   }
 }
 
+template <class Product>
 void checkProductChirality(Atom::ChiralType reactantChirality,
-                           Atom *productAtom) {
-  int flagVal;
-  productAtom->getProp(common_properties::molInversionFlag, flagVal);
+                           AtomHandle<Product> productAtom) {
+  const auto flagVal =
+      productAtom->template getProp<int>(common_properties::molInversionFlag);
   switch (flagVal) {
     case 0:
       // reaction doesn't have anything to say about the chirality
@@ -817,20 +924,21 @@ void checkProductChirality(Atom::ChiralType reactantChirality,
   }
 }
 
-void setReactantAtomPropertiesToProduct(Atom *productAtom,
-                                        const Atom &reactantAtom,
+template <class Product, class Mol>
+void setReactantAtomPropertiesToProduct(AtomHandle<Product> productAtom,
+                                        AtomHandle<const Mol> reactantAtom,
                                         bool setImplicitProperties,
                                         unsigned int reactantId) {
   // which properties need to be set from the reactant?
   if (productAtom->getAtomicNum() <= 0 ||
       productAtom->hasProp(common_properties::_MolFileAtomQuery)) {
-    productAtom->setAtomicNum(reactantAtom.getAtomicNum());
-    productAtom->setIsAromatic(reactantAtom.getIsAromatic());
+    productAtom->setAtomicNum(reactantAtom->getAtomicNum());
+    productAtom->setIsAromatic(reactantAtom->getIsAromatic());
     // don't copy isotope information over from dummy atoms
     // (part of github #243) unless we're setting implicit properties,
     // in which case we do need to copy them in (github #1269)
     if (!setImplicitProperties) {
-      productAtom->setIsotope(reactantAtom.getIsotope());
+      productAtom->setIsotope(reactantAtom->getIsotope());
     }
     // remove dummy labels (if present)
     if (productAtom->hasProp(common_properties::dummyLabel)) {
@@ -846,12 +954,11 @@ void setReactantAtomPropertiesToProduct(Atom *productAtom,
       productAtom->clearProp(WAS_DUMMY);
     }
   }
-  productAtom->setProp<unsigned int>(common_properties::reactantAtomIdx,
-                                     reactantAtom.getIdx());
-  productAtom->setProp<unsigned int>(common_properties::reactantIdx,
-                                     reactantId);
+  productAtom->setProp(common_properties::reactantAtomIdx,
+                       reactantAtom->getIdx());
+  productAtom->setProp(common_properties::reactantIdx, reactantId);
   if (setImplicitProperties) {
-    updateImplicitAtomProperties(productAtom, &reactantAtom);
+    updateImplicitAtomProperties(productAtom, reactantAtom);
   }
   // One might be tempted to copy over the reactant atom's chirality into the
   // product atom if chirality is not specified on the product. This would be a
@@ -861,90 +968,110 @@ void setReactantAtomPropertiesToProduct(Atom *productAtom,
   // --------- --------- --------- --------- --------- ---------
   // While we're here, set the stereochemistry
   // FIX: this should be free-standing, not in this function.
-  if (reactantAtom.getChiralTag() != Atom::CHI_UNSPECIFIED &&
-      reactantAtom.getChiralTag() != Atom::CHI_OTHER &&
+  if (reactantAtom->getChiralTag() != Atom::CHI_UNSPECIFIED &&
+      reactantAtom->getChiralTag() != Atom::CHI_OTHER &&
       productAtom->hasProp(common_properties::molInversionFlag)) {
-    checkProductChirality(reactantAtom.getChiralTag(), productAtom);
+    checkProductChirality(reactantAtom->getChiralTag(), productAtom);
   }
 
   // copy over residue information if it's there. This was github #1632
-  if (reactantAtom.getMonomerInfo()) {
-    productAtom->setMonomerInfo(reactantAtom.getMonomerInfo()->copy());
+  if (reactantAtom->getMonomerInfo()) {
+    productAtom->setMonomerInfo(std::unique_ptr<AtomMonomerInfo>(
+        reactantAtom->getMonomerInfo()->copy()));
   }
 }
 
-Bond *addBondToProduct(const Bond &origB, RWMol &product,
-                       unsigned int begAtomIdx, unsigned int endAtomIdx) {
-  if (!origB.hasQuery()) {
-    auto idx = product.addBond(begAtomIdx, endAtomIdx, origB.getBondType());
-    return product.getBondWithIdx(idx - 1);
+BondHandle<RWMol> addBondToProduct(BondHandle<const ROMol> origB,
+                                   RWMol &product, unsigned int begAtomIdx,
+                                   unsigned int endAtomIdx) {
+  if (!origB->hasQuery()) {
+    auto idx = product.addBond(begAtomIdx, endAtomIdx, origB->getBondType());
+    return {product, product.getBondWithIdx(idx - 1)};
   } else {
-    auto *qbond = new QueryBond(origB.getBondType());
+    auto *qbond = new QueryBond(origB->getBondType());
     qbond->setBeginAtomIdx(begAtomIdx);
     qbond->setEndAtomIdx(endAtomIdx);
-    qbond->setQuery(origB.getQuery()->copy());
+    qbond->setQuery(origB->getQuery()->copy());
     bool takeOwnership = true;
     product.addBond(qbond, takeOwnership);
-    return qbond;
+    return {product, qbond};
   }
 }
+BondHandle<RDMol> addBondToProduct(BondHandle<const RDMol> origB,
+                                   RDMol &product, unsigned int begAtomIdx,
+                                   unsigned int endAtomIdx) {
+  const auto *query = origB->getQuery();
+  // an aromatic bond with a query makes neither itself nor its atoms aromatic
+  const bool updateAromaticity = !query;
+  product.addBond(begAtomIdx, endAtomIdx,
+                  BondEnums::BondType(origB->getBondType()), updateAromaticity);
+  const auto res = MolHandle(product).getBondWithIdx(product.getNumBonds() - 1);
+  if (query) {
+    res->setIsAromatic(false);
+    product.setBondQuery(
+        res->getIdx(), std::unique_ptr<RDMol::QUERYBOND_QUERY>(query->copy()));
+  }
+  product.getAtom(begAtomIdx).clearPropertyCache();
+  product.getAtom(endAtomIdx).clearPropertyCache();
+  return res;
+}
 
-void addMissingProductBonds(const Bond &origB, RWMOL_SPTR product,
+template <class Mol, class Product>
+void addMissingProductBonds(BondHandle<const Mol> origB,
+                            MolHandle<Product> product,
                             ReactantProductAtomMapping *mapping) {
-  unsigned int begIdx = origB.getBeginAtomIdx();
-  unsigned int endIdx = origB.getEndAtomIdx();
+  unsigned int begIdx = origB->getBeginAtomIdx();
+  unsigned int endIdx = origB->getEndAtomIdx();
 
   std::vector<unsigned> prodBeginIdxs = mapping->reactProdAtomMap[begIdx];
   std::vector<unsigned> prodEndIdxs = mapping->reactProdAtomMap[endIdx];
   CHECK_INVARIANT(prodBeginIdxs.size() == prodEndIdxs.size(),
                   "Different number of start-end points for product bonds.");
   for (unsigned i = 0; i < prodBeginIdxs.size(); i++) {
-    addBondToProduct(origB, *product, prodBeginIdxs.at(i), prodEndIdxs.at(i));
+    addBondToProduct(origB, product.mol(), prodBeginIdxs.at(i),
+                     prodEndIdxs.at(i));
   }
 }
 
-void addMissingProductAtom(const Atom &reactAtom, unsigned reactNeighborIdx,
-                           unsigned prodNeighborIdx, RWMOL_SPTR product,
-                           const ROMol &reactant,
+template <class Mol, class Product>
+void addMissingProductAtom(AtomHandle<const Mol> reactAtom,
+                           unsigned reactNeighborIdx, unsigned prodNeighborIdx,
+                           MolHandle<Product> product,
+                           MolHandle<const Mol> reactant,
                            ReactantProductAtomMapping *mapping,
                            unsigned int reactantId) {
-  Atom *newAtom = nullptr;
-  if (!reactAtom.hasQuery()) {
-    newAtom = new Atom(reactAtom);
-  } else {
-    newAtom = new QueryAtom(dynamic_cast<const QueryAtom &>(reactAtom));
-  }
-  unsigned reactAtomIdx = reactAtom.getIdx();
-  newAtom->setProp<unsigned int>(common_properties::reactantAtomIdx,
-                                 reactAtomIdx);
-  newAtom->setProp<unsigned int>(common_properties::reactantIdx, reactantId);
-  unsigned productIdx = product->addAtom(newAtom, false, true);
+  const auto newAtom = addAtomCopy(product, reactAtom);
+  unsigned reactAtomIdx = reactAtom->getIdx();
+  newAtom->setProp(common_properties::reactantAtomIdx, reactAtomIdx);
+  newAtom->setProp(common_properties::reactantIdx, reactantId);
+  unsigned productIdx = newAtom->getIdx();
   mapping->reactProdAtomMap[reactAtomIdx].push_back(productIdx);
   mapping->prodReactAtomMap[productIdx] = reactAtomIdx;
   // add the bonds
-  const Bond *origB =
+  const auto origB =
       reactant.getBondBetweenAtoms(reactNeighborIdx, reactAtomIdx);
   unsigned int begIdx = productIdx;
   unsigned int endIdx = prodNeighborIdx;
   if (origB->getBeginAtomIdx() == reactNeighborIdx) {
     std::swap(begIdx, endIdx);
   }
-  Bond *prodB = addBondToProduct(*origB, *product, begIdx, endIdx);
+  const auto prodB = addBondToProduct(origB, product.mol(), begIdx, endIdx);
   if (origB->getBondType() == Bond::DOUBLE &&
       origB->getBondDir() == Bond::EITHERDOUBLE) {
     prodB->setBondDir(Bond::EITHERDOUBLE);
   }
   bool preserveExisting = true;
-  prodB->updateProps(*origB, preserveExisting);
+  prodB->updateProps(origB, preserveExisting);
 }
 
+template <class Mol, class Product>
 void addReactantNeighborsToProduct(
-    const ROMol &reactant, const Atom &reactantAtom, RWMOL_SPTR product,
-    boost::dynamic_bitset<> &visitedAtoms,
-    std::vector<const Atom *> &chiralAtomsToCheck,
+    MolHandle<const Mol> reactant, AtomHandle<const Mol> reactantAtom,
+    MolHandle<Product> product, boost::dynamic_bitset<> &visitedAtoms,
+    std::vector<AtomHandle<const Mol>> &chiralAtomsToCheck,
     ReactantProductAtomMapping *mapping, unsigned int reactantId) {
-  std::list<const Atom *> atomStack;
-  atomStack.push_back(&reactantAtom);
+  std::list<AtomHandle<const Mol>> atomStack;
+  atomStack.push_back(reactantAtom);
 
   // std::cerr << "-------------------" << std::endl;
   // std::cerr << "  add reactant neighbors from: " << reactantAtom.getIdx()
@@ -956,7 +1083,7 @@ void addReactantNeighborsToProduct(
   // #endif
 
   while (!atomStack.empty()) {
-    const Atom *lReactantAtom = atomStack.front();
+    const auto lReactantAtom = atomStack.front();
     // std::cerr << "    front: " << lReactantAtom->getIdx() << std::endl;
     atomStack.pop_front();
 
@@ -970,9 +1097,8 @@ void addReactantNeighborsToProduct(
     unsigned lreactIdx = lReactantAtom->getIdx();
     visitedAtoms[lreactIdx] = 1;
     // Check our neighbors:
-    ROMol::ADJ_ITER nbrIdx, endNbrs;
-    boost::tie(nbrIdx, endNbrs) = reactant.getAtomNeighbors(lReactantAtom);
-    while (nbrIdx != endNbrs) {
+    for (const auto neighbor : lReactantAtom->neighbors()) {
+      const auto nbrIdx = neighbor->getIdx();
       // Four possibilities here. The neighbor:
       //  0) has been visited already: do nothing
       //  1) is part of the match (thus already in the product): set a bond to
@@ -980,26 +1106,25 @@ void addReactantNeighborsToProduct(
       //  2) has been added: set a bond to it
       //  3) has not yet been added: add it, set a bond to it, and push it
       //     onto the stack
-      // std::cerr << "       nbr: " << *nbrIdx << std::endl;
-      // std::cerr << "              visited: " << visitedAtoms[*nbrIdx]
-      //           << "  skipped: " << mapping->skippedAtoms[*nbrIdx]
-      //           << " mapped: " << mapping->mappedAtoms[*nbrIdx]
+      // std::cerr << "       nbr: " << nbrIdx << std::endl;
+      // std::cerr << "              visited: " << visitedAtoms[nbrIdx]
+      //           << "  skipped: " << mapping->skippedAtoms[nbrIdx]
+      //           << " mapped: " << mapping->mappedAtoms[nbrIdx]
       //           << " mappedO: " << mapping->mappedAtoms[lreactIdx] <<
       //           std::endl;
-      if (!visitedAtoms[*nbrIdx] && !mapping->skippedAtoms[*nbrIdx]) {
-        if (mapping->mappedAtoms[*nbrIdx]) {
+      if (!visitedAtoms[nbrIdx] && !mapping->skippedAtoms[nbrIdx]) {
+        if (mapping->mappedAtoms[nbrIdx]) {
           // this is case 1 (neighbor in match); set a bond to the neighbor if
           // this atom
           // is not also in the match (match-match bonds were set when the
           // product template was
           // copied in to start things off).;
           if (!mapping->mappedAtoms[lreactIdx]) {
-            CHECK_INVARIANT(mapping->reactProdAtomMap.find(*nbrIdx) !=
+            CHECK_INVARIANT(mapping->reactProdAtomMap.find(nbrIdx) !=
                                 mapping->reactProdAtomMap.end(),
                             "reactant atom not present in product.");
-            const Bond *origB =
-                reactant.getBondBetweenAtoms(lreactIdx, *nbrIdx);
-            addMissingProductBonds(*origB, product, mapping);
+            const auto origB = reactant.getBondBetweenAtoms(lreactIdx, nbrIdx);
+            addMissingProductBonds(origB, product, mapping);
           } else {
             // both mapped atoms are in the match.
             // they are bonded in the reactant (otherwise we wouldn't be here),
@@ -1012,7 +1137,7 @@ void addReactantNeighborsToProduct(
             //
             // this was github #1387
             unsigned prodBeginIdx = mapping->reactProdAtomMap[lreactIdx][0];
-            unsigned prodEndIdx = mapping->reactProdAtomMap[*nbrIdx][0];
+            unsigned prodEndIdx = mapping->reactProdAtomMap[nbrIdx][0];
             if (!product->getBondBetweenAtoms(prodBeginIdx, prodEndIdx)) {
               // They must be mapped
               CHECK_INVARIANT(
@@ -1021,36 +1146,35 @@ void addReactantNeighborsToProduct(
                       product->getAtomWithIdx(prodEndIdx)
                           ->hasProp(common_properties::reactionMapNum),
                   "atoms should be mapped in product");
-              int a1mapidx =
-                  product->getAtomWithIdx(prodBeginIdx)
-                      ->getProp<int>(common_properties::reactionMapNum);
-              int a2mapidx =
-                  product->getAtomWithIdx(prodEndIdx)
-                      ->getProp<int>(common_properties::reactionMapNum);
+              int a1mapidx = product->getAtomWithIdx(prodBeginIdx)
+                                 ->template getProp<int>(
+                                     common_properties::reactionMapNum);
+              int a2mapidx = product->getAtomWithIdx(prodEndIdx)
+                                 ->template getProp<int>(
+                                     common_properties::reactionMapNum);
               if (a1mapidx > a2mapidx) {
                 std::swap(a1mapidx, a2mapidx);
               }
               if (mapping->reactantTemplateAtomBonds.find(
                       std::make_pair(a1mapidx, a2mapidx)) ==
                   mapping->reactantTemplateAtomBonds.end()) {
-                const Bond *origB =
-                    reactant.getBondBetweenAtoms(lreactIdx, *nbrIdx);
-                addMissingProductBonds(*origB, product, mapping);
+                const auto origB =
+                    reactant.getBondBetweenAtoms(lreactIdx, nbrIdx);
+                addMissingProductBonds(origB, product, mapping);
               }
             }
           }
-        } else if (mapping->reactProdAtomMap.find(*nbrIdx) !=
+        } else if (mapping->reactProdAtomMap.find(nbrIdx) !=
                    mapping->reactProdAtomMap.end()) {
           // case 2, the neighbor has been added and we just need to set a bond
           // to it:
-          const Bond *origB = reactant.getBondBetweenAtoms(lreactIdx, *nbrIdx);
-          addMissingProductBonds(*origB, product, mapping);
+          const auto origB = reactant.getBondBetweenAtoms(lreactIdx, nbrIdx);
+          addMissingProductBonds(origB, product, mapping);
         } else {
           // case 3, add the atom, a bond to it, and push the atom onto the
           // stack
-          const Atom *neighbor = reactant.getAtomWithIdx(*nbrIdx);
           for (unsigned int i : lReactantAtomProductIndex) {
-            addMissingProductAtom(*neighbor, lreactIdx, i, product, reactant,
+            addMissingProductAtom(neighbor, lreactIdx, i, product, reactant,
                                   mapping, reactantId);
           }
           // update the stack:
@@ -1061,49 +1185,49 @@ void addReactantNeighborsToProduct(
           }
         }
       }
-      nbrIdx++;
     }
   }  // end of atomStack traversal
 }
 
+template <class Mol, class Product>
 void checkAndCorrectChiralityOfMatchingAtomsInProduct(
-    const ROMol &reactant, unsigned reactantAtomIdx, const Atom &reactantAtom,
-    RWMOL_SPTR product, ReactantProductAtomMapping *mapping) {
+    MolHandle<const Mol> reactant, unsigned reactantAtomIdx,
+    AtomHandle<const Mol> reactantAtom, MolHandle<Product> product,
+    ReactantProductAtomMapping *mapping) {
   for (unsigned i = 0; i < mapping->reactProdAtomMap[reactantAtomIdx].size();
        i++) {
     unsigned productAtomIdx = mapping->reactProdAtomMap[reactantAtomIdx][i];
-    Atom *productAtom = product->getAtomWithIdx(productAtomIdx);
+    const auto productAtom = product->getAtomWithIdx(productAtomIdx);
 
     int inversionFlag = 0;
     productAtom->getPropIfPresent(common_properties::molInversionFlag,
                                   inversionFlag);
     // if stereochemistry wasn't present in the reactant or if we're
     // either creating or destroying stereo we don't mess with this
-    if (reactantAtom.getChiralTag() == Atom::CHI_UNSPECIFIED ||
-        reactantAtom.getChiralTag() == Atom::CHI_OTHER || inversionFlag > 2) {
+    if (reactantAtom->getChiralTag() == Atom::CHI_UNSPECIFIED ||
+        reactantAtom->getChiralTag() == Atom::CHI_OTHER || inversionFlag > 2) {
       continue;
     }
 
     // we can only do something sensible here if the degree in the reactants
     // and products differs by at most one
-    if (reactantAtom.getDegree() < 3 || productAtom->getDegree() < 3 ||
-        std::abs(static_cast<int>(reactantAtom.getDegree()) -
+    if (reactantAtom->getDegree() < 3 || productAtom->getDegree() < 3 ||
+        std::abs(static_cast<int>(reactantAtom->getDegree()) -
                  static_cast<int>(productAtom->getDegree())) > 1) {
       continue;
     }
     unsigned int nUnknown = 0;
     // get the order of the bonds around the atom in the reactant:
     INT_LIST rOrder;
-    for (const auto &nbri :
-         boost::make_iterator_range(reactant.getAtomBonds(&reactantAtom))) {
-      rOrder.push_back(reactant[nbri]->getIdx());
+    for (const auto rBond : reactantAtom->bonds()) {
+      rOrder.push_back(rBond->getIdx());
     }
     INT_LIST pOrder;
-    for (const auto &nbri :
-         boost::make_iterator_range(product->getAtomNeighbors(productAtom))) {
+    for (const auto nbr : productAtom->neighbors()) {
+      const auto nbri = nbr->getIdx();
       if (mapping->prodReactAtomMap.find(nbri) ==
               mapping->prodReactAtomMap.end() ||
-          !reactant.getBondBetweenAtoms(reactantAtom.getIdx(),
+          !reactant.getBondBetweenAtoms(reactantAtom->getIdx(),
                                         mapping->prodReactAtomMap[nbri])) {
         ++nUnknown;
         // if there's more than one bond in the product that doesn't
@@ -1114,18 +1238,18 @@ void checkAndCorrectChiralityOfMatchingAtomsInProduct(
         // otherwise, add a -1 to the bond order that we'll fill in later
         pOrder.push_back(-1);
       } else {
-        const Bond *rBond = reactant.getBondBetweenAtoms(
-            reactantAtom.getIdx(), mapping->prodReactAtomMap[nbri]);
+        const auto rBond = reactant.getBondBetweenAtoms(
+            reactantAtom->getIdx(), mapping->prodReactAtomMap[nbri]);
         CHECK_INVARIANT(rBond, "expected reactant bond not found");
         pOrder.push_back(rBond->getIdx());
       }
     }
     if (nUnknown == 1) {
-      if (reactantAtom.getDegree() == productAtom->getDegree()) {
+      if (reactantAtom->getDegree() == productAtom->getDegree()) {
         // there's a reactant bond that hasn't yet been accounted for:
         int unmatchedBond = -1;
 
-        for (const auto rBond : reactant.atomBonds(&reactantAtom)) {
+        for (const auto rBond : reactantAtom->bonds()) {
           if (std::find(pOrder.begin(), pOrder.end(), rBond->getIdx()) ==
               pOrder.end()) {
             unmatchedBond = rBond->getIdx();
@@ -1143,7 +1267,7 @@ void checkAndCorrectChiralityOfMatchingAtomsInProduct(
         CHECK_INVARIANT(
             std::find(pOrder.begin(), pOrder.end(), -1) == pOrder.end(),
             "extra unmapped atom");
-      } else if (productAtom->getDegree() > reactantAtom.getDegree()) {
+      } else if (productAtom->getDegree() > reactantAtom->getDegree()) {
         // the product has an extra bond. we can just remove the -1 from the
         // list:
         auto bPos = std::find(pOrder.begin(), pOrder.end(), -1);
@@ -1155,7 +1279,7 @@ void checkAndCorrectChiralityOfMatchingAtomsInProduct(
       }
     }
     if (!nUnknown) {
-      if (reactantAtom.getDegree() > productAtom->getDegree()) {
+      if (reactantAtom->getDegree() > productAtom->getDegree()) {
         // we lost a bond from the reactant.
         // we can just remove the unmatched reactant bond from the list
         auto rOrderIter = rOrder.begin();
@@ -1169,7 +1293,7 @@ void checkAndCorrectChiralityOfMatchingAtomsInProduct(
           }
         }
       }
-      productAtom->setChiralTag(reactantAtom.getChiralTag());
+      productAtom->setChiralTag(reactantAtom->getChiralTag());
       int nSwaps = countSwapsToInterconvert(rOrder, pOrder);
       bool invert = false;
       if (nSwaps % 2) {
@@ -1189,24 +1313,24 @@ void checkAndCorrectChiralityOfMatchingAtomsInProduct(
 }
 
 // Check the chirality of atoms not directly involved in the reaction
+template <class Mol, class Product>
 void checkAndCorrectChiralityOfProduct(
-    const std::vector<const Atom *> &chiralAtomsToCheck, RWMOL_SPTR product,
-    ReactantProductAtomMapping *mapping) {
-  for (auto reactantAtom : chiralAtomsToCheck) {
+    const std::vector<AtomHandle<const Mol>> &chiralAtomsToCheck,
+    MolHandle<Product> product, ReactantProductAtomMapping *mapping) {
+  for (const auto &reactantAtom : chiralAtomsToCheck) {
     CHECK_INVARIANT(reactantAtom->getChiralTag() != Atom::CHI_UNSPECIFIED,
                     "missing atom chirality.");
-    const auto reactAtomDegree =
-        reactantAtom->getOwningMol().getAtomDegree(reactantAtom);
+    const auto reactAtomDegree = reactantAtom->getDegree();
     for (unsigned i = 0;
          i < mapping->reactProdAtomMap[reactantAtom->getIdx()].size(); i++) {
       unsigned productAtomIdx =
           mapping->reactProdAtomMap[reactantAtom->getIdx()][i];
-      Atom *productAtom = product->getAtomWithIdx(productAtomIdx);
+      const auto productAtom = product->getAtomWithIdx(productAtomIdx);
       CHECK_INVARIANT(
           reactantAtom->getChiralTag() == productAtom->getChiralTag(),
           "invalid product chirality.");
 
-      if (reactAtomDegree != product->getAtomDegree(productAtom)) {
+      if (reactAtomDegree != productAtom->getDegree()) {
         // If the number of bonds to the atom has changed in the course of the
         // reaction we're lost, so remove chirality.
         //  A word of explanation here: the atoms in the chiralAtomsToCheck
@@ -1219,23 +1343,17 @@ void checkAndCorrectChiralityOfProduct(
         // this will contain the indices of product bonds in the
         // reactant order:
         INT_LIST newOrder;
-        ROMol::OEDGE_ITER beg, end;
-        boost::tie(beg, end) =
-            reactantAtom->getOwningMol().getAtomBonds(reactantAtom);
-        while (beg != end) {
-          const Bond *reactantBond = reactantAtom->getOwningMol()[*beg];
+        for (const auto reactantBond : reactantAtom->bonds()) {
           unsigned int oAtomIdx =
               reactantBond->getOtherAtomIdx(reactantAtom->getIdx());
           CHECK_INVARIANT(mapping->reactProdAtomMap.find(oAtomIdx) !=
                               mapping->reactProdAtomMap.end(),
                           "other atom from bond not mapped.");
-          const Bond *productBond;
           unsigned neighborBondIdx = mapping->reactProdAtomMap[oAtomIdx][i];
-          productBond = product->getBondBetweenAtoms(productAtom->getIdx(),
-                                                     neighborBondIdx);
+          const auto productBond = product->getBondBetweenAtoms(
+              productAtom->getIdx(), neighborBondIdx);
           CHECK_INVARIANT(productBond, "no matching bond found in product");
           newOrder.push_back(productBond->getIdx());
-          ++beg;
         }
         int nSwaps = productAtom->getPerturbationOrder(newOrder);
         if (nSwaps % 2) {
@@ -1252,13 +1370,16 @@ void checkAndCorrectChiralityOfProduct(
 // Copy enhanced stereo groups from one reactant to the product
 // stereo groups are copied if any atoms are in the product with
 // the stereochemical information from the reactant preserved.
-void copyEnhancedStereoGroups(const ROMol &reactant, RWMOL_SPTR product,
+template <class Mol, class Product>
+void copyEnhancedStereoGroups(MolHandle<const Mol> reactant,
+                              MolHandle<Product> product,
                               const ReactantProductAtomMapping &mapping) {
-  std::vector<StereoGroup> new_stereo_groups;
-  for (const auto &sg : reactant.getStereoGroups()) {
-    std::vector<Atom *> atoms;
-    std::vector<Bond *> bonds;
-    for (const auto &reactantAtom : sg.getAtoms()) {
+  auto new_stereo_groups = product.newStereoGroups();
+  bool anyGroups = false;
+  for (const auto sg : reactant.getStereoGroups()) {
+    std::vector<Shared::AtomDescriptor<Product>> atoms;
+    std::vector<Shared::BondDescriptor<Product>> bonds;
+    for (const auto reactantAtom : sg.getAtoms()) {
       auto productAtoms = mapping.reactProdAtomMap.find(reactantAtom->getIdx());
       if (productAtoms == mapping.reactProdAtomMap.end()) {
         continue;
@@ -1277,12 +1398,14 @@ void copyEnhancedStereoGroups(const ROMol &reactant, RWMOL_SPTR product,
         if (flagVal == 4) {
           continue;
         }
-        atoms.push_back(productAtom);
+        atoms.push_back(productAtom.descriptor());
       }
     }
     if (!atoms.empty()) {
-      new_stereo_groups.emplace_back(sg.getGroupType(), std::move(atoms),
-                                     std::move(bonds), sg.getReadId());
+      product.addStereoGroup(new_stereo_groups, sg.getGroupType(),
+                             std::move(atoms), std::move(bonds),
+                             sg.getReadId());
+      anyGroups = true;
     }
   }
 
@@ -1290,21 +1413,23 @@ void copyEnhancedStereoGroups(const ROMol &reactant, RWMOL_SPTR product,
   // searching is not yet supported.  When it is, we will need to copy
   // bond-part of the SG groups to the products as appropriate.
 
-  if (!new_stereo_groups.empty()) {
-    auto &existing_sg = product->getStereoGroups();
-    new_stereo_groups.insert(new_stereo_groups.end(), existing_sg.begin(),
-                             existing_sg.end());
+  if (anyGroups) {
+    for (unsigned int i = 0; i < product.numStereoGroups(); ++i) {
+      product.copyStereoGroup(i, new_stereo_groups);
+    }
     product->setStereoGroups(std::move(new_stereo_groups));
   }
 }
 
-void generateProductConformers(Conformer *productConf, const ROMol &reactant,
+template <class Mol>
+void generateProductConformers(Conformer *productConf,
+                               MolHandle<const Mol> reactant,
                                ReactantProductAtomMapping *mapping) {
   if (!reactant.getNumConformers()) {
     return;
   }
-  const Conformer &reactConf = reactant.getConformer();
-  if (reactConf.is3D()) {
+  const auto reactConf = reactant.getConformer(-1);
+  if (reactant.conformerIs3D(reactConf)) {
     productConf->set3D(true);
   }
   for (const auto &[pr, prodIdxs] : mapping->reactProdAtomMap) {
@@ -1314,15 +1439,17 @@ void generateProductConformers(Conformer *productConf, const ROMol &reactant,
     }
     // is this reliable when multiple product atom mapping occurs????
     for (unsigned int prodIdx : prodIdxs) {
-      productConf->setAtomPos(prodIdx, reactConf.getAtomPos(pr));
+      productConf->setAtomPos(prodIdx,
+                              reactant.conformerAtomPos(reactConf, pr));
     }
   }
 }
 
-void addReactantAtomsAndBonds(const ChemicalReaction &rxn, RWMOL_SPTR product,
-                              const ROMOL_SPTR reactantSptr,
+template <class Reaction, class Product, class Mol>
+void addReactantAtomsAndBonds(const Reaction &rxn, MolHandle<Product> product,
+                              MolHandle<const Mol> reactant,
                               const MatchVectType &match,
-                              const ROMOL_SPTR reactantTemplate,
+                              const Mol &reactantTemplate,
                               Conformer *productConf, unsigned int reactantId) {
   // start by looping over all matches and marking the reactant atoms that
   // have already been "added" by virtue of being in the product. We'll also
@@ -1331,24 +1458,22 @@ void addReactantAtomsAndBonds(const ChemicalReaction &rxn, RWMOL_SPTR product,
   // At the same time we'll set up a map between the indices of those
   // atoms and their index in the product.
   ReactantProductAtomMapping *mapping = getAtomMappingsReactantProduct(
-      match, *reactantTemplate, product, reactantSptr->getNumAtoms());
+      match, reactantTemplate, product, reactant->getNumAtoms());
 
-  boost::dynamic_bitset<> visitedAtoms(reactantSptr->getNumAtoms());
-
-  const ROMol *reactant = reactantSptr.get();
+  boost::dynamic_bitset<> visitedAtoms(reactant->getNumAtoms());
 
   // ---------- ---------- ---------- ---------- ---------- ----------
   // Loop over the bonds in the product and look for those that have
   // the NullBond property set. These are bonds for which no information
   // (other than their existence) was provided in the template
-  setReactantBondPropertiesToProduct(product, *reactant, mapping);
+  setReactantBondPropertiesToProduct(product, reactant, mapping);
 
   // ---------- ---------- ---------- ---------- ---------- ----------
   // Loop over the atoms in the match that were added to the product
   // From the corresponding atom in the reactant, do a graph traversal
   // to find other connected atoms that should be added:
 
-  std::vector<const Atom *> chiralAtomsToCheck;
+  std::vector<AtomHandle<const Mol>> chiralAtomsToCheck;
   for (const auto &matchIdx : match) {
     int reactantAtomIdx = matchIdx.second;
     if (mapping->mappedAtoms[reactantAtomIdx]) {
@@ -1356,26 +1481,21 @@ void addReactantAtomsAndBonds(const ChemicalReaction &rxn, RWMOL_SPTR product,
                           mapping->reactProdAtomMap.end(),
                       "mapped reactant atom not present in product.");
 
-      const Atom *reactantAtom = reactant->getAtomWithIdx(reactantAtomIdx);
+      const auto reactantAtom = reactant->getAtomWithIdx(reactantAtomIdx);
       for (unsigned i = 0;
            i < mapping->reactProdAtomMap[reactantAtomIdx].size(); i++) {
         // here's a pointer to the atom in the product:
         unsigned productAtomIdx = mapping->reactProdAtomMap[reactantAtomIdx][i];
-        Atom *productAtom = product->getAtomWithIdx(productAtomIdx);
-        setReactantAtomPropertiesToProduct(productAtom, *reactantAtom,
+        const auto productAtom = product->getAtomWithIdx(productAtomIdx);
+        setReactantAtomPropertiesToProduct(productAtom, reactantAtom,
                                            rxn.getImplicitPropertiesFlag(),
                                            reactantId);
         if (reactantAtom->hasQuery()) {
-          // finally: if the reactant atom is a query we should copy over the
-          // query information. We need to replace the atom to do this
-          QueryAtom newAtom(*productAtom);
-          newAtom.setQuery(reactantAtom->getQuery()->copy());
-          // replaceAtom copies
-          product->replaceAtom(productAtomIdx, &newAtom);
+          copyAtomQuery(productAtom, reactantAtom);
         }
       }
       // now traverse:
-      addReactantNeighborsToProduct(*reactant, *reactantAtom, product,
+      addReactantNeighborsToProduct(reactant, reactantAtom, product,
                                     visitedAtoms, chiralAtomsToCheck, mapping,
                                     reactantId);
 
@@ -1383,7 +1503,7 @@ void addReactantAtomsAndBonds(const ChemicalReaction &rxn, RWMOL_SPTR product,
       // it is chiral in the reactant but is not in the reaction. If so
       // we need to worry about its chirality
       checkAndCorrectChiralityOfMatchingAtomsInProduct(
-          *reactant, reactantAtomIdx, *reactantAtom, product, mapping);
+          reactant, reactantAtomIdx, reactantAtom, product, mapping);
     }
   }  // end of loop over matched atoms
 
@@ -1393,44 +1513,47 @@ void addReactantAtomsAndBonds(const ChemicalReaction &rxn, RWMOL_SPTR product,
   // chirality hasn't been disturbed
   checkAndCorrectChiralityOfProduct(chiralAtomsToCheck, product, mapping);
 
-  updateStereoBonds(product, *reactant, mapping);
+  updateStereoBonds(product, reactant, mapping);
 
   // ---------- ---------- ---------- ---------- ---------- ----------
   // Copy enhanced StereoGroup data from reactant to product if it is
   // still valid. Uses ChiralTag checks above.
-  copyEnhancedStereoGroups(*reactant, product, *mapping);
+  copyEnhancedStereoGroups(reactant, product, *mapping);
 
   // ---------- ---------- ---------- ---------- ---------- ----------
   // finally we may need to set the coordinates in the product conformer:
   if (productConf) {
     productConf->resize(product->getNumAtoms());
-    generateProductConformers(productConf, *reactant, mapping);
+    generateProductConformers(productConf, reactant, mapping);
   }
 
   delete (mapping);
 }  // end of addReactantAtomsAndBonds
 
 namespace {
-void copyTemplateStereoGroupsToMol(const ROMol &templateMol,
-                                   RWMOL_SPTR product) {
-  const auto &stereoGroups = templateMol.getStereoGroups();
-  if (stereoGroups.empty()) {
+template <class Mol, class Product>
+void copyTemplateStereoGroupsToMol(MolHandle<const Mol> templateMol,
+                                   MolHandle<Product> product) {
+  if (!templateMol.numStereoGroups()) {
     return;
   }
 
+  using ProductAtoms = std::vector<Shared::AtomDescriptor<Product>>;
+  using ProductBonds = std::vector<Shared::BondDescriptor<Product>>;
   boost::dynamic_bitset<> atomsInTemplateStereoGroups(product->getNumAtoms());
-  std::vector<StereoGroup> newStereoGroups;
-  for (const auto &sg : stereoGroups) {
+  auto newStereoGroups = product.newStereoGroups();
+  bool anyGroups = false;
+  for (const auto sg : templateMol.getStereoGroups()) {
     bool keepIt = true;
-    std::vector<Atom *> atoms;
-    for (const auto &atom : sg.getAtoms()) {
+    ProductAtoms atoms;
+    for (const auto atom : sg.getAtoms()) {
       if (auto mapNum = atom->getAtomMapNum()) {
-        for (auto productAtom : product->atoms()) {
+        for (const auto productAtom : product->atoms()) {
           int oldMapNum = 0;
           if (productAtom->getPropIfPresent(common_properties::reactionMapNum,
                                             oldMapNum) &&
               oldMapNum == mapNum) {
-            atoms.push_back(productAtom);
+            atoms.push_back(productAtom.descriptor());
             atomsInTemplateStereoGroups.set(productAtom->getIdx());
           }
         }
@@ -1440,50 +1563,49 @@ void copyTemplateStereoGroupsToMol(const ROMol &templateMol,
       }
     }
     if (keepIt && !atoms.empty()) {
-      std::vector<Bond *> bonds;
-      newStereoGroups.emplace_back(sg.getGroupType(), std::move(atoms),
-                                   std::move(bonds), sg.getReadId());
+      product.addStereoGroup(newStereoGroups, sg.getGroupType(),
+                             std::move(atoms), ProductBonds(), sg.getReadId());
+      anyGroups = true;
     }
   }
-  if (!newStereoGroups.empty()) {
+  if (anyGroups) {
     // remove any stereo groups that are already present in the product (these
     // were copied over from the reactant in copyEnhancedStereoGroups()) and
     // that overlap with the added ones
-    for (const auto &productSG : product->getStereoGroups()) {
+    unsigned int groupIdx = 0;
+    for (const auto productSG : product.getStereoGroups()) {
       unsigned int nOverlappingAtoms = 0;
+      ProductAtoms newAtoms;
       for (const auto atom : productSG.getAtoms()) {
         if (atomsInTemplateStereoGroups[atom->getIdx()]) {
           ++nOverlappingAtoms;
+        } else {
+          newAtoms.push_back(atom.descriptor());
         }
       }
       if (!nOverlappingAtoms) {
         // no overlapping atoms, we can just keep the stereogroup.
-        newStereoGroups.push_back(productSG);
-      } else if (nOverlappingAtoms < productSG.getAtoms().size()) {
+        product.copyStereoGroup(groupIdx, newStereoGroups);
+      } else if (!newAtoms.empty()) {
         // some of the atoms in the stereo group are not already there
         // in the product, we need to split the stereo group
-        std::vector<Atom *> newAtoms;
-        for (const auto atom : productSG.getAtoms()) {
-          if (!atomsInTemplateStereoGroups[atom->getIdx()]) {
-            newAtoms.push_back(atom);
-          }
-        }
-        std::vector<Bond *> newBonds;
-        newStereoGroups.emplace_back(productSG.getGroupType(),
-                                     std::move(newAtoms), std::move(newBonds),
-                                     productSG.getReadId());
+        product.addStereoGroup(newStereoGroups, productSG.getGroupType(),
+                               std::move(newAtoms), ProductBonds(),
+                               productSG.getReadId());
       }
       // else: all atoms in the stereo group are already there, we can skip it
+      ++groupIdx;
     }
     product->setStereoGroups(std::move(newStereoGroups));
   }
 }
 }  // namespace
 
-MOL_SPTR_VECT
-generateOneProductSet(const ChemicalReaction &rxn,
-                      const MOL_SPTR_VECT &reactants,
-                      const std::vector<MatchVectType> &reactantsMatch) {
+//! The body of generateOneProductSet.
+template <class Reaction, class Mol>
+std::vector<MolPtr<Mol>> makeProducts(
+    const Reaction &rxn, const std::vector<const Mol *> &reactants,
+    const std::vector<MatchVectType> &reactantsMatch) {
   PRECONDITION(reactants.size() == reactantsMatch.size(),
                "vector size mismatch");
 
@@ -1498,7 +1620,7 @@ generateOneProductSet(const ChemicalReaction &rxn,
     if (reactant->getNumConformers()) {
       doConfs = true;
     }
-    for (const auto bnd : reactant->bonds()) {
+    for (const auto bnd : MolHandle(*reactant).bonds()) {
       if (bnd->getBondType() == Bond::SINGLE &&
           bnd->getBondDir() > Bond::NONE) {
         doBondDirs = true;
@@ -1510,29 +1632,29 @@ generateOneProductSet(const ChemicalReaction &rxn,
     }
   }
 
-  MOL_SPTR_VECT res;
+  std::vector<MolPtr<Mol>> res;
   res.resize(rxn.getNumProductTemplates());
   unsigned int prodId = 0;
-  for (auto pTemplIt = rxn.beginProductTemplates();
-       pTemplIt != rxn.endProductTemplates(); ++pTemplIt) {
+  for (const auto &productTemplate : rxn.getProducts()) {
     // copy product template and its properties to a new product RWMol
-    RWMOL_SPTR product = convertTemplateToMol(*pTemplIt);
-    Conformer *conf = nullptr;
+    auto product = templateToMol<Mol>(*productTemplate);
+    std::unique_ptr<Conformer> conf;
     if (doConfs) {
-      conf = new Conformer();
+      conf = std::make_unique<Conformer>();
       conf->set3D(false);
     }
 
     unsigned int reactantId = 0;
-    for (auto iter = rxn.beginReactantTemplates();
-         iter != rxn.endReactantTemplates(); ++iter, reactantId++) {
-      addReactantAtomsAndBonds(rxn, product, reactants.at(reactantId),
-                               reactantsMatch.at(reactantId), *iter, conf,
-                               reactantId);
+    for (const auto &reactantTemplate : rxn.getReactants()) {
+      addReactantAtomsAndBonds<Reaction, ProductOf<Mol>, Mol>(
+          rxn, MolHandle(*product), MolHandle(*reactants.at(reactantId)),
+          reactantsMatch.at(reactantId), *reactantTemplate, conf.get(),
+          reactantId);
+      reactantId++;
     }
 
     if (doConfs) {
-      product->addConformer(conf, true);
+      addConformer(*product, std::move(conf));
     }
 
     // if there was bond direction information in any reactant, it has been
@@ -1542,20 +1664,28 @@ generateOneProductSet(const ChemicalReaction &rxn,
     }
 
     // if the product template has stereo groups, copy them over now
-    if (!(*pTemplIt)->getStereoGroups().empty()) {
-      copyTemplateStereoGroupsToMol(**pTemplIt, product);
-    }
+    copyTemplateStereoGroupsToMol<Mol>(
+        MolHandle(std::as_const(*productTemplate)), MolHandle(*product));
     product->updatePropertyCache(false);
-    res[prodId] = product;
+    res[prodId] = std::move(product);
     ++prodId;
   }
   return res;
 }
+
+MOL_SPTR_VECT
+generateOneProductSet(const ChemicalReaction &rxn,
+                      const MOL_SPTR_VECT &reactants,
+                      const std::vector<MatchVectType> &reactantsMatch) {
+  return makeProducts(rxn, pointersTo(reactants), reactantsMatch);
+}
+
+template <class Mol>
 void identifyAtomsInReactantTemplateNotProductTemplate(
-    const ROMol &reactant, boost::dynamic_bitset<> &atoms,
+    const Mol &reactant, boost::dynamic_bitset<> &atoms,
     std::map<unsigned int, unsigned int> &reactantProductMap,
     const MatchVectType &reactantMatch) {
-  for (const auto atom : reactant.atoms()) {
+  for (const auto atom : MolHandle(reactant).atoms()) {
     if (atom->getAtomMapNum()) {
       if (reactantProductMap.find(atom->getAtomMapNum()) ==
           reactantProductMap.end()) {
@@ -1568,7 +1698,9 @@ void identifyAtomsInReactantTemplateNotProductTemplate(
     }
   }
 }
-void traverseToFindAtomsToRemove(const ROMol &reactant, const ROMol &templ,
+template <class Mol>
+void traverseToFindAtomsToRemove(MolHandle<const Mol> reactant,
+                                 MolHandle<const Mol> templ,
                                  boost::dynamic_bitset<> &atoms,
                                  const MatchVectType &reactantMatch) {
   // toRemove marks both atoms that need to be removed and those we can traverse
@@ -1578,7 +1710,7 @@ void traverseToFindAtomsToRemove(const ROMol &reactant, const ROMol &templ,
     toRemove.reset(tpl.second);
   }
   for (const auto &tpl : reactantMatch) {
-    std::deque<const Atom *> toConsider;
+    std::deque<AtomHandle<const Mol>> toConsider;
     if (templ.getAtomWithIdx(tpl.first)->getAtomMapNum() &&
         !atoms[tpl.second]) {
       toConsider.push_back(reactant.getAtomWithIdx(tpl.second));
@@ -1600,9 +1732,10 @@ void traverseToFindAtomsToRemove(const ROMol &reactant, const ROMol &templ,
 
 }  // namespace ReactionRunnerUtils
 
-std::vector<MOL_SPTR_VECT> run_Reactants(const ChemicalReaction &rxn,
-                                         const MOL_SPTR_VECT &reactants,
-                                         unsigned int maxProducts) {
+namespace {
+//! Throws unless the reaction can run on the reactants.
+template <class Reaction, class Reactants>
+void checkReactants(const Reaction &rxn, const Reactants &reactants) {
   if (!rxn.isInitialized()) {
     throw ChemicalReactionException(
         "initMatchers() must be called before runReactants()");
@@ -1612,13 +1745,17 @@ std::vector<MOL_SPTR_VECT> run_Reactants(const ChemicalReaction &rxn,
         "Number of reactants provided does not match number of reactant "
         "templates.");
   }
-  for (auto msptr : reactants) {
-    CHECK_INVARIANT(msptr, "bad molecule in reactants");
-    msptr->clearAllAtomBookmarks();  // we use this as scratch space
+  for (const auto &reactant : reactants) {
+    CHECK_INVARIANT(reactant, "bad molecule in reactants");
   }
+}
 
-  std::vector<MOL_SPTR_VECT> productMols;
-  productMols.clear();
+//! The body of run_Reactants.
+template <class Reaction, class Mol>
+std::vector<std::vector<MolPtr<Mol>>> runAllReactants(
+    const Reaction &rxn, const std::vector<const Mol *> &reactants,
+    unsigned int maxProducts) {
+  std::vector<std::vector<MolPtr<Mol>>> productMols;
 
   // if we have no products, return now:
   if (!rxn.getNumProductTemplates()) {
@@ -1642,18 +1779,35 @@ std::vector<MOL_SPTR_VECT> run_Reactants(const ChemicalReaction &rxn,
 
   for (unsigned int productId = 0; productId != productMols.size();
        ++productId) {
-    MOL_SPTR_VECT lProds = ReactionRunnerUtils::generateOneProductSet(
+    productMols[productId] = ReactionRunnerUtils::makeProducts(
         rxn, reactants, reactantMatchesPerProduct[productId]);
-    productMols[productId] = lProds;
   }
 
   return productMols;
-}  // end of ChemicalReaction::runReactants()
+}  // end of runAllReactants()
+}  // namespace
+
+std::vector<MOL_SPTR_VECT> run_Reactants(const ChemicalReaction &rxn,
+                                         const MOL_SPTR_VECT &reactants,
+                                         unsigned int maxProducts) {
+  checkReactants(rxn, reactants);
+  for (const auto &msptr : reactants) {
+    msptr->clearAllAtomBookmarks();  // we use this as scratch space
+  }
+  return runAllReactants(rxn, pointersTo(reactants), maxProducts);
+}
+std::vector<std::vector<std::shared_ptr<RDMol>>> run_Reactants(
+    const RDMolReaction &rxn, const std::vector<const RDMol *> &reactants,
+    unsigned int maxProducts) {
+  checkReactants(rxn, reactants);
+  return runAllReactants(rxn, reactants, maxProducts);
+}
 
 namespace {
+template <class Mol, class Product>
 bool updateAtomsModifiedByReaction(
-    RWMol &reactant, const ROMOL_SPTR reactantTemplate,
-    const ROMOL_SPTR productTemplate,
+    MolHandle<Product> reactant, MolHandle<const Mol> reactantTemplate,
+    MolHandle<const Mol> productTemplate,
     const std::map<unsigned int, unsigned int> &productAtomMap,
     const std::map<unsigned int, unsigned int> &reactantProductMap,
     const MatchVectType &match) {
@@ -1708,8 +1862,8 @@ bool updateAtomsModifiedByReaction(
             // get the ordered vect of atom map numbers for the neighbors
             // of atom
             std::vector<int> aorder;
-            for (auto aidx :
-                 boost::make_iterator_range(reactant.getAtomNeighbors(atom))) {
+            for (const auto nbrAtom : atom->neighbors()) {
+              const auto aidx = nbrAtom->getIdx();
               auto miter = std::find_if(
                   match.begin(), match.end(), [aidx](const auto &pr) {
                     return static_cast<unsigned int>(pr.second) == aidx;
@@ -1739,9 +1893,10 @@ bool updateAtomsModifiedByReaction(
   return molModified;
 }
 
+template <class Mol, class Product>
 bool updateBondsModifiedByReaction(
-    RWMol &reactant, const ROMOL_SPTR reactantTemplate,
-    const ROMOL_SPTR productTemplate,
+    MolHandle<Product> reactant, MolHandle<const Mol> reactantTemplate,
+    MolHandle<const Mol> productTemplate,
     const std::map<unsigned int, unsigned int> &productAtomMap,
     const std::map<unsigned int, unsigned int> &reactantProductMap,
     const MatchVectType &match) {
@@ -1786,7 +1941,7 @@ bool updateBondsModifiedByReaction(
                                     pBond->getEndAtom()->getAtomMapNum())]
                               .second;
 
-            ReactionRunnerUtils::addBondToProduct(*pBond, reactant, begIdx,
+            ReactionRunnerUtils::addBondToProduct(pBond, reactant.mol(), begIdx,
                                                   endIdx);
             molModified = true;
           } else if (bond->getBondType() != pBond->getBondType()) {
@@ -1812,11 +1967,10 @@ bool updateBondsModifiedByReaction(
   return molModified;
 }
 
-}  // namespace
-
 // Modifies a single reactant IN PLACE
-bool run_Reactant(const ChemicalReaction &rxn, RWMol &reactant,
-                  bool removeUnmatchedAtoms) {
+template <class Mol, class Reaction>
+bool runReactantInPlace(const Reaction &rxn, ProductOf<Mol> &reactant,
+                        bool removeUnmatchedAtoms) {
   PRECONDITION(rxn.getNumReactantTemplates() == 1,
                "only one reactant supported");
   PRECONDITION(rxn.getNumProductTemplates() == 1, "only one product supported");
@@ -1825,8 +1979,9 @@ bool run_Reactant(const ChemicalReaction &rxn, RWMol &reactant,
         "initMatchers() must be called before runReactants()");
   }
   const unsigned int reactantIdx = 0;
-  const auto reactantTemplate = rxn.getReactants()[reactantIdx];
-  const auto productTemplate = rxn.getProducts()[0];
+  const MolHandle<const Mol> reactantTemplate(*rxn.getReactants()[reactantIdx]);
+  const MolHandle<const Mol> productTemplate(*rxn.getProducts()[0]);
+  const Mol &constReactant = reactant;
 
   std::map<unsigned int, unsigned int>
       productAtomMap;  // atom mapnum -> product atom index
@@ -1858,7 +2013,7 @@ bool run_Reactant(const ChemicalReaction &rxn, RWMol &reactant,
   }
 
   auto reactantMatch = ReactionRunnerUtils::getReactantMatchesToTemplate(
-      reactant, *reactantTemplate, 1, rxn.getSubstructParams());
+      constReactant, reactantTemplate.mol(), 1, rxn.getSubstructParams());
   if (reactantMatch.empty()) {
     return false;
   }
@@ -1870,25 +2025,25 @@ bool run_Reactant(const ChemicalReaction &rxn, RWMol &reactant,
   boost::dynamic_bitset<> atomsToRemove(reactant.getNumAtoms());
   // finds atoms in the reactantTemplate which aren't in the productTemplate
   ReactionRunnerUtils::identifyAtomsInReactantTemplateNotProductTemplate(
-      *reactantTemplate, atomsToRemove, reactantProductMap, match);
+      reactantTemplate.mol(), atomsToRemove, reactantProductMap, match);
   if (removeUnmatchedAtoms) {
     // identify atoms which did not match something in the reactant template but
     // which should be removed from the molecule
     ReactionRunnerUtils::traverseToFindAtomsToRemove(
-        reactant, *reactantTemplate, atomsToRemove, match);
+        MolHandle(constReactant), reactantTemplate, atomsToRemove, match);
   }
   bool molModified = false;
   reactant.beginBatchEdit();
 
-  if (updateAtomsModifiedByReaction(reactant, reactantTemplate, productTemplate,
-                                    productAtomMap, reactantProductMap,
-                                    match)) {
+  if (updateAtomsModifiedByReaction(MolHandle(reactant), reactantTemplate,
+                                    productTemplate, productAtomMap,
+                                    reactantProductMap, match)) {
     molModified = true;
   }
 
-  if (updateBondsModifiedByReaction(reactant, reactantTemplate, productTemplate,
-                                    productAtomMap, reactantProductMap,
-                                    match)) {
+  if (updateBondsModifiedByReaction(MolHandle(reactant), reactantTemplate,
+                                    productTemplate, productAtomMap,
+                                    reactantProductMap, match)) {
     molModified = true;
   }
 
@@ -1905,18 +2060,23 @@ bool run_Reactant(const ChemicalReaction &rxn, RWMol &reactant,
   return molModified;
 }
 
-// Generate the product set based on a SINGLE reactant
-std::vector<MOL_SPTR_VECT> run_Reactant(const ChemicalReaction &rxn,
-                                        const ROMOL_SPTR &reactant,
-                                        unsigned int reactantIdx) {
+//! Throws unless the reaction can run on the reactant.
+template <class Reaction, class Reactant>
+void checkReactant(const Reaction &rxn, const Reactant &reactant) {
   if (!rxn.isInitialized()) {
     throw ChemicalReactionException(
         "initMatchers() must be called before runReactants()");
   }
 
   PRECONDITION(reactant, "bad molecule in reactants");
-  reactant->clearAllAtomBookmarks();  // we use this as scratch space
-  std::vector<MOL_SPTR_VECT> productMols;
+}
+
+// Generate the product set based on a SINGLE reactant
+template <class Reaction, class Mol>
+std::vector<std::vector<MolPtr<Mol>>> runOneReactant(const Reaction &rxn,
+                                                     const Mol &reactant,
+                                                     unsigned int reactantIdx) {
+  std::vector<std::vector<MolPtr<Mol>>> productMols;
 
   // if we have no products, return now:
   if (!rxn.getNumProductTemplates()) {
@@ -1929,14 +2089,10 @@ std::vector<MOL_SPTR_VECT> run_Reactant(const ChemicalReaction &rxn,
   VectVectMatchVectType matchesByReactant;
 
   // assemble the reactants (use an empty mol for missing reactants)
-  MOL_SPTR_VECT reactants(rxn.getNumReactantTemplates());
-  for (size_t i = 0; i < rxn.getNumReactantTemplates(); ++i) {
-    if (i == reactantIdx) {
-      reactants[i] = reactant;
-    } else {
-      reactants[i] = ROMOL_SPTR(new ROMol);
-    }
-  }
+  const Mol noReactant;
+  std::vector<const Mol *> reactants(rxn.getNumReactantTemplates(),
+                                     &noReactant);
+  reactants[reactantIdx] = &reactant;
 
   if (!ReactionRunnerUtils::getReactantMatches(
           reactants, rxn, matchesByReactant, 1000, reactantIdx)) {
@@ -1954,44 +2110,77 @@ std::vector<MOL_SPTR_VECT> run_Reactant(const ChemicalReaction &rxn,
 
   for (unsigned int productId = 0; productId != productMols.size();
        ++productId) {
-    MOL_SPTR_VECT lProds = ReactionRunnerUtils::generateOneProductSet(
+    productMols[productId] = ReactionRunnerUtils::makeProducts(
         rxn, reactants, matchesAtReactants[productId]);
-    productMols[productId] = lProds;
   }
 
   return productMols;
-}  // end of ChemicalReaction::runReactants()
+}  // end of runOneReactant()
+}  // namespace
+
+bool run_Reactant(const ChemicalReaction &rxn, RWMol &reactant,
+                  bool removeUnmatchedAtoms) {
+  return runReactantInPlace<ROMol>(rxn, reactant, removeUnmatchedAtoms);
+}
+bool run_Reactant(const RDMolReaction &rxn, RDMol &reactant,
+                  bool removeUnmatchedAtoms) {
+  return runReactantInPlace<RDMol>(rxn, reactant, removeUnmatchedAtoms);
+}
+
+std::vector<MOL_SPTR_VECT> run_Reactant(const ChemicalReaction &rxn,
+                                        const ROMOL_SPTR &reactant,
+                                        unsigned int reactantIdx) {
+  checkReactant(rxn, reactant);
+  reactant->clearAllAtomBookmarks();  // we use this as scratch space
+  return runOneReactant<ChemicalReaction, ROMol>(rxn, *reactant, reactantIdx);
+}
+std::vector<std::vector<std::shared_ptr<RDMol>>> run_Reactant(
+    const RDMolReaction &rxn, const RDMol *reactant, unsigned int reactantIdx) {
+  checkReactant(rxn, reactant);
+  return runOneReactant(rxn, *reactant, reactantIdx);
+}
 
 namespace {
-int getAtomMapNo(ROMol::ATOM_BOOKMARK_MAP *map, Atom *atom) {
-  if (map) {
-    for (const auto &it : *map) {
-      for (auto ait : it.second) {
-        if (ait == atom) {
-          return it.first;
-        }
+//! The lowest mark that the atom is bookmarked with, or -1.
+int getAtomMapNo(AtomHandle<RWMol> atom) {
+  for (const auto &it : *atom.mol().getAtomBookmarks()) {
+    for (auto ait : it.second) {
+      if (ait == atom.descriptor()) {
+        return it.first;
       }
     }
   }
   return -1;
 }
+int getAtomMapNo(AtomHandle<RDMol> atom) {
+  std::optional<int> lowest;
+  for (const auto &[mark, atomIdxs] : atom.mol().getAtomBookmarks()) {
+    if (std::ranges::find(atomIdxs, static_cast<int>(atom->getIdx())) !=
+            atomIdxs.end() &&
+        (!lowest || mark < *lowest)) {
+      lowest = mark;
+    }
+  }
+  return lowest.value_or(-1);
+}
 }  // namespace
 
 namespace {
+template <class Product>
 struct RGroup {
-  Atom *rAtom;
+  AtomHandle<Product> rAtom;
   Bond::BondType bond_type;
   int mapno;
-  RGroup(Atom *atom, Bond::BondType type, int curmapno = -1)
+  RGroup(AtomHandle<Product> atom, Bond::BondType type, int curmapno = -1)
       : rAtom(atom), bond_type(type), mapno(curmapno) {}
-  RGroup(const RGroup &rhs)
-      : rAtom(rhs.rAtom), bond_type(rhs.bond_type), mapno(rhs.mapno) {}
 };
-}  // namespace
-ROMol *reduceProductToSideChains(const ROMOL_SPTR &product,
-                                 bool addDummyAtoms) {
-  CHECK_INVARIANT(product, "bad molecule");
-  auto *mol = new RWMol(*product.get());
+
+//! The body of reduceProductToSideChains.
+template <class Mol>
+std::unique_ptr<ProductOf<Mol>> sideChainsOf(const Mol &product,
+                                             bool addDummyAtoms) {
+  auto res = std::make_unique<ProductOf<Mol>>(product);
+  const MolHandle mol(*res);
 
   // CHECK_INVARIANT(productID < rxn.getProducts().size());
 
@@ -2004,14 +2193,14 @@ ROMol *reduceProductToSideChains(const ROMOL_SPTR &product,
   std::vector<unsigned int> atomsToRemove;
   for (int scaffold_atom_idx = numAtoms - 1; scaffold_atom_idx >= 0;
        --scaffold_atom_idx) {
-    Atom *scaffold_atom =
+    const auto scaffold_atom =
         mol->getAtomWithIdx(rdcast<unsigned int>(scaffold_atom_idx));
     // add map no's here from dummy atoms
     // was this atom in one of the reactant templates?
     if (scaffold_atom->hasProp(common_properties::reactionMapNum) ||
         !scaffold_atom->hasProp(common_properties::reactantAtomIdx)) {
       // are we attached to a reactant atom?
-      std::vector<RGroup> bonds_to_product;
+      std::vector<RGroup<ProductOf<Mol>>> bonds_to_product;
       for (const auto nbr : mol->atomNeighbors(scaffold_atom)) {
         if (!nbr->hasProp(common_properties::reactionMapNum) &&
             nbr->hasProp(common_properties::reactantAtomIdx)) {
@@ -2020,7 +2209,7 @@ ROMol *reduceProductToSideChains(const ROMOL_SPTR &product,
                 nbr,
                 mol->getBondBetweenAtoms(scaffold_atom->getIdx(), nbr->getIdx())
                     ->getBondType(),
-                nbr->getProp<int>(common_properties::reactionMapNum));
+                nbr->template getProp<int>(common_properties::reactionMapNum));
           } else {
             bonds_to_product.emplace_back(
                 nbr,
@@ -2037,7 +2226,7 @@ ROMol *reduceProductToSideChains(const ROMOL_SPTR &product,
       //  C-C:12-C >>  C:12  # probably won't
       int mapno = -1;
       if (bonds_to_product.size()) {
-        mapno = getAtomMapNo(mol->getAtomBookmarks(), scaffold_atom);
+        mapno = getAtomMapNo(scaffold_atom);
       }
 
       atomsToRemove.push_back(rdcast<unsigned int>(scaffold_atom_idx));
@@ -2045,13 +2234,13 @@ ROMol *reduceProductToSideChains(const ROMOL_SPTR &product,
       if (bonds_to_product.size()) {
         if (addDummyAtoms) {
           // add dummy atom where the reaction scaffold would have been
-          unsigned int idx = mol->addAtom();
+          unsigned int idx = mol->addAtom(0);
           for (const auto &bi : bonds_to_product) {
             mol->addBond(idx, bi.rAtom->getIdx(), bi.bond_type);
             int atommapno = bi.mapno == -1 ? mapno : bi.mapno;
 
             if (atommapno) {
-              Atom *at = mol->getAtomWithIdx(idx);
+              const auto at = mol->getAtomWithIdx(idx);
               at->setProp(common_properties::molAtomMapNumber, atommapno);
             }
           }
@@ -2077,12 +2266,23 @@ ROMol *reduceProductToSideChains(const ROMOL_SPTR &product,
       }
     }
   }
-  mol->beginBatchEdit();
+  res->beginBatchEdit();
   for (unsigned int ai : atomsToRemove) {
-    mol->removeAtom(ai);
+    res->removeAtom(ai);
   }
-  mol->commitBatchEdit();
-  return mol;
+  res->commitBatchEdit();
+  return res;
+}
+}  // namespace
+
+ROMol *reduceProductToSideChains(const ROMOL_SPTR &product,
+                                 bool addDummyAtoms) {
+  CHECK_INVARIANT(product, "bad molecule");
+  return sideChainsOf<ROMol>(*product, addDummyAtoms).release();
+}
+std::unique_ptr<RDMol> reduceProductToSideChains(const RDMol &product,
+                                                 bool addDummyAtoms) {
+  return sideChainsOf(product, addDummyAtoms);
 }
 
 }  // namespace RDKit

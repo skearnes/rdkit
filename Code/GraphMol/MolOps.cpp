@@ -1279,15 +1279,27 @@ int getFormalCharge(const RDMol &mol) {
   return getFormalCharge(MolHandle(mol));
 }
 
-unsigned getNumAtomsWithDistinctProperty(const ROMol &mol,
-                                         const std::string_view &prop) {
+namespace {
+//! The body of getNumAtomsWithDistinctProperty.
+template <class Mol>
+unsigned countAtomsWithProp(const Mol &mol, const std::string_view &prop) {
   unsigned numPropAtoms = 0;
-  for (const auto atom : mol.atoms()) {
+  for (const auto atom : MolHandle(mol).atoms()) {
     if (atom->hasProp(prop)) {
       ++numPropAtoms;
     }
   }
   return numPropAtoms;
+}
+}  // namespace
+
+unsigned getNumAtomsWithDistinctProperty(const ROMol &mol,
+                                         const std::string_view &prop) {
+  return countAtomsWithProp(mol, prop);
+}
+unsigned getNumAtomsWithDistinctProperty(const RDMol &mol,
+                                         const std::string_view &prop) {
+  return countAtomsWithProp(mol, prop);
 }
 
 ROMol *hapticBondsToDative(const ROMol &mol) {

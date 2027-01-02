@@ -1401,6 +1401,10 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
     clearSingleElementAllProps(RDProperties::Scope::ATOM, atomIndex,
                                onlyComputed);
   }
+  //! Gives a bond the properties of a bond of \c other, which may be this
+  //! molecule. The bond keeps its others only with \c preserveExisting.
+  void updateBondProps(uint32_t bondIndex, const RDMol &other,
+                       uint32_t otherIndex, bool preserveExisting = false);
   //! Clears bond \c bondIndex's properties, or only its computed ones
   void clearSingleBondAllProps(const std::uint32_t bondIndex,
                                const bool onlyComputed = false) {

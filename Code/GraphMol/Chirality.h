@@ -86,6 +86,9 @@ RDKIT_GRAPHMOL_EXPORT void assignAtomCIPRanks(const ROMol &mol,
                                               UINT_VECT &ranks);
 
 RDKIT_GRAPHMOL_EXPORT bool hasStereoBondDir(const Bond *bond);
+//! \overload
+template <class Mol>
+bool hasStereoBondDir(Shared::BondHandle<Mol> bond);
 
 /**
  *  Returns the first neighboring bond that can be found which has a stereo
@@ -94,6 +97,11 @@ RDKIT_GRAPHMOL_EXPORT bool hasStereoBondDir(const Bond *bond);
  */
 RDKIT_GRAPHMOL_EXPORT const Bond *getNeighboringDirectedBond(const ROMol &mol,
                                                              const Atom *atom);
+//! \overload
+//! Gives a handle that tests false if there is no such bond.
+template <class Mol>
+Shared::BondHandle<Mol> getNeighboringDirectedBond(
+    Shared::MolHandle<Mol> mol, Shared::AtomHandle<Mol> atom);
 
 /**
  *  This just translates the labels, setting/translating StereoAtoms or the

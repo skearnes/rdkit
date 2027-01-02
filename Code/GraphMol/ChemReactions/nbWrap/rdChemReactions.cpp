@@ -38,6 +38,13 @@
 namespace nb = nanobind;
 using namespace nb::literals;
 
+//! The overload of a function for a ChemicalReaction.
+template <class Result, class... Args>
+constexpr auto reactionOverload(Result (*func)(const RDKit::ChemicalReaction &,
+                                               Args...)) {
+  return func;
+}
+
 void wrap_enumeration(nb::module_ &m);
 
 namespace RDKit {
@@ -1014,32 +1021,36 @@ concatenating the reactant fingerprint and the product fingerprint)DOC",
         nb::rv_policy::take_ownership);
 
   m.def("IsReactionTemplateMoleculeAgent",
-        RDKit::isReactionTemplateMoleculeAgent, "molecule"_a,
-        "agentThreshold"_a,
+        static_cast<bool (*)(const RDKit::ROMol &, double)>(
+            RDKit::isReactionTemplateMoleculeAgent),
+        "molecule"_a, "agentThreshold"_a,
         "tests if a molecule can be classified as an agent depending on "
         "the ratio of mapped atoms and a give threshold");
 
-  m.def("HasReactionAtomMapping", RDKit::hasReactionAtomMapping, "rxn"_a,
+  m.def("HasReactionAtomMapping",
+        reactionOverload(RDKit::hasReactionAtomMapping), "rxn"_a,
         "tests if a reaction obtains any atom mapping");
 
-  m.def("HasReactionSubstructMatch", RDKit::hasReactionSubstructMatch,
-        "reaction"_a, "queryReaction"_a, "includeAgents"_a = false,
+  m.def("HasReactionSubstructMatch",
+        reactionOverload(RDKit::hasReactionSubstructMatch), "reaction"_a,
+        "queryReaction"_a, "includeAgents"_a = false,
         "tests if the queryReaction is a substructure of a reaction");
 
-  m.def("HasAgentTemplateSubstructMatch", RDKit::hasAgentTemplateSubstructMatch,
-        "reaction"_a, "queryReaction"_a,
+  m.def("HasAgentTemplateSubstructMatch",
+        reactionOverload(RDKit::hasAgentTemplateSubstructMatch), "reaction"_a,
+        "queryReaction"_a,
         "tests if the agents of a queryReaction are the same as those of "
         "a reaction");
 
   m.def("HasProductTemplateSubstructMatch",
-        RDKit::hasProductTemplateSubstructMatch, "reaction"_a,
+        reactionOverload(RDKit::hasProductTemplateSubstructMatch), "reaction"_a,
         "queryReaction"_a,
         "tests if the products of a queryReaction are substructures of "
         "the products of a reaction");
 
   m.def("HasReactantTemplateSubstructMatch",
-        RDKit::hasReactantTemplateSubstructMatch, "reaction"_a,
-        "queryReaction"_a,
+        reactionOverload(RDKit::hasReactantTemplateSubstructMatch),
+        "reaction"_a, "queryReaction"_a,
         "tests if the reactants of a queryReaction are substructures of "
         "the reactants of a reaction");
 
@@ -1063,7 +1074,8 @@ concatenating the reactant fingerprint and the product fingerprint)DOC",
       nb::rv_policy::take_ownership);
 
   m.def("RemoveMappingNumbersFromReactions",
-        RDKit::removeMappingNumbersFromReactions, "reaction"_a,
+        reactionOverload(RDKit::removeMappingNumbersFromReactions),
+        "reaction"_a,
         "Removes the mapping numbers from the molecules of a reaction");
 
   m.def("PreprocessReaction", RDKit::PreprocessReaction, "reaction"_a,

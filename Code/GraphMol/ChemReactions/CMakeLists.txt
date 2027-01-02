@@ -52,6 +52,10 @@ ChemReactions  )
 
 rdkit_catch_test(rxnTestCatch catch_tests.cpp LINK_LIBRARIES ChemReactions )
 
+rdkit_catch_test(rdmolReactionsCatch catch_rdmol_reactions.cpp
+                 LINK_LIBRARIES ChemReactions FileParsers SmilesParse
+                 threadsTagCatch)
+
 if(RDK_BUILD_BOOST_PYTHON_WRAPPERS)
 add_subdirectory(Wrap)
 endif()

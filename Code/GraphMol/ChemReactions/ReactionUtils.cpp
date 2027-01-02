@@ -34,6 +34,8 @@
 #include <GraphMol/ChemReactions/ReactionUtils.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
 #include <GraphMol/ROMol.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <cmath>
 
 namespace RDKit {
@@ -71,16 +73,35 @@ MOL_SPTR_VECT::const_iterator getEndIterator(const ChemicalReaction &rxn,
 }
 
 namespace {
+//! The templates of a kind.
+template <class Reaction>
+const auto &templatesOf(const Reaction &rxn, ReactionMoleculeType t) {
+  switch (t) {
+    case Reactant:
+      return rxn.getReactants();
+    case Product:
+      return rxn.getProducts();
+    default:
+      return rxn.getAgents();
+  }
+}
 
-bool hasReactionMoleculeTemplateSubstructMatch(
-    const RDKit::ChemicalReaction &rxn,
-    const RDKit::ChemicalReaction &query_rxn, RDKit::ReactionMoleculeType t) {
-  for (auto begin = getStartIterator(rxn, t); begin != getEndIterator(rxn, t);
-       ++begin) {
-    for (auto begin_query = getStartIterator(query_rxn, t);
-         begin_query != getEndIterator(query_rxn, t); ++begin_query) {
-      auto tvect = SubstructMatch(*begin->get(), *begin_query->get(),
-                                  rxn.getSubstructParams());
+//! The body of the functions that look for the templates of a kind of one
+//! reaction in those of another.
+template <class Reaction>
+bool hasTemplateSubstructMatch(const Reaction &rxn, const Reaction &query_rxn,
+                               ReactionMoleculeType t) {
+  const auto &templates = templatesOf(rxn, t);
+  const auto &queries = templatesOf(query_rxn, t);
+  if (templates.size() < queries.size()) {
+    return false;
+  }
+  if (queries.empty()) {
+    return true;
+  }
+  for (const auto &templ : templates) {
+    for (const auto &query : queries) {
+      auto tvect = SubstructMatch(*templ, *query, rxn.getSubstructParams());
       if (!tvect.empty()) {
         return true;
       }
@@ -88,44 +109,11 @@ bool hasReactionMoleculeTemplateSubstructMatch(
   }
   return false;
 }
-}  // namespace
 
-bool hasReactantTemplateSubstructMatch(const ChemicalReaction &rxn,
-                                       const ChemicalReaction &query_rxn) {
-  if (rxn.getNumReactantTemplates() < query_rxn.getNumReactantTemplates()) {
-    return false;
-  }
-  if (query_rxn.getNumReactantTemplates() == 0) {
-    return true;
-  }
-  return hasReactionMoleculeTemplateSubstructMatch(rxn, query_rxn, Reactant);
-}
-
-bool hasProductTemplateSubstructMatch(const ChemicalReaction &rxn,
-                                      const ChemicalReaction &query_rxn) {
-  if (rxn.getNumProductTemplates() < query_rxn.getNumProductTemplates()) {
-    return false;
-  }
-  if (query_rxn.getNumProductTemplates() == 0) {
-    return true;
-  }
-  return hasReactionMoleculeTemplateSubstructMatch(rxn, query_rxn, Product);
-}
-
-bool hasAgentTemplateSubstructMatch(const ChemicalReaction &rxn,
-                                    const ChemicalReaction &query_rxn) {
-  if (rxn.getNumAgentTemplates() < query_rxn.getNumAgentTemplates()) {
-    return false;
-  }
-  if (query_rxn.getNumAgentTemplates() == 0) {
-    return true;
-  }
-  return hasReactionMoleculeTemplateSubstructMatch(rxn, query_rxn, Agent);
-}
-
-bool hasReactionSubstructMatch(const ChemicalReaction &rxn,
-                               const ChemicalReaction &query_rxn,
-                               bool includeAgents) {
+//! The body of hasReactionSubstructMatch.
+template <class Reaction>
+bool hasAllSubstructMatches(const Reaction &rxn, const Reaction &query_rxn,
+                            bool includeAgents) {
   if (includeAgents) {
     return (hasReactantTemplateSubstructMatch(rxn, query_rxn) &&
             hasProductTemplateSubstructMatch(rxn, query_rxn) &&
@@ -135,35 +123,78 @@ bool hasReactionSubstructMatch(const ChemicalReaction &rxn,
           hasProductTemplateSubstructMatch(rxn, query_rxn));
 }
 
-bool hasReactionAtomMapping(const ChemicalReaction &rxn) {
-  auto begin = getStartIterator(rxn, Reactant);
-  auto end = getEndIterator(rxn, Reactant);
-  for (; begin != end; ++begin) {
-    const ROMol &reactant = *begin->get();
-    if (MolOps::getNumAtomsWithDistinctProperty(
-            reactant, common_properties::molAtomMapNumber)) {
-      return true;
-    }
-  }
-  begin = getStartIterator(rxn, Product);
-  end = getEndIterator(rxn, Product);
-  for (; begin != end; ++begin) {
-    const ROMol &reactant = *begin->get();
-    if (MolOps::getNumAtomsWithDistinctProperty(
-            reactant, common_properties::molAtomMapNumber)) {
-      return true;
+//! The body of hasReactionAtomMapping.
+template <class Reaction>
+bool hasMappedAtoms(const Reaction &rxn) {
+  for (const auto t : {Reactant, Product}) {
+    for (const auto &mol : templatesOf(rxn, t)) {
+      if (MolOps::getNumAtomsWithDistinctProperty(
+              *mol, common_properties::molAtomMapNumber)) {
+        return true;
+      }
     }
   }
   return false;
 }
 
-bool isReactionTemplateMoleculeAgent(const ROMol &mol, double agentThreshold) {
+//! The body of isReactionTemplateMoleculeAgent.
+template <class Mol>
+bool isAgent(const Mol &mol, double agentThreshold) {
   unsigned numMappedAtoms = MolOps::getNumAtomsWithDistinctProperty(
       mol, common_properties::molAtomMapNumber);
   unsigned numAtoms = mol.getNumHeavyAtoms();
   return !(numAtoms > 0u && static_cast<double>(numMappedAtoms) /
                                     static_cast<double>(numAtoms) >=
                                 agentThreshold);
+}
+}  // namespace
+
+bool hasReactantTemplateSubstructMatch(const ChemicalReaction &rxn,
+                                       const ChemicalReaction &query_rxn) {
+  return hasTemplateSubstructMatch(rxn, query_rxn, Reactant);
+}
+bool hasProductTemplateSubstructMatch(const ChemicalReaction &rxn,
+                                      const ChemicalReaction &query_rxn) {
+  return hasTemplateSubstructMatch(rxn, query_rxn, Product);
+}
+bool hasAgentTemplateSubstructMatch(const ChemicalReaction &rxn,
+                                    const ChemicalReaction &query_rxn) {
+  return hasTemplateSubstructMatch(rxn, query_rxn, Agent);
+}
+bool hasReactionSubstructMatch(const ChemicalReaction &rxn,
+                               const ChemicalReaction &query_rxn,
+                               bool includeAgents) {
+  return hasAllSubstructMatches(rxn, query_rxn, includeAgents);
+}
+bool hasReactionAtomMapping(const ChemicalReaction &rxn) {
+  return hasMappedAtoms(rxn);
+}
+bool isReactionTemplateMoleculeAgent(const ROMol &mol, double agentThreshold) {
+  return isAgent(mol, agentThreshold);
+}
+
+bool hasReactantTemplateSubstructMatch(const RDMolReaction &rxn,
+                                       const RDMolReaction &query_rxn) {
+  return hasTemplateSubstructMatch(rxn, query_rxn, Reactant);
+}
+bool hasProductTemplateSubstructMatch(const RDMolReaction &rxn,
+                                      const RDMolReaction &query_rxn) {
+  return hasTemplateSubstructMatch(rxn, query_rxn, Product);
+}
+bool hasAgentTemplateSubstructMatch(const RDMolReaction &rxn,
+                                    const RDMolReaction &query_rxn) {
+  return hasTemplateSubstructMatch(rxn, query_rxn, Agent);
+}
+bool hasReactionSubstructMatch(const RDMolReaction &rxn,
+                               const RDMolReaction &query_rxn,
+                               bool includeAgents) {
+  return hasAllSubstructMatches(rxn, query_rxn, includeAgents);
+}
+bool hasReactionAtomMapping(const RDMolReaction &rxn) {
+  return hasMappedAtoms(rxn);
+}
+bool isReactionTemplateMoleculeAgent(const RDMol &mol, double agentThreshold) {
+  return isAgent(mol, agentThreshold);
 }
 
 namespace {
@@ -336,11 +367,11 @@ void updateProductsStereochem(ChemicalReaction *rxn) {
 
 namespace {
 
+template <class MolPtr>
 void removeMappingNumbersFromReactionMoleculeTemplate(
-    const MOL_SPTR_VECT &molVec) {
-  for (const auto &begin : molVec) {
-    ROMol &mol = *begin.get();
-    for (auto atom : mol.atoms()) {
+    const std::vector<MolPtr> &molVec) {
+  for (const auto &mol : molVec) {
+    for (const auto atom : Shared::MolHandle(*mol).atoms()) {
       if (atom->hasProp(common_properties::molAtomMapNumber)) {
         atom->clearProp(common_properties::molAtomMapNumber);
       }
@@ -351,6 +382,11 @@ void removeMappingNumbersFromReactionMoleculeTemplate(
 }  // namespace
 
 void removeMappingNumbersFromReactions(const ChemicalReaction &rxn) {
+  removeMappingNumbersFromReactionMoleculeTemplate(rxn.getAgents());
+  removeMappingNumbersFromReactionMoleculeTemplate(rxn.getProducts());
+  removeMappingNumbersFromReactionMoleculeTemplate(rxn.getReactants());
+}
+void removeMappingNumbersFromReactions(RDMolReaction &rxn) {
   removeMappingNumbersFromReactionMoleculeTemplate(rxn.getAgents());
   removeMappingNumbersFromReactionMoleculeTemplate(rxn.getProducts());
   removeMappingNumbersFromReactionMoleculeTemplate(rxn.getReactants());
