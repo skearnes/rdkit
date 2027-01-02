@@ -275,14 +275,7 @@ class MolHandle<Mol> {
   }
   //! Appends a copy of one of the molecule's stereo groups, IDs included.
   void copyStereoGroup(unsigned int groupIdx, StereoGroups &groups) const {
-    const auto &source = *constMol().getStereoGroups();
-    auto [atomBegin, atomEnd] = source.getAtoms(groupIdx);
-    auto [bondBegin, bondEnd] = source.getBonds(groupIdx);
-    groups->addGroup(source.getGroupType(groupIdx),
-                     std::vector<std::uint32_t>(atomBegin, atomEnd),
-                     std::vector<std::uint32_t>(bondBegin, bondEnd),
-                     source.getReadID(groupIdx));
-    groups->setWriteID(groups->getNumGroups() - 1, source.getWriteID(groupIdx));
+    groups->addGroup(*constMol().getStereoGroups(), groupIdx);
   }
   //! Appends a stereo group with the given read ID and no write ID.
   static void addStereoGroup(StereoGroups &groups, StereoGroupType type,

@@ -291,6 +291,18 @@ void defineStereo(nb::module_ &m) {
       "could be stereo centers but have no stereo specified.");
 }
 
+void defineStereoGroupFunctions(nb::module_ &m) {
+  m.def(
+      "CleanupStereoGroups",
+      [](MolHolder &holder) {
+        writeMol(holder,
+                 [](RDMol &mol) { Chirality::cleanupStereoGroups(mol); });
+      },
+      "mol"_a,
+      "Removes atoms and bonds without stereo from the stereo groups, in "
+      "place, as v1's CleanupStereoGroups does.");
+}
+
 void defineGenericGroups(nb::module_ &m) {
   m.def(
       "SetGenericQueriesFromProperties",
@@ -346,6 +358,7 @@ NB_MODULE(rdmolops, m) {
   RDKit::python::defineRings(m);
   RDKit::python::defineHydrogens(m);
   RDKit::python::defineStereo(m);
+  RDKit::python::defineStereoGroupFunctions(m);
   RDKit::python::defineGenericGroups(m);
   RDKit::python::defineMatrices(m);
 }

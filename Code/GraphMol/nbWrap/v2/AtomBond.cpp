@@ -151,24 +151,6 @@ void setMonomerInfo(AtomHandle &atom, const AtomMonomerInfo *info) {
   });
 }
 
-//! The indices of atoms or bonds, and the molecule's removals when they were
-//! read, which a handle needs from under the same lock.
-struct Indices {
-  std::vector<uint32_t> values;
-  Removals removals;
-};
-
-template <class Handle>
-std::vector<Handle> makeHandles(const nb::object &owner,
-                                const Indices &indices) {
-  std::vector<Handle> res;
-  res.reserve(indices.values.size());
-  for (auto index : indices.values) {
-    res.push_back({owner, index, indices.removals});
-  }
-  return res;
-}
-
 std::vector<uint32_t> range(uint32_t count) {
   std::vector<uint32_t> res(count);
   std::iota(res.begin(), res.end(), 0);

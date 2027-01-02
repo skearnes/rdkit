@@ -27,6 +27,7 @@
 #include "Conformers.h"
 #include "MolHolder.h"
 #include "Properties.h"
+#include "StereoGroups.h"
 #include "Substruct.h"
 #include "V1Types.h"
 
@@ -282,9 +283,15 @@ void defineEditing(nb::class_<MolHolder> &mol) {
       .def(
           "InsertMol",
           [](MolHolder &self, MolHolder &other) {
-            writeMolFrom(self, other, [](RDMol &rdmol, const RDMol &source) {
-              rdmol.insertMol(source);
-            });
+            writeMolFrom(self, other,
+                         [&self](RDMol &rdmol, const RDMol &source) {
+                           // Inserting stereo groups can reorder the molecule's
+                           // own.
+                           const auto *added = source.getStereoGroups();
+                           self.removals.stereoGroups +=
+                               added && added->getNumGroups() > 0;
+                           rdmol.insertMol(source);
+                         });
           },
           "mol"_a,
           "Adds copies of another molecule's atoms, bonds, stereo groups, and "
@@ -377,6 +384,7 @@ NB_MODULE(rdchem, m) {
                              "RingInfo",
                              "SetDefaultPickleProperties",
                              "StereoDescriptor",
+                             "StereoGroupType",
                              "StereoInfo",
                              "StereoSpecified",
                              "StereoType",
@@ -384,6 +392,7 @@ NB_MODULE(rdchem, m) {
   auto mol = RDKit::python::defineMol(m);
   RDKit::python::defineAtomsAndBonds(m, mol);
   RDKit::python::defineConformers(m, mol);
+  RDKit::python::defineStereoGroups(m, mol);
   RDKit::python::definePickling(mol);
   RDKit::python::defineEditing(mol);
   RDKit::python::defineArrays(mol);

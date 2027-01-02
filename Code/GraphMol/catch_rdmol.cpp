@@ -2632,6 +2632,77 @@ TEST_CASE("Inserting a molecule") {
   CHECK(added.getAttachPoints()[1].lvIdx == -1);
 }
 
+TEST_CASE("Stereo groups") {
+  SECTION("Absolute groups are merged") {
+    RDMol mol;
+    for (int i = 0; i < 4; ++i) {
+      mol.addAtom().setAtomicNum(6);
+    }
+    mol.addBond(0, 1, BondEnums::BondType::SINGLE);
+    mol.addBond(1, 2, BondEnums::BondType::SINGLE);
+    auto groups = std::make_unique<StereoGroups>();
+    groups->addGroup(StereoGroupType::STEREO_ABSOLUTE, {2, 1}, {1});
+    groups->addGroup(StereoGroupType::STEREO_OR, {0}, {}, 5);
+    groups->setWriteID(1, 7);
+    groups->addGroup(StereoGroupType::STEREO_ABSOLUTE, {3}, {0});
+    mol.setStereoGroups(std::move(groups));
+    const StereoGroups *res = std::as_const(mol).getStereoGroups();
+    REQUIRE(res->getNumGroups() == 2);
+    CHECK(res->getGroupType(0) == StereoGroupType::STEREO_OR);
+    CHECK(res->getReadID(0) == 5);
+    CHECK(res->getWriteID(0) == 7);
+    CHECK(res->getGroupType(1) == StereoGroupType::STEREO_ABSOLUTE);
+    CHECK(iteratorToIndexVector(res->getAtoms(1)) ==
+          std::vector<uint32_t>{3, 2, 1});
+    CHECK(iteratorToIndexVector(res->getBonds(1)) ==
+          std::vector<uint32_t>{0, 1});
+
+    groups = std::make_unique<StereoGroups>();
+    groups->addGroup(StereoGroupType::STEREO_ABSOLUTE, {1}, {});
+    groups->addGroup(StereoGroupType::STEREO_ABSOLUTE, {1, 2}, {});
+    CHECK_THROWS_WITH(mol.setStereoGroups(std::move(groups)),
+                      "Duplicate atom in StereoGroup");
+    CHECK(std::as_const(mol).getStereoGroups() == res);
+
+    mol.setStereoGroups(nullptr);
+    CHECK(mol.getStereoGroups() == nullptr);
+  }
+
+  SECTION("No duplicates") {
+    StereoGroups groups;
+    CHECK_THROWS_WITH(
+        groups.addGroup(StereoGroupType::STEREO_OR, {2, 0, 2}, {}),
+        "Duplicate atom in StereoGroup");
+    CHECK_THROWS_WITH(
+        groups.addGroup(StereoGroupType::STEREO_OR, {2, 0}, {1, 1}),
+        "Duplicate bond in StereoGroup");
+    CHECK(groups.getNumGroups() == 0);
+    groups.addGroup(StereoGroupType::STEREO_OR, {1, 0}, {1});
+    CHECK(groups.getNumGroups() == 1);
+  }
+
+  SECTION("Copy a group") {
+    StereoGroups source;
+    source.addGroup(StereoGroupType::STEREO_ABSOLUTE, {3}, {});
+    source.addGroup(StereoGroupType::STEREO_AND, {2, 0}, {1}, 5);
+    source.setWriteID(1, 7);
+    StereoGroups target;
+    target.addGroup(source, 1);
+    source.addGroup(source, 1);
+    for (const auto &[groups, index] :
+         {std::pair(&target, 0u), std::pair(&source, 2u)}) {
+      REQUIRE(groups->getNumGroups() == index + 1);
+      CHECK(groups->getGroupType(index) == StereoGroupType::STEREO_AND);
+      CHECK(iteratorToIndexVector(groups->getAtoms(index)) ==
+            std::vector<uint32_t>{2, 0});
+      CHECK(iteratorToIndexVector(groups->getBonds(index)) ==
+            std::vector<uint32_t>{1});
+      CHECK(groups->getReadID(index) == 5);
+      CHECK(groups->getWriteID(index) == 7);
+    }
+  }
+}
+
 TEST_CASE("Inserting a molecule with stereo groups") {
   auto makeMol = []() {
     RDMol res;

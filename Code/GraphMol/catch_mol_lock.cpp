@@ -13,11 +13,13 @@
 #include <catch2/catch_all.hpp>
 
 #include <GraphMol/RDMol.h>
+#include <GraphMol/StereoGroup.h>
 #include <GraphMol/nbWrap/v2/MolLock.h>
 
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -204,6 +206,17 @@ TEST_CASE("Removals are counted") {
   CHECK(holder.removals.conformers == 2);
   write([](RDMol &mol) { mol.clearConformers(); });
   CHECK(holder.removals.conformers == 2);
+  write([](RDMol &mol) {
+    auto groups = std::make_unique<StereoGroups>();
+    groups->addGroup(StereoGroupType::STEREO_OR, {0}, {});
+    groups->addGroup(StereoGroupType::STEREO_AND, {1}, {});
+    mol.setStereoGroups(std::move(groups));
+  });
+  CHECK(holder.removals.stereoGroups == 0);
+  write([](RDMol &mol) { mol.getStereoGroups()->removeGroup(0); });
+  CHECK(holder.removals.stereoGroups == 1);
+  write([](RDMol &mol) { mol.setStereoGroups(nullptr); });
+  CHECK(holder.removals.stereoGroups == 2);
   CHECK(holder.removals.atoms == 0);
   CHECK(holder.removals.bonds == 0);
 }

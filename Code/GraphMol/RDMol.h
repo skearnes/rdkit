@@ -337,9 +337,13 @@ struct RDKIT_GRAPHMOL_EXPORT StereoGroups {
   //! Removes a stereo group by index.
   void removeGroup(uint32_t groupIndex);
 
+  //! Appends a stereo group without a write ID. Throws ValueErrorException for
+  //! an atom or bond given twice.
   void addGroup(StereoGroupType type, const std::vector<uint32_t> &atomIndices,
                 const std::vector<uint32_t> &bondIndices,
                 uint32_t readId = undefinedGroupId);
+  //! Appends a copy of one of \c source's groups, IDs included.
+  void addGroup(const StereoGroups &source, uint32_t groupIndex);
 
   StereoGroupType getGroupType(uint32_t groupIndex) const {
     URANGE_CHECK(groupIndex, stereoTypes.size());
@@ -1450,6 +1454,8 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
 
   const StereoGroups *getStereoGroups() const { return stereoGroups.get(); }
   StereoGroups *getStereoGroups() { return stereoGroups.get(); }
+  //! Replaces the stereo groups. Several absolute groups become one at the end,
+  //! and the call throws ValueErrorException if they share atoms or bonds.
   void setStereoGroups(std::unique_ptr<StereoGroups> &&groups);
 
   std::vector<RDMolSubstanceGroup> &getSubstanceGroups() {

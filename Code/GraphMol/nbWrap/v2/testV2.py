@@ -1075,6 +1075,232 @@ class TestConformers(unittest.TestCase):
     self.assertEqual(conf.GetOwningMol().GetNumAtoms(), 2)
 
 
+# Molecules with stereo groups of each type, of atoms and of bonds, and without any.
+STEREO_GROUP_SMILES = [
+  "C[C@H](F)[C@H](Cl)[C@@H](Br)O |o1:1,&2:3,a:5|",
+  "C[C@H](F)[C@H](Cl)[C@@H](Br)O |a:1,&3:3,5|",
+  "C[C@H](F)[C@H](Cl)[C@@H](Br)O |o7:1,o2:3,&2:5|",
+  "Cc1cccc(O)c1-c1c(C)cccc1F |wU:7.7,&1:7|",
+  "C[C@H](F)[C@H](Cl)[C@@H](Br)O",
+]
+
+
+def group_state(group):
+  """Returns everything that a v1 or v2 stereo group holds."""
+  return (group.GetGroupType(), tuple(atom.GetIdx() for atom in group.GetAtoms()),
+          tuple(bond.GetIdx() for bond in group.GetBonds()), group.GetReadId(), group.GetWriteId())
+
+
+class TestStereoGroups(unittest.TestCase):
+
+  def assert_same_groups(self, v1, mol):
+    self.assertEqual([group_state(group) for group in mol.GetStereoGroups()],
+                     [group_state(group) for group in v1.GetStereoGroups()])
+
+  def both(self, smi):
+    v1 = ChemV1.RWMol(ChemV1.MolFromSmiles(smi))
+    return v1, ChemV2.Mol(v1)
+
+  def assert_stale(self, group, mol):
+    atoms = ChemV2.StereoGroup.GetAtoms, ChemV2.StereoGroup.GetBonds
+    ids = ChemV2.StereoGroup.GetReadId, ChemV2.StereoGroup.GetWriteId
+    for use in (*atoms, *ids, ChemV2.StereoGroup.GetGroupType, lambda group: group.SetWriteId(1),
+                lambda group: mol.SetStereoGroups([group])):
+      with self.assertRaisesRegex(RuntimeError, "Get it from the molecule or create it again"):
+        use(group)
+
+  def test_groups_match_v1(self):
+    for smi in STEREO_GROUP_SMILES:
+      with self.subTest(smiles=smi):
+        v1, mol = self.both(smi)
+        self.assert_same_groups(v1, mol)
+        self.assert_same_groups(mol.ToV1(), mol)
+        for group in mol.GetStereoGroups():
+          self.assertIsInstance(group.GetAtoms(), tuple)
+          self.assertIsInstance(group.GetBonds(), tuple)
+          for atom in group.GetAtoms():
+            self.assertEqual(atom, mol.GetAtomWithIdx(atom.GetIdx()))
+          for bond in group.GetBonds():
+            self.assertEqual(bond, mol.GetBondWithIdx(bond.GetIdx()))
+    self.assertEqual(ChemV2.MolFromSmiles("CO").GetStereoGroups(), [])
+
+  def test_write_ids_match_v1(self):
+    for smi in STEREO_GROUP_SMILES:
+      with self.subTest(smiles=smi):
+        v1, mol = self.both(smi)
+        for molecule in (v1, mol):
+          for write_id, group in enumerate(molecule.GetStereoGroups(), 5):
+            group.SetWriteId(write_id)
+            self.assertEqual(group.GetWriteId(), write_id)
+        self.assert_same_groups(v1, mol)
+        self.assertEqual(ChemV2.MolToCXSmiles(mol), ChemV1.MolToCXSmiles(v1))
+        ChemV1.ForwardStereoGroupIds(v1)
+        ChemV2.ForwardStereoGroupIds(mol)
+        self.assert_same_groups(v1, mol)
+        self.assertEqual(ChemV2.MolToCXSmiles(mol), ChemV1.MolToCXSmiles(v1))
+
+  def test_created_groups_match_v1(self):
+    for args in (([1], ), ([3, 1], ), ((1, 3), ), ([], [2]), ([5], (4, 3)), ([1], [], 6),
+                 (np.array([1, 3]), ), ({1}, )):
+      with self.subTest(args=args):
+        states = []
+        for chem, mol in zip((ChemV1, ChemV2), self.both(STEREO_GROUP_SMILES[0])):
+          group = chem.CreateStereoGroup(ChemV1.StereoGroupType.STEREO_AND, mol, *args)
+          states.append([group_state(group)])
+          group.SetWriteId(4)
+          states[-1].append(group_state(group))
+        self.assertEqual(states[1], states[0])
+    v1, mol = self.both("CC")
+    group = ChemV2.CreateStereoGroup(stereoGroupType=ChemV2.StereoGroupType.STEREO_OR, mol=mol,
+                                     atomIds=iter([0, 1]), bondIds=iter([0]), readId=2)
+    self.assertEqual(group_state(group), (ChemV1.StereoGroupType.STEREO_OR, (0, 1), (0, ), 2, 0))
+
+  def test_create_errors_match_v1(self):
+    for args in ((), ([], []), ([8], ), ([], [7]), ([1, 1], ), ([1], [2, 3, 2]), ([-1], ),
+                 ([1, "text"], ), ([99, "text"], ), ([1.5], )):
+      with self.subTest(args=args):
+        expected, actual = (outcome(
+          chem.CreateStereoGroup, ChemV1.StereoGroupType.STEREO_OR, mol,
+          *args) for chem, mol in zip((ChemV1, ChemV2), self.both(STEREO_GROUP_SMILES[0])))
+        self.assertIsInstance(expected, tuple)
+        self.assertEqual(actual, expected)
+    with self.assertRaisesRegex(TypeError, "CreateStereoGroup"):
+      ChemV2.CreateStereoGroup(ChemV2.StereoGroupType.STEREO_OR, None, [1])
+
+  def test_set_groups_matches_v1(self):
+
+    def create(chem, mol):
+      groups = [
+        chem.CreateStereoGroup(ChemV1.StereoGroupType.STEREO_OR, mol, [5, 1], [], 3),
+        chem.CreateStereoGroup(ChemV1.StereoGroupType.STEREO_ABSOLUTE, mol, [], [2]),
+      ]
+      groups[0].SetWriteId(8)
+      return groups
+
+    for smi in STEREO_GROUP_SMILES:
+      for make_groups in (create, lambda _, mol: mol.GetStereoGroups()[::-1],
+                          lambda chem, mol: create(chem, mol) + mol.GetStereoGroups(),
+                          lambda _, mol: mol.GetStereoGroups()[:1] * 2, lambda *_: []):
+        with self.subTest(smiles=smi):
+          v1, mol = self.both(smi)
+          expected = outcome(v1.SetStereoGroups, make_groups(ChemV1, v1))
+          self.assertEqual(outcome(mol.SetStereoGroups, make_groups(ChemV2, mol)), expected)
+          self.assert_same_groups(v1, mol)
+
+  def test_set_copies_a_created_group(self):
+    mol = ChemV2.MolFromSmiles("C[C@H](F)Cl")
+    group = ChemV2.CreateStereoGroup(ChemV2.StereoGroupType.STEREO_OR, mol, [1])
+    mol.SetStereoGroups([group])
+    group.SetWriteId(4)
+    self.assertEqual((group.GetWriteId(), mol.GetStereoGroups()[0].GetWriteId()), (4, 0))
+    mol.SetStereoGroups([group])
+    self.assertEqual(mol.GetStereoGroups()[0].GetWriteId(), 4)
+
+  def test_set_errors(self):
+    smi = STEREO_GROUP_SMILES[0]
+    mol, other = ChemV2.MolFromSmiles(smi), ChemV2.MolFromSmiles(smi)
+    expected = [group_state(group) for group in mol.GetStereoGroups()]
+    kind = ChemV2.StereoGroupType.STEREO_OR
+    for group in (other.GetStereoGroups()[0], ChemV2.CreateStereoGroup(kind, other, [1]),
+                  ChemV2.CreateStereoGroup(kind, other, [], [1])):
+      with self.assertRaisesRegex(ValueError, "does not belong to this molecule"):
+        mol.SetStereoGroups([ChemV2.CreateStereoGroup(kind, mol, [1]), group])
+    for groups in (None, [None], ["text"], 5, mol.ToV1().GetStereoGroups()):
+      with self.assertRaisesRegex(TypeError, "SetStereoGroups"):
+        mol.SetStereoGroups(groups)
+    self.assertEqual([group_state(group) for group in mol.GetStereoGroups()], expected)
+
+  def test_replacing_groups_makes_them_stale(self):
+    for smi in STEREO_GROUP_SMILES[:4]:
+      with self.subTest(smiles=smi):
+        mol = ChemV2.MolFromSmiles(smi)
+        group = mol.GetStereoGroups()[0]
+        created = ChemV2.CreateStereoGroup(ChemV2.StereoGroupType.STEREO_OR, mol, [1])
+        mol.InsertMol(ChemV2.MolFromSmiles("CO"))
+        expected = group_state(group)
+        mol.InsertMol(ChemV2.MolFromSmiles("C[C@H](F)Cl |o1:1|"))
+        self.assert_stale(group, mol)
+        group = mol.GetStereoGroups()[-1]
+        mol.SetStereoGroups(mol.GetStereoGroups()[::-1])
+        self.assert_stale(group, mol)
+        self.assertNotEqual(group, mol.GetStereoGroups()[-1])
+        self.assertEqual(created.GetAtoms(), (mol.GetAtomWithIdx(1), ))
+        self.assertIn(expected, [group_state(group) for group in mol.GetStereoGroups()])
+
+  def test_removals(self):
+    v1, mol = self.both("C[C@H](F)[C@H](Cl)[C@@H](Br)O |&1:1,o1:3,5|")
+    first, second = mol.GetStereoGroups()
+    kind = ChemV2.StereoGroupType.STEREO_OR
+    atom_group, bond_group = (ChemV2.CreateStereoGroup(kind, mol, *args)
+                              for args in (([3], ), ([], [0])))
+    for molecule in (v1, mol):
+      molecule.RemoveAtom(3)
+    self.assertEqual([group_state(group) for group in (first, second)],
+                     [group_state(group) for group in v1.GetStereoGroups()])
+    self.assertEqual(second.GetAtoms(), (mol.GetAtomWithIdx(4), ))
+    for group in (atom_group, bond_group):
+      self.assert_stale(group, mol)
+    bond_group = ChemV2.CreateStereoGroup(kind, mol, [], [0])
+    atoms = mol.GetAtomWithIdx(0), mol.GetAtomWithIdx(1)
+    mol.RemoveBond(0, 1)
+    self.assert_stale(bond_group, mol)
+    self.assertEqual(first.GetAtoms(), atoms[1:])
+    mol.RemoveAtom(1)
+    for group in (first, second):
+      self.assert_stale(group, mol)
+    self.assertEqual(len(mol.GetStereoGroups()), 1)
+
+  def test_cleanup_matches_v1(self):
+    for smi in STEREO_GROUP_SMILES:
+      with self.subTest(smiles=smi):
+        v1, mol = self.both(smi)
+        for molecule in (v1, mol):
+          molecule.GetAtomWithIdx(1).SetChiralTag(ChemV1.ChiralType.CHI_UNSPECIFIED)
+          molecule.GetBondWithIdx(7 if molecule.GetNumBonds() > 7 else 0).SetStereo(
+            ChemV1.BondStereo.STEREONONE)
+        groups = mol.GetStereoGroups()
+        ChemV1.CleanupStereoGroups(v1)
+        ChemV2.CleanupStereoGroups(mol)
+        self.assert_same_groups(v1, mol)
+        if len(groups) > len(mol.GetStereoGroups()):
+          self.assert_stale(groups[0], mol)
+
+  def test_canonicalize_matches_v1(self):
+    for smi in STEREO_GROUP_SMILES:
+      with self.subTest(smiles=smi):
+        v1, mol = self.both(smi)
+        ChemV1.CanonicalizeEnhancedStereo(v1)
+        ChemV2.CanonicalizeEnhancedStereo(mol)
+        self.assert_same_groups(v1, mol)
+        self.assertEqual([atom.GetChiralTag() for atom in mol.GetAtoms()],
+                         [atom.GetChiralTag() for atom in v1.GetAtoms()])
+        self.assertEqual([bond.GetStereo() for bond in mol.GetBonds()],
+                         [bond.GetStereo() for bond in v1.GetBonds()])
+
+  def test_groups_compare_by_mol_and_index(self):
+    mol = ChemV2.MolFromSmiles(STEREO_GROUP_SMILES[0])
+    first, second, _ = mol.GetStereoGroups()
+    self.assertEqual(first, mol.GetStereoGroups()[0])
+    self.assertNotEqual(first, second)
+    self.assertNotEqual(first, ChemV2.Mol(mol).GetStereoGroups()[0])
+    self.assertEqual(len({first, second, mol.GetStereoGroups()[0]}), 2)
+    # as in v1, a created group equals only itself
+    created, other = (ChemV2.CreateStereoGroup(first.GetGroupType(), mol, [1]) for _ in range(2))
+    self.assertEqual(created, created)
+    self.assertNotEqual(created, other)
+    self.assertNotEqual(created, first)
+    self.assertNotEqual(first, created)
+    self.assertEqual(len({created, other, first}), 3)
+
+  def test_group_keeps_mol_alive(self):
+    groups = ChemV2.MolFromSmiles(STEREO_GROUP_SMILES[0]).GetStereoGroups()
+    created = ChemV2.CreateStereoGroup(ChemV2.StereoGroupType.STEREO_OR, ChemV2.MolFromSmiles("CO"),
+                                       [1])
+    gc.collect()
+    self.assertEqual(groups[1].GetAtoms()[0].GetOwningMol().GetNumAtoms(), 8)
+    self.assertEqual(created.GetAtoms()[0].GetSymbol(), "O")
+
+
 class TestParsing(unittest.TestCase):
 
   CXSMILES = [
@@ -2851,11 +3077,12 @@ class TestSignatures(unittest.TestCase):
       for signature, *_ in getattr(function, "__nb_signature__", ()):
         used.update(re.findall(r"\brdkit\.Chem\.(\w+)\.(\w+)", signature))
     used.remove(("rdchem", "Mol"))  # which ChemV2.Mol converts, and has the name of
-    used.update(("rdchem", name)
-                for name in ("AtomKekulizeException", "AtomSanitizeException",
-                             "AtomValenceException", "AtomMonomerType", "AtomPDBResidueInfo",
-                             "ConformerException", "KekulizeException", "MolSanitizeException",
-                             "StereoDescriptor", "StereoSpecified", "StereoType"))
+    used.update(
+      ("rdchem", name)
+      for name in ("AtomKekulizeException", "AtomSanitizeException", "AtomValenceException",
+                   "AtomMonomerType", "AtomPDBResidueInfo", "ConformerException",
+                   "KekulizeException", "MolSanitizeException", "StereoDescriptor",
+                   "StereoGroupType", "StereoSpecified", "StereoType"))
     used.update((("rdmolfiles", "BadFileException"), ("rdmolfiles", "CXSmilesFields"),
                  ("rdCIPLabeler", "MaxIterationsExceeded")))
     used.update(
