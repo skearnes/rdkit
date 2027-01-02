@@ -85,6 +85,10 @@ endif(RDK_BUILD_DESCRIPTORS3D)
 
 rdkit_catch_test(descriptorsTestCatch catch_tests.cpp LINK_LIBRARIES Descriptors SmilesParse FileParsers)
 
+rdkit_catch_test(rdmolDescriptorsCatch catch_rdmol_descriptors.cpp
+                 LINK_LIBRARIES Descriptors SmilesParse threadsTagCatch
+                 SHARD_COUNT 2)
+
 rdkit_catch_test(descriptorsPyPortsTestCatch catch_pyports.cpp LINK_LIBRARIES Descriptors SmilesParse)
 
 rdkit_catch_test(dclvDotsTestCatch catch_dclv_dots.cpp LINK_LIBRARIES RDGeometryLib)

@@ -46,6 +46,12 @@
 namespace python = boost::python;
 
 namespace {
+//! Picks the overload that takes an ROMol from a descriptor's overloads.
+template <class Result, class... Args>
+constexpr auto romolOverload(Result (*func)(const RDKit::ROMol &, Args...)) {
+  return func;
+}
+
 std::vector<unsigned int> atomPairTypes(
     RDKit::AtomPairs::atomNumberTypes,
     RDKit::AtomPairs::atomNumberTypes +
@@ -1410,7 +1416,7 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       RDKit::Descriptors::crippenVersion;
 
   docString = "returns the Labute ASA value for a molecule";
-  python::def("CalcLabuteASA", RDKit::Descriptors::calcLabuteASA,
+  python::def("CalcLabuteASA", romolOverload(RDKit::Descriptors::calcLabuteASA),
               (python::arg("mol"), python::arg("includeHs") = true,
                python::arg("force") = false),
               docString.c_str());
@@ -1424,7 +1430,7 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
               docString.c_str());
 
   docString = "returns the TPSA value for a molecule";
-  python::def("CalcTPSA", RDKit::Descriptors::calcTPSA,
+  python::def("CalcTPSA", romolOverload(RDKit::Descriptors::calcTPSA),
               (python::arg("mol"), python::arg("force") = false,
                python::arg("includeSandP") = false),
               docString.c_str());
@@ -1437,41 +1443,44 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
               docString.c_str());
 
   docString = "returns the molecule's molecular weight";
-  python::def("_CalcMolWt", RDKit::Descriptors::calcAMW,
+  python::def("_CalcMolWt", romolOverload(RDKit::Descriptors::calcAMW),
               (python::arg("mol"), python::arg("onlyHeavy") = false),
               docString.c_str());
   python::scope().attr("_CalcMolWt_version") = "1.0.0";
 
   docString = "returns the molecule's exact molecular weight";
-  python::def("CalcExactMolWt", RDKit::Descriptors::calcExactMW,
+  python::def("CalcExactMolWt", romolOverload(RDKit::Descriptors::calcExactMW),
               (python::arg("mol"), python::arg("onlyHeavy") = false),
               docString.c_str());
   python::scope().attr("_CalcExactMolWt_version") = "1.0.0";
 
   docString = "returns the molecule's formula";
-  python::def("CalcMolFormula", RDKit::Descriptors::calcMolFormula,
+  python::def("CalcMolFormula",
+              romolOverload(RDKit::Descriptors::calcMolFormula),
               (python::arg("mol"), python::arg("separateIsotopes") = false,
                python::arg("abbreviateHIsotopes") = true),
               docString.c_str());
   python::scope().attr("_CalcMolFormula_version") = "1.3.0";
 
   docString = "returns the number of Lipinski H-bond donors for a molecule";
-  python::def("CalcNumLipinskiHBD", RDKit::Descriptors::calcLipinskiHBD,
+  python::def("CalcNumLipinskiHBD",
+              romolOverload(RDKit::Descriptors::calcLipinskiHBD),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumLipinskiHBD_version") =
       RDKit::Descriptors::lipinskiHBDVersion;
   docString = "returns the number of Lipinski H-bond acceptors for a molecule";
-  python::def("CalcNumLipinskiHBA", RDKit::Descriptors::calcLipinskiHBA,
+  python::def("CalcNumLipinskiHBA",
+              romolOverload(RDKit::Descriptors::calcLipinskiHBA),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumLipinskiHBA_version") =
       RDKit::Descriptors::lipinskiHBAVersion;
   docString = "returns the number of H-bond donors for a molecule";
-  python::def("CalcNumHBD", RDKit::Descriptors::calcNumHBD,
+  python::def("CalcNumHBD", romolOverload(RDKit::Descriptors::calcNumHBD),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumHBD_version") =
       RDKit::Descriptors::NumHBDVersion;
   docString = "returns the number of H-bond acceptors for a molecule";
-  python::def("CalcNumHBA", RDKit::Descriptors::calcNumHBA,
+  python::def("CalcNumHBA", romolOverload(RDKit::Descriptors::calcNumHBA),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumHBA_version") =
       RDKit::Descriptors::NumHBAVersion;
@@ -1540,54 +1549,56 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       RDKit::Descriptors::NumRotatableBondsVersion;
 
   docString = "returns the number of rings for a molecule";
-  python::def("CalcNumRings", RDKit::Descriptors::calcNumRings,
+  python::def("CalcNumRings", romolOverload(RDKit::Descriptors::calcNumRings),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumRings_version") =
       RDKit::Descriptors::NumRingsVersion;
 
   docString = "returns the number of aromatic rings for a molecule";
-  python::def("CalcNumAromaticRings", RDKit::Descriptors::calcNumAromaticRings,
+  python::def("CalcNumAromaticRings",
+              romolOverload(RDKit::Descriptors::calcNumAromaticRings),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumAromaticRings_version") =
       RDKit::Descriptors::NumAromaticRingsVersion;
 
   docString = "returns the number of saturated rings for a molecule";
   python::def("CalcNumSaturatedRings",
-              RDKit::Descriptors::calcNumSaturatedRings, (python::arg("mol")),
-              docString.c_str());
+              romolOverload(RDKit::Descriptors::calcNumSaturatedRings),
+              (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumSaturatedRings_version") =
       RDKit::Descriptors::NumSaturatedRingsVersion;
 
   docString = "returns the number of heterocycles for a molecule";
-  python::def("CalcNumHeterocycles", RDKit::Descriptors::calcNumHeterocycles,
+  python::def("CalcNumHeterocycles",
+              romolOverload(RDKit::Descriptors::calcNumHeterocycles),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumHeterocycles_version") =
       RDKit::Descriptors::NumHeterocyclesVersion;
 
   docString = "returns the number of aromatic heterocycles for a molecule";
   python::def("CalcNumAromaticHeterocycles",
-              RDKit::Descriptors::calcNumAromaticHeterocycles,
+              romolOverload(RDKit::Descriptors::calcNumAromaticHeterocycles),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumAromaticHeterocycles_version") =
       RDKit::Descriptors::NumAromaticHeterocyclesVersion;
 
   docString = "returns the number of aromatic carbocycles for a molecule";
   python::def("CalcNumAromaticCarbocycles",
-              RDKit::Descriptors::calcNumAromaticCarbocycles,
+              romolOverload(RDKit::Descriptors::calcNumAromaticCarbocycles),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumAromaticCarbocycles_version") =
       RDKit::Descriptors::NumAromaticCarbocyclesVersion;
 
   docString = "returns the number of saturated heterocycles for a molecule";
   python::def("CalcNumSaturatedHeterocycles",
-              RDKit::Descriptors::calcNumSaturatedHeterocycles,
+              romolOverload(RDKit::Descriptors::calcNumSaturatedHeterocycles),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumSaturatedHeterocycles_version") =
       RDKit::Descriptors::NumSaturatedHeterocyclesVersion;
 
   docString = "returns the number of saturated carbocycles for a molecule";
   python::def("CalcNumSaturatedCarbocycles",
-              RDKit::Descriptors::calcNumSaturatedCarbocycles,
+              romolOverload(RDKit::Descriptors::calcNumSaturatedCarbocycles),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumSaturatedCarbocycles_version") =
       RDKit::Descriptors::NumSaturatedCarbocyclesVersion;
@@ -1596,8 +1607,8 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       "returns the number of aliphatic (containing at least one non-aromatic "
       "bond) rings for a molecule";
   python::def("CalcNumAliphaticRings",
-              RDKit::Descriptors::calcNumAliphaticRings, (python::arg("mol")),
-              docString.c_str());
+              romolOverload(RDKit::Descriptors::calcNumAliphaticRings),
+              (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumAliphaticRings_version") =
       RDKit::Descriptors::NumAliphaticRingsVersion;
 
@@ -1605,7 +1616,7 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       "returns the number of aliphatic (containing at least one non-aromatic "
       "bond) heterocycles for a molecule";
   python::def("CalcNumAliphaticHeterocycles",
-              RDKit::Descriptors::calcNumAliphaticHeterocycles,
+              romolOverload(RDKit::Descriptors::calcNumAliphaticHeterocycles),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumAliphaticHeterocycles_version") =
       RDKit::Descriptors::NumAliphaticHeterocyclesVersion;
@@ -1614,34 +1625,38 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       "returns the number of aliphatic (containing at least one non-aromatic "
       "bond) carbocycles for a molecule";
   python::def("CalcNumAliphaticCarbocycles",
-              RDKit::Descriptors::calcNumAliphaticCarbocycles,
+              romolOverload(RDKit::Descriptors::calcNumAliphaticCarbocycles),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumAliphaticCarbocycles_version") =
       RDKit::Descriptors::NumAliphaticCarbocyclesVersion;
 
   docString = "returns the number of heavy atoms for a molecule";
-  python::def("CalcNumHeavyAtoms", RDKit::Descriptors::calcNumHeavyAtoms,
+  python::def("CalcNumHeavyAtoms",
+              romolOverload(RDKit::Descriptors::calcNumHeavyAtoms),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumHeavyAtoms_version") =
       RDKit::Descriptors::NumHeavyAtomsVersion;
   docString = "returns the total number of atoms for a molecule";
-  python::def("CalcNumAtoms", RDKit::Descriptors::calcNumAtoms,
+  python::def("CalcNumAtoms", romolOverload(RDKit::Descriptors::calcNumAtoms),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumAtoms_version") =
       RDKit::Descriptors::NumAtomsVersion;
   docString = "returns the number of heteroatoms for a molecule";
-  python::def("CalcNumHeteroatoms", RDKit::Descriptors::calcNumHeteroatoms,
+  python::def("CalcNumHeteroatoms",
+              romolOverload(RDKit::Descriptors::calcNumHeteroatoms),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumHeteroatoms_version") =
       RDKit::Descriptors::NumHeteroatomsVersion;
   docString = "returns the number of amide bonds in a molecule";
-  python::def("CalcNumAmideBonds", RDKit::Descriptors::calcNumAmideBonds,
+  python::def("CalcNumAmideBonds",
+              romolOverload(RDKit::Descriptors::calcNumAmideBonds),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcNumAmideBonds_version") =
       RDKit::Descriptors::NumAmideBondsVersion;
 
   docString = "returns the fraction of C atoms that are SP3 hybridized";
-  python::def("CalcFractionCSP3", RDKit::Descriptors::calcFractionCSP3,
+  python::def("CalcFractionCSP3",
+              romolOverload(RDKit::Descriptors::calcFractionCSP3),
               (python::arg("mol")), docString.c_str());
   python::scope().attr("_CalcFractionCSP3_version") =
       RDKit::Descriptors::FractionCSP3Version;
@@ -1843,15 +1858,16 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       "Returns the total number of atomic stereocenters (specified and "
       "unspecified)";
   python::def("CalcNumAtomStereoCenters",
-              RDKit::Descriptors::numAtomStereoCenters, (python::arg("mol")),
-              docString.c_str());
+              romolOverload(RDKit::Descriptors::numAtomStereoCenters),
+              (python::arg("mol")), docString.c_str());
 
   python::scope().attr("_CalcNumUnspecifiedAtomStereoCenters_version") =
       RDKit::Descriptors::NumUnspecifiedAtomStereoCentersVersion;
   docString = "Returns the number of unspecified atomic stereocenters";
-  python::def("CalcNumUnspecifiedAtomStereoCenters",
-              RDKit::Descriptors::numUnspecifiedAtomStereoCenters,
-              (python::arg("mol")), docString.c_str());
+  python::def(
+      "CalcNumUnspecifiedAtomStereoCenters",
+      romolOverload(RDKit::Descriptors::numUnspecifiedAtomStereoCenters),
+      (python::arg("mol")), docString.c_str());
 
   docString =
       "Property computation class stored in the property registry.\n"

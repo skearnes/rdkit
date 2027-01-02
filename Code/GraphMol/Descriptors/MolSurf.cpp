@@ -8,11 +8,14 @@
 //  of the RDKit source tree.
 //
 
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/Descriptors/MolDescriptors.h>
 #include <GraphMol/PartialCharges/GasteigerCharges.h>
-#include <vector>
 #include <algorithm>
+#include <type_traits>
+#include <vector>
 #include <boost/format.hpp>
 
 #ifndef M_PI
@@ -20,17 +23,27 @@
 #endif
 
 namespace RDKit {
+using Shared::MolHandle;
 namespace Descriptors {
 
-double getLabuteAtomContribs(const ROMol &mol, std::vector<double> &Vi,
+namespace {
+//! Whether the functions store their results on a const \c Mol, and return the
+//! stored ones unless forced to calculate them.
+template <class Mol>
+constexpr bool storesResults = std::is_same_v<std::remove_const_t<Mol>, ROMol>;
+
+template <class Mol>
+double getLabuteAtomContribs(MolHandle<Mol> mol, std::vector<double> &Vi,
                              double &hContrib, bool includeHs, bool force) {
   TEST_ASSERT(Vi.size() == mol.getNumAtoms());
-  if (!force && mol.hasProp(common_properties::_labuteAtomContribs)) {
-    mol.getProp(common_properties::_labuteAtomContribs, Vi);
-    mol.getProp(common_properties::_labuteAtomHContrib, hContrib);
-    double res;
-    mol.getProp(common_properties::_labuteASA, res);
-    return res;
+  if constexpr (storesResults<Mol>) {
+    if (!force && mol.hasProp(common_properties::_labuteAtomContribs)) {
+      mol.mol().getProp(common_properties::_labuteAtomContribs, Vi);
+      mol.mol().getProp(common_properties::_labuteAtomHContrib, hContrib);
+      double res;
+      mol.mol().getProp(common_properties::_labuteASA, res);
+      return res;
+    }
   }
   unsigned int nAtoms = mol.getNumAtoms();
   std::vector<double> rads(nAtoms);
@@ -79,17 +92,23 @@ double getLabuteAtomContribs(const ROMol &mol, std::vector<double> &Vi,
     hContrib = M_PI * Rj * (4. * Rj - hContrib);
     res += hContrib;
   }
-  mol.setProp(common_properties::_labuteAtomContribs, Vi, true);
-  mol.setProp(common_properties::_labuteAtomHContrib, hContrib, true);
-  mol.setProp(common_properties::_labuteASA, res, true);
+  if constexpr (storesResults<Mol>) {
+    mol.mol().setProp(common_properties::_labuteAtomContribs, Vi, true);
+    mol.mol().setProp(common_properties::_labuteAtomHContrib, hContrib, true);
+    mol.mol().setProp(common_properties::_labuteASA, res, true);
+  }
 
   return res;
 }
-double calcLabuteASA(const ROMol &mol, bool includeHs, bool force) {
-  if (!force && mol.hasProp(common_properties::_labuteASA)) {
-    double res;
-    mol.getProp(common_properties::_labuteASA, res);
-    return res;
+
+template <class Mol>
+double calcLabuteASA(MolHandle<Mol> mol, bool includeHs, bool force) {
+  if constexpr (storesResults<Mol>) {
+    if (!force && mol.hasProp(common_properties::_labuteASA)) {
+      double res;
+      mol.mol().getProp(common_properties::_labuteASA, res);
+      return res;
+    }
   }
   std::vector<double> contribs;
   contribs.resize(mol.getNumAtoms());
@@ -99,20 +118,24 @@ double calcLabuteASA(const ROMol &mol, bool includeHs, bool force) {
   return res;
 }
 
-double getTPSAAtomContribs(const ROMol &mol, std::vector<double> &Vi,
+template <class Mol>
+double getTPSAAtomContribs(MolHandle<Mol> mol, std::vector<double> &Vi,
                            bool force, bool includeSandP) {
   TEST_ASSERT(Vi.size() >= mol.getNumAtoms());
   double res = 0;
-  std::string pname =
-      (boost::format("%s-%s") % common_properties::_tpsa % includeSandP).str();
-  std::string contribsName =
-      (boost::format("%s-%s") % common_properties::_tpsaAtomContribs %
-       includeSandP)
-          .str();
-  if (!force && mol.hasProp(contribsName)) {
-    mol.getProp(contribsName, Vi);
-    mol.getProp(pname, res);
-    return res;
+  std::string pname;
+  std::string contribsName;
+  if constexpr (storesResults<Mol>) {
+    pname = (boost::format("%s-%s") % common_properties::_tpsa % includeSandP)
+                .str();
+    contribsName = (boost::format("%s-%s") %
+                    common_properties::_tpsaAtomContribs % includeSandP)
+                       .str();
+    if (!force && mol.hasProp(contribsName)) {
+      mol.mol().getProp(contribsName, Vi);
+      mol.mol().getProp(pname, res);
+      return res;
+    }
   }
   unsigned int nAtoms = mol.getNumAtoms();
   std::vector<int> nNbrs(nAtoms, 0), nSing(nAtoms, 0), nDoub(nAtoms, 0),
@@ -148,7 +171,7 @@ double getTPSAAtomContribs(const ROMol &mol, std::vector<double> &Vi,
   }
 
   for (unsigned int i = 0; i < nAtoms; ++i) {
-    const Atom *atom = mol.getAtomWithIdx(i);
+    const auto atom = mol.getAtomWithIdx(i);
     int atNum = atom->getAtomicNum();
 
     if (atNum != 7 && atNum != 8 &&
@@ -337,23 +360,63 @@ double getTPSAAtomContribs(const ROMol &mol, std::vector<double> &Vi,
     res += tmp;
   }
 
-  mol.setProp(contribsName, Vi, true);
-  mol.setProp(pname, res, true);
+  if constexpr (storesResults<Mol>) {
+    mol.mol().setProp(contribsName, Vi, true);
+    mol.mol().setProp(pname, res, true);
+  }
   return res;
 }
-double calcTPSA(const ROMol &mol, bool force, bool includeSandP) {
-  std::string pname =
-      (boost::format("%s-%s") % common_properties::_tpsa % includeSandP).str();
-  if (!force && mol.hasProp(pname)) {
-    double res;
-    mol.getProp(pname, res);
-    return res;
+
+template <class Mol>
+double calcTPSA(MolHandle<Mol> mol, bool force, bool includeSandP) {
+  if constexpr (storesResults<Mol>) {
+    std::string pname =
+        (boost::format("%s-%s") % common_properties::_tpsa % includeSandP)
+            .str();
+    if (!force && mol.hasProp(pname)) {
+      double res;
+      mol.mol().getProp(pname, res);
+      return res;
+    }
   }
   std::vector<double> contribs;
   contribs.resize(mol.getNumAtoms());
   double res;
   res = getTPSAAtomContribs(mol, contribs, force, includeSandP);
   return res;
+}
+}  // namespace
+
+double getLabuteAtomContribs(const ROMol &mol, std::vector<double> &Vi,
+                             double &hContrib, bool includeHs, bool force) {
+  return getLabuteAtomContribs(MolHandle(mol), Vi, hContrib, includeHs, force);
+}
+double getLabuteAtomContribs(const RDMol &mol, std::vector<double> &Vi,
+                             double &hContrib, bool includeHs, bool force) {
+  return getLabuteAtomContribs(MolHandle(mol), Vi, hContrib, includeHs, force);
+}
+
+double calcLabuteASA(const ROMol &mol, bool includeHs, bool force) {
+  return calcLabuteASA(MolHandle(mol), includeHs, force);
+}
+double calcLabuteASA(const RDMol &mol, bool includeHs, bool force) {
+  return calcLabuteASA(MolHandle(mol), includeHs, force);
+}
+
+double getTPSAAtomContribs(const ROMol &mol, std::vector<double> &Vi,
+                           bool force, bool includeSandP) {
+  return getTPSAAtomContribs(MolHandle(mol), Vi, force, includeSandP);
+}
+double getTPSAAtomContribs(const RDMol &mol, std::vector<double> &Vi,
+                           bool force, bool includeSandP) {
+  return getTPSAAtomContribs(MolHandle(mol), Vi, force, includeSandP);
+}
+
+double calcTPSA(const ROMol &mol, bool force, bool includeSandP) {
+  return calcTPSA(MolHandle(mol), force, includeSandP);
+}
+double calcTPSA(const RDMol &mol, bool force, bool includeSandP) {
+  return calcTPSA(MolHandle(mol), force, includeSandP);
 }
 
 namespace {

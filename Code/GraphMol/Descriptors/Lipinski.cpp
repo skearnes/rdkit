@@ -9,7 +9,9 @@
 //
 
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/MolPickler.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/Bridgeheads.h>
 #include <GraphMol/Descriptors/MolDescriptors.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
@@ -23,8 +25,10 @@
 #include <boost/flyweight/no_tracking.hpp>
 #include <RDGeneral/BoostEndInclude.h>
 
-#include <vector>
+#include <memory>
 #include <string>
+#include <type_traits>
+#include <vector>
 
 namespace {
 class ss_matcher {
@@ -36,7 +40,7 @@ class ss_matcher {
     POSTCONDITION(m_matcher, "no matcher");
   };
   const RDKit::ROMol *getMatcher() const { return m_matcher; };
-  unsigned int countMatches(const RDKit::ROMol &mol) const {
+  std::vector<RDKit::MatchVectType> getMatches(const RDKit::ROMol &mol) const {
     PRECONDITION(m_matcher, "no matcher");
     std::vector<RDKit::MatchVectType> matches;
     // This is an ugly one. Recursive queries aren't thread safe.
@@ -49,7 +53,10 @@ class ss_matcher {
       const RDKit::ROMol &nm = *m_matcher;
       RDKit::SubstructMatch(mol, nm, matches);
     }
-    return matches.size();
+    return matches;
+  }
+  unsigned int countMatches(const RDKit::ROMol &mol) const {
+    return getMatches(mol).size();
   }
   ~ss_matcher() { delete m_matcher; };
 
@@ -59,23 +66,59 @@ class ss_matcher {
   bool m_needCopies{false};
   const RDKit::ROMol *m_matcher{nullptr};
 };
+
+//! ss_matcher for an RDMol, whose searches do not write to the query, so
+//! threads share one without copies.
+class rdmol_ss_matcher {
+ public:
+  rdmol_ss_matcher(const std::string &pattern)
+      : m_matcher(RDKit::v2::SmilesParse::RDMolFromSmarts(pattern)) {
+    POSTCONDITION(m_matcher, "no matcher");
+  }
+  std::vector<RDKit::MatchVectType> getMatches(const RDKit::RDMol &mol) const {
+    return RDKit::SubstructMatch(mol, *m_matcher);
+  }
+  unsigned int countMatches(const RDKit::RDMol &mol) const {
+    return RDKit::SubstructMatchCount(mol, *m_matcher);
+  }
+
+ private:
+  std::unique_ptr<const RDKit::RDMol> m_matcher;
+};
 }  // namespace
 
-typedef boost::flyweight<boost::flyweights::key_value<std::string, ss_matcher>,
-                         boost::flyweights::no_tracking>
-    pattern_flyweight;
+//! A pattern to search molecules of type \c Mol for.
+template <class Mol>
+using pattern_flyweight = boost::flyweight<
+    boost::flyweights::key_value<
+        std::string, std::conditional_t<
+                         std::is_same_v<std::remove_const_t<Mol>, RDKit::RDMol>,
+                         rdmol_ss_matcher, ss_matcher>>,
+    boost::flyweights::no_tracking>;
 #define SMARTSCOUNTFUNC(nm, pattern, vers)         \
   const std::string nm##Version = vers;            \
   unsigned int calc##nm(const RDKit::ROMol &mol) { \
-    pattern_flyweight m(pattern);                  \
+    pattern_flyweight<RDKit::ROMol> m(pattern);    \
+    return m.get().countMatches(mol);              \
+  }                                                \
+  unsigned int calc##nm(const RDKit::RDMol &mol) { \
+    pattern_flyweight<RDKit::RDMol> m(pattern);    \
     return m.get().countMatches(mol);              \
   }                                                \
   extern int no_such_variable
 
+//! Defines \c func for each molecule type, from its template on MolHandle.
+#define MOLFUNC(func)                                                  \
+  unsigned int func(const ROMol &mol) { return func(MolHandle(mol)); } \
+  unsigned int func(const RDMol &mol) { return func(MolHandle(mol)); } \
+  extern int no_such_variable
+
 namespace RDKit {
+using Shared::MolHandle;
 namespace Descriptors {
 
-unsigned int calcLipinskiHBA(const ROMol &mol) {
+template <class Mol>
+unsigned int calcLipinskiHBA(MolHandle<Mol> mol) {
   unsigned int res = 0;
   for (const auto atom : mol.atoms()) {
     if (atom->getAtomicNum() == 7 || atom->getAtomicNum() == 8) {
@@ -84,8 +127,10 @@ unsigned int calcLipinskiHBA(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(calcLipinskiHBA);
 
-unsigned int calcLipinskiHBD(const ROMol &mol) {
+template <class Mol>
+unsigned int calcLipinskiHBD(MolHandle<Mol> mol) {
   unsigned int res = 0;
   for (const auto atom : mol.atoms()) {
     if (atom->getAtomicNum() == 7 || atom->getAtomicNum() == 8) {
@@ -94,6 +139,7 @@ unsigned int calcLipinskiHBD(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(calcLipinskiHBD);
 
 namespace {
 #ifdef RDK_USE_STRICT_ROTOR_DEFINITION
@@ -104,7 +150,8 @@ const NumRotatableBondsOptions DefaultStrictDefinition = NonStrict;
 }  // namespace
 
 const std::string NumRotatableBondsVersion = "3.2.0";
-unsigned int calcNumRotatableBonds(const ROMol &mol,
+template <class Mol>
+unsigned int calcNumRotatableBonds(MolHandle<Mol> mol,
                                    NumRotatableBondsOptions strict) {
   if (strict == Default) {
     strict = DefaultStrictDefinition;
@@ -112,7 +159,7 @@ unsigned int calcNumRotatableBonds(const ROMol &mol,
 
   if (strict == NonStrict) {
     std::string pattern = "[!$(*#*)&!D1]-,:;!@[!$(*#*)&!D1]";
-    pattern_flyweight m(pattern);
+    pattern_flyweight<Mol> m(pattern);
     return m.get().countMatches(mol);
   } else if (strict == Strict) {
     std::string strict_pattern =
@@ -121,7 +168,7 @@ unsigned int calcNumRotatableBonds(const ROMol &mol,
         "[N,O,S])&!$([CD3](=[N+])-!@[#7!D1])&!$([#7!D1]-!@[CD3]=[N+])]-,:;!@[!$"
         "(*#*)&!D1&!$(C(F)(F)F)&!$(C(Cl)(Cl)Cl)&!$(C(Br)(Br)Br)&!$(C([CH3])(["
         "CH3])[CH3])&!$([CH3])]";
-    pattern_flyweight m(strict_pattern);
+    pattern_flyweight<Mol> m(strict_pattern);
     return m.get().countMatches(mol);
   } else {
     // Major changes in definition relative to the original GPS calculator:
@@ -137,14 +184,13 @@ unsigned int calcNumRotatableBonds(const ROMol &mol,
     //     - the linking bond in systems like Cc1cccc(C)c1-c1c(C)cccc1 is now
     //     considered
     //       non-rotatable
-    pattern_flyweight rotBonds_matcher("[!$([D1&!#1])]-,:;!@[!$([D1&!#1])]");
-    pattern_flyweight nonRingAmides_matcher("[C&!R](=O)NC");
-    pattern_flyweight symRings_matcher(
+    pattern_flyweight<Mol> rotBonds_matcher(
+        "[!$([D1&!#1])]-,:;!@[!$([D1&!#1])]");
+    pattern_flyweight<Mol> nonRingAmides_matcher("[C&!R](=O)NC");
+    pattern_flyweight<Mol> symRings_matcher(
         "[a;r6;$(a(-,:;!@[a;r6])(a[!#1])a[!#1])]-,:;!@[a;r6;$(a(-,:;!@[a;r6])("
         "a[!#1])a)]");
-    pattern_flyweight terminalTripleBonds_matcher("C#[#6,#7]");
-
-    std::vector<MatchVectType> matches;
+    pattern_flyweight<Mol> terminalTripleBonds_matcher("C#[#6,#7]");
 
     // initialize to the number of bonds matching the base pattern:
     int res = rotBonds_matcher.get().countMatches(mol);
@@ -166,8 +212,7 @@ unsigned int calcNumRotatableBonds(const ROMol &mol,
 
     // removing amides is more complex
     boost::dynamic_bitset<> atomsSeen(mol.getNumAtoms());
-    SubstructMatch(mol, *(nonRingAmides_matcher.get().getMatcher()), matches);
-    for (const auto &iv : matches) {
+    for (const auto &iv : nonRingAmides_matcher.get().getMatches(mol)) {
       bool distinct = true;
       for (const auto &mIt : iv) {
         if (atomsSeen[mIt.second]) {
@@ -186,8 +231,19 @@ unsigned int calcNumRotatableBonds(const ROMol &mol,
     return static_cast<unsigned int>(res);
   }
 }
+unsigned int calcNumRotatableBonds(const ROMol &mol,
+                                   NumRotatableBondsOptions strict) {
+  return calcNumRotatableBonds(MolHandle(mol), strict);
+}
+unsigned int calcNumRotatableBonds(const RDMol &mol,
+                                   NumRotatableBondsOptions strict) {
+  return calcNumRotatableBonds(MolHandle(mol), strict);
+}
 
 unsigned int calcNumRotatableBonds(const ROMol &mol, bool strict) {
+  return calcNumRotatableBonds(mol, (strict) ? Strict : NonStrict);
+}
+unsigned int calcNumRotatableBonds(const RDMol &mol, bool strict) {
   return calcNumRotatableBonds(mol, (strict) ? Strict : NonStrict);
 }
 
@@ -203,34 +259,40 @@ SMARTSCOUNTFUNC(NumHeteroatoms, "[!#6;!#1]", "1.0.1");
 SMARTSCOUNTFUNC(NumAmideBonds, "C(=[O;!R])N", "1.0.0");
 
 const std::string NumRingsVersion = "1.0.1";
-unsigned int calcNumRings(const ROMol &mol) {
+template <class Mol>
+unsigned int calcNumRings(MolHandle<Mol> mol) {
   return mol.getRingInfo()->numRings();
 }
+MOLFUNC(calcNumRings);
 
 const std::string FractionCSP3Version = "1.0.0";
-double calcFractionCSP3(const ROMol &mol) {
+template <class Mol>
+double calcFractionCSP3(MolHandle<Mol> mol) {
   unsigned int nCSP3 = 0;
   unsigned int nC = 0;
-  ROMol::VERTEX_ITER atBegin, atEnd;
-  boost::tie(atBegin, atEnd) = mol.getVertices();
-  while (atBegin != atEnd) {
-    const Atom *at = mol[*atBegin];
+  for (const auto at : mol.atoms()) {
     if (at->getAtomicNum() == 6) {
       ++nC;
       if (at->getTotalDegree() == 4) {
         ++nCSP3;
       }
     }
-    ++atBegin;
   }
   if (!nC) {
     return 0;
   }
   return static_cast<double>(nCSP3) / nC;
 }
+double calcFractionCSP3(const ROMol &mol) {
+  return calcFractionCSP3(MolHandle(mol));
+}
+double calcFractionCSP3(const RDMol &mol) {
+  return calcFractionCSP3(MolHandle(mol));
+}
 
 const std::string NumHeterocyclesVersion = "1.0.0";
-unsigned int calcNumHeterocycles(const ROMol &mol) {
+template <class Mol>
+unsigned int calcNumHeterocycles(MolHandle<Mol> mol) {
   unsigned int res = 0;
   for (const auto &iv : mol.getRingInfo()->atomRings()) {
     for (auto i : iv) {
@@ -242,8 +304,10 @@ unsigned int calcNumHeterocycles(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(calcNumHeterocycles);
 const std::string NumAromaticRingsVersion = "1.0.0";
-unsigned int calcNumAromaticRings(const ROMol &mol) {
+template <class Mol>
+unsigned int calcNumAromaticRings(MolHandle<Mol> mol) {
   unsigned int res = 0;
   for (const auto &iv : mol.getRingInfo()->bondRings()) {
     ++res;
@@ -256,8 +320,10 @@ unsigned int calcNumAromaticRings(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(calcNumAromaticRings);
 const std::string NumSaturatedRingsVersion = "1.0.0";
-unsigned int calcNumSaturatedRings(const ROMol &mol) {
+template <class Mol>
+unsigned int calcNumSaturatedRings(MolHandle<Mol> mol) {
   unsigned int res = 0;
   for (const auto &iv : mol.getRingInfo()->bondRings()) {
     ++res;
@@ -271,8 +337,10 @@ unsigned int calcNumSaturatedRings(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(calcNumSaturatedRings);
 const std::string NumAliphaticRingsVersion = "1.0.0";
-unsigned int calcNumAliphaticRings(const ROMol &mol) {
+template <class Mol>
+unsigned int calcNumAliphaticRings(MolHandle<Mol> mol) {
   unsigned int res = 0;
   for (const auto &iv : mol.getRingInfo()->bondRings()) {
     for (auto i : iv) {
@@ -284,8 +352,10 @@ unsigned int calcNumAliphaticRings(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(calcNumAliphaticRings);
 const std::string NumAromaticHeterocyclesVersion = "1.0.0";
-unsigned int calcNumAromaticHeterocycles(const ROMol &mol) {
+template <class Mol>
+unsigned int calcNumAromaticHeterocycles(MolHandle<Mol> mol) {
   unsigned int res = 0;
   for (const auto &iv : mol.getRingInfo()->bondRings()) {
     bool countIt = false;
@@ -308,8 +378,10 @@ unsigned int calcNumAromaticHeterocycles(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(calcNumAromaticHeterocycles);
 const std::string NumAromaticCarbocyclesVersion = "1.0.0";
-unsigned int calcNumAromaticCarbocycles(const ROMol &mol) {
+template <class Mol>
+unsigned int calcNumAromaticCarbocycles(MolHandle<Mol> mol) {
   unsigned int res = 0;
   for (const auto &iv : mol.getRingInfo()->bondRings()) {
     bool countIt = true;
@@ -332,8 +404,10 @@ unsigned int calcNumAromaticCarbocycles(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(calcNumAromaticCarbocycles);
 const std::string NumAliphaticHeterocyclesVersion = "1.0.0";
-unsigned int calcNumAliphaticHeterocycles(const ROMol &mol) {
+template <class Mol>
+unsigned int calcNumAliphaticHeterocycles(MolHandle<Mol> mol) {
   unsigned int res = 0;
   for (const auto &iv : mol.getRingInfo()->bondRings()) {
     bool hasAliph = false;
@@ -356,8 +430,10 @@ unsigned int calcNumAliphaticHeterocycles(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(calcNumAliphaticHeterocycles);
 const std::string NumAliphaticCarbocyclesVersion = "1.0.0";
-unsigned int calcNumAliphaticCarbocycles(const ROMol &mol) {
+template <class Mol>
+unsigned int calcNumAliphaticCarbocycles(MolHandle<Mol> mol) {
   unsigned int res = 0;
   for (const auto &iv : mol.getRingInfo()->bondRings()) {
     bool hasAliph = false;
@@ -380,8 +456,10 @@ unsigned int calcNumAliphaticCarbocycles(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(calcNumAliphaticCarbocycles);
 const std::string NumSaturatedHeterocyclesVersion = "1.0.0";
-unsigned int calcNumSaturatedHeterocycles(const ROMol &mol) {
+template <class Mol>
+unsigned int calcNumSaturatedHeterocycles(MolHandle<Mol> mol) {
   unsigned int res = 0;
   for (const auto &iv : mol.getRingInfo()->bondRings()) {
     bool countIt = false;
@@ -405,8 +483,10 @@ unsigned int calcNumSaturatedHeterocycles(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(calcNumSaturatedHeterocycles);
 const std::string NumSaturatedCarbocyclesVersion = "1.0.0";
-unsigned int calcNumSaturatedCarbocycles(const ROMol &mol) {
+template <class Mol>
+unsigned int calcNumSaturatedCarbocycles(MolHandle<Mol> mol) {
   unsigned int res = 0;
   for (const auto &iv : mol.getRingInfo()->bondRings()) {
     bool countIt = true;
@@ -430,14 +510,12 @@ unsigned int calcNumSaturatedCarbocycles(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(calcNumSaturatedCarbocycles);
 
 const std::string NumSpiroAtomsVersion = "1.0.0";
-unsigned int calcNumSpiroAtoms(const ROMol &mol,
-                               std::vector<unsigned int> *atoms) {
-  if (!mol.getRingInfo() || !mol.getRingInfo()->isSssrOrBetter()) {
-    MolOps::findSSSR(mol);
-  }
-  const RingInfo *rInfo = mol.getRingInfo();
+namespace {
+unsigned int countSpiroAtoms(const RingInfo *rInfo,
+                             std::vector<unsigned int> *atoms) {
   std::vector<unsigned int> lAtoms;
   if (!atoms) {
     atoms = &lAtoms;
@@ -465,29 +543,51 @@ unsigned int calcNumSpiroAtoms(const ROMol &mol,
   }
   return atoms->size();
 }
+}  // namespace
+unsigned int calcNumSpiroAtoms(const ROMol &mol,
+                               std::vector<unsigned int> *atoms) {
+  if (!mol.getRingInfo() || !mol.getRingInfo()->isSssrOrBetter()) {
+    MolOps::findSSSR(mol);
+  }
+  return countSpiroAtoms(mol.getRingInfo(), atoms);
+}
+unsigned int calcNumSpiroAtoms(const RDMol &mol,
+                               std::vector<unsigned int> *atoms) {
+  if (!mol.getRingInfo().isSssrOrBetter()) {
+    RDMol withRings(mol);
+    MolOps::findSSSR(withRings);
+    return countSpiroAtoms(&withRings.getRingInfo(), atoms);
+  }
+  return countSpiroAtoms(&mol.getRingInfo(), atoms);
+}
 
 const std::string NumBridgeheadAtomsVersion = "3.0.0";
-unsigned int calcNumBridgeheadAtoms(const ROMol &mol,
+template <class Mol>
+unsigned int calcNumBridgeheadAtoms(MolHandle<Mol> mol,
                                     std::vector<unsigned int> *atoms) {
-  auto res = MolOps::findBridgeheadAtoms(mol);
+  auto res = MolOps::findBridgeheadAtoms(mol.mol());
   if (atoms) {
     atoms->clear();
     atoms->insert(atoms->end(), res.begin(), res.end());
   }
   return res.size();
 }
-
-namespace {
-bool hasStereoAssigned(const ROMol &mol) {
-  return mol.hasProp(common_properties::_StereochemDone);
+unsigned int calcNumBridgeheadAtoms(const ROMol &mol,
+                                    std::vector<unsigned int> *atoms) {
+  return calcNumBridgeheadAtoms(MolHandle(mol), atoms);
 }
-}  // namespace
+unsigned int calcNumBridgeheadAtoms(const RDMol &mol,
+                                    std::vector<unsigned int> *atoms) {
+  return calcNumBridgeheadAtoms(MolHandle(mol), atoms);
+}
+
 const std::string NumAtomStereoCentersVersion = "1.0.1";
-unsigned int numAtomStereoCenters(const ROMol &mol) {
-  std::unique_ptr<ROMol> tmol;
-  const ROMol *mptr = &mol;
-  if (!hasStereoAssigned(mol)) {
-    tmol.reset(new ROMol(mol));
+template <class Mol>
+unsigned int numAtomStereoCenters(MolHandle<Mol> mol) {
+  std::unique_ptr<std::remove_const_t<Mol>> tmol;
+  const auto *mptr = &mol.mol();
+  if (!mol.isStereochemDone()) {
+    tmol.reset(new std::remove_const_t<Mol>(mol.mol()));
     constexpr bool cleanIt = true;
     constexpr bool force = true;
     constexpr bool flagPossible = true;
@@ -496,20 +596,22 @@ unsigned int numAtomStereoCenters(const ROMol &mol) {
   }
 
   unsigned int res = 0;
-  for (const auto &atom : mptr->atoms()) {
+  for (const auto atom : MolHandle(*mptr).atoms()) {
     if (atom->hasProp(common_properties::_ChiralityPossible)) {
       ++res;
     }
   }
   return res;
 }
+MOLFUNC(numAtomStereoCenters);
 
 const std::string NumUnspecifiedAtomStereoCentersVersion = "1.0.1";
-unsigned int numUnspecifiedAtomStereoCenters(const ROMol &mol) {
-  std::unique_ptr<ROMol> tmol;
-  const ROMol *mptr = &mol;
-  if (!hasStereoAssigned(mol)) {
-    tmol.reset(new ROMol(mol));
+template <class Mol>
+unsigned int numUnspecifiedAtomStereoCenters(MolHandle<Mol> mol) {
+  std::unique_ptr<std::remove_const_t<Mol>> tmol;
+  const auto *mptr = &mol.mol();
+  if (!mol.isStereochemDone()) {
+    tmol.reset(new std::remove_const_t<Mol>(mol.mol()));
     constexpr bool cleanIt = true;
     constexpr bool force = true;
     constexpr bool flagPossible = true;
@@ -518,7 +620,7 @@ unsigned int numUnspecifiedAtomStereoCenters(const ROMol &mol) {
   }
 
   unsigned int res = 0;
-  for (const auto &atom : mptr->atoms()) {
+  for (const auto atom : MolHandle(*mptr).atoms()) {
     if (atom->hasProp(common_properties::_ChiralityPossible) &&
         atom->getChiralTag() == Atom::CHI_UNSPECIFIED) {
       ++res;
@@ -526,6 +628,7 @@ unsigned int numUnspecifiedAtomStereoCenters(const ROMol &mol) {
   }
   return res;
 }
+MOLFUNC(numUnspecifiedAtomStereoCenters);
 
 }  // end of namespace Descriptors
 }  // end of namespace RDKit

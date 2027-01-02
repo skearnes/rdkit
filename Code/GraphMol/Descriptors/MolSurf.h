@@ -21,6 +21,7 @@
 #include <vector>
 
 namespace RDKit {
+class RDMol;
 class ROMol;
 namespace Descriptors {
 const std::string labuteASAVersion = "1.0.2";
@@ -46,6 +47,13 @@ RDKIT_DESCRIPTORS_EXPORT double getLabuteAtomContribs(const ROMol &mol,
                                                       double &hContrib,
                                                       bool includeHs = true,
                                                       bool force = false);
+//! \overload
+/*! Stores nothing on \c mol, so \c force has no effect. */
+RDKIT_DESCRIPTORS_EXPORT double getLabuteAtomContribs(const RDMol &mol,
+                                                      std::vector<double> &Vi,
+                                                      double &hContrib,
+                                                      bool includeHs = true,
+                                                      bool force = false);
 
 //! calculates Labute's Approximate Surface Area (ASA from MOE)
 /*!
@@ -60,6 +68,11 @@ RDKIT_DESCRIPTORS_EXPORT double getLabuteAtomContribs(const ROMol &mol,
 
 */
 RDKIT_DESCRIPTORS_EXPORT double calcLabuteASA(const ROMol &mol,
+                                              bool includeHs = true,
+                                              bool force = false);
+//! \overload
+/*! Stores nothing on \c mol, so \c force has no effect. */
+RDKIT_DESCRIPTORS_EXPORT double calcLabuteASA(const RDMol &mol,
                                               bool includeHs = true,
                                               bool force = false);
 
@@ -86,6 +99,12 @@ RDKIT_DESCRIPTORS_EXPORT double getTPSAAtomContribs(const ROMol &mol,
                                                     std::vector<double> &Vi,
                                                     bool force = false,
                                                     bool includeSandP = false);
+//! \overload
+/*! Stores nothing on \c mol, so \c force has no effect. */
+RDKIT_DESCRIPTORS_EXPORT double getTPSAAtomContribs(const RDMol &mol,
+                                                    std::vector<double> &Vi,
+                                                    bool force = false,
+                                                    bool includeSandP = false);
 
 //! calculates the TPSA value for a molecule
 /*!
@@ -103,6 +122,10 @@ RDKIT_DESCRIPTORS_EXPORT double getTPSAAtomContribs(const ROMol &mol,
 
 */
 RDKIT_DESCRIPTORS_EXPORT double calcTPSA(const ROMol &mol, bool force = false,
+                                         bool includeSandP = false);
+//! \overload
+/*! Stores nothing on \c mol, so \c force has no effect. */
+RDKIT_DESCRIPTORS_EXPORT double calcTPSA(const RDMol &mol, bool force = false,
                                          bool includeSandP = false);
 
 const std::string SlogP_VSAVersion = "1.0.0";

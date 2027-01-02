@@ -7,14 +7,19 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/RDMolAccess.h>
 #include <map>
 #include <sstream>
 #include <string>
 
 namespace RDKit {
+using Shared::MolHandle;
 namespace MolOps {
-double getAvgMolWt(const ROMol &mol, bool onlyHeavy) {
+namespace {
+template <class Mol>
+double getAvgMolWt(MolHandle<Mol> mol, bool onlyHeavy) {
   double res = 0.0;
   const PeriodicTable *table = PeriodicTable::getTable();
   for (const auto &atom : mol.atoms()) {
@@ -30,7 +35,8 @@ double getAvgMolWt(const ROMol &mol, bool onlyHeavy) {
   return res;
 }
 
-double getExactMolWt(const ROMol &mol, bool onlyHeavy) {
+template <class Mol>
+double getExactMolWt(MolHandle<Mol> mol, bool onlyHeavy) {
   double res = 0.0;
   int nHsToCount = 0;
   const PeriodicTable *table = PeriodicTable::getTable();
@@ -56,7 +62,6 @@ double getExactMolWt(const ROMol &mol, bool onlyHeavy) {
   return res;
 }
 
-namespace {
 bool HillCompare(const std::pair<unsigned int, std::string> &v1,
                  const std::pair<unsigned int, std::string> &v2) {
   bool nCompare = (v1.first < v2.first);
@@ -99,9 +104,9 @@ bool HillCompare(const std::pair<unsigned int, std::string> &v1,
     return nCompare;
   }
 }
-}  // namespace
 
-std::string getMolFormula(const ROMol &mol, bool separateIsotopes,
+template <class Mol>
+std::string getMolFormula(MolHandle<Mol> mol, bool separateIsotopes,
                           bool abbreviateHIsotopes) {
   std::ostringstream res;
   std::map<std::pair<unsigned int, std::string>, unsigned int> counts;
@@ -160,6 +165,30 @@ std::string getMolFormula(const ROMol &mol, bool separateIsotopes,
     }
   }
   return res.str();
+}
+}  // namespace
+
+double getAvgMolWt(const ROMol &mol, bool onlyHeavy) {
+  return getAvgMolWt(MolHandle(mol), onlyHeavy);
+}
+double getAvgMolWt(const RDMol &mol, bool onlyHeavy) {
+  return getAvgMolWt(MolHandle(mol), onlyHeavy);
+}
+
+double getExactMolWt(const ROMol &mol, bool onlyHeavy) {
+  return getExactMolWt(MolHandle(mol), onlyHeavy);
+}
+double getExactMolWt(const RDMol &mol, bool onlyHeavy) {
+  return getExactMolWt(MolHandle(mol), onlyHeavy);
+}
+
+std::string getMolFormula(const ROMol &mol, bool separateIsotopes,
+                          bool abbreviateHIsotopes) {
+  return getMolFormula(MolHandle(mol), separateIsotopes, abbreviateHIsotopes);
+}
+std::string getMolFormula(const RDMol &mol, bool separateIsotopes,
+                          bool abbreviateHIsotopes) {
+  return getMolFormula(MolHandle(mol), separateIsotopes, abbreviateHIsotopes);
 }
 
 }  // namespace MolOps

@@ -42,6 +42,12 @@ rdkit_nanobind_extension(v2rdCIPLabeler
                          LINK_LIBRARIES CIPLabeler GraphMol)
 set_target_properties(v2rdCIPLabeler PROPERTIES OUTPUT_NAME rdCIPLabeler)
 
+rdkit_nanobind_extension(v2rdMolDescriptors
+                         rdMolDescriptors.cpp
+                         DEST V2/Chem
+                         LINK_LIBRARIES Descriptors GraphMol)
+set_target_properties(v2rdMolDescriptors PROPERTIES OUTPUT_NAME rdMolDescriptors)
+
 # The v2 bindings compile without warnings, and these settings keep them so.
 # v1's modules do not compile cleanly with -Wextra, so a whole-build -Werror
 # would fail on them.
@@ -51,17 +57,22 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(v2rdmolfiles PRIVATE -Wall -Wextra)
   target_compile_options(v2rdFingerprintGenerator PRIVATE -Wall -Wextra)
   target_compile_options(v2rdCIPLabeler PRIVATE -Wall -Wextra)
+  target_compile_options(v2rdMolDescriptors PRIVATE -Wall -Wextra)
 endif()
 set_target_properties(v2rdchem v2rdmolops v2rdmolfiles v2rdFingerprintGenerator
-                      v2rdCIPLabeler PROPERTIES COMPILE_WARNING_AS_ERROR ON)
+                      v2rdCIPLabeler v2rdMolDescriptors
+                      PROPERTIES COMPILE_WARNING_AS_ERROR ON)
 
 add_pytest(pyV2 ${CMAKE_CURRENT_SOURCE_DIR}/testV2.py)
 add_pytest(pyV2Docs ${CMAKE_CURRENT_SOURCE_DIR}/testDocs.py)
 add_pytest(pyV2FingerprintGenerator
            ${CMAKE_CURRENT_SOURCE_DIR}/testFingerprintGenerator.py)
 add_pytest(pyV2CIPLabeler ${CMAKE_CURRENT_SOURCE_DIR}/testCIPLabeler.py)
+add_pytest(pyV2MolDescriptors
+           ${CMAKE_CURRENT_SOURCE_DIR}/testMolDescriptors.py)
 if(RDK_BUILD_NANOBIND_WRAPPERS)
   # A deadlock in the thread tests shows up as a timeout.
   set_tests_properties(pyV2 pyV2FingerprintGenerator pyV2CIPLabeler
+                       pyV2MolDescriptors
                        PROPERTIES TIMEOUT 300)
 endif()
