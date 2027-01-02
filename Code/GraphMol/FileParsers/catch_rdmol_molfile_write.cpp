@@ -79,6 +79,35 @@ const std::vector<std::string> &cxSmiles() {
   return smiles;
 }
 
+//! Queries that a mol block has fields for, such as atom lists and ring bonds,
+//! and ones that only SMARTS can hold. CXSMARTS labels give the atoms that mol
+//! files name A, AH, Q, QH, X, XH, M, and MH.
+const std::vector<std::string> &querySmarts() {
+  static const std::vector<std::string> smarts = {
+      "[C,N]~[#6,#7,#8]",
+      "[!C;!N]-[!#6]",
+      "[!#1]-[!#6;!#1]-[*]",
+      "[F,Cl,Br,I]-[!F;!Cl]",
+      "[C,c]=[#16,#17;D2]",
+      "[N;H2,H1]-[C&D2]-[CH3]",
+      "[$(CO)]-[!$(C=O):3]",
+      "[13C]-[13]-[#7+]-[+]",
+      "[#6&+1]-[#8&-]-[#6&13]",
+      "C-,=C-,:C=,:C-,=,:C-,#C",
+      "C@C!@C-;@C=;!@C-,=;@C",
+      "C@;-,=C!@;-,:C",
+      "C!-C~C!~CC",
+      "C#C$C:C->[Cu]",
+      "c1ccccc1-[a]-[A]",
+      "[C@H](F)(Cl)-[#6]",
+      "C/C=C/[C,N]",
+      "*-*-*-* |$Q_e;QH_p;AH_p;star_e$|",
+      "*-*-*-*-* |$X_p;XH_p;M_p;MH_p;A_e$|",
+      "[#6]-* |$;_AP1$|",
+  };
+  return smarts;
+}
+
 std::string testDataPath(const std::string &relative) {
   return std::string(std::getenv("RDBASE")) + "/Code/GraphMol/" + relative;
 }
@@ -105,13 +134,6 @@ std::vector<std::string> molFilePaths() {
   return paths;
 }
 
-bool hasQueries(const ROMol &mol) {
-  return std::ranges::any_of(
-             mol.atoms(), [](const Atom *atom) { return atom->hasQuery(); }) ||
-         std::ranges::any_of(mol.bonds(),
-                             [](const Bond *bond) { return bond->hasQuery(); });
-}
-
 //! Gives the molecule's conformer z coordinates and marks it 3D.
 void make3D(ROMol &mol) {
   auto &conf = mol.getConformer();
@@ -125,8 +147,7 @@ void make3D(ROMol &mol) {
 
 //! The molecules the comparisons with ROMol write: the corpus and benchmark
 //! sets, some with hydrogens added, a quarter with 2D coordinates and some with
-//! 3D, and the CXSMILES and mol files above, each with an RDMol copy. Molecules
-//! with query atoms or bonds, which the writers reject, are left out.
+//! 3D, and the CXSMILES, queries, and mol files above, each with an RDMol copy.
 const std::vector<std::pair<std::unique_ptr<RWMol>, RDMol>> &inputs() {
   static const auto result = [] {
     std::vector<std::unique_ptr<RWMol>> mols;
@@ -158,6 +179,12 @@ const std::vector<std::pair<std::unique_ptr<RWMol>, RDMol>> &inputs() {
       }
       mols.push_back(std::move(mol));
     }
+    for (const auto &smarts : querySmarts()) {
+      std::unique_ptr<RWMol> mol(SmartsToMol(smarts));
+      REQUIRE(mol);
+      RDDepict::compute2DCoords(*mol);
+      mols.push_back(std::move(mol));
+    }
     for (const auto &path : molFilePaths()) {
       std::unique_ptr<RWMol> mol;
       try {
@@ -170,10 +197,8 @@ const std::vector<std::pair<std::unique_ptr<RWMol>, RDMol>> &inputs() {
     }
     std::vector<std::pair<std::unique_ptr<RWMol>, RDMol>> res;
     for (auto &mol : mols) {
-      if (!hasQueries(*mol)) {
-        auto rdmol = toRDMol(*mol);
-        res.emplace_back(std::move(mol), std::move(rdmol));
-      }
+      auto rdmol = toRDMol(*mol);
+      res.emplace_back(std::move(mol), std::move(rdmol));
     }
     return res;
   }();
@@ -382,7 +407,7 @@ TEST_CASE("Mol block properties stored as the other type") {
 
 TEST_CASE("Mol block atom, bond, and substance group properties") {
   // The mol block parser's properties and substance groups that the inputs
-  // above lack, since the mol files that hold them also hold query atoms.
+  // above lack.
   UseLegacyStereoPerceptionFixture stereo(false);
   std::unique_ptr<RWMol> mol(SmilesToMol("*CC(=O)NC1CC1C[13CH3]"));
   REQUIRE(mol);
@@ -592,30 +617,45 @@ TEST_CASE("Mol blocks ignore legacy stereo perception") {
   }
 }
 
-TEST_CASE("Query atoms and bonds raise in the mol block writer") {
-  using Catch::Matchers::Message;
-  std::unique_ptr<RWMol> input(SmilesToMol("CCO"));
-  REQUIRE(input);
-  RDDepict::compute2DCoords(*input);
-  SECTION("atom") {
-    RDMol rdmol = toRDMol(*input);
-    auto query = std::make_unique<RDMol::QUERYATOM_QUERY>();
-    query->setDescription("AtomAtomicNum");
-    rdmol.setAtomQuery(1, std::move(query));
-    const auto message =
-        Message("RDMol's mol block writer does not support query atoms");
-    CHECK_THROWS_MATCHES(MolToMolBlock(rdmol), ValueErrorException, message);
-    CHECK_THROWS_MATCHES(MolToV2KMolBlock(rdmol), ValueErrorException, message);
-    CHECK_THROWS_MATCHES(MolToV3KMolBlock(rdmol), ValueErrorException, message);
+TEST_CASE("Queries use the mol block's fields where it has them") {
+  const auto blocksOf = [](const std::string &smarts) {
+    CAPTURE(smarts);
+    std::unique_ptr<RWMol> mol(SmartsToMol(smarts));
+    REQUIRE(mol);
+    RDDepict::compute2DCoords(*mol);
+    const RDMol rdmol = toRDMol(*mol);
+    auto res = std::pair(MolToV2KMolBlock(rdmol), MolToV3KMolBlock(rdmol));
+    CHECK(res.first == MolToV2KMolBlock(*mol));
+    CHECK(res.second == MolToV3KMolBlock(*mol));
+    return res;
+  };
+  using Catch::Matchers::ContainsSubstring;
+  SECTION("atom lists") {
+    const auto [v2000, v3000] = blocksOf("[C,N]-[!O;!S]");
+    CHECK_THAT(v2000, ContainsSubstring("M  ALS   1  2 F C   N   \n"));
+    CHECK_THAT(v3000, ContainsSubstring("M  V30 1 [C,N] "));
   }
-  SECTION("bond") {
-    RDMol rdmol = toRDMol(*input);
-    auto query = std::make_unique<RDMol::QUERYBOND_QUERY>();
-    query->setDescription("BondOrder");
-    rdmol.setBondQuery(0, std::move(query));
-    CHECK_THROWS_MATCHES(
-        MolToMolBlock(rdmol), ValueErrorException,
-        Message("RDMol's mol block writer does not support query bonds"));
+  SECTION("atoms that mol files name") {
+    const auto [v2000, v3000] = blocksOf("*-*-*-* |$Q_e;QH_p;X_p;MH_p$|");
+    for (const char *symbol : {"1 Q ", "2 QH ", "3 X ", "4 MH "}) {
+      CHECK_THAT(v3000, ContainsSubstring(std::string("M  V30 ") + symbol));
+    }
+    CHECK_THAT(v2000, !ContainsSubstring("\nV  "));
+  }
+  SECTION("other atoms") {
+    const auto [v2000, v3000] = blocksOf("[C;D2,D3]-[#6]");
+    CHECK_THAT(v2000, ContainsSubstring("V    1 [C&D2,C&D3]") ||
+                          ContainsSubstring("V    1 [C;D2,D3]"));
+    CHECK_THAT(v3000, ContainsSubstring("QUERYTYPE=SMARTSQ"));
+  }
+  SECTION("bonds") {
+    const auto [v2000, v3000] = blocksOf("C-,=C-,:C=,:C~C@C!@C");
+    // The types of bonds 1 to 4, and the topologies of bonds 5 and 6.
+    for (const char *bond :
+         {"1 5 1 2", "2 6 2 3", "3 7 3 4", "4 8 4 5", "TOPO=1", "TOPO=2"}) {
+      CHECK_THAT(v3000, ContainsSubstring(bond));
+    }
+    CHECK_THAT(v2000, ContainsSubstring("  1  2  5  0\n"));
   }
 }
 

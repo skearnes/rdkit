@@ -29,7 +29,6 @@ In C++, v1 and v2 differ only in the molecule type, `ROMol` or `RDMol`, so `RDMo
 - Ports of v1's ring finding, sanitization, Kekulization, aromaticity, stereo cleanup and perception (also from coordinates and wedged bonds), adding and removing hydrogens, distance matrices, subgraph enumeration, canonical ranking, CIP labeling, fingerprint generators, substructure search, and SMILES, CXSMILES, SMARTS, and mol block writers. Each takes v1's arguments and gives v1's results, except that:
   - A v2 function never writes to a `const` molecule. What v1 stores on its input, such as the SMILES writers' output order, v2 returns. Where v1 would compute something on its input first, such as the CIP labels that the fingerprints' chirality options read, v2 raises `ValueErrorException`.
   - v2 has no depictor. v1's mol block writers compute 2D coordinates for a molecule without a conformer when `includeStereo` is set; v2's raise `ValueErrorException` instead.
-  - v2's mol block writers raise for a molecule with query atoms or bonds.
   - A v2 substructure search keeps the matches of recursive SMARTS to itself, where v1 stores them in the query behind a lock, so threads can share a query. An atom's own `Match` raises for a recursive query, and `useGenericMatchers` raises if a generic atom needs rings that have not been found.
 - `rdkit.V2.Chem`: Python bindings ([Python](#python)).
 - `Code/Bench/data`: NVIDIA's curated SMILES sets, on which the v2 tests compare each port with v1.

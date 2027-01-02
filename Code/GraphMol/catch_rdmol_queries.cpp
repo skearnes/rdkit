@@ -688,6 +688,33 @@ TEST_CASE("A bridgehead query requires symmetrized rings") {
                     Catch::Matchers::ContainsSubstring("symmetrized SSSR"));
 }
 
+TEST_CASE("Atom lists match ROMol's") {
+  unsigned int numLists = 0;
+  for (const char *smarts :
+       {"[C,N]", "[#6,#7,O]", "[c,n]", "[!C;!N]", "[!#6]", "[!#1;!#6]", "[#6]",
+        "[C,N;D2]", "[C&D2,N]", "[!C]", "*", "[C,$(CO)]", "[D2]"}) {
+    CAPTURE(smarts);
+    const std::unique_ptr<RWMol> mol(SmartsToMol(smarts));
+    REQUIRE(mol);
+    const auto rdmol = toRDMol(*mol);
+    const Atom *atom = mol->getAtomWithIdx(0);
+    REQUIRE(isAtomListQuery(rdmol, 0) == isAtomListQuery(atom));
+    if (isAtomListQuery(atom)) {
+      std::vector<int> expected;
+      getAtomListQueryVals(atom->getQuery(), expected);
+      std::vector<int> actual;
+      getAtomListQueryVals(rdmol.getAtomQuery(0), actual);
+      CHECK(actual == expected);
+      ++numLists;
+    }
+  }
+  CHECK(numLists > 4);
+
+  const std::unique_ptr<RWMol> mol(SmilesToMol("CO"));
+  REQUIRE(mol);
+  CHECK(!isAtomListQuery(toRDMol(*mol), 0));
+}
+
 TEST_CASE("Converting a query RDKit does not define throws") {
   using Catch::Matchers::ContainsSubstring;
   AtomQuery atomQuery(makeAtomNumQuery(6));

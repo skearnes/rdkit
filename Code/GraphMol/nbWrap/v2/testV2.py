@@ -2990,9 +2990,11 @@ def mol_block_writing_mols():
   """Returns (label, v1 molecule, v2 copy) for each input of the mol block writers' tests.
 
   Each molecule has a conformer, since v2's writers do not compute coordinates. The CXSMILES and
-  mol files add substance groups, enhanced stereo, and wedged bonds; one molecule is 3D.
+  mol files add substance groups, enhanced stereo, and wedged bonds; one molecule is 3D. The SMARTS
+  hold queries that mol blocks have fields for, and others.
   """
   labeled = [(label, v1) for label, v1, _ in writing_mols() + cx_writing_mols()]
+  labeled += [(smarts, ChemV1.MolFromSmarts(smarts)) for smarts in SMARTS + WRITING_SMARTS]
   for _, v1 in labeled:
     if not v1.GetNumConformers():
       rdDepictor.Compute2DCoords(v1)
