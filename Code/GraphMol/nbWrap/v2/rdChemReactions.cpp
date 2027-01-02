@@ -350,20 +350,21 @@ bool hasTemplateSubstructMatch(const ReactionHolder &reaction,
   return compareReactions(reaction, queryReaction, f);
 }
 
-//! Calls a reader without the GIL.
+//! Calls a reader without the GIL. Returns null, which is None in Python, if it
+//! does.
 template <class F>
-ReactionHolder read(F &&reader) {
+ReactionHolder *read(F &&reader) {
   std::unique_ptr<RDMolReaction> rxn;
   {
     const nb::gil_scoped_release release;
     rxn = reader();
   }
-  return toHolder(std::move(*rxn));
+  return rxn ? new ReactionHolder(toHolder(std::move(*rxn))) : nullptr;
 }
 
-ReactionHolder readText(const std::string &text,
-                        std::map<std::string, std::string> replacements,
-                        bool useSmiles) {
+ReactionHolder *readText(const std::string &text,
+                         std::map<std::string, std::string> replacements,
+                         bool useSmiles) {
   v2::ReactionParser::ReactionSmartsParserParams params;
   params.replacements = std::move(replacements);
   return read([&] {
@@ -473,7 +474,7 @@ They are added to targetList if it is given.)DOC";
 }
 
 void defineReaction(nb::module_ &m) {
-  nb::class_<ReactionHolder> cls(m, "ChemicalReaction", nb::dynamic_attr(),
+  nb::class_<ReactionHolder> cls(m, "ChemicalReaction",
                                  reactionDoc);
   cls.def(nb::init<>(), "Makes a reaction without templates.")
       .def(
@@ -487,6 +488,14 @@ void defineReaction(nb::module_ &m) {
             new (self) ReactionHolder(std::move(copy));
           },
           "other"_a, "Copies a reaction and its templates.")
+      .def(
+          "__init__",
+          [](ReactionHolder *self, const ChemicalReaction &v1Reaction) {
+            auto converted = toHolder(toRDMolReaction(v1Reaction));
+            converted.substructParams = v1Reaction.getSubstructParams();
+            new (self) ReactionHolder(std::move(converted));
+          },
+          "v1Reaction"_a, "Converts a v1 reaction.")
       .def(
           "GetNumReactantTemplates",
           [](const ReactionHolder &self) {
@@ -663,8 +672,8 @@ MolFromSmiles uses it. Raises ValueError if the text cannot be parsed.)DOC");
       },
       "filename"_a, "sanitize"_a = false, "removeHs"_a = false,
       "strictParsing"_a = true,
-      "Returns a reaction from an MDL RXN file. Raises OSError if it cannot be "
-      "opened, and RuntimeError or ValueError if it cannot be parsed.");
+      "Returns a reaction from an MDL RXN file, or None if the file cannot be "
+      "opened or is empty.");
   m.def(
       "ReactionFromRxnBlock",
       [](const std::string &rxnblock, bool sanitize, bool removeHs,
