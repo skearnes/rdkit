@@ -43,6 +43,7 @@
 
 #include "MolHolder.h"
 #include "MolSuppliers.h"
+#include "MolWriters.h"
 #include "Text.h"
 #include "V1Types.h"
 
@@ -901,4 +902,5 @@ NB_MODULE(rdmolfiles, m) {
   RDKit::python::defineWriters(m);
   RDKit::python::defineSmartsWriters(m);
   RDKit::python::defineMolBlockWriters(m);
+  RDKit::python::defineMolWriters(m);
 }

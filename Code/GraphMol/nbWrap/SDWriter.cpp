@@ -101,7 +101,10 @@ output file. If a file-like object is provided, output will be sent there.
     - props: a list or tuple of property names
 
 )DOC")
-        .def("write", &SDWriter::write, "mol"_a, "confId"_a = -1,
+        .def("write",
+             static_cast<void (SDWriter::*)(const ROMol &, int)>(
+                 &SDWriter::write),
+             "mol"_a, "confId"_a = -1,
              R"DOC(Writes a molecule to the output file.
 
   ARGUMENTS:

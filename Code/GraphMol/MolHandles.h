@@ -450,6 +450,8 @@ concept MolHandleApi = requires(
   { molecule.getSubstanceGroups() };
   { molecule.hasProp(key) } -> std::same_as<bool>;
   { molecule.getPropIfPresent(key, value) } -> std::same_as<bool>;
+  { molecule.propString(std::string(key)) } -> std::same_as<std::string>;
+  { molecule.getPropList(false, false) } -> std::same_as<STR_VECT>;
   { molecule.needsUpdatePropertyCache() } -> std::same_as<bool>;
   { molecule.isInBatchEdit() } -> std::same_as<bool>;
   // Copies and fragments.
