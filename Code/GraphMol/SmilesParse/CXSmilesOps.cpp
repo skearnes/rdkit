@@ -2758,7 +2758,8 @@ std::string getCXExtensions(RDMol &mol, const SmilesOutputOrder &order,
 }
 
 namespace {
-//! The extensions of the molecules in one, each written in its output order.
+//! Returns the extensions of one molecule that combines the molecules, whose
+//! atoms and bonds were written in the given orders.
 template <class Combined, class Mol>
 std::string getCombinedCXExtensions(
     const std::vector<Mol *> &mols,

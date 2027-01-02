@@ -55,8 +55,8 @@ void setRXNRoleOfAllMoleculeAtoms(Mol &mol, int role) {
   }
 }
 
-// The order in which each template's atoms and bonds are written: an ROMol
-// stores its own.
+// Writing an ROMol stores its output order on it. An RDMol's is added to
+// orders.
 std::string molToText(const RDKit::ROMol &mol, bool toSmiles,
                       const RDKit::SmilesWriteParams &params,
                       std::vector<RDKit::SmilesOutputOrder> &) {
