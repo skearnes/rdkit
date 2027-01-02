@@ -54,7 +54,7 @@ Removed:
 - `getConformerPositionsByIndex`, `is3DConformerByIndex`, `setConformerId`, `setConformerIs3D`, and a public `findConformerIndex`, since conformers can share an ID, and `hasQuery` for the molecule ([#197](https://github.com/skearnes/rdkit/pull/197)).
 - A `StereoGroups::addGroup` that copies a group, IDs included ([#200](https://github.com/skearnes/rdkit/pull/200)).
 - `renumberAtoms`, which renumbers the atoms in place, with everything that refers to them by index ([#222](https://github.com/skearnes/rdkit/pull/222)).
-- `updateBondProps`, v1's `Bond::updateProps`, which copies a bond's properties from a bond of another molecule ([#239](https://github.com/skearnes/rdkit/pull/239)).
+- `updateBondProps`, v1's `Bond::updateProps`, which copies a bond's properties from a bond of another molecule ([#241](https://github.com/skearnes/rdkit/pull/241)).
 
 ## Fixes
 
