@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2003-2011 Greg Landrum and Rational Discovery LLC
+//  Copyright (C) 2003-2026 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -9,7 +9,9 @@
 //
 #include "GasteigerCharges.h"
 #include <RDGeneral/types.h>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/ROMol.h>
 #include <GraphMol/MolOps.h>
 #include "GasteigerParams.h"
@@ -18,6 +20,7 @@
 
 namespace Gasteiger {
 using namespace RDKit;
+using Shared::MolHandle;
 /*! \brief split the formal charge across atoms of same type if we have a
  * conjugated system
  *
@@ -28,7 +31,8 @@ using namespace RDKit;
  * two nitrogens in the benzamidine system start the iteration with equal
  * charges of 0.5
  */
-void splitChargeConjugated(const ROMol &mol, DOUBLE_VECT &charges) {
+template <class Mol>
+void splitChargeConjugated(MolHandle<Mol> mol, DOUBLE_VECT &charges) {
   INT_VECT marker;
   for (const auto at : mol.atoms()) {
     auto aix = at->getIdx();
@@ -65,6 +69,8 @@ void splitChargeConjugated(const ROMol &mol, DOUBLE_VECT &charges) {
 }  // end of namespace Gasteiger
 
 namespace RDKit {
+using Shared::MolHandle;
+
 void computeGasteigerCharges(const ROMol *mol, int nIter,
                              bool throwOnParamFailure) {
   PRECONDITION(mol, "bad molecule");
@@ -76,15 +82,18 @@ void computeGasteigerCharges(const ROMol &mol, int nIter,
   computeGasteigerCharges(mol, chgs, nIter, throwOnParamFailure);
 }
 
-/*! \brief compute the Gasteiger partial charges and return a new molecule with
- *the charges set
+namespace {
+/*! \brief compute the Gasteiger partial charges, and the total charge of each
+ * atom's implicit hydrogens
  *
  * Ref : J.Gasteiger, M. Marsili, "Iterative Equalization of Orbital
  * Electronegativity
  *  A Rapid Access to Atomic Charges", Tetrahedron Vol 36 p3219 1980
  */
-void computeGasteigerCharges(const ROMol &mol, std::vector<double> &charges,
-                             int nIter, bool throwOnParamFailure) {
+template <class Mol>
+void computeGasteigerCharges(MolHandle<Mol> mol, std::vector<double> &charges,
+                             DOUBLE_VECT &hChrg, int nIter,
+                             bool throwOnParamFailure) {
   PRECONDITION(charges.size() >= mol.getNumAtoms(), "bad array size");
 
   const PeriodicTable *table = PeriodicTable::getTable();
@@ -97,9 +106,8 @@ void computeGasteigerCharges(const ROMol &mol, std::vector<double> &charges,
 
   std::fill(charges.begin(), charges.end(), 0.0);
 
-  DOUBLE_VECT hChrg(
-      natms,
-      0.0);  // total charge for the implicit hydrogens on each heavy atom
+  // total charge for the implicit hydrogens on each heavy atom
+  hChrg.assign(natms, 0.0);
 
   DOUBLE_VECT ionX(natms, 0.0);
   DOUBLE_VECT energ(natms, 0.0);
@@ -220,13 +228,39 @@ void computeGasteigerCharges(const ROMol &mol, std::vector<double> &charges,
 
     damp *= DAMP_SCALE;
   }
+}
+}  // namespace
 
+void computeGasteigerCharges(const ROMol &mol, std::vector<double> &charges,
+                             int nIter, bool throwOnParamFailure) {
+  DOUBLE_VECT hChrg;
+  computeGasteigerCharges(MolHandle(mol), charges, hChrg, nIter,
+                          throwOnParamFailure);
   for (auto atom : mol.atoms()) {
     const auto aix = atom->getIdx();
     // set the charge on the heavy atom
     atom->setProp(common_properties::_GasteigerCharge, charges[aix], true);
     // set the implicit hydrogen charges
     atom->setProp(common_properties::_GasteigerHCharge, hChrg[aix], true);
+  }
+}
+
+void computeGasteigerCharges(const RDMol &mol, std::vector<double> &charges,
+                             int nIter, bool throwOnParamFailure,
+                             std::vector<double> *hCharges) {
+  DOUBLE_VECT hChrg;
+  computeGasteigerCharges(MolHandle(mol), charges, hCharges ? *hCharges : hChrg,
+                          nIter, throwOnParamFailure);
+}
+void computeGasteigerCharges(RDMol &mol, int nIter, bool throwOnParamFailure) {
+  DOUBLE_VECT charges(mol.getNumAtoms());
+  DOUBLE_VECT hChrg;
+  computeGasteigerCharges(mol, charges, nIter, throwOnParamFailure, &hChrg);
+  for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
+    mol.setSingleAtomProp(common_properties::_GasteigerCharge, i, charges[i],
+                          true);
+    mol.setSingleAtomProp(common_properties::_GasteigerHCharge, i, hChrg[i],
+                          true);
   }
 }
 }  // namespace RDKit

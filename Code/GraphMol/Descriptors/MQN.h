@@ -22,6 +22,7 @@
 
 namespace RDKit {
 class ROMol;
+class RDMol;
 namespace Descriptors {
 const std::string MQNVersion = "1.0.0";
 
@@ -40,6 +41,9 @@ const std::string MQNVersion = "1.0.0";
 
 */
 RDKIT_DESCRIPTORS_EXPORT std::vector<unsigned int> calcMQNs(const ROMol &mol,
+                                                            bool force = false);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT std::vector<unsigned int> calcMQNs(const RDMol &mol,
                                                             bool force = false);
 
 }  // end of namespace Descriptors

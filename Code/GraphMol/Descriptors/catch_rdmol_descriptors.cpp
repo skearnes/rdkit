@@ -12,17 +12,24 @@
 
 #include <catch2/catch_all.hpp>
 
+#include <GraphMol/Descriptors/EState.h>
+#include <GraphMol/Descriptors/GraphDescriptors.h>
+#include <GraphMol/Descriptors/MiscDescriptors.h>
 #include <GraphMol/Descriptors/MolDescriptors.h>
+#include <GraphMol/Descriptors/OxidationNumbers.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/MolPickler.h>
+#include <GraphMol/PartialCharges/GasteigerCharges.h>
 #include <GraphMol/RDMol.h>
 #include <GraphMol/RDMolConversion.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SanitException.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
+#include <GraphMol/rdmol_test_checks.h>
 #include <GraphMol/rdmol_test_molecules.h>
 #include <GraphMol/test_fixtures.h>
+#include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
 
 #include <algorithm>
@@ -30,10 +37,12 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace RDKit;
@@ -213,6 +222,99 @@ Results compute(const Mol &mol) {
   return res;
 }
 
+//! A matrix that differs from the molecule's own distance matrix.
+std::vector<double> otherDistances(unsigned int numAtoms) {
+  std::vector<double> res(numAtoms * numAtoms);
+  for (unsigned int i = 0; i < numAtoms; ++i) {
+    for (unsigned int j = 0; j < numAtoms; ++j) {
+      res[i * numAtoms + j] = i == j ? 0.0 : 1.0 + (i + j) % 3;
+    }
+  }
+  return res;
+}
+
+//! Computes the topological, electronic, and surface area descriptors from
+//! scratch, as \c force does for an ROMol.
+template <class Mol>
+Results computeTopological(const Mol &mol) {
+  Results res;
+  auto &values = res.values;
+  auto &contributions = res.contributions;
+  constexpr bool force = true;
+  values["Chi0v"] = calcChi0v(mol, force);
+  values["Chi1v"] = calcChi1v(mol, force);
+  values["Chi2v"] = calcChi2v(mol, force);
+  values["Chi3v"] = calcChi3v(mol, force);
+  values["Chi4v"] = calcChi4v(mol, force);
+  values["Chi0n"] = calcChi0n(mol, force);
+  values["Chi1n"] = calcChi1n(mol, force);
+  values["Chi2n"] = calcChi2n(mol, force);
+  values["Chi3n"] = calcChi3n(mol, force);
+  values["Chi4n"] = calcChi4n(mol, force);
+  values["ChiNv"] = calcChiNv(mol, 1, force);
+  values["ChiNn"] = calcChiNn(mol, 1, force);
+  values["Chi0"] = calcChi0(mol);
+  values["Chi1"] = calcChi1(mol);
+  auto &alphas = contributions["HallKierAlpha"];
+  alphas.resize(mol.getNumAtoms());
+  values["HallKierAlpha"] = calcHallKierAlpha(mol, &alphas);
+  values["Kappa1"] = calcKappa1(mol);
+  values["Kappa2"] = calcKappa2(mol);
+  values["Kappa3"] = calcKappa3(mol);
+  values["Phi"] = calcPhi(mol);
+
+  const auto distances = otherDistances(mol.getNumAtoms());
+  values["BalabanJ"] = calcBalabanJ(mol);
+  values["BalabanJ distances"] = calcBalabanJ(mol, distances.data());
+  values["BertzCT"] = calcBertzCT(mol);
+  values["BertzCT cutoff"] = calcBertzCT(mol, 2);
+  values["BertzCT distances"] = calcBertzCT(mol, 100, distances.data());
+#ifdef RDK_HAS_EIGEN3
+  values["Ipc"] = calcIpc(mol);
+  values["Ipc average"] = calcIpc(mol, true);
+  values["Ipc distances"] = calcIpc(mol, false, distances.data());
+  values["AvgIpc"] = calcAvgIpc(mol);
+  values["AvgIpc distances"] = calcAvgIpc(mol, distances.data());
+#endif
+
+  contributions["EStateIndices"] = calcEStateIndices(mol);
+  const auto states = calcEStates(mol);
+  contributions["EStates"] = {states.maxEState, states.minEState,
+                              states.maxAbsEState, states.minAbsEState};
+  values["MaxEStateIndex"] = calcMaxEStateIndex(mol);
+  values["MinEStateIndex"] = calcMinEStateIndex(mol);
+  values["MaxAbsEStateIndex"] = calcMaxAbsEStateIndex(mol);
+  values["MinAbsEStateIndex"] = calcMinAbsEStateIndex(mol);
+
+  std::vector<double> bins{0.5, 1.5, 5.0};
+  contributions["EState_VSA"] = calcEState_VSA(mol);
+  contributions["EState_VSA bins"] = calcEState_VSA(mol, &bins);
+  contributions["VSA_EState"] = calcVSA_EState(mol);
+  contributions["VSA_EState bins"] = calcVSA_EState(mol, &bins);
+  contributions["SlogP_VSA"] = calcSlogP_VSA(mol, nullptr, force);
+  contributions["SlogP_VSA bins"] = calcSlogP_VSA(mol, &bins, force);
+  contributions["SMR_VSA"] = calcSMR_VSA(mol, nullptr, force);
+  contributions["SMR_VSA bins"] = calcSMR_VSA(mol, &bins, force);
+  contributions["PEOE_VSA"] = calcPEOE_VSA(mol, nullptr, force);
+  contributions["PEOE_VSA bins"] = calcPEOE_VSA(mol, &bins, force);
+
+  const auto counts = calcMQNs(mol);
+  contributions["MQNs"] = {counts.begin(), counts.end()};
+  values["HeavyAtomMolWt"] = calcHeavyAtomMolWt(mol);
+  values["NumValenceElectrons"] = calcNumValenceElectrons(mol);
+  values["NumRadicalElectrons"] = calcNumRadicalElectrons(mol);
+  const auto charges = calcPartialCharges(mol);
+  contributions["PartialCharges"] = {
+      charges.maxPartialCharge, charges.minPartialCharge,
+      charges.maxAbsPartialCharge, charges.minAbsPartialCharge};
+  values["MaxPartialCharge"] = calcMaxPartialCharge(mol);
+  values["MinPartialCharge"] = calcMinPartialCharge(mol);
+  values["MaxAbsPartialCharge"] = calcMaxAbsPartialCharge(mol);
+  values["MinAbsPartialCharge"] = calcMinAbsPartialCharge(mol);
+  values["FpDensityMorgan"] = calcFpDensityMorgan(mol, 2);
+  return res;
+}
+
 //! Whether the values are equal, or both are not a number, which is the surface
 //! area of dummy atoms that are bonded to each other.
 bool sameValue(double value1, double value2) {
@@ -222,7 +324,13 @@ bool sameValue(double value1, double value2) {
 void checkEqual(const Results &results, const Results &expected) {
   for (const auto &[name, value] : expected.values) {
     CAPTURE(name, value, results.values.at(name));
-    CHECK(sameValue(results.values.at(name), value));
+    if (name == "Chi1v" || name == "Chi1n") {
+      // a sum over the bonds, which the two types visit in different orders
+      CHECK_THAT(results.values.at(name),
+                 Catch::Matchers::WithinRel(value, 1e-14));
+    } else {
+      CHECK(sameValue(results.values.at(name), value));
+    }
   }
   for (const auto &[name, values] : expected.contributions) {
     CAPTURE(name, values, results.contributions.at(name));
@@ -266,6 +374,113 @@ TEST_CASE("Descriptors of molecules from SMARTS match ROMol's") {
     mol->updatePropertyCache(false);
     MolOps::symmetrizeSSSR(*mol);
     checkEqual(compute(toRDMol(*mol)), compute(*mol));
+    checkEqual(computeTopological(toRDMol(*mol)), computeTopological(*mol));
+  }
+}
+
+TEST_CASE(
+    "Topological descriptors match ROMol's, and leave an RDMol as it was") {
+  UseLegacyStereoPerceptionFixture stereo(false);
+  for (const auto &mol : testMolecules()) {
+    CAPTURE(MolToSmiles(*mol));
+    const RDMol rdmol = toRDMol(*mol);
+    const auto before = pickled(rdmol);
+    checkEqual(computeTopological(rdmol), computeTopological(*mol));
+    CHECK(pickled(rdmol) == before);
+  }
+}
+
+TEST_CASE("The atoms' contributions add up to the Hall-Kier alpha") {
+  const auto mol = v2::SmilesParse::MolFromSmiles("CC(=O)Nc1ccc(O)cc1");
+  REQUIRE(mol);
+  const auto rdmol = toRDMol(*mol);
+  std::vector<double> alphas(mol->getNumAtoms());
+  const double alpha = calcHallKierAlpha(rdmol, &alphas);
+  CHECK(alpha < 0.0);
+  CHECK_THAT(std::accumulate(alphas.begin(), alphas.end(), 0.0),
+             Catch::Matchers::WithinRel(alpha, 1e-14));
+}
+
+TEST_CASE("Surface areas binned by an atom property match ROMol's") {
+  const auto mol = v2::SmilesParse::MolFromSmiles("CC(=O)Nc1ccc(O)cc1");
+  REQUIRE(mol);
+  mol->getAtomWithIdx(1)->setProp("weight", 0.25);
+  mol->getAtomWithIdx(4)->setProp("weight", 7.5);
+  const auto rdmol = toRDMol(*mol);
+  const std::vector<double> bins{0.5, 1.5};
+  const auto res = calcCustomProp_VSA(rdmol, "weight", bins);
+  CHECK(res == calcCustomProp_VSA(*mol, "weight", bins));
+  // the bins of atom 1, the atoms without the property, and atom 4
+  CHECK(std::ranges::all_of(res, [](double area) { return area > 0.0; }));
+  CHECK(calcCustomProp_VSA(rdmol, "weight", {}) ==
+        calcCustomProp_VSA(*mol, "weight", {}));
+}
+
+TEST_CASE("Gasteiger charges match ROMol's") {
+  UseLegacyStereoPerceptionFixture stereo(false);
+  for (const auto &mol : testMolecules()) {
+    CAPTURE(MolToSmiles(*mol));
+    RDMol rdmol = toRDMol(*mol);
+    for (const int numIterations : {12, 3}) {
+      std::vector<double> expected(mol->getNumAtoms());
+      std::vector<double> charges(mol->getNumAtoms());
+      std::vector<double> hCharges;
+      computeGasteigerCharges(*mol, expected, numIterations);
+      const auto before = pickled(rdmol);
+      computeGasteigerCharges(std::as_const(rdmol), charges, numIterations,
+                              false, &hCharges);
+      CHECK(pickled(rdmol) == before);
+      CHECK(std::ranges::equal(charges, expected, sameValue));
+      REQUIRE(hCharges.size() == mol->getNumAtoms());
+      for (const auto atom : mol->atoms()) {
+        CHECK(sameValue(
+            hCharges[atom->getIdx()],
+            atom->getProp<double>(common_properties::_GasteigerHCharge)));
+      }
+
+      computeGasteigerCharges(rdmol, numIterations);
+      for (const auto atom : mol->atoms()) {
+        CHECK(test::propsOf(rdmol, RDProperties::Scope::ATOM, atom->getIdx()) ==
+              test::propsOf(*atom));
+      }
+    }
+  }
+}
+
+TEST_CASE("Gasteiger charges of atoms without parameters match ROMol's") {
+  const auto mol = v2::SmilesParse::MolFromSmiles("C[Pt]C");
+  REQUIRE(mol);
+  RDMol rdmol = toRDMol(*mol);
+  std::vector<double> expected(3);
+  std::vector<double> charges(3);
+  computeGasteigerCharges(*mol, expected);
+  computeGasteigerCharges(std::as_const(rdmol), charges);
+  CHECK(std::ranges::equal(charges, expected, sameValue));
+
+  const auto before = pickled(rdmol);
+  constexpr bool throwOnParamFailure = true;
+  CHECK_THROWS_AS(
+      computeGasteigerCharges(*mol, expected, 12, throwOnParamFailure),
+      ValueErrorException);
+  CHECK_THROWS_AS(computeGasteigerCharges(rdmol, 12, throwOnParamFailure),
+                  ValueErrorException);
+  CHECK_THROWS_AS(computeGasteigerCharges(std::as_const(rdmol), charges, 12,
+                                          throwOnParamFailure),
+                  ValueErrorException);
+  CHECK(pickled(rdmol) == before);
+  std::vector<double> tooShort(2);
+  CHECK_THROWS_AS(computeGasteigerCharges(std::as_const(rdmol), tooShort),
+                  Invar::Invariant);
+}
+
+TEST_CASE("Oxidation numbers match ROMol's") {
+  UseLegacyStereoPerceptionFixture stereo(false);
+  for (const auto &mol : testMolecules()) {
+    CAPTURE(MolToSmiles(*mol));
+    RDMol rdmol = toRDMol(*mol);
+    calcOxidationNumbers(*mol);
+    calcOxidationNumbers(rdmol);
+    test::checkSame(*mol, rdmol);
   }
 }
 
@@ -321,12 +536,16 @@ TEST_CASE("Descriptors of an RDMol do not use results that ROMol stored") {
        {common_properties::_crippenLogPContribs,
         common_properties::_crippenMRContribs,
         common_properties::_labuteAtomContribs,
+        common_properties::_connectivityHKDeltas,
+        common_properties::_connectivityNVals,
         std::string_view("_tpsaAtomContribs-0")}) {
     mol->setProp(name, wrong, true);
   }
   REQUIRE(calcTPSA(*mol) == -1.0);
   REQUIRE(calcClogP(*mol) == -1.0);
   REQUIRE(calcLabuteASA(*mol) == -1.0);
+  REQUIRE(calcChi0v(*mol) < 0.0);
+  REQUIRE(calcChi0n(*mol) < 0.0);
   const RDMol rdmol = toRDMol(*mol);
   REQUIRE(rdmol.hasProp("_tpsa-0"));
 
@@ -341,6 +560,8 @@ TEST_CASE("Descriptors of an RDMol do not use results that ROMol stored") {
   CHECK(calcLabuteASA(rdmol) == calcLabuteASA(*mol, true, force));
   CHECK(calcLabuteASA(rdmol, false) == calcLabuteASA(*mol, false, force));
   CHECK(calcTPSA(rdmol) == calcTPSA(*mol, force));
+  CHECK(calcChi0v(rdmol) == calcChi0v(*mol, force));
+  CHECK(calcChi0n(rdmol) == calcChi0n(*mol, force));
   std::vector<double> contribs(mol->getNumAtoms());
   std::vector<double> mrContribs(mol->getNumAtoms());
   double hContrib;
@@ -359,15 +580,18 @@ TEST_CASE("Threads compute one const RDMol's descriptors", "[threads]") {
       "CC(C)C[C@H](NC(=O)c1ccc2[nH]ccc2c1)C(=O)N1CCC2(CC1)OCCO2");
   REQUIRE(mol);
   const RDMol &constMol = *mol;
-  std::vector<Results> results(4);
+  const auto computeAll = [&constMol] {
+    return std::pair(compute(constMol), computeTopological(constMol));
+  };
+  std::vector<std::pair<Results, Results>> results(4);
   std::vector<std::thread> threads;
   for (auto &result : results) {
-    threads.emplace_back([&constMol, &result] { result = compute(constMol); });
+    threads.emplace_back([&computeAll, &result] { result = computeAll(); });
   }
   for (auto &thread : threads) {
     thread.join();
   }
-  const auto expected = compute(constMol);
+  const auto expected = computeAll();
   for (const auto &result : results) {
     CHECK(result == expected);
   }

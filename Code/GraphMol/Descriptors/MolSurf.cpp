@@ -18,6 +18,8 @@
 #include <vector>
 #include <boost/format.hpp>
 
+#include "DescriptorTemplates.h"
+
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -25,13 +27,9 @@
 namespace RDKit {
 using Shared::MolHandle;
 namespace Descriptors {
+using detail::storesResults;
 
 namespace {
-//! Whether the functions store their results on a const \c Mol, and return the
-//! stored ones unless forced to calculate them.
-template <class Mol>
-constexpr bool storesResults = std::is_same_v<std::remove_const_t<Mol>, ROMol>;
-
 template <class Mol>
 double getLabuteAtomContribs(MolHandle<Mol> mol, std::vector<double> &Vi,
                              double &hContrib, bool includeHs, bool force) {
@@ -434,10 +432,11 @@ void assignContribsToBins(const std::vector<double> &contribs,
     res[idx] += cVal;
   }
 }
-}  // namespace
 
-std::vector<double> calcSlogP_VSA(const ROMol &mol, std::vector<double> *bins,
-                                  bool force) {
+template <class Mol>
+std::vector<double> calcSlogP_VSAImpl(MolHandle<Mol> mol,
+                                      const std::vector<double> *bins,
+                                      bool force) {
   // FIX: use force value to include caching
   std::vector<double> lbins;
   if (!bins) {
@@ -456,15 +455,17 @@ std::vector<double> calcSlogP_VSA(const ROMol &mol, std::vector<double> *bins,
   getLabuteAtomContribs(mol, vsaContribs, tmp, true, force);
   std::vector<double> logpContribs(mol.getNumAtoms());
   std::vector<double> mrContribs(mol.getNumAtoms());
-  getCrippenAtomContribs(mol, logpContribs, mrContribs, force);
+  getCrippenAtomContribs(mol.mol(), logpContribs, mrContribs, force);
 
   assignContribsToBins(vsaContribs, logpContribs, lbins, res);
 
   return res;
 }
 
-std::vector<double> calcSMR_VSA(const ROMol &mol, std::vector<double> *bins,
-                                bool force) {
+template <class Mol>
+std::vector<double> calcSMR_VSAImpl(MolHandle<Mol> mol,
+                                    const std::vector<double> *bins,
+                                    bool force) {
   std::vector<double> lbins;
   if (!bins) {
     double blist[9] = {1.29, 1.82, 2.24, 2.45, 2.75, 3.05, 3.63, 3.8, 4.0};
@@ -481,15 +482,17 @@ std::vector<double> calcSMR_VSA(const ROMol &mol, std::vector<double> *bins,
   getLabuteAtomContribs(mol, vsaContribs, tmp, true, force);
   std::vector<double> logpContribs(mol.getNumAtoms());
   std::vector<double> mrContribs(mol.getNumAtoms());
-  getCrippenAtomContribs(mol, logpContribs, mrContribs, force);
+  getCrippenAtomContribs(mol.mol(), logpContribs, mrContribs, force);
 
   assignContribsToBins(vsaContribs, mrContribs, lbins, res);
 
   return res;
 }
 
-std::vector<double> calcPEOE_VSA(const ROMol &mol, std::vector<double> *bins,
-                                 bool force) {
+template <class Mol>
+std::vector<double> calcPEOE_VSAImpl(MolHandle<Mol> mol,
+                                     const std::vector<double> *bins,
+                                     bool force) {
   std::vector<double> lbins;
   if (!bins) {
     double blist[13] = {-.3, -.25, -.20, -.15, -.10, -.05, 0,
@@ -507,13 +510,14 @@ std::vector<double> calcPEOE_VSA(const ROMol &mol, std::vector<double> *bins,
   getLabuteAtomContribs(mol, vsaContribs, tmp, true, force);
 
   std::vector<double> chgs(mol.getNumAtoms(), 0.0);
-  computeGasteigerCharges(mol, chgs);
+  computeGasteigerCharges(mol.mol(), chgs);
   assignContribsToBins(vsaContribs, chgs, lbins, res);
 
   return res;
 }
 
-std::vector<double> calcCustomProp_VSA(const ROMol &mol,
+template <class Mol>
+std::vector<double> calcCustomProp_VSA(MolHandle<Mol> mol,
                                        const std::string &customPropName,
                                        const std::vector<double> &bins,
                                        bool force) {
@@ -526,7 +530,7 @@ std::vector<double> calcCustomProp_VSA(const ROMol &mol,
   std::vector<double> prop(mol.getNumAtoms(), 0.0);
   for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
     if (mol.getAtomWithIdx(i)->hasProp(customPropName)) {
-      prop[i] = mol.getAtomWithIdx(i)->getProp<double>(customPropName);
+      prop[i] = mol.getAtomWithIdx(i)->template getProp<double>(customPropName);
     } else {
       prop[i] = 1;
     }
@@ -534,6 +538,47 @@ std::vector<double> calcCustomProp_VSA(const ROMol &mol,
   assignContribsToBins(vsaContribs, prop, bins, res);
 
   return res;
+}
+}  // namespace
+
+std::vector<double> calcSlogP_VSA(const ROMol &mol, std::vector<double> *bins,
+                                  bool force) {
+  return calcSlogP_VSAImpl(MolHandle(mol), bins, force);
+}
+std::vector<double> calcSlogP_VSA(const RDMol &mol,
+                                  const std::vector<double> *bins, bool force) {
+  return calcSlogP_VSAImpl(MolHandle(mol), bins, force);
+}
+
+std::vector<double> calcSMR_VSA(const ROMol &mol, std::vector<double> *bins,
+                                bool force) {
+  return calcSMR_VSAImpl(MolHandle(mol), bins, force);
+}
+std::vector<double> calcSMR_VSA(const RDMol &mol,
+                                const std::vector<double> *bins, bool force) {
+  return calcSMR_VSAImpl(MolHandle(mol), bins, force);
+}
+
+std::vector<double> calcPEOE_VSA(const ROMol &mol, std::vector<double> *bins,
+                                 bool force) {
+  return calcPEOE_VSAImpl(MolHandle(mol), bins, force);
+}
+std::vector<double> calcPEOE_VSA(const RDMol &mol,
+                                 const std::vector<double> *bins, bool force) {
+  return calcPEOE_VSAImpl(MolHandle(mol), bins, force);
+}
+
+std::vector<double> calcCustomProp_VSA(const ROMol &mol,
+                                       const std::string &customPropName,
+                                       const std::vector<double> &bins,
+                                       bool force) {
+  return calcCustomProp_VSA(MolHandle(mol), customPropName, bins, force);
+}
+std::vector<double> calcCustomProp_VSA(const RDMol &mol,
+                                       const std::string &customPropName,
+                                       const std::vector<double> &bins,
+                                       bool force) {
+  return calcCustomProp_VSA(MolHandle(mol), customPropName, bins, force);
 }
 }  // end of namespace Descriptors
 }  // namespace RDKit

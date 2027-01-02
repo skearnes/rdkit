@@ -32,17 +32,15 @@ typedef boost::tokenizer<boost::char_separator<char>> tokenizer;
 #include <boost/flyweight/no_tracking.hpp>
 #include <RDGeneral/BoostEndInclude.h>
 
+#include "DescriptorTemplates.h"
+
 namespace RDKit {
 using Shared::MolHandle;
 namespace Descriptors {
+using detail::storesResults;
 extern const std::string defaultParamData;
 
 namespace {
-//! Whether the functions store their results on a const \c Mol, and return the
-//! stored ones unless forced to calculate them.
-template <class Mol>
-constexpr bool storesResults = std::is_same_v<std::remove_const_t<Mol>, ROMol>;
-
 //! The default parameters' patterns, in order, for an RDMol.
 const std::vector<std::unique_ptr<const RDMol>> &rdmolPatterns() {
   static const auto patterns = [] {

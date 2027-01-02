@@ -433,7 +433,8 @@ double kappaHelper(double (*fn)(const RDKit::ROMol &, std::vector<double> *),
 }
 
 double hkAlphaHelper(const RDKit::ROMol &mol, nb::object atomContribs) {
-  return kappaHelper(RDKit::Descriptors::calcHallKierAlpha, mol, atomContribs);
+  return kappaHelper(romolOverload(RDKit::Descriptors::calcHallKierAlpha), mol,
+                     atomContribs);
 }
 
 [[deprecated(
@@ -1503,64 +1504,74 @@ strict = NumRotatableBondsOptions.StrictLinkages - handles linkages between ring
   m.def("MQNs_", CalcMQNs, "mol"_a, "force"_a = false,
         "returns the MQN descriptors for a molecule");
 
-  m.def("CalcChiNv", RDKit::Descriptors::calcChiNv, "mol"_a, "n"_a,
-        "force"_a = false,
+  m.def("CalcChiNv", romolOverload(RDKit::Descriptors::calcChiNv), "mol"_a,
+        "n"_a, "force"_a = false,
         "From equations (5),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
         "(1991)");
   m.attr("_CalcChiNv_version") = RDKit::Descriptors::chiNvVersion;
 
-  m.def("CalcChi0v", RDKit::Descriptors::calcChi0v, "mol"_a, "force"_a = false,
+  m.def("CalcChi0v", romolOverload(RDKit::Descriptors::calcChi0v), "mol"_a,
+        "force"_a = false,
         "From equations (5),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
         "(1991)");
   m.attr("_CalcChi0v_version") = RDKit::Descriptors::chi0vVersion;
 
-  m.def("CalcChi1v", RDKit::Descriptors::calcChi1v, "mol"_a, "force"_a = false,
+  m.def("CalcChi1v", romolOverload(RDKit::Descriptors::calcChi1v), "mol"_a,
+        "force"_a = false,
         "From equations (5),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
         "(1991)");
   m.attr("_CalcChi1v_version") = RDKit::Descriptors::chi1vVersion;
 
-  m.def("CalcChi2v", RDKit::Descriptors::calcChi2v, "mol"_a, "force"_a = false,
+  m.def("CalcChi2v", romolOverload(RDKit::Descriptors::calcChi2v), "mol"_a,
+        "force"_a = false,
         "From equations (5),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
         "(1991)");
   m.attr("_CalcChi2v_version") = RDKit::Descriptors::chi2vVersion;
 
-  m.def("CalcChi3v", RDKit::Descriptors::calcChi3v, "mol"_a, "force"_a = false,
+  m.def("CalcChi3v", romolOverload(RDKit::Descriptors::calcChi3v), "mol"_a,
+        "force"_a = false,
         "From equations (5),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
         "(1991)");
   m.attr("_CalcChi3v_version") = RDKit::Descriptors::chi3vVersion;
 
-  m.def("CalcChi4v", RDKit::Descriptors::calcChi4v, "mol"_a, "force"_a = false,
+  m.def("CalcChi4v", romolOverload(RDKit::Descriptors::calcChi4v), "mol"_a,
+        "force"_a = false,
         "From equations (5),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
         "(1991)");
   m.attr("_CalcChi4v_version") = RDKit::Descriptors::chi4vVersion;
 
-  m.def("CalcChiNn", RDKit::Descriptors::calcChiNn, "mol"_a, "n"_a,
-        "force"_a = false,
+  m.def("CalcChiNn", romolOverload(RDKit::Descriptors::calcChiNn), "mol"_a,
+        "n"_a, "force"_a = false,
         "Similar to ChiXv, but uses uses nVal instead of valence. This makes "
         "a big difference after we get out of the first row.");
   m.attr("_CalcChiNn_version") = RDKit::Descriptors::chiNnVersion;
 
-  m.def("CalcChi0n", RDKit::Descriptors::calcChi0n, "mol"_a, "force"_a = false,
+  m.def("CalcChi0n", romolOverload(RDKit::Descriptors::calcChi0n), "mol"_a,
+        "force"_a = false,
         "Similar to ChiXv, but uses uses nVal instead of valence. This makes "
         "a big difference after we get out of the first row.");
   m.attr("_CalcChi0n_version") = RDKit::Descriptors::chi0nVersion;
 
-  m.def("CalcChi1n", RDKit::Descriptors::calcChi1n, "mol"_a, "force"_a = false,
+  m.def("CalcChi1n", romolOverload(RDKit::Descriptors::calcChi1n), "mol"_a,
+        "force"_a = false,
         "Similar to ChiXv, but uses uses nVal instead of valence. This makes "
         "a big difference after we get out of the first row.");
   m.attr("_CalcChi1n_version") = RDKit::Descriptors::chi1nVersion;
 
-  m.def("CalcChi2n", RDKit::Descriptors::calcChi2n, "mol"_a, "force"_a = false,
+  m.def("CalcChi2n", romolOverload(RDKit::Descriptors::calcChi2n), "mol"_a,
+        "force"_a = false,
         "Similar to ChiXv, but uses uses nVal instead of valence. This makes "
         "a big difference after we get out of the first row.");
   m.attr("_CalcChi2n_version") = RDKit::Descriptors::chi2nVersion;
 
-  m.def("CalcChi3n", RDKit::Descriptors::calcChi3n, "mol"_a, "force"_a = false,
+  m.def("CalcChi3n", romolOverload(RDKit::Descriptors::calcChi3n), "mol"_a,
+        "force"_a = false,
         "Similar to ChiXv, but uses uses nVal instead of valence. This makes "
         "a big difference after we get out of the first row.");
   m.attr("_CalcChi3n_version") = RDKit::Descriptors::chi3nVersion;
 
-  m.def("CalcChi4n", RDKit::Descriptors::calcChi4n, "mol"_a, "force"_a = false,
+  m.def("CalcChi4n", romolOverload(RDKit::Descriptors::calcChi4n), "mol"_a,
+        "force"_a = false,
         "Similar to ChiXv, but uses uses nVal instead of valence. This makes "
         "a big difference after we get out of the first row.");
   m.attr("_CalcChi4n_version") = RDKit::Descriptors::chi4nVersion;
@@ -1575,7 +1586,7 @@ assigning hybridization)DOC");
       RDKit::Descriptors::hallKierAlphaVersion;
 
   m.def(
-      "CalcKappa1", RDKit::Descriptors::calcKappa1, "mol"_a,
+      "CalcKappa1", romolOverload(RDKit::Descriptors::calcKappa1), "mol"_a,
       R"DOC(From equations (58) and (59) of Rev. Comp. Chem. vol 2, 367-422, (1991)
 NOTE: Because hybridization is used to calculate this, results may
 differ from other implementations which have different conventions for
@@ -1583,7 +1594,7 @@ assigning hybridization)DOC");
   m.attr("_CalcKappa1_version") = RDKit::Descriptors::kappa1Version;
 
   m.def(
-      "CalcKappa2", RDKit::Descriptors::calcKappa2, "mol"_a,
+      "CalcKappa2", romolOverload(RDKit::Descriptors::calcKappa2), "mol"_a,
       R"DOC(From equations (58) and (60) of Rev. Comp. Chem. vol 2, 367-422, (1991)
 NOTE: Because hybridization is used to calculate this, results may
 differ from other implementations which have different conventions for
@@ -1591,7 +1602,7 @@ assigning hybridization)DOC");
   m.attr("_CalcKappa2_version") = RDKit::Descriptors::kappa2Version;
 
   m.def(
-      "CalcKappa3", RDKit::Descriptors::calcKappa3, "mol"_a,
+      "CalcKappa3", romolOverload(RDKit::Descriptors::calcKappa3), "mol"_a,
       R"DOC(From equations (58), (61) and (62) of Rev. Comp. Chem. vol 2, 367-422, (1991)
 NOTE: Because hybridization is used to calculate this, results may
 differ from other implementations which have different conventions for
@@ -1599,7 +1610,7 @@ assigning hybridization)DOC");
   m.attr("_CalcKappa3_version") = RDKit::Descriptors::kappa3Version;
 
   m.def(
-      "CalcPhi", RDKit::Descriptors::calcPhi, "mol"_a,
+      "CalcPhi", romolOverload(RDKit::Descriptors::calcPhi), "mol"_a,
       "From Quantitative Structure-Activity Relationships 8, 221-224 (1989). "
       "NOTE: Because hybridization is used to calculate this, results may "
       "differ from other implementations which have different conventions for "
@@ -1948,30 +1959,35 @@ query.Match( mol ))DOC",
       .def_ro("minAbsEState", &RDKit::Descriptors::EStates::minAbsEState,
               "Minimum Absolute EState index");
   m.def(
-      "CalcEStates", RDKit::Descriptors::calcEStates, "mol"_a,
+      "CalcEStates", romolOverload(RDKit::Descriptors::calcEStates), "mol"_a,
       "Returns the maximum and minimum EState and absolute EState indices for the molecule (Hall, Mohney and Kier, "
       "JCICS 31, 76-81 (1991))");
 
   // descriptors ported from python
-  m.def("CalcEStateIndices", RDKit::Descriptors::calcEStateIndices, "mol"_a,
+  m.def("CalcEStateIndices",
+        romolOverload(RDKit::Descriptors::calcEStateIndices), "mol"_a,
         "Returns the EState indices of the atoms (Hall, Mohney and Kier, "
         "JCICS 31, 76-81 (1991))");
   m.attr("_CalcEStateIndices_version") =
       RDKit::Descriptors::EStateIndicesVersion;
-  m.def("CalcMaxEStateIndex", RDKit::Descriptors::calcMaxEStateIndex, "mol"_a,
+  m.def("CalcMaxEStateIndex",
+        romolOverload(RDKit::Descriptors::calcMaxEStateIndex), "mol"_a,
         "Returns the largest EState index");
   m.attr("_CalcMaxEStateIndex_version") =
       RDKit::Descriptors::MaxEStateIndexVersion;
-  m.def("CalcMinEStateIndex", RDKit::Descriptors::calcMinEStateIndex, "mol"_a,
+  m.def("CalcMinEStateIndex",
+        romolOverload(RDKit::Descriptors::calcMinEStateIndex), "mol"_a,
         "Returns the smallest EState index");
   m.attr("_CalcMinEStateIndex_version") =
       RDKit::Descriptors::MinEStateIndexVersion;
-  m.def("CalcMaxAbsEStateIndex", RDKit::Descriptors::calcMaxAbsEStateIndex,
-        "mol"_a, "Returns the largest absolute EState index");
+  m.def("CalcMaxAbsEStateIndex",
+        romolOverload(RDKit::Descriptors::calcMaxAbsEStateIndex), "mol"_a,
+        "Returns the largest absolute EState index");
   m.attr("_CalcMaxAbsEStateIndex_version") =
       RDKit::Descriptors::MaxAbsEStateIndexVersion;
-  m.def("CalcMinAbsEStateIndex", RDKit::Descriptors::calcMinAbsEStateIndex,
-        "mol"_a, "Returns the smallest absolute EState index");
+  m.def("CalcMinAbsEStateIndex",
+        romolOverload(RDKit::Descriptors::calcMinAbsEStateIndex), "mol"_a,
+        "Returns the smallest absolute EState index");
   m.attr("_CalcMinAbsEStateIndex_version") =
       RDKit::Descriptors::MinAbsEStateIndexVersion;
   m.def("CalcEState_VSA", CalcEState_VSAHelper, "mol"_a, "bins"_a = nb::none(),
@@ -1983,11 +1999,11 @@ query.Match( mol ))DOC",
         "binned by VSA contribution (bins defaults to the VSA_EState bins)");
   m.attr("_CalcVSA_EState_version") = RDKit::Descriptors::VSA_EStateVersion;
 
-  m.def("CalcChi0", RDKit::Descriptors::calcChi0, "mol"_a,
+  m.def("CalcChi0", romolOverload(RDKit::Descriptors::calcChi0), "mol"_a,
         "From equations (1),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
         "(1991)");
   m.attr("_CalcChi0_version") = RDKit::Descriptors::chi0Version;
-  m.def("CalcChi1", RDKit::Descriptors::calcChi1, "mol"_a,
+  m.def("CalcChi1", romolOverload(RDKit::Descriptors::calcChi1), "mol"_a,
         "From equations (1),(11) and (12) of Rev. Comp. Chem. vol 2, "
         "367-422, (1991)");
   m.attr("_CalcChi1_version") = RDKit::Descriptors::chi1Version;
@@ -2040,16 +2056,19 @@ query.Match( mol ))DOC",
   m.attr("_CalcAvgIpc_version") = RDKit::Descriptors::avgIpcVersion;
 #endif
 
-  m.def("CalcHeavyAtomMolWt", RDKit::Descriptors::calcHeavyAtomMolWt, "mol"_a,
+  m.def("CalcHeavyAtomMolWt",
+        romolOverload(RDKit::Descriptors::calcHeavyAtomMolWt), "mol"_a,
         "Returns the average molecular weight ignoring hydrogens");
   m.attr("_CalcHeavyAtomMolWt_version") =
       RDKit::Descriptors::HeavyAtomMolWtVersion;
-  m.def("CalcNumValenceElectrons", RDKit::Descriptors::calcNumValenceElectrons,
-        "mol"_a, "Returns the number of valence electrons");
+  m.def("CalcNumValenceElectrons",
+        romolOverload(RDKit::Descriptors::calcNumValenceElectrons), "mol"_a,
+        "Returns the number of valence electrons");
   m.attr("_CalcNumValenceElectrons_version") =
       RDKit::Descriptors::NumValenceElectronsVersion;
-  m.def("CalcNumRadicalElectrons", RDKit::Descriptors::calcNumRadicalElectrons,
-        "mol"_a, "Returns the number of radical electrons");
+  m.def("CalcNumRadicalElectrons",
+        romolOverload(RDKit::Descriptors::calcNumRadicalElectrons), "mol"_a,
+        "Returns the number of radical electrons");
   m.attr("_CalcNumRadicalElectrons_version") =
       RDKit::Descriptors::NumRadicalElectronsVersion;
 
@@ -2072,31 +2091,35 @@ query.Match( mol ))DOC",
               "Minimum Absolute partial charge");
 
   m.def(
-      "CalcPartialCharges", RDKit::Descriptors::calcPartialCharges, "mol"_a,
+      "CalcPartialCharges",
+      romolOverload(RDKit::Descriptors::calcPartialCharges), "mol"_a,
       "Returns Computes max and min of Gasteiger partial charges and absolute partial charges"
       "molecule with no atoms return -500 for max and 500 for minimum charges");
 
-  m.def("CalcMaxPartialCharge", RDKit::Descriptors::calcMaxPartialCharge,
-        "mol"_a,
+  m.def("CalcMaxPartialCharge",
+        romolOverload(RDKit::Descriptors::calcMaxPartialCharge), "mol"_a,
         "Returns the largest Gasteiger partial charge (-500 for a molecule "
         "with no atoms)");
   m.attr("_CalcMaxPartialCharge_version") =
       RDKit::Descriptors::MaxPartialChargeVersion;
-  m.def("CalcMinPartialCharge", RDKit::Descriptors::calcMinPartialCharge,
-        "mol"_a,
+  m.def("CalcMinPartialCharge",
+        romolOverload(RDKit::Descriptors::calcMinPartialCharge), "mol"_a,
         "Returns the smallest Gasteiger partial charge (500 for a molecule "
         "with no atoms)");
   m.attr("_CalcMinPartialCharge_version") =
       RDKit::Descriptors::MinPartialChargeVersion;
-  m.def("CalcMaxAbsPartialCharge", RDKit::Descriptors::calcMaxAbsPartialCharge,
-        "mol"_a, "Returns the largest absolute Gasteiger partial charge");
+  m.def("CalcMaxAbsPartialCharge",
+        romolOverload(RDKit::Descriptors::calcMaxAbsPartialCharge), "mol"_a,
+        "Returns the largest absolute Gasteiger partial charge");
   m.attr("_CalcMaxAbsPartialCharge_version") =
       RDKit::Descriptors::MaxAbsPartialChargeVersion;
-  m.def("CalcMinAbsPartialCharge", RDKit::Descriptors::calcMinAbsPartialCharge,
-        "mol"_a, "Returns the smallest absolute Gasteiger partial charge");
+  m.def("CalcMinAbsPartialCharge",
+        romolOverload(RDKit::Descriptors::calcMinAbsPartialCharge), "mol"_a,
+        "Returns the smallest absolute Gasteiger partial charge");
   m.attr("_CalcMinAbsPartialCharge_version") =
       RDKit::Descriptors::MinAbsPartialChargeVersion;
-  m.def("CalcFpDensityMorgan", RDKit::Descriptors::calcFpDensityMorgan, "mol"_a,
+  m.def("CalcFpDensityMorgan",
+        romolOverload(RDKit::Descriptors::calcFpDensityMorgan), "mol"_a,
         "radius"_a,
         "Returns the number of distinct Morgan count fingerprint elements of "
         "the given radius per heavy atom");
@@ -2197,8 +2220,8 @@ molecule and the specified atom prop name
 atom_propname must exist on each atom and be convertible to a float)DOC");
 #endif
 
-  m.def("CalcOxidationNumbers", RDKit::Descriptors::calcOxidationNumbers,
-        "mol"_a,
+  m.def("CalcOxidationNumbers",
+        romolOverload(RDKit::Descriptors::calcOxidationNumbers), "mol"_a,
         "Adds the oxidation number/state to the atoms of a molecule as"
         " property OxidationNumber on each atom.  Use Pauling"
         " electronegativities."

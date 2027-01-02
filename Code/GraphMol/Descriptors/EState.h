@@ -23,6 +23,7 @@
 
 namespace RDKit {
 class ROMol;
+class RDMol;
 namespace Descriptors {
 
   
@@ -32,6 +33,9 @@ namespace Descriptors {
 */
 RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcEStateIndices(
     const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcEStateIndices(
+    const RDMol &mol);
 const std::string EStateIndicesVersion = "1.0.0";
 
 //! Holds the maximum and minimum EState and absolute EState index across all atoms  
@@ -49,18 +53,28 @@ struct EStates {
 */  
 RDKIT_DESCRIPTORS_EXPORT EStates calcEStates(
     const ROMol &mol);
-  
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT EStates calcEStates(const RDMol &mol);
+
 //! the maximum EState index (0 for molecules with no atoms)
 RDKIT_DESCRIPTORS_EXPORT double calcMaxEStateIndex(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcMaxEStateIndex(const RDMol &mol);
 const std::string MaxEStateIndexVersion = "1.0.0";
 //! the minimum EState index (0 for molecules with no atoms)
 RDKIT_DESCRIPTORS_EXPORT double calcMinEStateIndex(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcMinEStateIndex(const RDMol &mol);
 const std::string MinEStateIndexVersion = "1.0.0";
 //! the maximum absolute EState index (0 for molecules with no atoms)
 RDKIT_DESCRIPTORS_EXPORT double calcMaxAbsEStateIndex(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcMaxAbsEStateIndex(const RDMol &mol);
 const std::string MaxAbsEStateIndexVersion = "1.0.0";
 //! the minimum absolute EState index (0 for molecules with no atoms)
 RDKIT_DESCRIPTORS_EXPORT double calcMinAbsEStateIndex(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcMinAbsEStateIndex(const RDMol &mol);
 const std::string MinAbsEStateIndexVersion = "1.0.0";
 
 //! the default bins used for the EState_VSA descriptors
@@ -77,6 +91,9 @@ RDKIT_DESCRIPTORS_EXPORT extern const std::vector<double> vsaEStateBins;
 */
 RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcEState_VSA(
     const ROMol &mol, const std::vector<double> *bins = nullptr);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcEState_VSA(
+    const RDMol &mol, const std::vector<double> *bins = nullptr);
 // version 1.0.1: optimizations, values unaffected
 const std::string EState_VSAVersion = "1.0.1";
 
@@ -90,6 +107,9 @@ const std::string EState_VSAVersion = "1.0.1";
 */
 RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcVSA_EState(
     const ROMol &mol, const std::vector<double> *bins = nullptr);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcVSA_EState(
+    const RDMol &mol, const std::vector<double> *bins = nullptr);
 // version 1.1.0: values changed by the vsaBins fix (#2434)
 const std::string VSA_EStateVersion = "1.1.0";
 

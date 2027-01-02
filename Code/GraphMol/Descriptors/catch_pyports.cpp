@@ -42,35 +42,41 @@ std::vector<std::string> splitTabs(const std::string &line) {
   return res;
 }
 
+//! Picks the overload that takes an ROMol from a descriptor's overloads.
+template <class Result>
+constexpr auto romolOverload(Result (*func)(const ROMol &)) {
+  return func;
+}
+
 std::map<std::string, std::function<double(const ROMol &)>> getFunctions() {
   std::map<std::string, std::function<double(const ROMol &)>> fns = {
-      {"MaxAbsEStateIndex", calcMaxAbsEStateIndex},
-      {"MaxEStateIndex", calcMaxEStateIndex},
-      {"MinAbsEStateIndex", calcMinAbsEStateIndex},
-      {"MinEStateIndex", calcMinEStateIndex},
+      {"MaxAbsEStateIndex", romolOverload(calcMaxAbsEStateIndex)},
+      {"MaxEStateIndex", romolOverload(calcMaxEStateIndex)},
+      {"MinAbsEStateIndex", romolOverload(calcMinAbsEStateIndex)},
+      {"MinEStateIndex", romolOverload(calcMinEStateIndex)},
       {"qed", [](const ROMol &m) { return calcQED(m); }},
       {"SPS", [](const ROMol &m) { return calcSPS(m); }},
-      {"HeavyAtomMolWt", calcHeavyAtomMolWt},
-      {"NumValenceElectrons", calcNumValenceElectrons},
-      {"NumRadicalElectrons", calcNumRadicalElectrons},
-      {"MaxPartialCharge", calcMaxPartialCharge},
-      {"MinPartialCharge", calcMinPartialCharge},
-      {"MaxAbsPartialCharge", calcMaxAbsPartialCharge},
-      {"MinAbsPartialCharge", calcMinAbsPartialCharge},
+      {"HeavyAtomMolWt", romolOverload(calcHeavyAtomMolWt)},
+      {"NumValenceElectrons", romolOverload(calcNumValenceElectrons)},
+      {"NumRadicalElectrons", romolOverload(calcNumRadicalElectrons)},
+      {"MaxPartialCharge", romolOverload(calcMaxPartialCharge)},
+      {"MinPartialCharge", romolOverload(calcMinPartialCharge)},
+      {"MaxAbsPartialCharge", romolOverload(calcMaxAbsPartialCharge)},
+      {"MinAbsPartialCharge", romolOverload(calcMinAbsPartialCharge)},
       {"FpDensityMorgan1",
        [](const ROMol &m) { return calcFpDensityMorgan(m, 1); }},
       {"FpDensityMorgan2",
        [](const ROMol &m) { return calcFpDensityMorgan(m, 2); }},
       {"FpDensityMorgan3",
        [](const ROMol &m) { return calcFpDensityMorgan(m, 3); }},
-#ifdef RDK_HAS_EIGEN3      
+#ifdef RDK_HAS_EIGEN3
       {"AvgIpc", [](const ROMol &m) { return calcAvgIpc(m); }},
       {"Ipc", [](const ROMol &m) { return calcIpc(m); }},
 #endif
       {"BalabanJ", [](const ROMol &m) { return calcBalabanJ(m); }},
       {"BertzCT", [](const ROMol &m) { return calcBertzCT(m); }},
-      {"Chi0", calcChi0},
-      {"Chi1", calcChi1},
+      {"Chi0", romolOverload(calcChi0)},
+      {"Chi1", romolOverload(calcChi1)},
   };
   for (unsigned int i = 0; i < estateBins.size() + 1; ++i) {
     fns["EState_VSA" + std::to_string(i + 1)] = [i](const ROMol &m) {

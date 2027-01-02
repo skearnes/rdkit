@@ -72,6 +72,13 @@ rdkit_nanobind_extension(v2rdMolAlign
                          LINK_LIBRARIES MolAlign GraphMol)
 set_target_properties(v2rdMolAlign PROPERTIES OUTPUT_NAME rdMolAlign)
 
+rdkit_nanobind_extension(v2rdPartialCharges
+                         rdPartialCharges.cpp
+                         DEST V2/Chem
+                         LINK_LIBRARIES PartialCharges GraphMol)
+set_target_properties(v2rdPartialCharges PROPERTIES
+                      OUTPUT_NAME rdPartialCharges)
+
 # The v2 bindings compile without warnings, and these settings keep them so.
 # v1's modules do not compile cleanly with -Wextra, so a whole-build -Werror
 # would fail on them.
@@ -86,10 +93,12 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(v2rdDepictor PRIVATE -Wall -Wextra)
   target_compile_options(v2rdMolTransforms PRIVATE -Wall -Wextra)
   target_compile_options(v2rdMolAlign PRIVATE -Wall -Wextra)
+  target_compile_options(v2rdPartialCharges PRIVATE -Wall -Wextra)
 endif()
 set_target_properties(v2rdchem v2rdmolops v2rdmolfiles v2rdFingerprintGenerator
                       v2rdCIPLabeler v2rdMolDescriptors v2rdChemReactions
                       v2rdDepictor v2rdMolTransforms v2rdMolAlign
+                      v2rdPartialCharges
                       PROPERTIES COMPILE_WARNING_AS_ERROR ON)
 
 add_pytest(pyV2 ${CMAKE_CURRENT_SOURCE_DIR}/testV2.py)
@@ -103,10 +112,11 @@ add_pytest(pyV2ChemReactions ${CMAKE_CURRENT_SOURCE_DIR}/testChemReactions.py)
 add_pytest(pyV2Depictor ${CMAKE_CURRENT_SOURCE_DIR}/testDepictor.py)
 add_pytest(pyV2MolTransforms ${CMAKE_CURRENT_SOURCE_DIR}/testMolTransforms.py)
 add_pytest(pyV2MolAlign ${CMAKE_CURRENT_SOURCE_DIR}/testMolAlign.py)
+add_pytest(pyV2PartialCharges ${CMAKE_CURRENT_SOURCE_DIR}/testPartialCharges.py)
 if(RDK_BUILD_NANOBIND_WRAPPERS)
   # A deadlock in the thread tests shows up as a timeout.
   set_tests_properties(pyV2 pyV2FingerprintGenerator pyV2CIPLabeler
                        pyV2MolDescriptors pyV2ChemReactions pyV2Depictor
-                       pyV2MolTransforms pyV2MolAlign
+                       pyV2MolTransforms pyV2MolAlign pyV2PartialCharges
                        PROPERTIES TIMEOUT 300)
 endif()
