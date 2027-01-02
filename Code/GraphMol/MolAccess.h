@@ -695,6 +695,10 @@ class AtomHandle<Mol>
 
   // Queries.
   bool hasQuery() const { return atom()->hasQuery(); }
+  //! The atom's query, or null if it has none.
+  const Atom::QUERYATOM_QUERY *getQuery() const {
+    return hasQuery() ? atom()->getQuery() : nullptr;
+  }
   //! Whether the atom's query requires exactly one hydrogen, as the SMARTS
   //! [C;H1] does.
   bool hasSingleHQuery() const {
@@ -950,6 +954,10 @@ class BondHandle<Mol>
 
   // Queries.
   bool hasQuery() const { return bond()->hasQuery(); }
+  //! The bond's query, or null if it has none.
+  const Bond::QUERYBOND_QUERY *getQuery() const {
+    return hasQuery() ? bond()->getQuery() : nullptr;
+  }
   //! Whether the bond has a query that matches on bond type.
   bool hasBondTypeQuery() const {
     return RDKit::QueryOps::hasBondTypeQuery(*bond());

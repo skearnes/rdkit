@@ -11,7 +11,7 @@ rdkit_nanobind_extension(v2rdchem
                          StereoGroups.cpp SubstanceGroups.cpp
                          Substruct.cpp
                          DEST V2/Chem
-                         LINK_LIBRARIES SubstructMatch GraphMol)
+                         LINK_LIBRARIES SmilesParse SubstructMatch GraphMol)
 set_target_properties(v2rdchem PROPERTIES OUTPUT_NAME rdchem)
 
 rdkit_nanobind_extension(v2rdmolops

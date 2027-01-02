@@ -264,6 +264,7 @@ concept AtomHandleApi = requires(
   { atom.getPerturbationOrder(probe) } -> std::same_as<int>;
   // Queries.
   { atom.hasQuery() } -> std::same_as<bool>;
+  { static_cast<bool>(atom.getQuery()) };
   { atom.isComplexQuery() } -> std::same_as<bool>;
   // Properties.
   { atom.hasProp(key) } -> std::same_as<bool>;
@@ -340,6 +341,7 @@ concept BondHandleApi =
       { bond.stereoAtomSlot(0u) } -> std::same_as<int>;
       // Queries.
       { bond.hasQuery() } -> std::same_as<bool>;
+      { static_cast<bool>(bond.getQuery()) };
       { bond.hasBondTypeQuery() } -> std::same_as<bool>;
       { bond.isBondOrderQuery() } -> std::same_as<bool>;
       { bond.isComplexQuery() } -> std::same_as<bool>;

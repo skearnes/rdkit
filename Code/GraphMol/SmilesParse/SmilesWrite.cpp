@@ -376,6 +376,10 @@ std::string GetAtomSmiles(const Atom *atom, const SmilesWriteParams &params) {
       AtomHandle<const ROMol>(Shared::detail::owningMolOrEmpty(atom), atom),
       params);
 }
+std::string GetAtomSmiles(const RDMol &mol, unsigned int atomIdx,
+                          const SmilesWriteParams &params) {
+  return GetAtomSmiles(MolHandle(mol).getAtomWithIdx(atomIdx), params);
+}
 
 std::string GetBondSmiles(const Bond *bond, const SmilesWriteParams &params,
                           int atomToLeftIdx) {
@@ -383,6 +387,11 @@ std::string GetBondSmiles(const Bond *bond, const SmilesWriteParams &params,
       GetBondSmiles(Shared::detail::handleOf(bond), params, atomToLeftIdx);
   bond->clearProp(common_properties::_TraversalRingClosureBond);
   return res;
+}
+std::string GetBondSmiles(const RDMol &mol, unsigned int bondIdx,
+                          const SmilesWriteParams &params, int atomToLeftIdx) {
+  return GetBondSmiles(MolHandle(mol).getBondWithIdx(bondIdx), params,
+                       atomToLeftIdx);
 }
 
 template <class Mol>
@@ -523,20 +532,6 @@ void storeOutputOrder(const ROMol &mol, const SmilesOutputOrder &order) {
   if (mol.getNumAtoms()) {
     mol.setProp(common_properties::_smilesAtomOutputOrder, order.atoms, true);
     mol.setProp(common_properties::_smilesBondOutputOrder, order.bonds, true);
-  }
-}
-
-void checkNoQueries(const RDMol &mol) {
-  const MolHandle handle(mol);
-  if (std::ranges::any_of(handle.atoms(),
-                          [](const auto atom) { return atom.hasQuery(); })) {
-    throw ValueErrorException(
-        "RDMol's SMILES writer does not support query atoms");
-  }
-  if (std::ranges::any_of(handle.bonds(),
-                          [](const auto bond) { return bond.hasQuery(); })) {
-    throw ValueErrorException(
-        "RDMol's SMILES writer does not support query bonds");
   }
 }
 }  // namespace
@@ -823,7 +818,6 @@ std::string MolToSmiles(const ROMol &mol, const SmilesWriteParams &params) {
 }
 std::string MolToSmiles(const RDMol &mol, const SmilesWriteParams &params,
                         SmilesOutputOrder *order) {
-  SmilesWrite::checkNoQueries(mol);
   bool doingCXSmiles = false;
   bool includeStereoGroups = false;
   SmilesOutputOrder localOrder;
@@ -915,7 +909,6 @@ std::string MolToCXSmiles(const ROMol &mol, const SmilesWriteParams &params,
 std::string MolToCXSmiles(const RDMol &mol, const SmilesWriteParams &params,
                           std::uint32_t flags,
                           RestoreBondDirOption restoreBondDirs) {
-  SmilesWrite::checkNoQueries(mol);
   return MolToCXSmiles(MolHandle(mol), params, flags, restoreBondDirs);
 }
 
@@ -951,7 +944,6 @@ std::vector<std::string> MolToRandomSmilesVect(
     const RDMol &mol, unsigned int numSmiles, unsigned int randomSeed,
     bool doIsomericSmiles, bool doKekule, bool allBondsExplicit,
     bool allHsExplicit) {
-  SmilesWrite::checkNoQueries(mol);
   return MolToRandomSmilesVect(MolHandle(mol), numSmiles, randomSeed,
                                doIsomericSmiles, doKekule, allBondsExplicit,
                                allHsExplicit);
@@ -1214,7 +1206,6 @@ std::string MolFragmentToSmiles(const RDMol &mol,
                                 const std::vector<std::string> *atomSymbols,
                                 const std::vector<std::string> *bondSymbols,
                                 SmilesOutputOrder *order) {
-  SmilesWrite::checkNoQueries(mol);
   for (const auto atomIdx : atomsToUse) {
     PRECONDITION(
         atomIdx >= 0 && static_cast<unsigned int>(atomIdx) < mol.getNumAtoms(),

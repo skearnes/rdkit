@@ -8,7 +8,7 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 2. Parse with `ChemV2.MolFromSmiles(smiles)` or `ChemV2.MolFromMolBlock(block)`, or convert a v1 molecule with `ChemV2.Mol(mol)`.
 3. Replace `ChemV1.F(mol, ...)` with `ChemV2.F(mol, ...)` for each function v2 binds. Arguments, keywords, and defaults are unchanged.
 4. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
-5. Convert back with `mol.ToV1()` for everything else, such as writing SMARTS.
+5. Convert back with `mol.ToV1()` for everything else, such as writing SD files.
 
 ## Imports
 
@@ -218,9 +218,9 @@ RuntimeError: Atoms or bonds have been removed from the molecule since this atom
 
 `ReplaceAtom` and `ReplaceBond` with `preserveProps=True` keep the old properties that the new atom or bond does not have, as v1 documents; v1 drops the new one's properties ([#159](https://github.com/skearnes/rdkit/issues/159)). `ReplaceBond` takes the new bond's stereo atoms only if they are neighbors of the bond's atoms. `InsertMol` also takes the molecule itself.
 
-## SMILES and canonical ranking
+## SMILES, SMARTS, and canonical ranking
 
-The SMILES and CXSMILES writers and the canonical ranking functions take v1's arguments and give v1's results. They leave the molecule as it is, where v1 stores the output order on it; `MolToSmilesWithOrder`, `MolFragmentToSmilesWithOrder`, and `MolFragmentToCXSmilesWithOrder` return the order with the SMILES instead.
+The SMILES, CXSMILES, SMARTS, and CXSMARTS writers and the canonical ranking functions take v1's arguments and give v1's results. They leave the molecule as it is, where v1 stores the output order on it; `MolToSmilesWithOrder`, `MolFragmentToSmilesWithOrder`, and `MolFragmentToCXSmilesWithOrder` return the order with the SMILES instead, and `MolToSmartsWithOrder` and `MolFragmentToSmartsWithOrder` with the SMARTS.
 
 ```pycon
 >>> serine = ChemV2.MolFromSmiles("N[C@@H](CO)C(=O)O")
@@ -228,6 +228,11 @@ The SMILES and CXSMILES writers and the canonical ranking functions take v1's ar
 'NC(CO)C(=O)O'
 >>> ChemV2.MolToCXSmiles(ChemV2.MolFromSmiles("C[C@H](O)C(=O)O |&1:1|"))
 'C[C@H](O)C(=O)O |&1:1|'
+>>> amide = ChemV2.MolFromSmarts("[#6]C(=O)[N;!H0]")
+>>> ChemV2.MolToSmarts(amide)
+'[#6]C(=O)[N&!H0]'
+>>> amide.GetAtomWithIdx(3).GetSmarts()
+'[N&!H0]'
 >>> list(ChemV2.CanonicalRankAtoms(ChemV2.MolFromSmiles("OCCO")))
 [0, 2, 3, 1]
 >>> ethanol = ChemV1.MolFromSmiles("OCC")
@@ -397,4 +402,4 @@ v1's MolOps functions hold the GIL. v2's release it: calls that only read a mole
 
 ## Not bound yet
 
-Convert with `ToV1()` for conformers' properties, parsing anything but SMILES and SMARTS, building and writing queries, and everything else outside the functions above.
+Convert with `ToV1()` for conformers' properties, reading formats other than SMILES, SMARTS, mol blocks, and SD files, building queries and writing them as mol blocks, and everything else outside the functions above.
