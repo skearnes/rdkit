@@ -5,7 +5,7 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 ## Checklist
 
 1. Import `rdkit.V2.Chem` ([Imports](#imports)).
-2. Parse with `ChemV2.MolFromSmiles(smiles)`, or convert a v1 molecule with `ChemV2.Mol(mol)`.
+2. Parse with `ChemV2.MolFromSmiles(smiles)` or `ChemV2.MolFromMolBlock(block)`, or convert a v1 molecule with `ChemV2.Mol(mol)`.
 3. Replace `ChemV1.F(mol, ...)` with `ChemV2.F(mol, ...)` for each function v2 binds. Arguments, keywords, and defaults are unchanged.
 4. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
 5. Convert back with `mol.ToV1()` for everything else, such as writing SMARTS.
@@ -33,7 +33,7 @@ Code that needs both versions names each. `rdkit.V1` is another name for `rdkit`
 
 ## Molecules
 
-`ChemV2.MolFromSmiles` parses with v1's parser, converts, and then sanitizes and perceives stereo without legacy modes, whatever `ChemV1.SetUseLegacyRingFinding` and `ChemV1.SetUseLegacyStereoPerception` say. `ChemV2.Mol` converts a `ChemV1.Mol` or copies a `ChemV2.Mol`, and `ToV1()` returns a new `ChemV1.Mol`. Atoms and bonds have most of v1's getters, under v1's names. There is no `HasOwningMol`, since every atom, bond, and conformer has a molecule:
+`ChemV2.MolFromSmiles`, `MolFromMolBlock`, and `MolFromMolFile` parse with v1's parsers, convert, and then sanitize and perceive stereo without legacy modes, whatever `ChemV1.SetUseLegacyRingFinding` and `ChemV1.SetUseLegacyStereoPerception` say. `ChemV2.Mol` converts a `ChemV1.Mol` or copies a `ChemV2.Mol`, and `ToV1()` returns a new `ChemV1.Mol`. Atoms and bonds have most of v1's getters, under v1's names. There is no `HasOwningMol`, since every atom, bond, and conformer has a molecule:
 
 ```pycon
 >>> mol = ChemV2.MolFromSmiles("c1ccccc1O")
@@ -223,9 +223,21 @@ Traceback (most recent call last):
 rdkit.rdBase.ValueErrorException: RDMol's mol block writer cannot compute coordinates: the molecule needs a conformer, or includeStereo false
 >>> rdDepictor.Compute2DCoords(ethanol)
 0
->>> ChemV2.MolToMolBlock(ChemV2.Mol(ethanol), forceV3000=True) == ChemV1.MolToMolBlock(ethanol, forceV3000=True)
+>>> block = ChemV2.MolToMolBlock(ChemV2.Mol(ethanol), forceV3000=True)
+>>> block == ChemV1.MolToMolBlock(ethanol, forceV3000=True)
 True
 ```
+
+`MolFromMolBlock` and `MolFromMolFile` take v1's arguments, and return `None` or raise where v1's do:
+
+```pycon
+>>> ChemV2.MolToSmiles(ChemV2.MolFromMolBlock(block))
+'CCO'
+>>> ChemV2.MolFromMolBlock(block.replace("M  END", "")) is None
+True
+```
+
+v2 has no SD file suppliers, so convert the molecules that v1's give with `ChemV2.Mol(mol)`.
 
 v2 tells whether an unspecified double bond is crossed from the atom ranks of stereo perception without legacy mode, which `ChemV2.MolFromSmiles` runs. A v1 molecule parsed with legacy perception on, v1's default, lacks those ranks, so v2 may cross a double bond in `ChemV2.Mol(mol)` that v1 does not; turn it off with `ChemV1.SetUseLegacyStereoPerception(False)` before parsing to match v1.
 
