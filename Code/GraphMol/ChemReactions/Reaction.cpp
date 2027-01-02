@@ -58,7 +58,7 @@ template <class Mol>
 using MolPtr = std::conditional_t<std::is_same_v<Mol, RDMol>,
                                   std::shared_ptr<RDMol>, ROMOL_SPTR>;
 
-//! Adds copies of the molecules.
+//! Replaces the molecules in \c to with copies of those in \c from.
 void copyTemplates(const RDMolReaction::Templates &from,
                    RDMolReaction::Templates &to) {
   to.clear();
