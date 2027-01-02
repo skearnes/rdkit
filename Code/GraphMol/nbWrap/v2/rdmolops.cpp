@@ -17,6 +17,7 @@
 #include <GraphMol/MolOps.h>
 #include <GraphMol/RDMol.h>
 #include <GraphMol/Atropisomers.h>
+#include <RDBoost/Wrap_nb.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -197,7 +198,71 @@ void defineRings(nb::module_ &m) {
       "ValueError.");
 }
 
+MolHolder *addHs(MolHolder &holder, const MolOps::AddHsParameters &ps,
+                 const nb::object &onlyOnAtoms) {
+  const auto atoms = pythonObjectToVect<unsigned int>(onlyOnAtoms);
+  return changedCopy(holder, [&ps, &atoms](RDMol &mol) {
+    if (atoms) {
+      for (const auto atomIdx : *atoms) {
+        if (atomIdx >= mol.getNumAtoms()) {
+          throw ValueErrorException("list element larger than allowed value");
+        }
+      }
+    }
+    MolOps::addHs(mol, ps, atoms.get());
+  });
+}
+
 void defineHydrogens(nb::module_ &m) {
+  m.def(
+      "AddHs",
+      // params is a copy, which another Python thread cannot change while the
+      // GIL is released.
+      [](MolHolder &holder, MolOps::AddHsParameters params,
+         const nb::object &onlyOnAtoms) {
+        return addHs(holder, params, onlyOnAtoms);
+      },
+      "mol"_a, "params"_a, "onlyOnAtoms"_a = nb::none(),
+      nb::rv_policy::take_ownership,
+      "Returns a copy of the molecule with its hydrogens as atoms in the "
+      "graph, as v1's AddHs does. With onlyOnAtoms, a sequence of atom "
+      "indices, it adds only those atoms' hydrogens.");
+  m.def(
+      "AddHs",
+      [](MolHolder &holder, bool explicitOnly, bool addCoords,
+         const nb::object &onlyOnAtoms, bool addResidueInfo) {
+        return addHs(holder, {explicitOnly, addCoords, addResidueInfo},
+                     onlyOnAtoms);
+      },
+      "mol"_a, "explicitOnly"_a = false, "addCoords"_a = false,
+      "onlyOnAtoms"_a = nb::none(), "addResidueInfo"_a = false,
+      nb::rv_policy::take_ownership,
+      "Returns a copy of the molecule with its hydrogens as atoms in the "
+      "graph, as v1's AddHs does.\n\n"
+      "explicitOnly adds only the hydrogens of atoms with a fixed count. "
+      "addCoords sets the hydrogens' positions in every conformer, rather "
+      "than leaving them at the origin. onlyOnAtoms, a sequence of atom "
+      "indices, adds only those atoms' hydrogens. addResidueInfo gives the "
+      "hydrogens of an atom with PDB residue information their own.");
+  m.def(
+      "NeedsHs",
+      [](MolHolder &holder) {
+        return readMol(holder,
+                       [](const RDMol &mol) { return MolOps::needsHs(mol); });
+      },
+      "mol"_a,
+      "Returns whether the molecule has hydrogens that are not atoms in the "
+      "graph.");
+  m.def(
+      "SetTerminalAtomCoords",
+      [](MolHolder &holder, unsigned int idx, unsigned int otherIdx) {
+        writeMol(holder, [idx, otherIdx](RDMol &mol) {
+          MolOps::setTerminalAtomCoords(mol, idx, otherIdx);
+        });
+      },
+      "mol"_a, "idx"_a, "otherIdx"_a,
+      "Sets the position of atom idx, whose only neighbor is atom otherIdx, in "
+      "every conformer, from the geometry around that neighbor.");
   m.def(
       "RemoveHs",
       [](MolHolder &holder, bool implicitOnly, bool updateExplicitCount,
@@ -351,9 +416,10 @@ NB_MODULE(rdmolops, m) {
   m.doc() = "RDKit v2's molecule operations, with v1's Python names.";
   // registers v2's Mol
   nb::module_::import_("rdkit.V2.Chem.rdchem");
-  RDKit::python::addV1Types(m, "rdkit.Chem.rdmolops",
-                            {"AromaticityModel", "RemoveHsParameters",
-                             "SanitizeFlags", "SymmetrizeSSSRAlgorithm"});
+  RDKit::python::addV1Types(
+      m, "rdkit.Chem.rdmolops",
+      {"AddHsParameters", "AromaticityModel", "RemoveHsParameters",
+       "SanitizeFlags", "SymmetrizeSSSRAlgorithm"});
   RDKit::python::defineSanitization(m);
   RDKit::python::defineRings(m);
   RDKit::python::defineHydrogens(m);

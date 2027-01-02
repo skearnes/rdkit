@@ -17,6 +17,7 @@
 #include <GraphMol/Conformer.h>
 #include <GraphMol/FileParsers/FileParsers.h>
 #include <GraphMol/MolOps.h>
+#include <GraphMol/MonomerInfo.h>
 #include <GraphMol/QueryAtom.h>
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/QueryOps.h>
@@ -514,6 +515,10 @@ struct SanitizationStep {
   //! Whether the step can change how an atom's hydrogens are stored without
   //! changing their number.
   bool movesHydrogens = false;
+  //! Whether the molecules match after the step throws. addHs can throw
+  //! between adding a bond, which clears an ROMol atom's valence cache, and
+  //! updating the cache.
+  bool matchesAfterError = true;
   //! Whether the step changes a parsed branch example. The parser gives
   //! atropisomer stereo only to bonds between sp2 atoms, which
   //! cleanupAtropisomers keeps, so its tests set the stereo themselves.
@@ -750,6 +755,7 @@ const std::vector<SanitizationStep> &sanitizationSteps() {
        sanitizeWith(beforeAtropisomers),
        {},
        false,
+       true,
        false},
       // Without hybridization, both compute it on a copy.
       {"cleanupAtropisomers without hybridization",
@@ -758,6 +764,7 @@ const std::vector<SanitizationStep> &sanitizationSteps() {
        sanitizeWith(beforeHybridization),
        {},
        false,
+       true,
        false},
       {"cleanupChirality",
        CALL(RDKit::MolOps::cleanupChirality),
@@ -778,8 +785,8 @@ const SanitizationStep &step(const char *name) {
 }
 
 //! Describes the atom, bond, stereo group, substance group, conformer, and
-//! ring fields the sanitization steps and removeHs set, one string per atom,
-//! bond, group, or conformer, and one for the rings.
+//! ring fields the sanitization steps, removeHs, and addHs set, one string per
+//! atom, bond, group, or conformer, and one for the rings.
 /*!
   Hydrogen counts are totals from a copy with an updated property cache. With
   \c exactStoredHs, the description says how each atom stores its hydrogens;
@@ -818,6 +825,20 @@ std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
     if (atom->getPropIfPresent(common_properties::_UnknownStereo,
                                unknownStereo)) {
       out << " unknown stereo " << unknownStereo;
+    }
+    int isImplicit = 0;
+    if (atom->getPropIfPresent(common_properties::isImplicit, isImplicit)) {
+      out << " implicit " << isImplicit;
+    }
+    if (const auto info =
+            dynamic_cast<const AtomPDBResidueInfo *>(atom->getMonomerInfo())) {
+      out << " residue '" << info->getName() << "' " << info->getSerialNumber()
+          << " '" << info->getAltLoc() << "' " << info->getResidueName() << " "
+          << info->getResidueNumber() << " '" << info->getChainId() << "' "
+          << info->getOccupancy() << " " << info->getTempFactor() << " "
+          << info->getIsHeteroAtom();
+    } else if (atom->getMonomerInfo()) {
+      out << " monomer " << atom->getMonomerInfo()->getName();
     }
     if (exactStoredHs) {
       out << " noImplicit " << stored->getNoImplicit() << " explicit Hs "
@@ -886,10 +907,14 @@ std::vector<std::string> describe(const ROMol &mol, bool exactStoredHs) {
   for (auto conf = mol.beginConformers(); conf != mol.endConformers();
        ++conf) {
     std::ostringstream out;
-    out << "conformer " << (*conf)->getId() << ":";
+    out << "conformer " << (*conf)->getId() << " 3D " << (*conf)->is3D() << ":";
+    // The compiler may round the two types' arithmetic differently.
+    const auto rounded = [](double value) {
+      return std::round(value * 1e4) / 1e4 + 0.0;
+    };
     for (const auto &position : (*conf)->getPositions()) {
-      out << " (" << position.x << " " << position.y << " " << position.z
-          << ")";
+      out << " (" << rounded(position.x) << " " << rounded(position.y) << " "
+          << rounded(position.z) << ")";
     }
     res.push_back(out.str());
   }
@@ -968,6 +993,9 @@ bool checkStep(const SanitizationStep &step, const ROMol &mol) {
   const auto v1Error = errorFrom([&] { step.v1(v1Mol); });
   const auto v2Error = errorFrom([&] { step.v2(v2Mol); });
   CHECK(v2Error == v1Error);
+  if (!step.matchesAfterError && !v1Error.empty()) {
+    return false;
+  }
   const auto after = describe(v1Mol, !step.movesHydrogens);
   CHECK(describe(toRWMol(v2Mol), !step.movesHydrogens) == after);
   return after != before;
@@ -3092,6 +3120,375 @@ TEST_CASE("removeHs keeps a substance group without its hydrogens") {
     REQUIRE(group.getAttachPoints().size() == 1);
     CHECK(group.getAttachPoints()[0].aIdx == 1);
     CHECK(group.getAttachPoints()[0].lvIdx == -1);
+  }
+}
+
+namespace {
+
+using AddHsParameters = RDKit::MolOps::AddHsParameters;
+
+//! A step that runs ROMol's and RDMol's addHs with \c ps on every atom, or
+//! with \c everyOther on those with an even index.
+SanitizationStep addHsStep(std::string name, const AddHsParameters &ps,
+                           bool everyOther = false) {
+  const auto atoms = [everyOther](unsigned int numAtoms) {
+    std::vector<unsigned int> res;
+    for (unsigned int atomIdx = 0; atomIdx < numAtoms; ++atomIdx) {
+      if (!everyOther || atomIdx % 2 == 0) {
+        res.push_back(atomIdx);
+      }
+    }
+    return res;
+  };
+  return {std::move(name),
+          [=](RWMol &mol) {
+            const auto onlyOnAtoms = atoms(mol.getNumAtoms());
+            RDKit::MolOps::addHs(mol, ps, everyOther ? &onlyOnAtoms : nullptr);
+          },
+          [=](RDMol &mol) {
+            const auto onlyOnAtoms = atoms(mol.getNumAtoms());
+            MolOps::addHs(mol, ps, everyOther ? &onlyOnAtoms : nullptr);
+          },
+          [](RWMol &) {},
+          {},
+          false,
+          false};
+}
+
+//! addHs with the default parameters, with each one set, and on some atoms.
+const std::vector<SanitizationStep> &addHsSteps() {
+  static const std::vector<SanitizationStep> steps = {
+      addHsStep("addHs", {}),
+      addHsStep("addHs with explicitOnly", {.explicitOnly = true}),
+      addHsStep("addHs with addCoords", {.addCoords = true}),
+      addHsStep("addHs with addResidueInfo", {.addResidueInfo = true}),
+      addHsStep("addHs with skipQueries", {.skipQueries = true}),
+      addHsStep("addHs on every other atom", {}, true),
+      addHsStep("addHs on every other atom with the other parameters",
+                {.explicitOnly = true,
+                 .addCoords = true,
+                 .addResidueInfo = true,
+                 .skipQueries = true},
+                true),
+      {"setTerminalAtomCoords",
+       [](RWMol &mol) {
+         for (const auto atom : mol.atoms()) {
+           if (atom->getDegree() == 1) {
+             const auto neighbor = *mol.atomNeighbors(atom).begin();
+             RDKit::MolOps::setTerminalAtomCoords(mol, atom->getIdx(),
+                                                  neighbor->getIdx());
+           }
+         }
+       },
+       [](RDMol &mol) {
+         for (const auto atom : Shared::MolHandle(mol).atoms()) {
+           if (atom.getDegree() == 1) {
+             MolOps::setTerminalAtomCoords(mol, atom.getIdx(),
+                                           atom.neighborDescriptors()[0]);
+           }
+         }
+       },
+       [](RWMol &) {},
+       {}},
+  };
+  return steps;
+}
+
+//! Returns \c mol with one conformer for each of \c ids, in 3D or 2D, and its
+//! atoms at the positions that \c position returns.
+RWMol withConformers(
+    const ROMol &mol, bool is3D, const std::vector<unsigned int> &ids,
+    const std::function<RDGeom::Point3D(unsigned int)> &position) {
+  RWMol res(mol);
+  for (const auto id : ids) {
+    auto conf = std::make_unique<Conformer>(res.getNumAtoms());
+    conf->set3D(is3D);
+    conf->setId(id);
+    for (unsigned int atomIdx = 0; atomIdx < res.getNumAtoms(); ++atomIdx) {
+      conf->setAtomPos(atomIdx, position(atomIdx));
+    }
+    res.addConformer(conf.release(), false);
+  }
+  return res;
+}
+
+//! Returns copies of \c mol with conformers that reach the branches of
+//! setTerminalAtomCoords. The first has conformers in general positions, of
+//! which two share an ID. In the others, atoms coincide or neighbors are
+//! opposite each other, for which addHs can throw.
+std::vector<RWMol> conformerMolecules(const ROMol &mol) {
+  using RDGeom::Point3D;
+  std::mt19937 generator(42);
+  const auto next = [&generator] {
+    return static_cast<double>(generator() % 10000) / 2500. - 2.;
+  };
+  const auto lattice = [&generator](unsigned int size) {
+    return static_cast<double>(generator() % size);
+  };
+  RWMol bare(mol);
+  bare.clearConformers();
+  RWMol general = withConformers(bare, true, {0, 0}, [&](unsigned int) {
+    return Point3D(next(), next(), next());
+  });
+  general = withConformers(general, false, {1}, [&](unsigned int) {
+    return Point3D(next(), next(), 0.);
+  });
+  general = withConformers(general, true, {2}, [&](unsigned int) {
+    return Point3D(next(), next(), 0.);
+  });
+  std::vector<RWMol> res = {general};
+  res.push_back(withConformers(bare, true, {0}, [](unsigned int atomIdx) {
+    return Point3D(1.5 * atomIdx, 0., 0.);
+  }));
+  res.push_back(withConformers(bare, false, {0}, [](unsigned int atomIdx) {
+    return Point3D(0., 1.5 * atomIdx, 0.);
+  }));
+  res.push_back(withConformers(bare, true, {0}, [](unsigned int atomIdx) {
+    return Point3D(1.5 * (atomIdx / 2), 0., 0.);
+  }));
+  for (int i = 0; i < 3; ++i) {
+    res.push_back(withConformers(bare, true, {0}, [&](unsigned int) {
+      return Point3D(lattice(3), lattice(3), lattice(2));
+    }));
+    res.push_back(withConformers(bare, false, {0}, [&](unsigned int) {
+      return Point3D(lattice(3), lattice(3), 0.);
+    }));
+  }
+  return res;
+}
+
+//! Molecules for the addHs branches, each with a label for test output.
+const std::vector<std::pair<std::string, RWMol>> &addHsMolecules() {
+  static const std::vector<std::pair<std::string, RWMol>> molecules = [] {
+    std::vector<std::pair<std::string, RWMol>> res;
+    for (const std::string smiles : {"C",
+                                     "CC",
+                                     "C=C",
+                                     "C#C",
+                                     "C=CC",
+                                     "C=C=C",
+                                     "CC=O",
+                                     "c1ccccc1",
+                                     "c1cc[nH]c1",
+                                     "N",
+                                     "NC",
+                                     "O",
+                                     "OC=C",
+                                     "CNC",
+                                     "CC(C)C",
+                                     "C1CC1",
+                                     "C[C@H](F)Cl",
+                                     "C[C@@H](F)Cl",
+                                     "F[C@H](Cl)[C@@H](F)Br",
+                                     "F/C=C/F",
+                                     "B",
+                                     "[BH4-]",
+                                     "[NH4+]",
+                                     "[CH3]",
+                                     "[CH2]C",
+                                     "[H]",
+                                     "[H][H]",
+                                     "[2H]C",
+                                     "[13CH4]",
+                                     "[SiH3]C",
+                                     "CS(C)(=O)=O",
+                                     "[SH3]C",
+                                     "[PH3](F)F",
+                                     "[PH2](F)(F)F",
+                                     "[SH2](F)(F)(F)F",
+                                     "[PtH](F)(Cl)Br",
+                                     "[FeH2]",
+                                     "[ClH2+]",
+                                     "*",
+                                     "[*H]",
+                                     "[*H2]C",
+                                     "C.[OH2].[NaH]",
+                                     "C[C@H](F)Cl |&1:1|",
+                                     "OC[C@@H](O)C(=O)N[C@@H](C)C(=O)O"}) {
+      const auto parsed = parseWithHs(smiles);
+      REQUIRE(parsed);
+      res.emplace_back(smiles, *parsed);
+      for (const auto &mol : conformerMolecules(*parsed)) {
+        res.emplace_back(smiles + " with conformers", mol);
+      }
+    }
+    for (const auto &[label, mol] : removeHsMolecules()) {
+      res.emplace_back(label, mol);
+    }
+    for (const std::string smarts : {"C[#6]C", "C~CC", "[C,N]C", "CC"}) {
+      RWMol mol(*std::unique_ptr<RWMol>(SmartsToMol(smarts)));
+      for (const auto atom : mol.atoms()) {
+        atom->setNoImplicit(false);
+      }
+      mol.updatePropertyCache(false);
+      res.emplace_back("SMARTS " + smarts, mol);
+    }
+
+    // Isotopes that removeHs recorded, all of them or more than the atom has
+    // hydrogens for.
+    for (const std::vector<unsigned int> &isotopes :
+         {std::vector<unsigned int>{2}, {2, 3, 2}, {2, 2, 2, 2, 3}}) {
+      for (const std::string smiles : {"CC", "[CH3]C"}) {
+        RWMol mol(*parseWithHs(smiles));
+        mol.getAtomWithIdx(0)->setProp(common_properties::_isotopicHs,
+                                       isotopes);
+        res.emplace_back(smiles + " with " + std::to_string(isotopes.size()) +
+                             " isotopic hydrogens",
+                         mol);
+      }
+    }
+
+    // Residues: two in one chain, one in another, one that is a heteroatom,
+    // and atoms with no residue or with other monomer information.
+    RWMol residues(*parseWithHs("NCC(=O)NCC(=O)O.CCCCCCCC.O.CO"));
+    for (const auto atom : residues.atoms()) {
+      const unsigned int atomIdx = atom->getIdx();
+      if (atomIdx < 18) {
+        atom->setMonomerInfo(new AtomPDBResidueInfo(
+            " C" + std::to_string(atomIdx), 10 + atomIdx, "",
+            atomIdx < 9 ? "GLY" : "UNK", atomIdx < 4 ? 1 : 2,
+            atomIdx < 9 ? "A" : "B", "", 1.0, 0.0, atomIdx == 17));
+      }
+    }
+    residues.getAtomWithIdx(18)->setMonomerInfo(
+        new AtomMonomerInfo(AtomMonomerInfo::OTHER, "other"));
+    res.emplace_back("residues", residues);
+    RWMol longResidue(
+        *parseWithHs("CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"));
+    for (const auto atom : longResidue.atoms()) {
+      atom->setMonomerInfo(new AtomPDBResidueInfo(" C  ", 0, "", "UNK", 1));
+    }
+    res.emplace_back("residue with over 99 hydrogens", longResidue);
+    return res;
+  }();
+  return molecules;
+}
+
+}  // namespace
+
+TEST_CASE("addHs matches ROMol on its branch examples") {
+  for (const auto &step : addHsSteps()) {
+    DYNAMIC_SECTION(step.name) {
+      int changed = 0;
+      for (const auto &[label, mol] : addHsMolecules()) {
+        INFO(label);
+        changed += checkStep(step, mol);
+      }
+      CHECK(changed > 0);
+    }
+  }
+}
+
+TEST_CASE("addHs matches ROMol on the corpus and the benchmark sets") {
+  std::vector<std::string> smiles = corpus();
+  smiles.insert(smiles.end(), ringSmiles().begin(), ringSmiles().end());
+  smiles.insert(smiles.end(), sanitizationSmiles().begin(),
+                sanitizationSmiles().end());
+  for (const auto &sets :
+       {ringBenchSets(), sizeBenchSets(), chemistryBenchSets()}) {
+    for (const auto &[benchmark, label] : benchSmiles(sets)) {
+      smiles.push_back(benchmark);
+    }
+  }
+  for (const auto &step : addHsSteps()) {
+    DYNAMIC_SECTION(step.name) {
+      for (const auto &s : smiles) {
+        INFO(s);
+        const auto parsed = parse(s);
+        REQUIRE(parsed);
+        parsed->updatePropertyCache(false);
+        checkStep(step, *parsed);
+        checkStep(step, conformerMolecules(*parsed)[0]);
+      }
+    }
+  }
+}
+
+TEST_CASE("addHs without parameters takes ROMol's arguments") {
+  const auto parsed = parse("C[NH3+]");
+  REQUIRE(parsed);
+  const RWMol mol = conformerMolecules(*parsed)[0];
+  const std::vector<unsigned int> nitrogen = {1};
+  const auto check = [&mol](auto addHydrogens) {
+    RWMol v1Mol(mol);
+    RDMol v2Mol = toRDMol(mol);
+    addHydrogens(v1Mol);
+    addHydrogens(v2Mol);
+    CHECK(describe(toRWMol(v2Mol), true) == describe(v1Mol, true));
+    return v2Mol.getNumAtoms();
+  };
+  CHECK(check([](auto &m) { MolOps::addHs(m); }) == 8);
+  CHECK(check([](auto &m) { MolOps::addHs(m, true); }) == 5);
+  CHECK(check([](auto &m) { MolOps::addHs(m, false, true); }) == 8);
+  CHECK(check([&](auto &m) { MolOps::addHs(m, false, true, &nitrogen); }) == 5);
+  CHECK(check([](auto &m) { MolOps::addHs(m, false, false, nullptr, true); }) ==
+        8);
+}
+
+TEST_CASE("addHs rejects an atom that the molecule does not have") {
+  const auto parsed = parse("CO");
+  REQUIRE(parsed);
+  RDMol mol = toRDMol(*parsed);
+  const std::vector<unsigned int> atoms = {0, 2};
+  CHECK_THROWS_AS(MolOps::addHs(mol, AddHsParameters(), &atoms),
+                  Invar::Invariant);
+  CHECK(mol.getNumAtoms() == 2);
+}
+
+TEST_CASE("addHs keeps the residue information of a hydrogen that has it") {
+  const auto check = [](auto mol, auto infoOf) {
+    const std::vector<unsigned int> first = {0};
+    MolOps::addHs(mol, {.addResidueInfo = true}, &first);
+    REQUIRE(mol.getNumAtoms() == 5);
+    const std::string name = infoOf(mol, 2)->getName();
+    MolOps::addHs(mol, {.addResidueInfo = true});
+    REQUIRE(mol.getNumAtoms() == 8);
+    CHECK(infoOf(mol, 2)->getName() == name);
+    CHECK(name == " H1 ");
+    CHECK(infoOf(mol, 7)->getName() == " H6 ");
+  };
+  RWMol mol(*parse("CC"));
+  for (const auto atom : mol.atoms()) {
+    atom->setMonomerInfo(new AtomPDBResidueInfo(" C  ", 0, "", "UNK", 1));
+  }
+  SECTION("ROMol") {
+    check(RWMol(mol), [](const RWMol &m, unsigned int atomIdx) {
+      return m.getAtomWithIdx(atomIdx)->getMonomerInfo();
+    });
+  }
+  SECTION("RDMol") {
+    check(toRDMol(mol), [](const RDMol &m, unsigned int atomIdx) {
+      return m.getAtomMonomerInfo(atomIdx);
+    });
+  }
+}
+
+TEST_CASE("removeHs undoes addHs") {
+  for (const auto &smiles : corpus()) {
+    INFO(smiles);
+    const auto parsed = parse(smiles);
+    REQUIRE(parsed);
+    parsed->updatePropertyCache(false);
+    RDMol mol = toRDMol(*parsed);
+    RemoveHsParameters ps;
+    MolOps::removeHs(mol, ps, false);
+    const auto expected = describe(toRWMol(mol), false);
+    MolOps::addHs(mol);
+    CHECK_FALSE(MolOps::needsHs(mol));
+    MolOps::removeHs(mol, ps, false);
+    CHECK(describe(toRWMol(mol), false) == expected);
+  }
+}
+
+TEST_CASE("needsHs matches ROMol") {
+  for (const auto &[label, stored] : addHsMolecules()) {
+    INFO(label);
+    RWMol mol(stored);
+    mol.updatePropertyCache(false);
+    RDMol rdmol = toRDMol(mol);
+    CHECK(MolOps::needsHs(rdmol) == RDKit::MolOps::needsHs(mol));
+    MolOps::addHs(rdmol);
+    CHECK_FALSE(MolOps::needsHs(rdmol));
   }
 }
 

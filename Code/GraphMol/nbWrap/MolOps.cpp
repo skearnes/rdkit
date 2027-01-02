@@ -1325,8 +1325,10 @@ struct molops_wrapper {
 \n\
   RETURNS: Nothing\n\
 \n";
-    m.def("SetTerminalAtomCoords", MolOps::setTerminalAtomCoords, "mol"_a,
-          "idx"_a, "otherIdx"_a, docString.c_str());
+    m.def("SetTerminalAtomCoords",
+          (void (*)(ROMol &, unsigned int,
+                    unsigned int))&MolOps::setTerminalAtomCoords,
+          "mol"_a, "idx"_a, "otherIdx"_a, docString.c_str());
 
     // ------------------------------------------------------------------------
     docString =
@@ -3323,7 +3325,7 @@ enantiomer" or "OR enantiomer". CIP labels, if present, are removed.
 )DOC");
 
     m.def("_TestSetProps", testSetProps, "mol"_a);
-    m.def("NeedsHs", MolOps::needsHs, "mol"_a,
+    m.def("NeedsHs", (bool (*)(const ROMol &))&MolOps::needsHs, "mol"_a,
           "returns whether or not the molecule needs to have Hs added");
     m.def(
         "CountAtomElec", (int (*)(const Atom *))&MolOps::countAtomElec,

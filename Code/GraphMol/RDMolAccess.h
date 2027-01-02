@@ -75,6 +75,50 @@ class ConformerView {
   bool d_is3D = false;
 };
 
+//! A conformer of an RDMol, to change. It reads like a Conformer pointer.
+class EditableConformerView {
+ public:
+  EditableConformerView(RDMol &mol, std::uint32_t index)
+      : d_positions(mol.getConformerPositionsByIndex(index)),
+        d_is3D(mol.is3DConformerByIndex(index)) {}
+
+  const EditableConformerView *operator->() const { return this; }
+
+  bool is3D() const { return d_is3D; }
+  RDGeom::Point3D getAtomPos(unsigned int atomIdx) const {
+    return ConformerView(d_positions, d_is3D).getAtomPos(atomIdx);
+  }
+  void setAtomPos(unsigned int atomIdx, const RDGeom::Point3D &position) const {
+    double *pos = d_positions + std::size_t(3) * atomIdx;
+    pos[0] = position.x;
+    pos[1] = position.y;
+    pos[2] = position.z;
+  }
+
+ private:
+  double *d_positions;
+  bool d_is3D;
+};
+
+//! Goes through the conformers of an RDMol by index, which, unlike an ID, is
+//! unique.
+class ConformerIterator {
+ public:
+  ConformerIterator(RDMol &mol, std::uint32_t index)
+      : d_mol(&mol), d_index(index) {}
+
+  EditableConformerView operator*() const { return {*d_mol, d_index}; }
+  ConformerIterator &operator++() {
+    ++d_index;
+    return *this;
+  }
+  bool operator==(const ConformerIterator &) const = default;
+
+ private:
+  RDMol *d_mol;
+  std::uint32_t d_index;
+};
+
 //! The molecule's first conformer, or none if it has no conformers.
 inline ConformerView firstConformer(const RDMol &mol) {
   if (!mol.getNumConformers()) {
@@ -340,6 +384,26 @@ class MolHandle<Mol> {
     return conf.getAtomPos(atomIdx);
   }
 
+  //! \name The conformers, to change, as iterators to views
+  //! @{
+  RDKit::detail::ConformerIterator beginConformers() const
+    requires(!std::is_const_v<Mol>)
+  {
+    return {mol(), 0};
+  }
+  RDKit::detail::ConformerIterator endConformers() const
+    requires(!std::is_const_v<Mol>)
+  {
+    return {mol(), mol().getNumConformers()};
+  }
+  //! @}
+  //! Allocates space for the positions of \c numAtoms atoms.
+  void reserveConformers(unsigned int numAtoms) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().allocateConformers(mol().getNumConformers(), numAtoms);
+  }
+
   // Substance groups.
   auto &getSubstanceGroups() const { return mol().getSubstanceGroups(); }
   //! A substance group of the type for the molecule, which addSubstanceGroup
@@ -521,6 +585,20 @@ class MolHandle<Mol> {
     requires(!std::is_const_v<Mol>)
   {
     mol().rollbackBatchEdit();
+  }
+  //! Adds an atom of the element and returns its index.
+  unsigned int addAtom(unsigned int atomicNum) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().addAtom().setAtomicNum(atomicNum);
+    return mol().getNumAtoms() - 1;
+  }
+  void addBond(unsigned int beginAtomIdx, unsigned int endAtomIdx,
+               Bond::BondType type) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().addBond(beginAtomIdx, endAtomIdx,
+                  static_cast<BondEnums::BondType>(type));
   }
   //! Removes the atom and its bonds.
   void removeAtom(atomindex_t atomIdx, bool clearProps) const
@@ -890,6 +968,22 @@ class AtomHandle<Mol>
   {
     mol().getAtom(descriptor()).setNumRadicalElectrons(num);
   }
+  void setIsotope(unsigned int isotope) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().getAtom(descriptor()).setIsotope(isotope);
+  }
+  //! The atom's monomer information, or null.
+  AtomMonomerInfo *getMonomerInfo() const
+    requires(!std::is_const_v<Mol>)
+  {
+    return mol().getAtomMonomerInfo(descriptor());
+  }
+  void setMonomerInfo(std::unique_ptr<AtomMonomerInfo> info) const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().setAtomMonomerInfo(descriptor(), std::move(info));
+  }
   //! Sets the atom's map number, clearing it for 0.
   void setAtomMapNum(int mapNum) const
     requires(!std::is_const_v<Mol>)
@@ -979,7 +1073,7 @@ class AtomHandle<Mol>
     mol().getAtom(descriptor()).setImplicitHsFixed(false);
   }
   //! Updates the atom's cached valences.
-  void updatePropertyCache(bool strict) const
+  void updatePropertyCache(bool strict = true) const
     requires(!std::is_const_v<Mol>)
   {
     mol().updateAtomPropertyCache(descriptor(), strict);

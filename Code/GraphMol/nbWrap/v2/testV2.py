@@ -585,6 +585,108 @@ class TestMolOps(unittest.TestCase):
     self.assertEqual((mol.GetNumAtoms(), stripped.GetNumAtoms()), (6, 2))
     self.assertEqual(ChemV2.RemoveHs(mol, ChemV1.RemoveHsParameters()).GetNumAtoms(), 2)
 
+  def test_add_hs_matches_v1(self):
+    molecules = [ChemV1.MolFromSmiles(smiles) for smiles in ("CO", "[CH3]C", "c1cc[nH]c1")]
+    molecules.append(ChemV1.MolFromSequence("AG"))
+    molecules.append(ChemV1.MolFromSmarts("C[#6]C"))
+    molecules[-1].UpdatePropertyCache()
+    for is_3d in (False, True):
+      molecules.append(ChemV1.MolFromSmiles("C[C@H](F)OC=C"))
+      for conformer_id in range(2):
+        conformer = ChemV1.Conformer(6)
+        conformer.Set3D(is_3d)
+        conformer.SetId(conformer_id)
+        for index in range(6):
+          conformer.SetAtomPosition(index, (index, index % 2, conformer_id * index // 3))
+        molecules[-1].AddConformer(conformer)
+    parameters = []
+    for name in ("explicitOnly", "addCoords", "addResidueInfo", "skipQueries"):
+      parameters.append(ChemV2.AddHsParameters())
+      setattr(parameters[-1], name, True)
+    options = [
+      ((), {}),
+      ((True, ), {}),
+      ((False, True, [0], True), {}),
+      ((), {
+        "explicitOnly": True
+      }),
+      ((), {
+        "addCoords": True
+      }),
+      ((), {
+        "addResidueInfo": True
+      }),
+      ((), {
+        "onlyOnAtoms": []
+      }),
+      ((), {
+        "onlyOnAtoms": np.array([1, 0])
+      }),
+      ((ChemV2.AddHsParameters(), (1, )), {}),
+      *(((), {
+        "params": params
+      }) for params in parameters),
+    ]
+
+    def state(mol):
+      atoms = [(atom.GetAtomicNum(), atom.GetTotalNumHs()) for atom in mol.GetAtoms()]
+      residues = []
+      for atom in mol.GetAtoms():
+        info = atom.GetPDBResidueInfo()
+        residues.append(info and (info.GetName(), info.GetSerialNumber(), info.GetResidueName(),
+                                  info.GetResidueNumber(), info.GetChainId()))
+      bonds = [(bond.GetBeginAtomIdx(), bond.GetEndAtomIdx(), bond.GetBondType())
+               for bond in mol.GetBonds()]
+      positions = [(conformer.GetId(), conformer.Is3D(), conformer.GetPositions().round(4).tolist())
+                   for conformer in mol.GetConformers()]
+      return atoms, atom_props(mol), residues, bonds, positions
+
+    for v1 in molecules:
+      mol = ChemV2.Mol(v1)
+      self.assertEqual(ChemV2.NeedsHs(mol=mol), ChemV1.NeedsHs(v1))
+      for args, kwargs in options:
+        with self.subTest(smiles=ChemV1.MolToSmiles(v1), args=args, kwargs=kwargs):
+          actual = ChemV2.AddHs(mol, *args, **kwargs)
+          self.assertEqual(state(actual.ToV1()), state(ChemV1.AddHs(v1, *args, **kwargs)))
+          self.assertEqual(ChemV2.RemoveHs(actual).GetNumAtoms(), mol.GetNumAtoms())
+      self.assertFalse(ChemV2.NeedsHs(ChemV2.AddHs(mol)))
+
+  def test_add_hs_returns_new_mol(self):
+    mol = ChemV2.MolFromSmiles("CO")
+    atom = mol.GetAtomWithIdx(0)
+    with_hs = ChemV2.AddHs(mol)
+    self.assertEqual((mol.GetNumAtoms(), with_hs.GetNumAtoms()), (2, 6))
+    self.assertEqual((atom.GetNumImplicitHs(), with_hs.GetAtomWithIdx(0).GetNumImplicitHs()),
+                     (3, 0))
+
+  def test_add_hs_errors_match_v1(self):
+    v1 = ChemV1.MolFromSmiles("CO")
+    mol = ChemV2.Mol(v1)
+    for atoms in ([2], [-1], ["text"], 1):
+      with self.subTest(atoms=atoms):
+        for args in ((ChemV2.AddHsParameters(), atoms), (False, False, atoms)):
+          expected = outcome(ChemV1.AddHs, v1, *args)
+          self.assertIsInstance(expected, tuple)
+          self.assertEqual(outcome(ChemV2.AddHs, mol, *args), expected)
+
+  def test_set_terminal_atom_coords(self):
+    v1 = ChemV1.AddHs(ChemV1.MolFromSmiles("CO"))
+    conformer = ChemV1.Conformer(6)
+    conformer.SetAtomPosition(1, (1.4, 0, 0))
+    v1.AddConformer(conformer)
+    mol = ChemV2.Mol(v1)
+    for chem, molecule in ((ChemV1, v1), (ChemV2, mol)):
+      self.assertIsNone(chem.SetTerminalAtomCoords(mol=molecule, idx=5, otherIdx=1))
+    expected = v1.GetConformer().GetPositions()
+    self.assertTrue(expected[5].any())
+    np.testing.assert_allclose(mol.GetConformer().GetPositions(), expected)
+    for args, message in (((9, 0), "Range Error"), ((5, 9), "Range Error"), ((0, 1),
+                                                                             "bad atom degree"),
+                          ((5, 0), "no bond between atoms"), ((5, 5), "degenerate atoms")):
+      with self.subTest(args=args):
+        with self.assertRaisesRegex(RuntimeError, message):
+          ChemV2.SetTerminalAtomCoords(mol, *args)
+
   def test_failures_raise_v1_exceptions(self):
     bad_ring = ChemV2.Mol(ChemV1.MolFromSmiles("c1cccc1", sanitize=False))
     with self.assertRaisesRegex(ChemV1.KekulizeException, "Can't kekulize mol"):

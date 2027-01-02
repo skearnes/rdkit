@@ -36,28 +36,27 @@ using Shared::MolHandle;
 
 // Local utility functionality:
 namespace {
-Atom *getAtomNeighborNot(ROMol *mol, const Atom *atom, const Atom *other) {
-  PRECONDITION(mol, "bad molecule");
+template <class Mol>
+AtomHandle<Mol> getAtomNeighborNot(MolHandle<Mol> mol, AtomHandle<Mol> atom,
+                                   AtomHandle<Mol> other) {
   PRECONDITION(atom, "bad atom");
   PRECONDITION(atom->getDegree() > 1, "bad degree");
   PRECONDITION(other, "bad atom");
-  Atom *res = nullptr;
+  AtomHandle<Mol> res = nullptr;
 
-  ROMol::ADJ_ITER nbrIdx, endNbrs;
-  boost::tie(nbrIdx, endNbrs) = mol->getAtomNeighbors(atom);
-  while (nbrIdx != endNbrs) {
-    if (*nbrIdx != other->getIdx()) {
-      res = mol->getAtomWithIdx(*nbrIdx);
+  for (auto nbr : mol.atomNeighbors(atom)) {
+    if (nbr->getIdx() != other->getIdx()) {
+      res = nbr;
       break;
     }
-    ++nbrIdx;
   }
 
   POSTCONDITION(res, "no neighbor found");
   return res;
 }
 
-void AssignHsResidueInfo(RWMol &mol) {
+template <class Mol>
+void AssignHsResidueInfo(MolHandle<Mol> mol) {
   int max_serial = 0;
   unsigned int stopIdx = mol.getNumAtoms();
   for (unsigned int aidx = 0; aidx < stopIdx; ++aidx) {
@@ -72,28 +71,25 @@ void AssignHsResidueInfo(RWMol &mol) {
   AtomPDBResidueInfo *current_info = nullptr;
   int current_h_id = 0;
   for (unsigned int aidx = 0; aidx < stopIdx; ++aidx) {
-    Atom *newAt = mol.getAtomWithIdx(aidx);
+    auto newAt = mol.getAtomWithIdx(aidx);
     auto *info = (AtomPDBResidueInfo *)(newAt->getMonomerInfo());
     if (info && info->getMonomerType() == AtomMonomerInfo::PDBRESIDUE) {
-      ROMol::ADJ_ITER begin, end;
-      boost::tie(begin, end) = mol.getAtomNeighbors(newAt);
-      while (begin != end) {
-        if (mol.getAtomWithIdx(*begin)->getAtomicNum() == 1) {
-          // Make all Hs unique - increment id even for existing
-          ++current_h_id;
-          // skip if hydrogen already has PDB info
-          auto *h_info = (AtomPDBResidueInfo *)mol.getAtomWithIdx(*begin)
-                             ->getMonomerInfo();
-          if (h_info &&
-              h_info->getMonomerType() == AtomMonomerInfo::PDBRESIDUE) {
-            continue;
-          }
+      for (auto nbr : mol.atomNeighbors(newAt)) {
+        if (nbr->getAtomicNum() == 1) {
           // the hydrogens have unique names on residue basis (H1, H2, ...)
           if (!current_info ||
               current_info->getResidueNumber() != info->getResidueNumber() ||
               current_info->getChainId() != info->getChainId()) {
-            current_h_id = 1;
+            current_h_id = 0;
             current_info = info;
+          }
+          // Make all Hs unique - increment id even for existing
+          ++current_h_id;
+          // skip if hydrogen already has PDB info
+          auto *h_info = (AtomPDBResidueInfo *)nbr->getMonomerInfo();
+          if (h_info &&
+              h_info->getMonomerType() == AtomMonomerInfo::PDBRESIDUE) {
+            continue;
           }
           std::string h_label = std::to_string(current_h_id);
           if (h_label.length() > 3) {
@@ -105,15 +101,13 @@ void AssignHsResidueInfo(RWMol &mol) {
           h_label = "H" + h_label;
           // wrap around id to '3H12'
           h_label = h_label.substr(3, 1) + h_label.substr(0, 3);
-          AtomPDBResidueInfo *newInfo = new AtomPDBResidueInfo(
+          nbr->setMonomerInfo(std::make_unique<AtomPDBResidueInfo>(
               h_label, max_serial, "", info->getResidueName(),
               info->getResidueNumber(), info->getChainId(), "", 1.0, 0.0,
-              info->getIsHeteroAtom());
-          mol.getAtomWithIdx(*begin)->setMonomerInfo(newInfo);
+              info->getIsHeteroAtom()));
 
           ++max_serial;
         }
-        ++begin;
       }
     }
   }
@@ -241,16 +235,17 @@ RDGeom::Point3D pickBisector(const RDGeom::Point3D &nbr1Vect,
 }
 }  // namespace
 
-void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
+template <class Mol>
+void setTerminalAtomCoords(MolHandle<Mol> mol, unsigned int idx,
                            unsigned int otherIdx) {
   // we will loop over all the coordinates
   PRECONDITION(otherIdx != idx, "degenerate atoms");
-  Atom *atom = mol.getAtomWithIdx(idx);
-  PRECONDITION(mol.getAtomDegree(atom) == 1, "bad atom degree");
-  const Bond *bond = mol.getBondBetweenAtoms(otherIdx, idx);
+  auto atom = mol.getAtomWithIdx(idx);
+  PRECONDITION(atom->getDegree() == 1, "bad atom degree");
+  auto bond = mol.getBondBetweenAtoms(otherIdx, idx);
   PRECONDITION(bond, "no bond between atoms");
 
-  const Atom *otherAtom = mol.getAtomWithIdx(otherIdx);
+  auto otherAtom = mol.getAtomWithIdx(otherIdx);
   double bondLength =
       PeriodicTable::getTable()->getRb0(1) +
       PeriodicTable::getTable()->getRb0(otherAtom->getAtomicNum());
@@ -262,9 +257,7 @@ void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
   RDGeom::Transform3D tform;
   RDGeom::Point3D otherPos, atomPos;
 
-  const Atom *nbr1 = nullptr, *nbr2 = nullptr, *nbr3 = nullptr;
-  const Bond *nbrBond;
-  ROMol::ADJ_ITER nbrIdx, endNbrs;
+  AtomHandle<Mol> nbr1 = nullptr, nbr2 = nullptr, nbr3 = nullptr;
 
   switch (otherAtom->getDegree()) {
     case 1:
@@ -273,7 +266,7 @@ void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
       // --------------------------------------------------------------------------
       // loop over the conformations and set the coordinates
       for (auto cfi = mol.beginConformers(); cfi != mol.endConformers();
-           cfi++) {
+           ++cfi) {
         if ((*cfi)->is3D()) {
           dirVect.z = 1;
         } else {
@@ -289,7 +282,7 @@ void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
       // --------------------------------------------------------------------------
       //  One other neighbor:
       // --------------------------------------------------------------------------
-      nbr1 = getAtomNeighborNot(&mol, otherAtom, atom);
+      nbr1 = getAtomNeighborNot(mol, otherAtom, atom);
       for (auto cfi = mol.beginConformers(); cfi != mol.endConformers();
            ++cfi) {
         otherPos = (*cfi)->getAtomPos(otherIdx);
@@ -331,11 +324,11 @@ void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
             }
             if (nbr1->getDegree() > 1) {
               // can we use the neighboring atom to establish a perpendicular?
-              nbrBond = mol.getBondBetweenAtoms(otherIdx, nbr1->getIdx());
+              auto nbrBond = mol.getBondBetweenAtoms(otherIdx, nbr1->getIdx());
               if (nbrBond->getIsAromatic() ||
                   nbrBond->getBondType() == Bond::DOUBLE ||
                   nbrBond->getIsConjugated()) {
-                nbr2 = getAtomNeighborNot(&mol, nbr1, otherAtom);
+                nbr2 = getAtomNeighborNot(mol, nbr1, otherAtom);
                 nbr2Vect =
                     nbr1Pos.directionVector((*cfi)->getAtomPos(nbr2->getIdx()));
                 auto crossProd = nbr2Vect.crossProduct(nbr1Vect);
@@ -374,16 +367,14 @@ void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
       // --------------------------------------------------------------------------
       // Two other neighbors:
       // --------------------------------------------------------------------------
-      boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(otherAtom);
-      while (nbrIdx != endNbrs) {
-        if (*nbrIdx != idx) {
+      for (auto nbr : mol.atomNeighbors(otherAtom)) {
+        if (nbr->getIdx() != idx) {
           if (!nbr1) {
-            nbr1 = mol.getAtomWithIdx(*nbrIdx);
+            nbr1 = nbr;
           } else {
-            nbr2 = mol.getAtomWithIdx(*nbrIdx);
+            nbr2 = nbr;
           }
         }
-        ++nbrIdx;
       }
       TEST_ASSERT(nbr1);
       TEST_ASSERT(nbr2);
@@ -452,21 +443,18 @@ void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
       // --------------------------------------------------------------------------
       // Three other neighbors:
       // --------------------------------------------------------------------------
-      boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(otherAtom);
-
       // We're using chiral tag for checking chirality, so we just take the
       // initial order
-      while (nbrIdx != endNbrs) {
-        if (*nbrIdx != idx) {
+      for (auto nbr : mol.atomNeighbors(otherAtom)) {
+        if (nbr->getIdx() != idx) {
           if (!nbr1) {
-            nbr1 = mol.getAtomWithIdx(*nbrIdx);
+            nbr1 = nbr;
           } else if (!nbr2) {
-            nbr2 = mol.getAtomWithIdx(*nbrIdx);
+            nbr2 = nbr;
           } else {
-            nbr3 = mol.getAtomWithIdx(*nbrIdx);
+            nbr3 = nbr;
           }
         }
-        ++nbrIdx;
       }
 
       TEST_ASSERT(nbr1);
@@ -579,13 +567,24 @@ void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
       break;
   }
 }
+void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
+                           unsigned int otherIdx) {
+  setTerminalAtomCoords(MolHandle(mol), idx, otherIdx);
+}
+void setTerminalAtomCoords(RDMol &mol, unsigned int idx,
+                           unsigned int otherIdx) {
+  URANGE_CHECK(idx, mol.getNumAtoms());
+  URANGE_CHECK(otherIdx, mol.getNumAtoms());
+  setTerminalAtomCoords(MolHandle(mol), idx, otherIdx);
+}
 
 namespace {
-bool isQueryAtom(const RWMol &mol, const Atom &atom) {
+template <class Mol>
+bool isQueryAtom(MolHandle<Mol> mol, AtomHandle<Mol> atom) {
   if (atom.hasQuery()) {
     return true;
   }
-  for (const auto bnd : mol.atomBonds(&atom)) {
+  for (const auto bnd : mol.atomBonds(atom)) {
     if (bnd->hasQuery()) {
       return true;
     }
@@ -593,7 +592,8 @@ bool isQueryAtom(const RWMol &mol, const Atom &atom) {
   return false;
 }
 }  // namespace
-void addHs(RWMol &mol, const AddHsParameters &params,
+template <class Mol>
+void addHs(MolHandle<Mol> mol, const AddHsParameters &params,
            const UINT_VECT *onlyOnAtoms) {
   // when we hit each atom, clear its computed properties
   // NOTE: it is essential that we not clear the ring info in the
@@ -619,7 +619,7 @@ void addHs(RWMol &mol, const AddHsParameters &params,
     numExplicitHs[at->getIdx()] = at->getNumExplicitHs();
     numImplicitHs[at->getIdx()] = at->getNumImplicitHs();
     if (onAtoms[at->getIdx()]) {
-      if (params.skipQueries && isQueryAtom(mol, *at)) {
+      if (params.skipQueries && isQueryAtom(mol, at)) {
         onAtoms.set(at->getIdx(), 0);
         continue;
       }
@@ -634,9 +634,7 @@ void addHs(RWMol &mol, const AddHsParameters &params,
   // loop over the conformations of the molecule and allocate new space
   // for the H locations (need to do this even if we aren't adding coords so
   // that the conformers have the correct number of atoms).
-  for (auto cfi = mol.beginConformers(); cfi != mol.endConformers(); ++cfi) {
-    (*cfi)->reserve(nSize);
-  }
+  mol.reserveConformers(nSize);
 
   unsigned int stopIdx = mol.getNumAtoms();
   for (unsigned int aidx = 0; aidx < stopIdx; ++aidx) {
@@ -644,7 +642,7 @@ void addHs(RWMol &mol, const AddHsParameters &params,
       continue;
     }
 
-    Atom *newAt = mol.getAtomWithIdx(aidx);
+    auto newAt = mol.getAtomWithIdx(aidx);
 
     std::vector<unsigned int> isoHs;
     if (newAt->getPropIfPresent(common_properties::_isotopicHs, isoHs)) {
@@ -652,11 +650,10 @@ void addHs(RWMol &mol, const AddHsParameters &params,
     }
     std::vector<unsigned int>::const_iterator isoH = isoHs.begin();
     unsigned int newIdx;
-    newAt->clearComputedProps();
     // always convert explicit Hs
     unsigned int onumexpl = numExplicitHs[aidx];
     for (unsigned int i = 0; i < onumexpl; i++) {
-      newIdx = mol.addAtom(new Atom(1), false, true);
+      newIdx = mol.addAtom(1);
       mol.addBond(aidx, newIdx, Bond::SINGLE);
       auto hAtom = mol.getAtomWithIdx(newIdx);
       hAtom->updatePropertyCache();
@@ -668,13 +665,15 @@ void addHs(RWMol &mol, const AddHsParameters &params,
         ++isoH;
       }
     }
-    // clear the local property
-    newAt->setNumExplicitHs(0);
+    // clear the local property, leaving a computed count computed
+    if (onumexpl) {
+      newAt->setNumExplicitHs(0);
+    }
 
     if (!params.explicitOnly) {
       // take care of implicits
       for (unsigned int i = 0; i < numImplicitHs[aidx]; i++) {
-        newIdx = mol.addAtom(new Atom(1), false, true);
+        newIdx = mol.addAtom(1);
         mol.addBond(aidx, newIdx, Bond::SINGLE);
         // set the isImplicit label so that we can strip these back
         // off later if need be.
@@ -702,6 +701,19 @@ void addHs(RWMol &mol, const AddHsParameters &params,
   if (params.addResidueInfo) {
     AssignHsResidueInfo(mol);
   }
+}
+void addHs(RWMol &mol, const AddHsParameters &params,
+           const UINT_VECT *onlyOnAtoms) {
+  addHs(MolHandle(mol), params, onlyOnAtoms);
+}
+void addHs(RDMol &mol, const AddHsParameters &params,
+           const UINT_VECT *onlyOnAtoms) {
+  if (onlyOnAtoms) {
+    for (const auto atomIdx : *onlyOnAtoms) {
+      URANGE_CHECK(atomIdx, mol.getNumAtoms());
+    }
+  }
+  addHs(MolHandle(mol), params, onlyOnAtoms);
 }
 
 namespace {
@@ -1669,7 +1681,8 @@ ROMol *mergeQueryHs(const ROMol &mol, bool mergeUnmappedOnly,
   return static_cast<ROMol *>(res);
 };
 
-bool needsHs(const ROMol &mol) {
+template <class Mol>
+bool needsHs(MolHandle<Mol> mol) {
   for (const auto atom : mol.atoms()) {
     bool includeNeighbors = false;
     if (atom->getTotalNumHs(includeNeighbors)) {
@@ -1678,6 +1691,8 @@ bool needsHs(const ROMol &mol) {
   }
   return false;
 }
+bool needsHs(const ROMol &mol) { return needsHs(MolHandle(mol)); }
+bool needsHs(const RDMol &mol) { return needsHs(MolHandle(mol)); }
 
 std::pair<bool, bool> hasQueryHs(const ROMol &mol) {
   bool queryHs = false;

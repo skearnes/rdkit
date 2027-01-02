@@ -220,6 +220,14 @@ struct RDKIT_GRAPHMOL_EXPORT AddHsParameters {
  */
 RDKIT_GRAPHMOL_EXPORT void addHs(RWMol &mol, const AddHsParameters &params,
                                  const UINT_VECT *onlyOnAtoms = nullptr);
+//! \overload
+/*!
+  An RDMol atom has one hydrogen count, computed or fixed. A fixed count is what
+  \c explicitOnly adds, and the hydrogens of a computed count get the property
+  common_properties::isImplicit.
+*/
+RDKIT_GRAPHMOL_EXPORT void addHs(RDMol &mol, const AddHsParameters &params,
+                                 const UINT_VECT *onlyOnAtoms = nullptr);
 
 //! adds Hs to a molecule as explicit Atoms
 /*!
@@ -281,6 +289,13 @@ inline void addHs(RWMol &mol, bool explicitOnly = false, bool addCoords = false,
   AddHsParameters ps{explicitOnly, addCoords, addResidueInfo};
   addHs(mol, ps, onlyOnAtoms);
 }
+//! \overload
+inline void addHs(RDMol &mol, bool explicitOnly = false, bool addCoords = false,
+                  const UINT_VECT *onlyOnAtoms = nullptr,
+                  bool addResidueInfo = false) {
+  AddHsParameters ps{explicitOnly, addCoords, addResidueInfo};
+  addHs(mol, ps, onlyOnAtoms);
+}
 
 //! Sets Cartesian coordinates for a terminal atom.
 //! Useful for growing an atom off a molecule with sensible
@@ -295,6 +310,9 @@ inline void addHs(RWMol &mol, bool explicitOnly = false, bool addCoords = false,
 */
 
 RDKIT_GRAPHMOL_EXPORT void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
+                                                 unsigned int otherIdx);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void setTerminalAtomCoords(RDMol &mol, unsigned int idx,
                                                  unsigned int otherIdx);
 
 //! returns a copy of a molecule with hydrogens removed
@@ -1484,6 +1502,8 @@ RDKIT_GRAPHMOL_EXPORT unsigned getNumAtomsWithDistinctProperty(
 
 //! returns whether or not a molecule needs to have Hs added to it.
 RDKIT_GRAPHMOL_EXPORT bool needsHs(const ROMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT bool needsHs(const RDMol &mol);
 
 //! \brief Replaces haptic bond with explicit dative bonds.
 /*!
