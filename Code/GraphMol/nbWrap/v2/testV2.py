@@ -4801,5 +4801,191 @@ class TestThreads(unittest.TestCase):
       logger.removeHandler(handler)
 
 
+class TestSDWriter(unittest.TestCase):
+
+  def setUp(self):
+    for context in (legacy_stereo(False), rdBase.BlockLogs()):
+      context.__enter__()
+      self.addCleanup(context.__exit__, None, None, None)
+
+  def with_properties(self):
+    """Returns a v1 molecule with each kind of property, and its v2 copy."""
+    v1 = with_conformers("CCO", [0, 3])
+    v1.SetProp("_Name", "ethanol")
+    v1.SetProp("text", "caf\u00e9")
+    v1.SetProp("two lines", "a\nb")
+    v1.SetProp("blank line", "a\n\nb")
+    v1.SetProp("computed", "c", computed=True)
+    v1.SetProp("_private", "p")
+    v1.SetIntProp("int", -3)
+    v1.SetDoubleProp("double", 0.1)
+    v1.SetBoolProp("bool", True)
+    return v1, ChemV2.Mol(v1)
+
+  def test_text_matches_v1(self):
+    for label, v1, mol in mol_block_writing_mols() + [("properties", *self.with_properties())]:
+      for args, kwargs in (((), {}), ((-1, False, True, 4), {}), ((), dict(kekulize=False)),
+                           ((), dict(force_v3000=True)), ((), dict(molid=0)), ((), dict(confId=3))):
+        with self.subTest(mol=label, args=args, kwargs=kwargs):
+          self.assertEqual(written(ChemV2.SDWriter.GetText, mol, *args, **kwargs),
+                           written(ChemV1.SDWriter.GetText, v1, *args, **kwargs))
+
+  def write_all(self, writer, mols):
+    """Writes the molecules with each setting."""
+    for mol in mols:
+      writer.write(mol)
+    writer.write(mols[-1], 3)
+    writer.write(mol=mols[-1], confId=3)
+    writer.SetForceV3000(True)
+    writer.SetKekulize(False)
+    for props in (("int", "missing", "_Name"), ["computed"], []):
+      writer.SetProps(props)
+      writer.write(mols[-1])
+
+  def test_files_match_v1(self):
+    inputs = [(v1, mol) for _, v1, mol in mol_block_writing_mols()] + [self.with_properties()]
+    texts = []
+    for chem, mols in zip((ChemV1, ChemV2), zip(*inputs)):
+      file = io.StringIO()
+      with tempfile.TemporaryDirectory() as directory:
+        path = pathlib.Path(directory, "test.sdf")
+        for target in (str(path), path, file):
+          with chem.SDWriter(target) as writer:
+            self.write_all(writer, mols)
+            self.assertEqual(writer.NumMols(), len(mols) + 5)
+          texts.append(file.getvalue() if target is file else path.read_text(encoding="utf-8"))
+        compressed = os.path.join(directory, "test.sdf.gz")
+        with gzip.open(compressed, "wt", encoding="utf-8") as zipped:
+          with chem.SDWriter(zipped) as writer:
+            self.write_all(writer, mols)
+        with gzip.open(compressed, "rt", encoding="utf-8") as zipped:
+          texts.append(zipped.read())
+    self.assertEqual(texts[0].count("$$$$"), len(inputs) + 5)
+    for text in texts[1:]:
+      self.assertEqual(text, texts[0])
+
+  def test_written_records_read_back(self):
+    _, mol = self.with_properties()
+    file = io.StringIO()
+    with ChemV2.SDWriter(file) as writer:
+      writer.write(mol)
+    supplier = ChemV2.SDMolSupplier()
+    supplier.SetData(file.getvalue())
+    read, = supplier
+    self.assertEqual(ChemV2.MolToSmiles(read), "CCO")
+    for name in ("_Name", "text", "two lines", "int"):
+      self.assertEqual(read.GetProp(name), mol.GetProp(name))
+
+  def test_settings(self):
+    writer = ChemV2.SDWriter(io.StringIO())
+    self.assertEqual((writer.GetForceV3000(), writer.GetKekulize(), writer.NumMols()),
+                     (False, True, 0))
+    writer.SetForceV3000(True)
+    writer.SetKekulize(False)
+    self.assertEqual((writer.GetForceV3000(), writer.GetKekulize()), (True, False))
+
+  def test_opening(self):
+    with self.assertRaisesRegex(OSError, "Bad output file /missing/test.sdf"):
+      ChemV2.SDWriter("/missing/test.sdf")
+    for file in (io.BytesIO(), 5):
+      with self.subTest(file=file):
+        with self.assertRaisesRegex(ValueError, "Need a text mode file object"):
+          ChemV2.SDWriter(file)
+    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+      ChemV2.SDWriter(None)
+
+  def test_closing(self):
+    _, mol = self.with_properties()
+    file = io.StringIO()
+    writer = ChemV2.SDWriter(file)
+    with writer as opened:
+      self.assertIs(opened, writer)
+      opened.write(mol)
+    writer.close()
+    self.assertFalse(file.closed)
+    self.assertEqual(writer.NumMols(), 1)
+    for call in (writer.flush, lambda: writer.write(mol)):
+      with self.assertRaisesRegex(RuntimeError, "no output stream"):
+        call()
+    self.assertEqual(file.getvalue(), ChemV2.SDWriter.GetText(mol, molid=0))
+
+  def test_flushing(self):
+    _, mol = self.with_properties()
+    expected = ChemV2.SDWriter.GetText(mol, molid=0)
+    with tempfile.TemporaryDirectory() as directory:
+      path = pathlib.Path(directory, "test.sdf")
+      with ChemV2.SDWriter(path) as writer:
+        writer.write(mol)
+        writer.flush()
+        self.assertEqual(path.read_text(encoding="utf-8"), expected)
+      with open(path, "w", encoding="utf-8") as file:
+        writer = ChemV2.SDWriter(file)
+        writer.write(mol)
+        writer.flush()
+        self.assertEqual(path.read_text(encoding="utf-8"), expected)
+
+  def test_molecules_that_cannot_be_written(self):
+    _, mol = self.with_properties()
+    file = io.StringIO()
+    writer = ChemV2.SDWriter(file)
+    writer.write(mol)
+    with self.assertRaisesRegex(ValueError, "the molecule needs a conformer"):
+      writer.write(ChemV2.MolFromSmiles("CC"))
+    with self.assertRaisesRegex(ValueError, "Can.t find conformation with ID: 9"):
+      writer.write(mol, confId=9)
+    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+      writer.write(ChemV1.MolFromSmiles("CC"))
+    writer.write(mol)
+    self.assertEqual(writer.NumMols(), 2)
+    self.assertEqual(file.getvalue(),
+                     "".join(ChemV2.SDWriter.GetText(mol, molid=molid) for molid in range(2)))
+
+  def test_error_in_python_file_raises(self):
+
+    class Failing(io.StringIO):
+      """Fails to write its second record."""
+
+      def write(self, text):
+        if self.tell() and not self.failed:
+          self.failed = True
+          raise OSError("disk failure")
+        return super().write(text)
+
+    _, mol = self.with_properties()
+    file = Failing()
+    file.failed = False
+    writer = ChemV2.SDWriter(file)
+    writer.write(mol)
+    with self.assertRaisesRegex(OSError, "disk failure"):
+      writer.write(mol)
+    writer.write(mol)
+    self.assertEqual(file.getvalue(),
+                     "".join(ChemV2.SDWriter.GetText(mol, molid=molid) for molid in (0, 2)))
+
+  def test_threads_share_a_writer(self):
+    count = 200
+    mols = []
+    for i in range(count):
+      mol = ChemV2.Mol(with_conformers("CCO", [0]))
+      mol.SetIntProp("number", i)
+      mols.append(mol)
+    with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(4) as pool:
+      path = os.path.join(directory, "test.sdf")
+      with gzip.open(path + ".gz", "wt") as zipped:
+        for target in (path, zipped):
+          with ChemV2.SDWriter(target) as writer:
+            list(pool.map(writer.write, mols))
+            self.assertEqual(writer.NumMols(), count)
+      with open(path) as file, gzip.open(path + ".gz", "rt") as zipped:
+        for source in (file, zipped):
+          records = source.read().split("$$$$\n")
+          self.assertEqual(records.pop(), "")
+          numbers = set()
+          for i, record in enumerate(records):
+            self.assertIn(f">  <number>  ({i + 1}) \n", record)
+            numbers.add(int(record.splitlines()[-2]))
+          self.assertEqual(numbers, set(range(count)))
+
+
 if __name__ == "__main__":
   unittest.main()
