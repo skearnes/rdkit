@@ -13,6 +13,7 @@
 #include <array>
 #include <RDGeneral/types.h>
 #include <GraphMol/QueryAtom.h>
+#include <GraphMol/RDMolAccess.h>
 #include <boost/range/iterator_range.hpp>
 #include <boost/dynamic_bitset.hpp>
 #include <boost/algorithm/string.hpp>
@@ -896,11 +897,14 @@ bool isAtomAromatic(const Atom *a) {
 
 namespace QueryOps {
 namespace {
-void completeQueryAndChildren(Atom::QUERYATOM_QUERY *query, Atom *tgt,
-                              unsigned int magicVal) {
+//! \c Target is the atom type the query takes, a pointer or RDMol's handle.
+template <class Target>
+void completeQueryAndChildren(Queries::Query<int, Target, true> *query,
+                              Target tgt, unsigned int magicVal) {
   PRECONDITION(query, "no query");
   PRECONDITION(tgt, "no atom");
-  auto eqQuery = dynamic_cast<ATOM_EQUALS_QUERY *>(query);
+  auto eqQuery =
+      dynamic_cast<Queries::EqualityQuery<int, Target, true> *>(query);
   if (eqQuery) {
     if (static_cast<unsigned int>(eqQuery->getVal()) == magicVal) {
       int tgtVal = eqQuery->getDataFunc()(tgt);
@@ -917,7 +921,15 @@ void completeMolQueries(RWMol *mol, unsigned int magicVal) {
   PRECONDITION(mol, "bad molecule");
   for (auto atom : mol->atoms()) {
     if (atom->hasQuery()) {
-      completeQueryAndChildren(atom->getQuery(), atom, magicVal);
+      completeQueryAndChildren<Atom const *>(atom->getQuery(), atom, magicVal);
+    }
+  }
+}
+void completeMolQueries(RDMol *mol, unsigned int magicVal) {
+  PRECONDITION(mol, "bad molecule");
+  for (const auto atom : Shared::MolHandle<const RDMol>(*mol).atoms()) {
+    if (auto query = mol->getAtomQuery(atom->getIdx())) {
+      completeQueryAndChildren(query, atom, magicVal);
     }
   }
 }

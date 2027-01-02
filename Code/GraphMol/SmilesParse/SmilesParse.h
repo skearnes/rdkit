@@ -74,14 +74,6 @@ RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::RWMol> MolFromSmarts(
     const std::string &sma,
     const SmartsParserParams &params = SmartsParserParams());
 
-namespace detail {
-//! MolFromSmiles without the stereo perception it runs when \c params sets
-//! sanitize or removeHs, so the molecule has no _StereochemDone.
-RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::RWMol>
-MolFromSmilesWithoutStereoPerception(const std::string &smi,
-                                     const SmilesParserParams &params);
-}  // namespace detail
-
 RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::Atom> AtomFromSmiles(
     const std::string &smi);
 RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::Bond> BondFromSmiles(
@@ -92,10 +84,10 @@ RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::Atom> AtomFromSmarts(
 RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::Bond> BondFromSmarts(
     const std::string &sma);
 
-//! Parses a SMILES into an RDMol, with MolFromSmiles and then toRDMol.
+//! Parses a SMILES into an RDMol.
 /*!
-  Parses as ROMol's MolFromSmiles does, but perceives stereo with RDMol's
-  assignStereochemistry, which has no legacy mode.
+  Parses as MolFromSmiles does, but removes hydrogens, sanitizes, and perceives
+  stereo with RDMol's functions, which have no legacy modes.
 
   Returns null for a SMILES syntax error. A CXSMILES error or a failed
   sanitization throws as it does for MolFromSmiles.
@@ -116,10 +108,16 @@ RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDMol> RDMolFromSmarts(
     const SmartsParserParams &params = SmartsParserParams());
 
 namespace detail {
-//! Converts a molecule from ROMol's MolFromSmilesWithoutStereoPerception,
-//! parsed with \c params, and perceives its stereo as RDMolFromSmiles does.
-RDKIT_SMILESPARSE_EXPORT RDMol
-rdmolFromParsedSmiles(const RWMol &mol, const SmilesParserParams &params);
+//! \name The steps of RDMolFromSmiles before and after toRDMol
+//! @{
+
+//! MolFromSmiles without what finishParsedSmiles does.
+RDKIT_SMILESPARSE_EXPORT std::unique_ptr<RDKit::RWMol> parseUnsanitizedSmiles(
+    const std::string &smi, const SmilesParserParams &params);
+//! Removes hydrogens, sanitizes, and perceives stereo, as \c params says.
+RDKIT_SMILESPARSE_EXPORT void finishParsedSmiles(
+    RDMol &mol, const SmilesParserParams &params);
+//! @}
 }  // namespace detail
 
 }  // namespace SmilesParse

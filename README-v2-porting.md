@@ -33,7 +33,7 @@ Code that needs both versions names each. `rdkit.V1` is another name for `rdkit`
 
 ## Molecules
 
-`ChemV2.MolFromSmiles` parses with v1's parser, converts, and perceives stereo without legacy mode, whatever `ChemV1.SetUseLegacyStereoPerception` says. `ChemV2.Mol` converts a `ChemV1.Mol` or copies a `ChemV2.Mol`, and `ToV1()` returns a new `ChemV1.Mol`. Atoms and bonds bind part of v1's getters, under v1's names:
+`ChemV2.MolFromSmiles` parses with v1's parser, converts, and then sanitizes and perceives stereo without legacy modes, whatever `ChemV1.SetUseLegacyRingFinding` and `ChemV1.SetUseLegacyStereoPerception` say. `ChemV2.Mol` converts a `ChemV1.Mol` or copies a `ChemV2.Mol`, and `ToV1()` returns a new `ChemV1.Mol`. Atoms and bonds bind part of v1's getters, under v1's names:
 
 ```pycon
 >>> mol = ChemV2.MolFromSmiles("c1ccccc1O")

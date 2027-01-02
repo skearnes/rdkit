@@ -106,9 +106,9 @@ These are times per molecule for 300 molecules from `Code/Bench/data` (`rings_2`
 
 Pickling had its own version from the start. `RDMol`'s format follows its arrays, and neither type reads the other's pickles, so the two share only the code for queries, monomer information, and property values. An `RDMol` takes 1.3 µs to write and 1.4 µs to read, against 4.9 and 5.1 µs for an `ROMol`, with the same molecules, machine, and date as above, at skearnes/rdkit#190.
 
-### Candidates
+### Parsing
 
-- **Building molecules.** `RDMolFromSmiles` parses into an `ROMol` and converts it. Copying a molecule shows what the layout saves: 0.6 µs and 34 allocations for an `RDMol`, against 5.4 µs and 364 for an `ROMol`.
+`RDMolFromSmiles` parses into an `ROMol`, converts it, and then removes hydrogens, sanitizes, and perceives stereo on the `RDMol`. Parsing takes 8.8 µs and converting 1.0, of 52.7 in all, so a grammar that built an `RDMol` directly could save only part of those 9.8 µs. Finding ring families and ranking atoms take about a fifth of the time each, and their bodies are shared. These are for the same molecules, machine, and date as above, at skearnes/rdkit#193.
 
 ## Rules, and what checks them
 

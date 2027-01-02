@@ -71,7 +71,7 @@ Bugs found in v1 along the way are filed as issues on the fork.
 
 `rdkit.V1` is another name for `rdkit`, for code that uses both versions: `rdkit.V1.Chem` is `rdkit.Chem`, the same module. Code that says `rdkit.V1` will keep its meaning if `rdkit.Chem` becomes v2. Compared with v1, where `ChemV1` is `rdkit.V1.Chem` and `ChemV2` is `rdkit.V2.Chem`:
 
-- **Molecules come from v1's parser.** `ChemV2.MolFromSmiles` parses as `ChemV1.MolFromSmiles` does, but perceives stereo with v2, which has no legacy mode. `ChemV2.Mol(mol)` converts a `ChemV1.Mol`, and `ToV1()` converts back.
+- **Molecules come from v1's parser.** `ChemV2.MolFromSmiles` parses as `ChemV1.MolFromSmiles` does, but sanitizes and perceives stereo with v2, which has no legacy modes. `ChemV2.Mol(mol)` converts a `ChemV1.Mol`, and `ToV1()` converts back.
 - **One hydrogen count.** `GetNumImplicitHs()` counts every hydrogen outside the graph, and `GetNumExplicitHs` and `GetNoImplicit` are gone.
 - **Atoms and bonds are handles.** A `ChemV2.Atom` or `ChemV2.Bond` holds its molecule and an index, so it keeps the molecule alive, and two handles to the same atom or bond compare equal. `IsInRing` raises until the rings are found, where v1 finds them, and `GetRingInfo()` returns a copy that later ring finding leaves as it was.
 - **v1's types.** Enums, parameter classes, fingerprints, and exceptions are v1's Python types. Each v2 module exports the ones it uses, so `ChemV2.BondType` is `ChemV1.BondType`.

@@ -48,9 +48,9 @@ using Replacements = std::map<std::string, std::string>;
 //! Parses \c smiles as RDMolFromSmiles does, or returns null where v1's
 //! Python MolFromSmiles returns None.
 /*!
-  v1's binding returns None whenever the parse fails or raises. Converting
-  is outside that, so an error in it raises. This repeats RDMolFromSmiles to
-  keep the two failures apart, since v1's parse can itself throw
+  v1's binding returns None whenever the parse or the sanitization fails or
+  raises. Converting is outside that, so an error in it raises. This repeats
+  RDMolFromSmiles to keep the failures apart, since the parse can itself throw
   ValueErrorException for a CXSMILES error.
 */
 MolHolder *molFromSmiles(const std::string &smiles,
@@ -58,16 +58,20 @@ MolHolder *molFromSmiles(const std::string &smiles,
   nb::gil_scoped_release release;
   std::unique_ptr<RWMol> mol;
   try {
-    mol = v2::SmilesParse::detail::MolFromSmilesWithoutStereoPerception(smiles,
-                                                                        params);
+    mol = v2::SmilesParse::detail::parseUnsanitizedSmiles(smiles, params);
   } catch (...) {
     return nullptr;
   }
   if (!mol) {
     return nullptr;
   }
-  return new MolHolder(
-      v2::SmilesParse::detail::rdmolFromParsedSmiles(*mol, params));
+  RDMol converted = toRDMol(*mol);
+  try {
+    v2::SmilesParse::detail::finishParsedSmiles(converted, params);
+  } catch (...) {
+    return nullptr;
+  }
+  return new MolHolder(std::move(converted));
 }
 
 //! v1's Python SmilesParserParams as the parameters MolFromSmiles takes.
@@ -92,8 +96,9 @@ const char *molFromSmilesDoc =
 
 Takes v1's MolFromSmiles arguments: a Chem.SmilesParserParams, or sanitize
 and replacements. The SMILES is parsed as v1's MolFromSmiles parses it, so the
-result is None wherever v1's is, but the stereo is perceived without legacy
-mode, whatever v1's SetUseLegacyStereoPerception says.)DOC";
+result is None wherever v1's is, but the rings and the stereo are found without
+legacy modes, whatever v1's SetUseLegacyRingFinding and
+SetUseLegacyStereoPerception say.)DOC";
 
 void defineSmiles(nb::module_ &m) {
   m.def(

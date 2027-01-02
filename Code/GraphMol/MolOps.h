@@ -14,6 +14,7 @@
 #include <vector>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/smart_ptr.hpp>
@@ -1365,9 +1366,17 @@ RDKIT_GRAPHMOL_EXPORT void detectBondStereochemistry(ROMol &mol,
 //! Sets bond directions based on double bond stereochemistry
 RDKIT_GRAPHMOL_EXPORT void setDoubleBondNeighborDirections(
     ROMol &mol, const Conformer *conf = nullptr);
+//! \overload
+//! \c confId is the ID of the conformer to use, or the first for a negative
+//! one; without it, the directions come from the bonds' stereo.
+RDKIT_GRAPHMOL_EXPORT void setDoubleBondNeighborDirections(
+    RDMol &mol, std::optional<int> confId = std::nullopt);
 //! removes directions from single bonds. The property _UnknownStereo will be
 //! set on wiggly bonds
 RDKIT_GRAPHMOL_EXPORT void clearSingleBondDirFlags(ROMol &mol,
+                                                   bool onlyWedgeFlags = false);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void clearSingleBondDirFlags(RDMol &mol,
                                                    bool onlyWedgeFlags = false);
 
 //! removes directions from all bonds. The property _UnknownStereo will be set
