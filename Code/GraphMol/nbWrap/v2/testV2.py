@@ -1403,12 +1403,48 @@ class TestStereoGroups(unittest.TestCase):
     self.assertEqual(created.GetAtoms()[0].GetSymbol(), "O")
 
 
-# Mol files with data, superatom, multiple, and copolymer substance groups.
-SUBSTANCE_GROUP_MOL_FILES = [
-  ("FileParsers", "test_data", "testSubstanceGroupsSample_V3000.mol"),
-  ("test_data", "sgroups_copolymer.mol"),
-  ("test_data", "sgroups_and_remove_atoms_3.mol"),
-]
+# A mol block whose substance groups together have each field.
+SUBSTANCE_GROUP_MOL_BLOCK = """
+     RDKit          2D
+
+  0  0  0  0  0  0  0  0  0  0999 V3000
+M  V30 BEGIN CTAB
+M  V30 COUNTS 6 5 3 0 0
+M  V30 BEGIN ATOM
+M  V30 1 C 0.000000 0.000000 0.000000 0
+M  V30 2 C 1.299038 0.750000 0.000000 0
+M  V30 3 C 2.598076 -0.000000 0.000000 0
+M  V30 4 C 3.897114 0.750000 0.000000 0
+M  V30 5 C 5.196152 -0.000000 0.000000 0
+M  V30 6 C 6.495191 0.750000 0.000000 0
+M  V30 END ATOM
+M  V30 BEGIN BOND
+M  V30 1 1 1 2
+M  V30 2 1 2 3
+M  V30 3 1 3 4
+M  V30 4 1 4 5
+M  V30 5 1 5 6
+M  V30 END BOND
+M  V30 BEGIN SGROUP
+M  V30 1 MUL 0 ATOMS=(3 1 2 3) XBONDS=(1 3) CBONDS=(2 1 2) PATOMS=(3 1 2 3) -
+M  V30 SUBTYPE=BLO MULT=n CONNECT=HH COMPNO=7 -
+M  V30 BRKXYZ=(9 1.0000 3.0000 0 5.0000 7.0000 0 0 0 0) BRKXYZ=(9 2.0000 4.000-
+M  V30 0 0 6.0000 8.0000 0 0 0 0) ESTATE=E CSTATE=(1 3) CLASS=DNA -
+M  V30 SAP=(3 1 aidx XX) BRKTYP=PAREN
+M  V30 2 SUP 0 ATOMS=(3 4 5 6) XBONDS=(1 3) CBONDS=(2 4 5) PATOMS=(3 4 5 6) -
+M  V30 PARENT=1 LABEL="TEST LABEL" CSTATE=(4 3 3.0000 4.0000 0) -
+M  V30 SAP=(3 4 0 YY)
+M  V30 3 DAT 0 FIELDNAME="SAMPLE FIELD NAME" FIELDINFO="SAMPLE FIELD INFO" -
+M  V30 FIELDDISP="SAMPLE FIELD DISP" QUERYTYPE=PQ QUERYOP="SAMPLE QUERY OP" -
+M  V30 FIELDDATA="SAMPLE DATA FIELD 1" FIELDDATA="SAMPLE DATA FIELD 2" FIELDDA-
+M  V30 TA="SAMPLE DATA FIELD 3"
+M  V30 END SGROUP
+M  V30 END CTAB
+M  END
+"""
+
+# Mol files in Code/GraphMol/test_data with copolymer, repeating unit, and superatom groups.
+SUBSTANCE_GROUP_MOL_FILES = ["sgroups_copolymer.mol", "sgroups_and_remove_atoms_3.mol"]
 
 
 def substance_group_state(group):
@@ -1426,11 +1462,14 @@ def substance_group_state(group):
 
 class TestSubstanceGroups(unittest.TestCase):
 
-  def read(self, parts=SUBSTANCE_GROUP_MOL_FILES[0]):
-    """Returns a v1 molecule with substance groups and a v2 copy."""
-    v1 = ChemV1.RWMol(
-      ChemV1.MolFromMolFile(os.path.join(RDConfig.RDBaseDir, "Code", "GraphMol", *parts)))
-    return v1, ChemV2.Mol(v1)
+  def read(self, file_name=None):
+    """Returns a v1 molecule from the file, or from SUBSTANCE_GROUP_MOL_BLOCK, and a v2 copy."""
+    if file_name is None:
+      v1 = ChemV1.MolFromMolBlock(SUBSTANCE_GROUP_MOL_BLOCK)
+    else:
+      v1 = ChemV1.MolFromMolFile(
+        os.path.join(RDConfig.RDBaseDir, "Code", "GraphMol", "test_data", file_name))
+    return ChemV1.RWMol(v1), ChemV2.Mol(v1)
 
   def assert_same_groups(self, v1, mol):
     self.assertEqual([substance_group_state(group) for group in ChemV2.GetMolSubstanceGroups(mol)],
@@ -1448,9 +1487,9 @@ class TestSubstanceGroups(unittest.TestCase):
     self.assertEqual(ChemV2.GetMolSubstanceGroups(other), [])
 
   def test_groups_match_v1(self):
-    for parts in SUBSTANCE_GROUP_MOL_FILES:
-      with self.subTest(file=parts[-1]):
-        v1, mol = self.read(parts)
+    for file_name in (None, *SUBSTANCE_GROUP_MOL_FILES):
+      with self.subTest(file=file_name):
+        v1, mol = self.read(file_name)
         self.assert_same_groups(v1, mol)
         self.assert_same_groups(mol.ToV1(), mol)
         for index, copied in enumerate(ChemV2.GetMolSubstanceGroups(mol)):
@@ -1664,7 +1703,7 @@ class TestSubstanceGroups(unittest.TestCase):
       ChemV2.AddMolSubstanceGroup(ChemV2.MolFromSmiles("C.C"), group)
 
   def test_removals(self):
-    v1, mol = self.read(SUBSTANCE_GROUP_MOL_FILES[2])
+    v1, mol = self.read("sgroups_and_remove_atoms_3.mol")
     ChemV1.CreateMolDataSubstanceGroup(v1, "name", "value").SetAtoms([0])
     ChemV2.CreateMolDataSubstanceGroup(mol, "name", "value").SetAtoms([0])
     first, second = (ChemV2.GetMolSubstanceGroupWithIdx(mol, index) for index in range(2))
