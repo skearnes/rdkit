@@ -191,7 +191,7 @@ jobs:
           sudo sed -i '/\.ec2\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
           cat /etc/apt/apt-mirrors.txt
           sudo apt-get update
-          sudo apt-get install -y ninja-build ccache catch2 libboost-dev \
+          sudo apt-get install -y ninja-build ccache libboost-dev \
             libboost-iostreams-dev libboost-serialization-dev
           echo "JOB_START_TIMESTAMP=$(date +%s)" >> "$GITHUB_ENV"
       # ThreadSanitizer cannot place its shadow memory under the runner
@@ -206,6 +206,10 @@ jobs:
           key: ccache-rdkit-v2-tsan-${{ github.sha }}
           restore-keys: |
             ccache-rdkit-v2-tsan-
+      # CMake finds no Catch2, so it builds one with ThreadSanitizer. The
+      # libraries under test call the copies of std::shared_ptr's functions in
+      # Catch2's library, and without instrumentation there ThreadSanitizer
+      # misses their atomics and reports races that are not real.
       # Warnings are the rdmol job's to check, so -Werror stays off here.
       - name: Configure
         env:
