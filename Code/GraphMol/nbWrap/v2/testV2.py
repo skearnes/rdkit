@@ -4689,10 +4689,12 @@ class TestSDWriter(unittest.TestCase):
   def test_opening(self):
     with self.assertRaisesRegex(OSError, "Bad output file /missing/test.sdf"):
       ChemV2.SDWriter("/missing/test.sdf")
-    for file in (io.BytesIO(), 5, None):
+    for file in (io.BytesIO(), 5):
       with self.subTest(file=file):
         with self.assertRaisesRegex(ValueError, "Need a text mode file object"):
           ChemV2.SDWriter(file)
+    with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
+      ChemV2.SDWriter(None)
 
   def test_closing(self):
     _, mol = self.with_properties()
@@ -4729,9 +4731,9 @@ class TestSDWriter(unittest.TestCase):
     file = io.StringIO()
     writer = ChemV2.SDWriter(file)
     writer.write(mol)
-    with self.assertRaisesRegex(ValueError, "no conformer"):
+    with self.assertRaisesRegex(ValueError, "the molecule needs a conformer"):
       writer.write(ChemV2.MolFromSmiles("CC"))
-    with self.assertRaisesRegex(ValueError, "Bad Conformer Id"):
+    with self.assertRaisesRegex(ValueError, "Can.t find conformation with ID: 9"):
       writer.write(mol, confId=9)
     with self.assertRaisesRegex(TypeError, "incompatible function arguments"):
       writer.write(ChemV1.MolFromSmiles("CC"))
