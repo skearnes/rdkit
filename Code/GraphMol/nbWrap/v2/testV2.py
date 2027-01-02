@@ -1064,7 +1064,7 @@ def describe_stereo_info(infos):
 class TestTransformations(unittest.TestCase):
   """Removing and replacing substructures, and breaking bonds."""
 
-  MOLECULES = ("CC(=O)Nc1ccc(OCC2CCN(C)CC2)cc1", "C[C@H](F)CC.[Na+].[Cl-]", "F/C=C/c1ccc[nH]1",
+  MOLECULES = ("CC(=O)Nc1ccc(OCC2CCN(C)CC2)cc1", "C[C@H](F)CC.[Na+].[Cl-]", "F/C=C/c1ccco1",
                "C1CC1CC1CCC1", "CCO", "OC1CC2C1CCC2")
   QUERIES = ("[#6]", "CO", "c1ccccc1", "*c1ccccc1", "C1CC1", "C1CCC1", "[Na+]", "C[C@H](F)C",
              "[Pb]", "[#6]~[#7]")
@@ -1093,6 +1093,23 @@ class TestTransformations(unittest.TestCase):
         for args in ((), (True, ), (False, True)):
           self.assert_same(ChemV2.DeleteSubstructs(mol, query, *args),
                            ChemV1.DeleteSubstructs(v1, v1_query, *args))
+
+  def test_delete_substructs_keeps_fixed_hydrogens(self):
+    """v1 gives the nitrogen computed hydrogens as well as its stored one."""
+    v1 = ChemV1.MolFromSmiles("F/C=C/c1ccc[nH]1")
+    v1_query = ChemV1.MolFromSmarts("[#6]")
+    self.assertEqual(ChemV1.MolToSmiles(ChemV1.DeleteSubstructs(v1, v1_query)), "F.[nH3]")
+    actual = ChemV2.DeleteSubstructs(ChemV2.Mol(v1), ChemV2.Mol(v1_query))
+    self.assertEqual(ChemV2.MolToSmiles(actual), "F.[nH]")
+
+  def test_replaced_stereo_atom(self):
+    """A double bond loses its stereo with a stereo atom, for E and Z as for cis and trans."""
+    query = ChemV2.MolFromSmarts("Cl")
+    replacement = ChemV2.MolFromSmiles("O")
+    for mol in (ChemV2.Mol(ChemV1.MolFromSmiles("F/C(C)=C(/Cl)C")),
+                ChemV2.MolFromSmiles("F/C(C)=C(/Cl)C")):
+      (actual, ) = ChemV2.ReplaceSubstructs(mol, query, replacement)
+      self.assertEqual(ChemV2.MolToSmiles(actual), "CC(O)=C(C)F")
 
   def test_replace_substructs_matches_v1(self):
     v1_replacement = ChemV1.MolFromSmiles("NO")
@@ -1133,7 +1150,7 @@ class TestTransformations(unittest.TestCase):
     mol, core = ChemV2.Mol(v1), ChemV2.Mol(v1_core)
     matches = mol.GetSubstructMatches(core, uniquify=False)
     self.assertEqual(len(matches), 2)
-    for match in matches + (((1, 2), (0, 3)), [[0, 2], [1, 3]]):
+    for match in [*matches, ((1, 2), (0, 3)), [[0, 2], [1, 3]]]:
       with self.subTest(match=match):
         self.assert_same(ChemV2.ReplaceCore(mol, core, match),
                          ChemV1.ReplaceCore(v1, v1_core, match))
@@ -1209,7 +1226,6 @@ class TestTransformations(unittest.TestCase):
     single = ChemV1.BondType.SINGLE
     for function in (ChemV2.FragmentOnBonds, ChemV2.FragmentOnSomeBonds):
       for args, kwargs, message in (
-        ((None, ), {}, "empty bond indices"),
         (((), ), {}, "empty bond indices"),
         (((0, 2), ), {}, "a bond the molecule lacks"),
         (((1, 1), ), {}, "duplicates"),

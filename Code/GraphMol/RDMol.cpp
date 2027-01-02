@@ -2214,7 +2214,7 @@ void RDMol::batchRemoveBonds(const boost::dynamic_bitset<> &removed) {
   const std::vector<uint32_t> newIndices =
       indicesAfterRemoving(removed, removedIndices);
 
-  // A remaining bond loses its stereo atoms, and the cis or trans stereo that
+  // A remaining bond loses its stereo atoms, and the double bond stereo that
   // needs them, when one of them is the far end of a removed bond.
   for (uint32_t bondIndex : removedIndices) {
     const uint32_t startAtom = getBond(bondIndex).beginAtomIdx;
@@ -2231,8 +2231,8 @@ void RDMol::batchRemoveBonds(const boost::dynamic_bitset<> &removed) {
           clearBondStereoAtoms(*bondIterator);
           BondData &oBondData = getBond(*bondIterator);
           const BondEnums::BondStereo stereo = oBondData.getStereo();
-          if (stereo == BondEnums::BondStereo::STEREOCIS ||
-              stereo == BondEnums::BondStereo::STEREOTRANS) {
+          if (stereo >= BondEnums::BondStereo::STEREOZ &&
+              stereo <= BondEnums::BondStereo::STEREOTRANS) {
             oBondData.setStereo(BondEnums::BondStereo::STEREONONE);
           }
         }

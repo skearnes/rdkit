@@ -750,6 +750,18 @@ void removeInBatch(RWMol &mol, const Removal &removal) {
   mol.commitBatchEdit();
 }
 
+//! Clears E and Z from bonds without stereo atoms. When ROMol removes a stereo
+//! atom, it clears only cis and trans.
+void clearLabelsWithoutAtoms(ROMol &mol) {
+  for (auto bond : mol.bonds()) {
+    if ((bond->getStereo() == Bond::STEREOE ||
+         bond->getStereo() == Bond::STEREOZ) &&
+        bond->getStereoAtoms().empty()) {
+      bond->setStereo(Bond::STEREONONE);
+    }
+  }
+}
+
 //! Every \c step'th index below \c count, from \c offset.
 std::vector<uint32_t> every(uint32_t count, uint32_t step, uint32_t offset) {
   std::vector<uint32_t> result;
@@ -908,6 +920,7 @@ TEST_CASE("Removing atoms and bonds matches ROMol") {
         INFO("in a batch edit");
         RWMol expected(*mol);
         removeInBatch(expected, removal);
+        clearLabelsWithoutAtoms(expected);
         RDMol actual(original);
         removeInBatch(actual, removal);
         checkSame(expected, actual);
@@ -916,6 +929,7 @@ TEST_CASE("Removing atoms and bonds matches ROMol") {
         INFO("one call at a time, clearProps " << clearProps);
         RWMol expected(*mol);
         removeOneAtATime(expected, removal, clearProps);
+        clearLabelsWithoutAtoms(expected);
         if (!removal.first.empty()) {
           // RDMol resets its ring information whenever it removes an atom;
           // ROMol keeps it, unrenumbered, after removing an atom with no bonds.
@@ -927,6 +941,23 @@ TEST_CASE("Removing atoms and bonds matches ROMol") {
       }
     }
   }
+}
+
+TEST_CASE("Removing a double bond's stereo atom clears its stereo") {
+  // Legacy perception labels the bond Z or E, and the other one cis or trans.
+  const bool legacy = GENERATE(true, false);
+  UseLegacyStereoPerceptionFixture useLegacy(legacy);
+  const std::unique_ptr<RWMol> mol(SmilesToMol("FC=CBr.F/C(Cl)=C/Br"));
+  REQUIRE(mol);
+  RDMol rdmol = toRDMol(*mol);
+  const auto bondIdx = mol->getBondBetweenAtoms(5, 7)->getIdx();
+  const auto stereo = rdmol.getBond(bondIdx).getStereo();
+  CHECK(stereo > BondEnums::BondStereo::STEREOANY);
+  CHECK((stereo < BondEnums::BondStereo::STEREOCIS) == legacy);
+  rdmol.removeBond(mol->getBondBetweenAtoms(7, 8)->getIdx());
+  CHECK(rdmol.getBond(bondIdx).getStereo() ==
+        BondEnums::BondStereo::STEREONONE);
+  CHECK(!rdmol.getBond(bondIdx).hasStereoAtoms());
 }
 
 TEST_CASE("Removing a conformer keeps the others in order, as ROMol does") {
