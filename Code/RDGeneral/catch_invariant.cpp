@@ -32,9 +32,15 @@ void checkFailure(const std::function<void()> &check, int line,
     CHECK(error.getExpression() == expression);
     CHECK(error.getFile() == std::string(__FILE__));
     CHECK(error.getLine() == line);
-    CHECK(error.toString().starts_with(prefix + "\n" + message + "\n"));
-    CHECK(log.str().find("\n\n****\n" + error.toString() + "****\n") !=
-          std::string::npos);
+    // A stack trace follows the description in builds that have one, and it
+    // depends on where toString is called.
+    const std::string description =
+        prefix + "\n" + message + "\nViolation occurred on line " +
+        std::to_string(line) + " in file " + __FILE__ +
+        "\nFailed Expression: " + expression + "\n";
+    CHECK(error.toString().starts_with(description));
+    CHECK(log.str().find("\n\n****\n" + description) != std::string::npos);
+    CHECK(log.str().ends_with("****\n\n"));
   }
   rdErrorLog->ClearTee();
   rdErrorLog->df_enabled = wasEnabled;
