@@ -617,6 +617,30 @@ class TestThreads(ReactionTestCase):
     # None is lost to another thread's Initialize.
     self.assertEqual(rxn.GetNumAgentTemplates(), numThreads * numAgents)
 
+  def test_threads_remove_templates(self):
+    numThreads, numAgents = 8, 1000
+    for keep in (True, False):
+      with self.subTest(keep=keep):
+        rxn = rdChemReactionsV2.ReactionFromSmarts(AMIDE)
+
+        def work(i):
+          removed = []
+          for _ in range(numAgents):
+            if i % 2:
+              rxn.AddAgentTemplate(ChemV2.MolFromSmiles("CCO"))
+            else:
+              rxn.RemoveAgentTemplates(removed if keep else None)
+          return removed
+
+        with ThreadPoolExecutor(numThreads) as pool:
+          removed = [mol for mols in pool.map(work, range(numThreads)) for mol in mols]
+        rxn.RemoveAgentTemplates(removed)
+        self.assertEqual(rxn.GetNumAgentTemplates(), 0)
+        if keep:
+          # Each agent is removed once.
+          self.assertEqual(len(removed), numThreads // 2 * numAgents)
+          self.assertEqual(len(set(map(id, removed))), len(removed))
+
   def test_a_template_as_a_reactant(self):
     rxn = rdChemReactionsV2.ReactionFromSmarts("[C:1]Cl>>[C:1]")
     template = rxn.GetReactantTemplate(0)

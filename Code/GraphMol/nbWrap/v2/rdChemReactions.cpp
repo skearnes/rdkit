@@ -152,12 +152,15 @@ template <class F>
 void changeReaction(ReactionHolder &self, F &&f) {
   while (true) {
     const auto numChanges = self.numChanges;
+    // Keeps the templates that f removes until their locks are released.
+    const auto before = share(self);
     auto rxn = share(self);
-    writeMols(holdersOf(rxn), {},
+    writeMols(holdersOf(before), {},
               [&](const std::vector<RDMol *> &,
                   const std::vector<const RDMol *> &) { f(rxn); });
     if (self.numChanges == numChanges) {
-      toChange(self) = std::move(rxn);
+      // Swapped, so that the old templates are let go once self is whole.
+      std::swap(toChange(self), rxn);
       return;
     }
   }
