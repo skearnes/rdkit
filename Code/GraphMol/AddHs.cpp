@@ -573,8 +573,6 @@ void setTerminalAtomCoords(ROMol &mol, unsigned int idx,
 }
 void setTerminalAtomCoords(RDMol &mol, unsigned int idx,
                            unsigned int otherIdx) {
-  URANGE_CHECK(idx, mol.getNumAtoms());
-  URANGE_CHECK(otherIdx, mol.getNumAtoms());
   setTerminalAtomCoords(MolHandle(mol), idx, otherIdx);
 }
 

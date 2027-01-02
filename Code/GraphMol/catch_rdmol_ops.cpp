@@ -3425,7 +3425,7 @@ TEST_CASE("addHs without parameters takes ROMol's arguments") {
         8);
 }
 
-TEST_CASE("addHs rejects an atom that the molecule does not have") {
+TEST_CASE("addHs rejects atoms that the molecule does not have") {
   const auto parsed = parse("CO");
   REQUIRE(parsed);
   RDMol mol = toRDMol(*parsed);
@@ -3433,23 +3433,39 @@ TEST_CASE("addHs rejects an atom that the molecule does not have") {
   CHECK_THROWS_AS(MolOps::addHs(mol, AddHsParameters(), &atoms),
                   Invar::Invariant);
   CHECK(mol.getNumAtoms() == 2);
+  CHECK_THROWS_AS(MolOps::setTerminalAtomCoords(mol, 2, 0), Invar::Invariant);
+  CHECK_THROWS_AS(MolOps::setTerminalAtomCoords(mol, 0, 2), Invar::Invariant);
 }
 
 TEST_CASE("addHs keeps the residue information of a hydrogen that has it") {
   const auto check = [](auto mol, auto infoOf) {
+    const auto hydrogens = [&mol, &infoOf] {
+      std::vector<std::string> res;
+      for (unsigned int i = 3; i < mol.getNumAtoms(); ++i) {
+        const auto info =
+            dynamic_cast<const AtomPDBResidueInfo *>(infoOf(mol, i));
+        REQUIRE(info);
+        res.push_back(info->getName() +
+                      std::to_string(info->getSerialNumber()) + " in " +
+                      std::to_string(info->getResidueNumber()));
+      }
+      return res;
+    };
     const std::vector<unsigned int> first = {0};
     MolOps::addHs(mol, {.addResidueInfo = true}, &first);
-    REQUIRE(mol.getNumAtoms() == 5);
-    const std::string name = infoOf(mol, 2)->getName();
+    std::vector<std::string> expected = {" H1 3 in 1", " H2 4 in 1",
+                                         " H3 5 in 1"};
+    CHECK(hydrogens() == expected);
     MolOps::addHs(mol, {.addResidueInfo = true});
-    REQUIRE(mol.getNumAtoms() == 8);
-    CHECK(infoOf(mol, 2)->getName() == name);
-    CHECK(name == " H1 ");
-    CHECK(infoOf(mol, 7)->getName() == " H6 ");
+    expected.insert(expected.end(), {" H4 5 in 1", " H5 6 in 1", " H1 7 in 2",
+                                     " H2 8 in 2", " H3 9 in 2"});
+    CHECK(hydrogens() == expected);
   };
-  RWMol mol(*parse("CC"));
+  RWMol mol(*parse("CCC"));
   for (const auto atom : mol.atoms()) {
-    atom->setMonomerInfo(new AtomPDBResidueInfo(" C  ", 0, "", "UNK", 1));
+    const int serial = atom->getIdx() + 1;
+    atom->setMonomerInfo(
+        new AtomPDBResidueInfo(" C  ", serial, "", "UNK", serial == 3 ? 2 : 1));
   }
   SECTION("ROMol") {
     check(RWMol(mol), [](const RWMol &m, unsigned int atomIdx) {
