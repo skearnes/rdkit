@@ -291,19 +291,34 @@ class MolHandle<Mol> {
     return conf->getAtomPos(atomIdx);
   }
 
-  //! \name The conformers, to change, as iterators to pointers
+  //! \name The conformers, to change unless the molecule is const, as
+  //! iterators to pointers
   //! @{
-  auto beginConformers() const
-    requires(!std::is_const_v<Mol>)
-  {
-    return mol().beginConformers();
-  }
-  auto endConformers() const
-    requires(!std::is_const_v<Mol>)
-  {
-    return mol().endConformers();
-  }
+  auto beginConformers() const { return mol().beginConformers(); }
+  auto endConformers() const { return mol().endConformers(); }
   //! @}
+  //! The first conformer with the ID, to change. Throws ConformerException if
+  //! there is no such conformer.
+  Conformer *editableConformer(unsigned int confId) const
+    requires(!std::is_const_v<Mol>)
+  {
+    return &mol().getConformer(static_cast<int>(confId));
+  }
+  //! Adds a conformer with every atom at the origin.
+  Conformer *addConformer(unsigned int confId, bool is3D) const
+    requires(!std::is_const_v<Mol>)
+  {
+    auto *conf = new Conformer(mol().getNumAtoms());
+    conf->setId(confId);
+    conf->set3D(is3D);
+    mol().addConformer(conf, false);
+    return conf;
+  }
+  void clearConformers() const
+    requires(!std::is_const_v<Mol>)
+  {
+    mol().clearConformers();
+  }
   //! Allocates space for the positions of \c numAtoms atoms.
   void reserveConformers(unsigned int numAtoms) const
     requires(!std::is_const_v<Mol>)
@@ -495,6 +510,13 @@ class MolHandle<Mol> {
     requires(isEditable)
   {
     mol().addBond(beginAtomIdx, endAtomIdx, type);
+  }
+  //! Removes the bond between two atoms, if there is one. In a batch edit,
+  //! marks it for removal.
+  void removeBond(unsigned int beginAtomIdx, unsigned int endAtomIdx) const
+    requires(isEditable)
+  {
+    mol().removeBond(beginAtomIdx, endAtomIdx);
   }
   //! Removes the atom and its bonds.
   void removeAtom(AtomDescriptor atom, bool clearProps) const
@@ -699,6 +721,11 @@ class AtomHandle<Mol>
   }
 
   // Mutators.
+  void setAtomicNum(unsigned int atomicNum) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setAtomicNum(atomicNum);
+  }
   void setIsAromatic(bool aromatic) const
     requires(!std::is_const_v<Mol>)
   {
