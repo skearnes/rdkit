@@ -2121,6 +2121,12 @@ void checkSameResult(ROMol *expected, const RDMol *actual) {
       atom->setNoImplicit(true);
       atom->updatePropertyCache(false);
     }
+    // The dummy atom that replaces an atom with stored hydrogens has none, a
+    // count that stays fixed for RDMol.
+    if (!atom->getAtomicNum() && atom->getIdx() < actual->getNumAtoms() &&
+        actual->getAtom(atom->getIdx()).getImplicitHsFixed()) {
+      atom->setNoImplicit(true);
+    }
   }
   checkSame(*expected, *actual);
 }
@@ -2258,6 +2264,11 @@ TEST_CASE("Murcko scaffolds match ROMol's") {
   for (const auto &[name, mol] : transformationInputs()) {
     INFO(name);
     const RDMol rdmol = toRDMol(*mol);
+    if (!mol->getRingInfo()->isInitialized()) {
+      CHECK_THROWS_AS(MurckoDecompose(*mol), Invar::Invariant);
+      CHECK_THROWS_AS(MurckoDecompose(rdmol), Invar::Invariant);
+      continue;
+    }
     const std::string before = pickleOf(rdmol);
     const std::unique_ptr<ROMol> expected(MurckoDecompose(*mol));
     const auto actual = MurckoDecompose(rdmol);
