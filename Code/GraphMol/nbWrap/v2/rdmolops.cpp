@@ -478,6 +478,45 @@ void defineGenericGroups(nb::module_ &m) {
       "from CXSMILES atom labels and from substance groups, both of which "
       "are removed once read. Searches use them if "
       "Chem.SubstructMatchParameters has useGenericMatchers set.");
+  m.def(
+      "ConvertGenericQueriesToSubstanceGroups",
+      [](MolHolder &holder) {
+        writeMol(holder, [](RDMol &mol) {
+          GenericGroups::convertGenericQueriesToSubstanceGroups(mol);
+        });
+      },
+      "mol"_a,
+      "Turns the generic groups that SetGenericQueriesFromProperties gave to "
+      "atoms back into substance groups, in place, as v1's "
+      "ConvertGenericQueriesToSubstanceGroups does.");
+}
+
+//! Returns an adjusted copy of a molecule. params is a copy, which another
+//! Python thread cannot change while the GIL is released.
+template <void (*Adjust)(RDMol &, const MolOps::AdjustQueryParameters *)>
+MolHolder *adjustedCopy(
+    MolHolder &holder,
+    const std::optional<MolOps::AdjustQueryParameters> params) {
+  return changedCopy(holder, [&params](RDMol &mol) {
+    Adjust(mol, params ? &*params : nullptr);
+  });
+}
+
+void defineQueryAdjustments(nb::module_ &m) {
+  m.def("AdjustQueryProperties", &adjustedCopy<&MolOps::adjustQueryProperties>,
+        "mol"_a, "params"_a = nb::none(), nb::rv_policy::take_ownership,
+        "Returns a copy of the molecule whose atoms and bonds have queries "
+        "that match more or fewer molecules, as v1's AdjustQueryProperties "
+        "does.\n\n"
+        "params, an AdjustQueryParameters, says what to adjust. By default the "
+        "copy's aromaticity is perceived, its dummy atoms match any atom, and "
+        "its ring atoms match only atoms of the same degree.");
+  m.def("AdjustQueryPropertiesWithGenericGroups",
+        &adjustedCopy<&GenericGroups::adjustQueryPropertiesWithGenericGroups>,
+        "mol"_a, "params"_a = nb::none(), nb::rv_policy::take_ownership,
+        "Returns the copy that AdjustQueryProperties does, after "
+        "SetGenericQueriesFromProperties, as v1's "
+        "AdjustQueryPropertiesWithGenericGroups does.");
 }
 
 void defineMatrices(nb::module_ &m) {
@@ -969,14 +1008,16 @@ NB_MODULE(rdmolops, m) {
   nb::module_::import_("rdkit.V2.Chem.rdchem");
   RDKit::python::addV1Types(
       m, "rdkit.Chem.rdmolops",
-      {"AddHsParameters", "AromaticityModel", "Bridgehead",
-       "RemoveHsParameters", "SanitizeFlags", "SymmetrizeSSSRAlgorithm"});
+      {"AddHsParameters", "AdjustQueryParameters", "AdjustQueryWhichFlags",
+       "AromaticityModel", "Bridgehead", "RemoveHsParameters", "SanitizeFlags",
+       "SymmetrizeSSSRAlgorithm"});
   RDKit::python::defineSanitization(m);
   RDKit::python::defineRings(m);
   RDKit::python::defineHydrogens(m);
   RDKit::python::defineStereo(m);
   RDKit::python::defineStereoGroupFunctions(m);
   RDKit::python::defineGenericGroups(m);
+  RDKit::python::defineQueryAdjustments(m);
   RDKit::python::defineMatrices(m);
   RDKit::python::defineMoleculeQueries(m);
   RDKit::python::defineFragments(m);

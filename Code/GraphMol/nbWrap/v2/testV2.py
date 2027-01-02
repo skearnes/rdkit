@@ -1254,6 +1254,82 @@ class TestTransformations(unittest.TestCase):
     ChemV2.FragmentOnBRICSBonds(mol)
     self.assertEqual((mol.ToBinary(), query.ToBinary()), before)
 
+
+class TestQueryAdjustments(unittest.TestCase):
+  """Compares the functions that loosen or tighten a query with v1's."""
+
+  SWITCHES = [
+    name for name in dir(ChemV1.AdjustQueryParameters) if name[:2] in ("ad", "ar", "ma", "se", "us")
+  ]
+
+  def parameters(self):
+    """Yields each adjustment alone, with each flag that it takes."""
+    for name in self.SWITCHES:
+      if name.endswith("Flags"):
+        continue
+      flags = [None]
+      if name + "Flags" in self.SWITCHES:
+        flags += [ChemV1.ADJUST_IGNORENONE, ChemV1.ADJUST_IGNORERINGS, ChemV1.ADJUST_IGNOREMAPPED]
+      for flag in flags:
+        params = ChemV1.AdjustQueryParameters.NoAdjustments()
+        setattr(params, name, True)
+        if flag is not None:
+          setattr(params, name + "Flags", flag)
+        yield (name, flag), params
+
+  def assert_same(self, actual, expected):
+    res = actual.ToV1()
+    self.assertEqual(ChemV1.MolToCXSmarts(res), ChemV1.MolToCXSmarts(expected))
+    self.assertEqual(atom_props(res), atom_props(expected))
+
+  def test_adjust_query_properties_matches_v1(self):
+    self.assertEqual(len(self.SWITCHES), 19)
+    for smi in ("*c1ccccc1", "[CH3:1]C1=CC=CC1-c1cccn1C", "C/C=C/C1CC1", "[1*]CC*", "C1CC(F)C1"):
+      v1 = ChemV1.MolFromSmiles(smi, sanitize=False)
+      ChemV1.SanitizeMol(v1)
+      mol = ChemV2.Mol(v1)
+      before = mol.ToBinary()
+      self.assert_same(ChemV2.AdjustQueryProperties(mol), ChemV1.AdjustQueryProperties(v1))
+      for label, params in self.parameters():
+        with self.subTest(smiles=smi, label=label):
+          self.assert_same(ChemV2.AdjustQueryProperties(mol, params),
+                           ChemV1.AdjustQueryProperties(v1, params))
+      self.assertEqual(mol.ToBinary(), before)
+
+  def test_adjusted_query_searches(self):
+    query = ChemV2.AdjustQueryProperties(ChemV2.MolFromSmiles("*c1ccccc1"))
+    matches = [
+      ChemV2.MolFromSmiles(smi).HasSubstructMatch(query)
+      for smi in ("Cc1ccccc1", "Cc1ccccc1C", "c1ccccc1")
+    ]
+    self.assertEqual(matches, [True, False, False])
+
+  def test_errors_match_v1(self):
+    v1 = ChemV1.MolFromSmiles("C1CC1", sanitize=False)
+    params = ChemV1.AdjustQueryParameters.NoAdjustments()
+    params.adjustHeavyDegree = True
+    for function, mol in ((ChemV1.AdjustQueryProperties, v1), (ChemV2.AdjustQueryProperties,
+                                                               ChemV2.Mol(v1))):
+      with self.assertRaisesRegex(RuntimeError, "without preceding call to calcImplicitValence"):
+        function(mol, params)
+
+  def test_generic_groups_match_v1(self):
+    v1 = ChemV1.MolFromSmiles("*C1CCC1* |$ARY_p;;;;;Foo_p$|")
+    mol = ChemV2.Mol(v1)
+    self.assert_same(ChemV2.AdjustQueryPropertiesWithGenericGroups(mol),
+                     ChemV1.AdjustQueryPropertiesWithGenericGroups(v1))
+    for label, params in self.parameters():
+      with self.subTest(label=label):
+        actual = ChemV2.AdjustQueryPropertiesWithGenericGroups(mol, params)
+        expected = ChemV1.AdjustQueryPropertiesWithGenericGroups(v1, params)
+        self.assert_same(actual, expected)
+        ChemV1.ConvertGenericQueriesToSubstanceGroups(expected)
+        ChemV2.ConvertGenericQueriesToSubstanceGroups(actual)
+        self.assert_same(actual, expected)
+        self.assertEqual([(group.GetProp("LABEL"), list(group.GetAtoms()))
+                          for group in ChemV1.GetMolSubstanceGroups(actual.ToV1())], [("ARY", [0])])
+
+
 class TestStereo(unittest.TestCase):
 
   def test_assign_stereochemistry_matches_v1(self):

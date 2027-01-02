@@ -10,7 +10,11 @@
 #include <GraphMol/QueryAtom.h>
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/RDMolAccess.h>
+#include <GraphMol/RDMolQueries.h>
 #include <Query/NullQueryAlgebra.h>
+
+#include <memory>
+#include <utility>
 
 namespace RDKit {
 
@@ -24,9 +28,13 @@ Atom *QueryAtom::copy() const {
   return static_cast<Atom *>(res);
 }
 
-void QueryAtom::expandQuery(QUERYATOM_QUERY *what,
-                            Queries::CompositeQueryType how,
-                            bool maintainOrder) {
+namespace {
+// Target is const Atom * or RDMol::ConstAtomHandle.
+template <class Target>
+void expandQueryImpl(Queries::Query<int, Target, true> *&dp_query,
+                     Queries::Query<int, Target, true> *what,
+                     Queries::CompositeQueryType how, bool maintainOrder) {
+  using Query = Queries::Query<int, Target, true>;
   PRECONDITION(dp_query, "Can't expand empty query");
   bool thisIsNullQuery = dp_query->getDescription() == "AtomNull";
   bool otherIsNullQuery = what->getDescription() == "AtomNull";
@@ -37,19 +45,19 @@ void QueryAtom::expandQuery(QUERYATOM_QUERY *what,
     return;
   }
 
-  QUERYATOM_QUERY *origQ = dp_query;
+  Query *origQ = dp_query;
   std::string descrip;
   switch (how) {
     case Queries::COMPOSITE_AND:
-      dp_query = new ATOM_AND_QUERY;
+      dp_query = new Queries::AndQuery<int, Target, true>;
       descrip = "AtomAnd";
       break;
     case Queries::COMPOSITE_OR:
-      dp_query = new ATOM_OR_QUERY;
+      dp_query = new Queries::OrQuery<int, Target, true>;
       descrip = "AtomOr";
       break;
     case Queries::COMPOSITE_XOR:
-      dp_query = new ATOM_XOR_QUERY;
+      dp_query = new Queries::XOrQuery<int, Target, true>;
       descrip = "AtomXor";
       break;
     default:
@@ -57,12 +65,30 @@ void QueryAtom::expandQuery(QUERYATOM_QUERY *what,
   }
   dp_query->setDescription(descrip);
   if (maintainOrder) {
-    dp_query->addChild(QUERYATOM_QUERY::CHILD_TYPE(origQ));
-    dp_query->addChild(QUERYATOM_QUERY::CHILD_TYPE(what));
+    dp_query->addChild(typename Query::CHILD_TYPE(origQ));
+    dp_query->addChild(typename Query::CHILD_TYPE(what));
   } else {
-    dp_query->addChild(QUERYATOM_QUERY::CHILD_TYPE(what));
-    dp_query->addChild(QUERYATOM_QUERY::CHILD_TYPE(origQ));
+    dp_query->addChild(typename Query::CHILD_TYPE(what));
+    dp_query->addChild(typename Query::CHILD_TYPE(origQ));
   }
+}
+}  // namespace
+
+void QueryAtom::expandQuery(QUERYATOM_QUERY *what,
+                            Queries::CompositeQueryType how,
+                            bool maintainOrder) {
+  expandQueryImpl(dp_query, what, how, maintainOrder);
+}
+void QueryOps::expandAtomQuery(RDMol &mol, unsigned int atomIdx,
+                               std::unique_ptr<RDMol::QUERYATOM_QUERY> what,
+                               Queries::CompositeQueryType how,
+                               bool maintainOrder) {
+  PRECONDITION(what, "no query");
+  const auto *original = std::as_const(mol).getAtomQuery(atomIdx);
+  PRECONDITION(original, "Can't expand empty query");
+  auto *query = original->copy();
+  expandQueryImpl(query, what.release(), how, maintainOrder);
+  mol.setAtomQuery(atomIdx, std::unique_ptr<RDMol::QUERYATOM_QUERY>(query));
 }
 
 namespace {
