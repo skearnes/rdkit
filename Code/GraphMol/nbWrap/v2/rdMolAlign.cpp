@@ -18,6 +18,7 @@
 #include <Numerics/Vector.h>
 #include <RDGeneral/Exceptions.h>
 
+#include <memory>
 #include <vector>
 
 #include "Arrays.h"

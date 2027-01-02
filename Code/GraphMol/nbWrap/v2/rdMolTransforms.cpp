@@ -19,7 +19,6 @@
 #include <RDGeneral/Exceptions.h>
 
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <optional>
 #include <utility>
