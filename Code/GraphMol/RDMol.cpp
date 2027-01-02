@@ -349,10 +349,22 @@ void RDProperties::PropArray::convertToRDValue() {
   d_values = std::move(converted);
 }
 
+namespace {
+void checkForDuplicates(std::vector<uint32_t> indices, const char *typeName) {
+  std::ranges::sort(indices);
+  if (std::ranges::adjacent_find(indices) != indices.end()) {
+    throw ValueErrorException(std::string("Duplicate ") + typeName +
+                              " in StereoGroup");
+  }
+}
+}  // namespace
+
 void StereoGroups::addGroup(StereoGroupType type,
                             const std::vector<uint32_t> &atomIndices,
                             const std::vector<uint32_t> &bondIndices,
                             uint32_t readId) {
+  checkForDuplicates(atomIndices, "atom");
+  checkForDuplicates(bondIndices, "bond");
   const uint32_t currentNumGroups = stereoTypes.size();
   stereoTypes.push_back(type);
   readIds.push_back(readId);
@@ -363,6 +375,15 @@ void StereoGroups::addGroup(StereoGroupType type,
   bondBegins.push_back(bondBegin + bondIndices.size());
   atoms.insert(atoms.end(), atomIndices.begin(), atomIndices.end());
   bonds.insert(bonds.end(), bondIndices.begin(), bondIndices.end());
+}
+
+void StereoGroups::addGroup(const StereoGroups &source, uint32_t groupIndex) {
+  const auto [atomsBegin, atomsEnd] = source.getAtoms(groupIndex);
+  const auto [bondsBegin, bondsEnd] = source.getBonds(groupIndex);
+  const uint32_t writeId = source.getWriteID(groupIndex);
+  addGroup(source.getGroupType(groupIndex), {atomsBegin, atomsEnd},
+           {bondsBegin, bondsEnd}, source.getReadID(groupIndex));
+  writeIds.back() = writeId;
 }
 
 bool StereoGroups::GroupsEq(uint32_t index1, uint32_t index2) {
@@ -2336,7 +2357,27 @@ bool RDMol::hasBondBookmark(int mark) const {
 }
 
 void RDMol::setStereoGroups(std::unique_ptr<StereoGroups> &&groups) {
-  stereoGroups = std::move(groups);
+  if (!groups || std::ranges::count(groups->stereoTypes,
+                                    StereoGroupType::STEREO_ABSOLUTE) <= 1) {
+    stereoGroups = std::move(groups);
+    return;
+  }
+  auto merged = std::make_unique<StereoGroups>();
+  std::vector<uint32_t> absoluteAtoms;
+  std::vector<uint32_t> absoluteBonds;
+  for (uint32_t i = 0; i < groups->getNumGroups(); ++i) {
+    if (groups->getGroupType(i) != StereoGroupType::STEREO_ABSOLUTE) {
+      merged->addGroup(*groups, i);
+      continue;
+    }
+    const auto [atomsBegin, atomsEnd] = groups->getAtoms(i);
+    const auto [bondsBegin, bondsEnd] = groups->getBonds(i);
+    absoluteAtoms.insert(absoluteAtoms.begin(), atomsBegin, atomsEnd);
+    absoluteBonds.insert(absoluteBonds.begin(), bondsBegin, bondsEnd);
+  }
+  merged->addGroup(StereoGroupType::STEREO_ABSOLUTE, absoluteAtoms,
+                   absoluteBonds);
+  stereoGroups = std::move(merged);
 }
 
 void RDMol::setAtomQuery(atomindex_t atomIndex,
