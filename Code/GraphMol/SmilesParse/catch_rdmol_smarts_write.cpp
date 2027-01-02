@@ -153,6 +153,9 @@ const std::vector<std::string> &featureSmarts() {
       "C[C@D3](N)O",
       "[N@@H](C)(F)Cl",
       "C[C@$(C)](F)Cl",
+      // a hydrogen that only the query has
+      "C[P@;H1]1CCCO1",
+      "[P@;H1](F)(Cl)C",
       // the graph
       "C1CCCCC1",
       "C1CC2CC1CC2",
