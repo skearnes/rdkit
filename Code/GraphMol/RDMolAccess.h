@@ -471,6 +471,15 @@ class MolHandle<Mol> {
   std::remove_cvref_t<T> getProp(std::string_view key) const {
     return constMol().template getMolProp<std::remove_cvref_t<T>>(key);
   }
+  //! The molecule's property as a string, converting a value of another type.
+  std::string propString(const std::string &key) const {
+    return constMol().template getMolProp<std::string>(key);
+  }
+  //! The names of the molecule's own properties.
+  STR_VECT getPropList(bool includePrivate = true,
+                       bool includeComputed = true) const {
+    return constMol().getPropList(includePrivate, includeComputed);
+  }
   template <class T>
   void setProp(std::string_view key, const T &value,
                bool computed = false) const
@@ -643,6 +652,8 @@ class MolHandle<Mol> {
   {
     mol().addBond(beginAtomIdx, endAtomIdx,
                   static_cast<BondEnums::BondType>(type));
+    mol().getAtom(beginAtomIdx).clearPropertyCache();
+    mol().getAtom(endAtomIdx).clearPropertyCache();
   }
   //! Removes the bond between two atoms, if there is one. In a batch edit,
   //! marks it for removal.

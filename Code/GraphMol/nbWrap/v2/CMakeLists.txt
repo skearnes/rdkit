@@ -23,6 +23,7 @@ set_target_properties(v2rdmolops PROPERTIES OUTPUT_NAME rdmolops)
 rdkit_nanobind_extension(v2rdmolfiles
                          rdmolfiles.cpp
                          MolSuppliers.cpp
+                         MolWriters.cpp
                          DEST V2/Chem
                          LINK_LIBRARIES FileParsers SmilesParse
                          GraphMol)

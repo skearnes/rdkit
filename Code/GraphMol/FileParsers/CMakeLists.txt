@@ -140,4 +140,4 @@ rdkit_catch_test(multithreadedSupplierCatchTest multithreaded_supplier_catch.cpp
 endif()
 
 rdkit_catch_test(rdmolMolFileWriteCatch catch_rdmol_molfile_write.cpp
-    LINK_LIBRARIES FileParsers Depictor threadsTagCatch)
+    LINK_LIBRARIES FileParsers Depictor threadsTagCatch SHARD_COUNT 4)

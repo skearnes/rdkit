@@ -25,6 +25,8 @@
 #include <GraphMol/test_fixtures.h>
 #include <RDGeneral/Invariant.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <map>
 #include <memory>
@@ -211,14 +213,21 @@ Results compute(const Mol &mol) {
   return res;
 }
 
+//! Whether the values are equal, or both are not a number, which is the surface
+//! area of dummy atoms that are bonded to each other.
+bool sameValue(double value1, double value2) {
+  return value1 == value2 || (std::isnan(value1) && std::isnan(value2));
+}
+
 void checkEqual(const Results &results, const Results &expected) {
   for (const auto &[name, value] : expected.values) {
-    CAPTURE(name);
-    CHECK(results.values.at(name) == value);
+    CAPTURE(name, value, results.values.at(name));
+    CHECK(sameValue(results.values.at(name), value));
   }
   for (const auto &[name, values] : expected.contributions) {
-    CAPTURE(name);
-    CHECK(results.contributions.at(name) == values);
+    CAPTURE(name, values, results.contributions.at(name));
+    CHECK(
+        std::ranges::equal(results.contributions.at(name), values, sameValue));
   }
   CHECK(results.formulas == expected.formulas);
   CHECK(results.crippenTypes == expected.crippenTypes);
@@ -268,8 +277,7 @@ TEST_CASE("Descriptors of an RDMol find what it has not stored") {
       const auto mol = v2::SmilesParse::MolFromSmiles(smiles);
       REQUIRE(mol);
       RDMol rdmol = toRDMol(*mol);
-      MolOps::fastFindRings(rdmol);
-      REQUIRE(!rdmol.getRingInfo().isSssrOrBetter());
+      rdmol.getRingInfo().reset();
       const auto before = pickled(rdmol);
       std::vector<unsigned int> atoms;
       std::vector<unsigned int> expected;
@@ -288,6 +296,9 @@ TEST_CASE("Descriptors of an RDMol find what it has not stored") {
     const auto mol = v2::SmilesParse::MolFromSmiles("C[C@H](F)C(Cl)Br", params);
     REQUIRE(mol);
     MolOps::sanitizeMol(*mol);
+    for (auto atom : mol->atoms()) {
+      atom->clearProp(common_properties::_ChiralityPossible);
+    }
     const RDMol rdmol = toRDMol(*mol);
     REQUIRE(!rdmol.getIsStereochemDone());
     CHECK(numAtomStereoCenters(rdmol) == 2);
