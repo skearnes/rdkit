@@ -10,15 +10,19 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/ndarray.h>
+#include <nanobind/stl/optional.h>
 
 #include <GraphMol/Depictor/DepictUtils.h>
 #include <GraphMol/Depictor/RDDepictor.h>
+#include <GraphMol/MolAlign/nbWrap/BestAlignmentParams.h>
 #include <GraphMol/RDMol.h>
 #include <Geometry/point.h>
 #include <RDGeneral/Exceptions.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <optional>
+#include <vector>
 
 #include "MolHolder.h"
 #include "RandomSeed.h"
@@ -109,6 +113,70 @@ unsigned int compute2DCoordsMimicDistmat(
   });
 }
 
+using RDDepict::ConstrainedDepictionParams;
+
+//! Calls \c draw with the molecule to draw, the reference, and the pattern,
+//! which can be null. One Mol can be several of them. \c draw returns whether
+//! it replaced the conformers that the molecule had, which counts as a removal.
+template <class F>
+void drawToMatch(MolHolder &holder, MolHolder &reference, MolHolder *pattern,
+                 F &&draw) {
+  std::vector<MolHolder *> sources{&reference};
+  if (pattern) {
+    sources.push_back(pattern);
+  }
+  writeMols({&holder}, sources,
+            [&](const std::vector<RDMol *> &targets,
+                const std::vector<const RDMol *> &mols) {
+              RDMol &mol = *targets.front();
+              const bool hadConformers = mol.getNumConformers() > 0;
+              const bool replaced =
+                  draw(mol, *mols.front(), pattern ? mols.back() : nullptr);
+              holder.removals.conformers += hadConformers && replaced;
+            });
+}
+
+nb::tuple matchPattern(MolHolder &holder, MolHolder &reference, int confId,
+                       MolHolder *pattern,
+                       const ConstrainedDepictionParams &params) {
+  MatchVectType match;
+  drawToMatch(holder, reference, pattern,
+              [&](RDMol &mol, const RDMol &ref, const RDMol *query) {
+                match = RDDepict::generateDepictionMatching2DStructure(
+                    mol, ref, confId, query, params);
+                return !params.alignOnly || match.empty();
+              });
+  nb::list res;
+  for (const auto &[referenceAtom, atom] : match) {
+    res.append(nb::make_tuple(referenceAtom, atom));
+  }
+  return nb::tuple(res);
+}
+
+void matchAtomMap(MolHolder &holder, MolHolder &reference,
+                  const nb::object &atomMap, int confId,
+                  const ConstrainedDepictionParams &params) {
+  const auto match = nbTranslateAtomMap(atomMap);
+  if (params.alignOnly && match.empty()) {
+    throw ValueErrorException("alignOnly needs an atomMap with some atoms");
+  }
+  drawToMatch(holder, reference, nullptr,
+              [&](RDMol &mol, const RDMol &ref, const RDMol *) {
+                const auto isIn = [](const RDMol &owner, int atom) {
+                  return atom >= 0 &&
+                         static_cast<unsigned int>(atom) < owner.getNumAtoms();
+                };
+                for (const auto &[referenceAtom, atom] : match) {
+                  if (!isIn(ref, referenceAtom) || !isIn(mol, atom)) {
+                    throw ValueErrorException("atom index out of range");
+                  }
+                }
+                RDDepict::generateDepictionMatching2DStructure(mol, ref, match,
+                                                               confId, params);
+                return !params.alignOnly;
+              });
+}
+
 }  // namespace
 }  // namespace RDKit::python
 
@@ -120,10 +188,10 @@ NB_MODULE(rdDepictor, m) {
       "CoordGen does not draw v2's molecules.";
   // registers v2's Mol
   nb::module_::import_("rdkit.V2.Chem.rdchem");
-  RDKit::python::addV1Types(
-      m, "rdkit.Chem.rdDepictor",
-      {"DepictException", "SetRingSystemTemplates", "AddRingSystemTemplates",
-       "LoadDefaultRingSystemTemplates"});
+  RDKit::python::addV1Types(m, "rdkit.Chem.rdDepictor",
+                            {"ConstrainedDepictionParams", "DepictException",
+                             "SetRingSystemTemplates", "AddRingSystemTemplates",
+                             "LoadDefaultRingSystemTemplates"});
 
   m.def(
       "Compute2DCoords", &RDKit::python::compute2DCoords, "mol"_a,
@@ -183,4 +251,136 @@ Args:
 Raises:
     DepictException: if the molecule cannot be drawn.
     ValueError: if the array's size does not fit the molecule.)DOC");
+
+  using RDDepict::ConstrainedDepictionParams;
+  using OptionalParams = std::optional<ConstrainedDepictionParams>;
+  using RDKit::python::MolHolder;
+  m.def(
+      "GenerateDepictionMatching2DStructure",
+      [](MolHolder &mol, MolHolder &reference, int confId, MolHolder *refPatt,
+         const OptionalParams params) {
+        return RDKit::python::matchPattern(
+            mol, reference, confId, refPatt,
+            params.value_or(ConstrainedDepictionParams()));
+      },
+      "mol"_a, "reference"_a, "confId"_a = -1, "refPatt"_a = nb::none(),
+      "params"_a = nb::none(),
+      R"DOC(Draws a v2 Mol with a part of it placed as in a reference.
+
+Leaves the Mol with one conformer, and returns a tuple of (reference atom,
+molecule atom) pairs for the part that they share. Other Python threads run
+while it works.
+
+Args:
+    mol: the v2 Mol to draw.
+    reference: a v2 Mol with 2D coordinates. It can be mol.
+    confId: the ID of the reference's conformer, or -1 for the first.
+    refPatt: a query for the part that they share. Without one, the whole
+        reference is the query.
+    params: a ConstrainedDepictionParams. By default, the part gets the
+        reference's coordinates, and the rest is drawn around it. With
+        alignOnly, the molecule keeps its drawing, if it has one, which is
+        turned and moved onto the reference.
+
+Raises:
+    DepictException: if there is no match, unless params.acceptFailure is set,
+        which draws the molecule on its own, or if the molecule cannot be
+        drawn.
+    ConformerException: if the reference has no conformer with the ID.)DOC");
+  m.def(
+      "GenerateDepictionMatching2DStructure",
+      [](MolHolder &mol, MolHolder &reference, int confId, MolHolder *refPatt,
+         bool acceptFailure, bool, bool allowRGroups) {
+        ConstrainedDepictionParams params;
+        params.acceptFailure = acceptFailure;
+        params.allowRGroups = allowRGroups;
+        return RDKit::python::matchPattern(mol, reference, confId, refPatt,
+                                           params);
+      },
+      "mol"_a, "reference"_a, "confId"_a = -1, "refPatt"_a = nb::none(),
+      "acceptFailure"_a = false, "forceRDKit"_a = false,
+      "allowRGroups"_a = false,
+      "Takes some of the attributes of ConstrainedDepictionParams as "
+      "arguments.");
+  m.def(
+      "GenerateDepictionMatching2DStructure",
+      [](MolHolder &mol, MolHolder &reference, const nb::object &atomMap,
+         int confId, const OptionalParams params) {
+        RDKit::python::matchAtomMap(
+            mol, reference, atomMap, confId,
+            params.value_or(ConstrainedDepictionParams()));
+      },
+      "mol"_a, "reference"_a, "atomMap"_a, "confId"_a = -1,
+      "params"_a = nb::none(),
+      "Takes the (reference atom, molecule atom) pairs in place of finding "
+      "them, and returns None.");
+  m.def(
+      "GenerateDepictionMatching2DStructure",
+      [](MolHolder &mol, MolHolder &reference, const nb::object &atomMap,
+         int confId, bool) {
+        RDKit::python::matchAtomMap(mol, reference, atomMap, confId,
+                                    ConstrainedDepictionParams());
+      },
+      "mol"_a, "reference"_a, "atomMap"_a, "confId"_a, "forceRDKit"_a,
+      "Takes the pairs as well as forceRDKit, which has no effect.");
+
+  m.def(
+      "GenerateDepictionMatching3DStructure",
+      [](MolHolder &mol, MolHolder &reference, int confId, MolHolder *refPatt,
+         bool acceptFailure, bool forceRDKit) {
+        RDKit::python::drawToMatch(
+            mol, reference, refPatt,
+            [=](RDKit::RDMol &target, const RDKit::RDMol &ref,
+                const RDKit::RDMol *query) {
+              RDDepict::generateDepictionMatching3DStructure(
+                  target, ref, confId, query, acceptFailure, forceRDKit);
+              return true;
+            });
+      },
+      "mol"_a, "reference"_a, "confId"_a = -1, "refPatt"_a = nb::none(),
+      "acceptFailure"_a = false, "forceRDKit"_a = false,
+      R"DOC(Draws a v2 Mol with 2D distances that mimic a reference's in 3D.
+
+Leaves the Mol with one conformer. Other Python threads run while it works.
+
+Args:
+    mol: the v2 Mol to draw.
+    reference: a v2 Mol with 3D coordinates, by default of the same atoms in
+        the same order. It can be mol.
+    confId: the ID of the reference's conformer, or -1 for the first.
+    refPatt: a query for the atoms whose distances count.
+    acceptFailure: draw the molecule on its own if it does not match.
+    forceRDKit: has no effect, as for Compute2DCoords.
+
+Raises:
+    DepictException: if the molecule does not match, unless acceptFailure is
+        set.
+    ConformerException: if the reference has no conformer with the ID.)DOC");
+
+  m.def(
+      "StraightenDepiction",
+      [](MolHolder &holder, int confId, bool minimizeRotation) {
+        RDKit::python::writeMol(holder, [=](RDKit::RDMol &mol) {
+          RDDepict::straightenDepiction(mol, confId, minimizeRotation);
+        });
+      },
+      "mol"_a, "confId"_a = -1, "minimizeRotation"_a = false,
+      "Turns a v2 Mol's drawing in place, so that most bonds are at 30 or 90 "
+      "degrees from the x axis, as v1's StraightenDepiction does.\n\n"
+      "With minimizeRotation, turns it as little as puts most bonds at a "
+      "multiple of 30 degrees.");
+  m.def(
+      "NormalizeDepiction",
+      [](MolHolder &holder, int confId, int canonicalize, double scaleFactor) {
+        return RDKit::python::writeMol(holder, [=](RDKit::RDMol &mol) {
+          return RDDepict::normalizeDepiction(mol, confId, canonicalize,
+                                              scaleFactor);
+        });
+      },
+      "mol"_a, "confId"_a = -1, "canonicalize"_a = 1, "scaleFactor"_a = -1.0,
+      "Centers and scales a v2 Mol's drawing in place, and returns the scale "
+      "factor, as v1's NormalizeDepiction does.\n\n"
+      "canonicalize puts the long axis along x if it is positive, along y if "
+      "it is negative, and leaves it if it is 0. A negative scaleFactor gives "
+      "the most common bond length RDKit's.");
 }

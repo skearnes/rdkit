@@ -921,33 +921,48 @@ void reapplyMolBlockWedging(RDMol &mol, bool allBondTypes, bool verify) {
   reapplyMolBlockWedging(MolHandle(mol), allBondTypes, verify);
 }
 
-void clearMolBlockWedgingInfo(ROMol &mol) {
+template <class Mol>
+void clearMolBlockWedgingInfo(MolHandle<Mol> mol) {
   for (auto b : mol.bonds()) {
     b->clearProp(common_properties::_MolFileBondStereo);
     b->clearProp(common_properties::_MolFileBondCfg);
   }
 }
 
-void invertMolBlockWedgingInfo(ROMol &mol) {
+void clearMolBlockWedgingInfo(ROMol &mol) {
+  clearMolBlockWedgingInfo(MolHandle(mol));
+}
+void clearMolBlockWedgingInfo(RDMol &mol) {
+  clearMolBlockWedgingInfo(MolHandle(mol));
+}
+
+template <class Mol>
+void invertMolBlockWedgingInfo(MolHandle<Mol> mol) {
   for (auto b : mol.bonds()) {
     int bond_dir = -1;
-    if (b->getPropIfPresent<int>(common_properties::_MolFileBondStereo,
-                                 bond_dir)) {
+    if (b->getPropIfPresent(common_properties::_MolFileBondStereo, bond_dir)) {
       if (bond_dir == 1) {
-        b->setProp<int>(common_properties::_MolFileBondStereo, 6);
+        b->setProp(common_properties::_MolFileBondStereo, 6);
       } else if (bond_dir == 6) {
-        b->setProp<int>(common_properties::_MolFileBondStereo, 1);
+        b->setProp(common_properties::_MolFileBondStereo, 1);
       }
     }
     int cfg = -1;
-    if (b->getPropIfPresent<int>(common_properties::_MolFileBondCfg, cfg)) {
+    if (b->getPropIfPresent(common_properties::_MolFileBondCfg, cfg)) {
       if (cfg == 1) {
-        b->setProp<int>(common_properties::_MolFileBondCfg, 3);
+        b->setProp(common_properties::_MolFileBondCfg, 3);
       } else if (cfg == 3) {
-        b->setProp<int>(common_properties::_MolFileBondCfg, 1);
+        b->setProp(common_properties::_MolFileBondCfg, 1);
       }
     }
   }
+}
+
+void invertMolBlockWedgingInfo(ROMol &mol) {
+  invertMolBlockWedgingInfo(MolHandle(mol));
+}
+void invertMolBlockWedgingInfo(RDMol &mol) {
+  invertMolBlockWedgingInfo(MolHandle(mol));
 }
 
 }  // namespace Chirality

@@ -38,14 +38,26 @@ RDKIT_SUBSTRUCTMATCH_EXPORT bool bondCompat(const Bond *b1, const Bond *b2,
 RDKIT_SUBSTRUCTMATCH_EXPORT const MatchVectType &getMostSubstitutedCoreMatch(
     const ROMol &mol, const ROMol &core,
     const std::vector<MatchVectType> &matches);
+//! \overload
+RDKIT_SUBSTRUCTMATCH_EXPORT const MatchVectType &getMostSubstitutedCoreMatch(
+    const RDMol &mol, const RDMol &core,
+    const std::vector<MatchVectType> &matches);
 //! This returns a copy of the passed substruct matches sorted by decreasing
 //! number of non-hydrogen atoms in correspondence of terminal dummy atoms
 RDKIT_SUBSTRUCTMATCH_EXPORT std::vector<MatchVectType>
 sortMatchesByDegreeOfCoreSubstitution(
     const ROMol &mol, const ROMol &core,
     const std::vector<MatchVectType> &matches);
+//! \overload
+RDKIT_SUBSTRUCTMATCH_EXPORT std::vector<MatchVectType>
+sortMatchesByDegreeOfCoreSubstitution(
+    const RDMol &mol, const RDMol &core,
+    const std::vector<MatchVectType> &matches);
 RDKIT_SUBSTRUCTMATCH_EXPORT bool isAtomTerminalRGroupOrQueryHydrogen(
     const Atom *atom);
+//! For an atom of a const ROMol, RWMol, or RDMol, by handle.
+template <class Mol>
+bool isAtomTerminalRGroupOrQueryHydrogen(const Shared::AtomHandle<Mol> &atom);
 
 }  // namespace RDKit
 

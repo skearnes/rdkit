@@ -464,15 +464,27 @@ T rankAtomsByRank(RDKit::Shared::MolHandle<Mol> mol, const T &commAtms,
                   bool ascending = true);
 //! @}
 
+//! \name For a molecule or query of either type
+//! @{
 RDKIT_DEPICTOR_EXPORT bool hasTerminalRGroupOrQueryHydrogen(
     const RDKit::ROMol &query);
+RDKIT_DEPICTOR_EXPORT bool hasTerminalRGroupOrQueryHydrogen(
+    const RDKit::RDMol &query);
 RDKIT_DEPICTOR_EXPORT std::unique_ptr<RDKit::RWMol> prepareTemplateForRGroups(
     RDKit::RWMol &templateMol);
+RDKIT_DEPICTOR_EXPORT std::unique_ptr<RDKit::RDMol> prepareTemplateForRGroups(
+    RDKit::RDMol &templateMol);
 RDKIT_DEPICTOR_EXPORT void reducedToFullMatches(
     const RDKit::ROMol &reducedQuery, const RDKit::ROMol &molHs,
     std::vector<RDKit::MatchVectType> &matches);
+RDKIT_DEPICTOR_EXPORT void reducedToFullMatches(
+    const RDKit::RDMol &reducedQuery, const RDKit::RDMol &molHs,
+    std::vector<RDKit::MatchVectType> &matches);
 RDKIT_DEPICTOR_EXPORT bool invertWedgingIfMolHasFlipped(
     RDKit::ROMol &mol, const RDGeom::Transform3D &trans);
+RDKIT_DEPICTOR_EXPORT bool invertWedgingIfMolHasFlipped(
+    RDKit::RDMol &mol, const RDGeom::Transform3D &trans);
+//! @}
 }  // namespace RDDepict
 
 #endif

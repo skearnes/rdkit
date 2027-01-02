@@ -50,7 +50,7 @@ jobs:
         testDescriptors descriptorsTestCatch
         testChemTransforms chemTransformsTestCatch
         testReaction rxnTestCatch testReactionFingerprints testEnumeration
-        depictorCatch testMolTransforms molTransformsTestCatch
+        testDepictor depictorCatch testMolTransforms molTransformsTestCatch
         testMolAlign molAlignCatchTest
     steps:
       - uses: actions/checkout@v7

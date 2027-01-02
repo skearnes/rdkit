@@ -403,7 +403,7 @@ rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels
 
 ## 2D coordinates
 
-`rdkit.V2.Chem.rdDepictor` has v1's `Compute2DCoords` and `Compute2DCoordsMimicDistmat`, which take v1's arguments and give v1's coordinates:
+`rdkit.V2.Chem.rdDepictor` has v1's functions, which take v1's arguments and give v1's coordinates:
 
 ```pycon
 >>> from rdkit.V2.Chem import rdDepictor
@@ -411,6 +411,11 @@ rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels
 >>> rdDepictor.Compute2DCoords(mol)
 0
 >>> mol.GetConformer().GetPositions().round(2).tolist()
+[[-1.3, -0.25, 0.0], [0.0, 0.5, 0.0], [1.3, -0.25, 0.0]]
+>>> larger = ChemV2.MolFromSmiles("CCOC")
+>>> rdDepictor.GenerateDepictionMatching2DStructure(larger, mol)
+((0, 0), (1, 1), (2, 2))
+>>> larger.GetConformer().GetPositions()[:3].round(2).tolist()
 [[-1.3, -0.25, 0.0], [0.0, 0.5, 0.0], [1.3, -0.25, 0.0]]
 ```
 
@@ -420,8 +425,7 @@ These differ from v1:
 - `bondLength` applies to one call. In v1 it can change the coordinates of later calls (skearnes/rdkit#244).
 - Random samples drawn without a positive `sampleSeed` differ from v1's.
 - `SetRingSystemTemplates`, `AddRingSystemTemplates`, and `LoadDefaultRingSystemTemplates` are v1's, and change the templates of both versions.
-
-These are not in v2: `GenerateDepictionMatching2DStructure`, `GenerateDepictionMatching3DStructure`, `StraightenDepiction`, and `NormalizeDepiction`.
+- An `atomMap` can be empty, which crashes v1 (skearnes/rdkit#255).
 
 ## Measuring and aligning conformers
 

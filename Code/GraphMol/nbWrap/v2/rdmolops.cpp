@@ -24,6 +24,7 @@
 #include <GraphMol/RDMol.h>
 #include <GraphMol/RDMolAccess.h>
 #include <GraphMol/Atropisomers.h>
+#include <GraphMol/Substruct/SubstructUtils.h>
 #include <RDBoost/Wrap_nb.h>
 
 #include <array>
@@ -424,6 +425,19 @@ void defineStereo(nb::module_ &m) {
       "mol"_a, "replaceExistingTags"_a = true,
       "Sets the atoms' chiral tags from their molParity properties, in place, "
       "as v1's AssignAtomChiralTagsFromMolParity does.");
+  m.def(
+      "ReapplyMolBlockWedging",
+      [](MolHolder &holder, bool allBondTypes, bool verify) {
+        writeMol(holder, [=](RDMol &mol) {
+          Chirality::reapplyMolBlockWedging(mol, allBondTypes, verify);
+        });
+      },
+      "mol"_a, "allBondTypes"_a = true, "verify"_a = false,
+      "Gives the bonds the wedging that they had in the mol block they were "
+      "read from, in place, as v1's ReapplyMolBlockWedging does.\n\n"
+      "Without allBondTypes, only single and aromatic bonds get it. With "
+      "verify, a bond gets it only where it makes sense, at a chiral center "
+      "or an atropisomeric bond.");
   defineInPlace<&MolOps::removeStereochemistry>(
       m, "RemoveStereochemistry",
       "Removes all stereochemistry from the atoms and bonds, in place, as v1's "
@@ -782,6 +796,55 @@ MolHolder *removeMatchedCore(MolHolder &mol, MolHolder &core,
       }));
 }
 
+//! Converts the matches that GetSubstructMatches returns, of which there must
+//! be some.
+std::vector<MatchVectType> toMatches(const nb::sequence &matches) {
+  std::vector<MatchVectType> res;
+  for (const auto atoms : matches) {
+    auto &match = res.emplace_back();
+    for (const auto atom : nb::cast<nb::sequence>(atoms)) {
+      match.emplace_back(static_cast<int>(match.size()), nb::cast<int>(atom));
+    }
+    if (match.empty()) {
+      throw ValueErrorException("tuples in matches must not be empty");
+    }
+  }
+  if (res.empty()) {
+    throw ValueErrorException("matches must not be empty");
+  }
+  return res;
+}
+
+nb::tuple matchedAtoms(const MatchVectType &match) {
+  nb::list res;
+  for (const auto &[coreAtom, atom] : match) {
+    res.append(atom);
+  }
+  return nb::tuple(res);
+}
+
+//! Calls \c choose with the molecules under their shared locks, after it checks
+//! that each match has a molecule atom for each of the core's atoms.
+template <class F>
+auto chooseMatches(MolHolder &mol, MolHolder &core,
+                   const std::vector<MatchVectType> &matches, F &&choose) {
+  return readMols({&mol, &core}, [&](const std::vector<const RDMol *> &mols) {
+    for (const auto &match : matches) {
+      if (match.size() != mols[1]->getNumAtoms()) {
+        throw ValueErrorException(
+            "matches must have one molecule atom for each of the core's atoms");
+      }
+      for (const auto &[coreAtom, atom] : match) {
+        if (atom < 0 ||
+            static_cast<unsigned int>(atom) >= mols[0]->getNumAtoms()) {
+          throw ValueErrorException("matches has an atom the molecule lacks");
+        }
+      }
+    }
+    return choose(*mols[0], *mols[1], matches);
+  });
+}
+
 using DummyLabels = std::vector<std::pair<unsigned int, unsigned int>>;
 using BondTypes = std::vector<Bond::BondType>;
 
@@ -932,6 +995,40 @@ void defineTransformations(nb::module_ &m) {
       "that match the query's dummy atoms belong to the core. Returns None "
       "without a match, and with requireDummyMatch if a sidechain is attached "
       "where the query has no dummy atom.");
+  m.def(
+      "GetMostSubstitutedCoreMatch",
+      [](MolHolder &mol, MolHolder &core, const nb::sequence &matches) {
+        return matchedAtoms(chooseMatches(
+            mol, core, toMatches(matches),
+            [](const RDMol &mol, const RDMol &core,
+               const std::vector<MatchVectType> &matches) -> MatchVectType {
+              return getMostSubstitutedCoreMatch(mol, core, matches);
+            }));
+      },
+      "mol"_a, "core"_a, "matches"_a,
+      "Returns the match, of those that GetSubstructMatches returns, with the "
+      "most heavy atoms at the core's terminal dummy atoms, as v1's "
+      "GetMostSubstitutedCoreMatch does.\n\n"
+      "The molecule needs explicit hydrogens for the dummy atoms to match.");
+  m.def(
+      "SortMatchesByDegreeOfCoreSubstitution",
+      [](MolHolder &mol, MolHolder &core, const nb::sequence &matches) {
+        nb::list res;
+        for (const auto &match :
+             chooseMatches(mol, core, toMatches(matches),
+                           [](const RDMol &mol, const RDMol &core,
+                              const std::vector<MatchVectType> &matches) {
+                             return sortMatchesByDegreeOfCoreSubstitution(
+                                 mol, core, matches);
+                           })) {
+          res.append(matchedAtoms(match));
+        }
+        return nb::tuple(res);
+      },
+      "mol"_a, "core"_a, "matches"_a,
+      "Returns the matches sorted so that those with the most heavy atoms at "
+      "the core's terminal dummy atoms come first, as v1's "
+      "SortMatchesByDegreeOfCoreSubstitution does.");
   m.def(
       "MurckoDecompose",
       [](MolHolder &holder) {

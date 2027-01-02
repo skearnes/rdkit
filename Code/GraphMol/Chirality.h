@@ -505,11 +505,15 @@ RDKIT_GRAPHMOL_EXPORT void reapplyMolBlockWedging(RDMol &mol,
  \param mol: molecule to modify
  */
 RDKIT_GRAPHMOL_EXPORT void clearMolBlockWedgingInfo(ROMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void clearMolBlockWedgingInfo(RDMol &mol);
 //! Invert bond wedging information read from a mol block (if present).
 /*!
  \param mol: molecule to modify
  */
 RDKIT_GRAPHMOL_EXPORT void invertMolBlockWedgingInfo(ROMol &mol);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void invertMolBlockWedgingInfo(RDMol &mol);
 
 //! gets stereo info for a bond
 /*!

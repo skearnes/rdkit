@@ -9,6 +9,7 @@
 #
 """Checks that v2's 2D coordinates match v1's in Python."""
 
+import itertools
 import pathlib
 import tempfile
 import unittest
@@ -252,6 +253,266 @@ class TestDepictor(unittest.TestCase):
 
     with ThreadPoolExecutor(4) as pool:
       self.assertEqual(set(pool.map(work, range(100))), {expected})
+
+
+def wedges(mol):
+  """Returns the wedging that each bond had in the mol block it was read from."""
+  names = ("_MolFileBondStereo", "_MolFileBondCfg")
+  return [[bond.GetProp(name, autoConvert=True) if bond.HasProp(name) else 0 for name in names]
+          for bond in mol.GetBonds()]
+
+
+class TestMatchingAReference(unittest.TestCase):
+  """Compares the functions that place a drawing with v1's."""
+
+  MOLECULES = ("C[C@@H](O)c1ccnc(Br)c1", "Oc1ccccc1[C@](C)(F)Cl", "CCO")
+
+  def setUp(self):
+    previous = ChemV1.GetUseLegacyStereoPerception()
+    ChemV1.SetUseLegacyStereoPerception(False)
+    self.addCleanup(ChemV1.SetUseLegacyStereoPerception, previous)
+
+  def drawn(self, smiles, angle=0.0, flip=False):
+    """Returns v1 and v2 Mols, read from a mol block, with a turned drawing."""
+    mol = ChemV1.MolFromSmiles(smiles)
+    rdDepictorV1.Compute2DCoords(mol)
+    conformer = mol.GetConformer()
+    x, y, _ = np.array(conformer.GetPositions()).T
+    if flip:
+      x = -x
+      for atom in mol.GetAtoms():
+        atom.InvertChirality()
+    turned = np.array([
+      np.cos(angle) * x - np.sin(angle) * y,
+      np.sin(angle) * x + np.cos(angle) * y,
+      np.zeros(len(x)),
+    ])
+    conformer.SetPositions(turned.T.copy())
+    v1 = ChemV1.MolFromMolBlock(ChemV1.MolToMolBlock(mol))
+    return v1, ChemV2.Mol(v1)
+
+  def reference(self, smiles, dummies_match=False):
+    """Returns v1 and v2 Mols with 2D coordinates to match."""
+    v1 = ChemV1.MolFromSmiles(smiles)
+    if dummies_match:
+      params = ChemV1.AdjustQueryParameters.NoAdjustments()
+      params.makeDummiesQueries = True
+      v1 = ChemV1.AdjustQueryProperties(v1, params)
+    rdDepictorV1.Compute2DCoords(v1)
+    return v1, ChemV2.Mol(v1)
+
+  def check(self, mols, function):
+    """Checks that function(index, rdDepictor, mol) does the same to v1's and v2's Mol."""
+    results = []
+    for index, (module, mol) in enumerate(zip((rdDepictorV1, rdDepictorV2), mols)):
+      try:
+        results.append(("returned", function(index, module, mol)))
+      except ValueError as error:
+        results.append((type(error), str(error)))
+    self.assertEqual(results[1], results[0])
+    v1, mol = mols
+    self.assertEqual(mol.GetNumConformers(), v1.GetNumConformers())
+    if v1.GetNumConformers():
+      self.assertEqual(coordinates(mol), coordinates(v1))
+    self.assertEqual(wedges(mol), wedges(v1))
+    return results[1]
+
+  def parameters(self):
+    """Yields ConstrainedDepictionParams with each switch that v2 has on and off."""
+    for switches in itertools.product((False, True), repeat=4):
+      params = rdDepictorV2.ConstrainedDepictionParams()
+      (params.acceptFailure, params.allowRGroups, params.alignOnly,
+       params.adjustMolBlockWedging) = switches
+      yield switches, params
+
+  def test_matching_2d_matches_v1(self):
+    references = (
+      self.reference("c1ccncc1"),
+      self.reference("*c1ccncc1", dummies_match=True),
+      self.reference("Oc1ccccc1*", dummies_match=True),
+    )
+    patterns = (None, "a1aaaaa1", "[Pb]")
+    done = set()
+    for smiles in self.MOLECULES:
+      for start in (lambda: self.drawn(smiles, 0.7), lambda: self.drawn(smiles, flip=True),
+                    lambda: self.reference(smiles)):
+        for reference, pattern in itertools.product(references, patterns):
+          queries = [pattern and module.MolFromSmarts(pattern) for module in (ChemV1, ChemV2)]
+          for switches, params in self.parameters():
+            with self.subTest(smiles=smiles, pattern=pattern, switches=switches):
+              kind, _ = self.check(
+                start(), lambda i, module, mol: module.GenerateDepictionMatching2DStructure(
+                  mol, reference[i], refPatt=queries[i], params=params))
+              done.add(kind)
+    self.assertEqual(done, {"returned", rdDepictorV2.DepictException})
+
+  def test_matched_atoms_are_placed(self):
+    reference = ChemV2.MolFromSmiles("c1ccncc1")
+    rdDepictorV2.Compute2DCoords(reference)
+    for align_only in (False, True):
+      with self.subTest(align_only=align_only):
+        mol = ChemV2.MolFromSmiles("Cc1ccncc1")
+        params = rdDepictorV2.ConstrainedDepictionParams()
+        params.alignOnly = align_only
+        match = rdDepictorV2.GenerateDepictionMatching2DStructure(mol, reference, params=params)
+        self.assertIsInstance(match, tuple)
+        self.assertEqual(len(match), 6)
+        for reference_atom, atom in match:
+          self.assertEqual(
+            reference.GetAtomWithIdx(reference_atom).GetSymbol(),
+            mol.GetAtomWithIdx(atom).GetSymbol())
+          np.testing.assert_allclose(mol.GetConformer().GetPositions()[atom],
+                                     reference.GetConformer().GetPositions()[reference_atom],
+                                     atol=1e-3)
+
+  def test_arguments_in_place_of_params(self):
+    reference = self.reference("*c1ccncc1", dummies_match=True)
+    for accept_failure, allow_r_groups in itertools.product((False, True), repeat=2):
+      for smiles in self.MOLECULES + ("Cc1ccncc1", "c1ccncc1"):
+        with self.subTest(smiles=smiles, accept_failure=accept_failure,
+                          allow_r_groups=allow_r_groups):
+          self.check(
+            self.reference(smiles),
+            lambda i, module, mol: module.GenerateDepictionMatching2DStructure(
+              mol, reference[i], -1, None, acceptFailure=accept_failure, forceRDKit=True,
+              allowRGroups=allow_r_groups))
+
+  def test_arguments_by_position(self):
+    """v1's nanobind wrapper takes the flags only by keyword (skearnes/rdkit#258)."""
+    _, reference = self.reference("c1ccncc1")
+    for args, expected in (((-1, None, True), ()), (([(0, 0), (1, 1)], -1, True), None)):
+      with self.subTest(args=args):
+        mol = ChemV2.MolFromSmiles("CCO")
+        self.assertEqual(rdDepictorV2.GenerateDepictionMatching2DStructure(mol, reference, *args),
+                         expected)
+        self.assertEqual(mol.GetNumConformers(), 1)
+
+  def test_atom_maps_match_v1(self):
+    reference = self.reference("Cc1ccncc1F")
+    atom_maps = ([(1, 3), (2, 4), (3, 5), (4, 6), (5, 7), (6, 9)], ((1, 3), (2, 4)), [[1, 3]])
+    for atom_map in atom_maps:
+      for align_only in (False, True):
+        params = rdDepictorV2.ConstrainedDepictionParams()
+        params.alignOnly = align_only
+        with self.subTest(atom_map=atom_map, align_only=align_only):
+          result = self.check(
+            self.drawn(self.MOLECULES[0], 0.7),
+            lambda i, module, mol: module.GenerateDepictionMatching2DStructure(
+              mol, reference[i], atom_map, params=params))
+          self.assertEqual(result, ("returned", None))
+      self.check(
+        self.drawn(self.MOLECULES[0], 0.7),
+        lambda i, module, mol: module.GenerateDepictionMatching2DStructure(
+          mol, reference[i], atom_map, confId=-1, forceRDKit=True))
+
+  def test_atom_maps_that_do_not_fit(self):
+    reference = ChemV2.MolFromSmiles("c1ccncc1")
+    rdDepictorV2.Compute2DCoords(reference)
+    mol = ChemV2.MolFromSmiles("Cc1ccncc1")
+    for atom_map in ([(6, 0)], [(0, 7)], [(-1, 0)], [(0, -1)], [(0, 1), (99, 2)]):
+      with self.subTest(atom_map=atom_map):
+        with self.assertRaisesRegex(ValueError, "^atom index out of range$"):
+          rdDepictorV2.GenerateDepictionMatching2DStructure(mol, reference, atom_map)
+    with self.assertRaisesRegex(ValueError, "^Incorrect format for an atomMap$"):
+      rdDepictorV2.GenerateDepictionMatching2DStructure(mol, reference, [(0, 1, 2)])
+    params = rdDepictorV2.ConstrainedDepictionParams()
+    params.alignOnly = True
+    with self.assertRaisesRegex(ValueError, "^alignOnly needs an atomMap with some atoms$"):
+      rdDepictorV2.GenerateDepictionMatching2DStructure(mol, reference, [], params=params)
+    self.assertEqual(mol.GetNumConformers(), 0)
+    # without a map, nothing is constrained
+    rdDepictorV2.GenerateDepictionMatching2DStructure(mol, reference, [])
+    self.assertEqual(mol.GetNumConformers(), 1)
+
+  def test_handles_of_replaced_conformers(self):
+    reference = ChemV2.MolFromSmiles("c1ccncc1")
+    rdDepictorV2.Compute2DCoords(reference)
+    mol = ChemV2.MolFromSmiles("Cc1ccncc1")
+    rdDepictorV2.Compute2DCoords(mol)
+    align = rdDepictorV2.ConstrainedDepictionParams()
+    align.alignOnly = True
+    align.acceptFailure = True
+    atom_map = [(0, 1), (1, 2), (2, 3)]
+    # a conformer that is only moved is the same one
+    conformer = mol.GetConformer()
+    for args in ({"params": align}, {"atomMap": atom_map, "params": align}):
+      rdDepictorV2.GenerateDepictionMatching2DStructure(mol, reference, **args)
+      self.assertEqual(conformer.GetPositions().tolist(), coordinates(mol))
+    unmatched = ChemV2.MolFromSmarts("[Pb]")
+    for replace in (
+        lambda: rdDepictorV2.GenerateDepictionMatching2DStructure(mol, reference),
+        lambda: rdDepictorV2.GenerateDepictionMatching2DStructure(mol, reference, atom_map),
+        lambda: rdDepictorV2.GenerateDepictionMatching2DStructure(mol, pyrrole, params=align),
+        lambda: rdDepictorV2.GenerateDepictionMatching3DStructure(mol, mol),
+    ):
+      pyrrole = ChemV2.MolFromSmiles("c1cc[nH]c1")
+      rdDepictorV2.Compute2DCoords(pyrrole)
+      conformer = mol.GetConformer()
+      replace()
+      self.assertEqual(mol.GetNumConformers(), 1)
+      with self.assertRaisesRegex(RuntimeError, "conformer"):
+        conformer.GetPositions()
+    conformer = mol.GetConformer()
+    with self.assertRaisesRegex(rdDepictorV2.DepictException, "does not map to reference"):
+      rdDepictorV2.GenerateDepictionMatching2DStructure(mol, reference, refPatt=unmatched)
+    conformer.GetPositions()
+
+  def test_a_molecule_can_be_its_own_reference(self):
+    _, mol = self.drawn(self.MOLECULES[0], 0.7)
+    before = mol.GetConformer().GetPositions()
+    match = rdDepictorV2.GenerateDepictionMatching2DStructure(mol, mol, refPatt=mol)
+    self.assertEqual(match, tuple((i, i) for i in range(mol.GetNumAtoms())))
+    np.testing.assert_allclose(mol.GetConformer().GetPositions(), before, atol=1e-6)
+
+  def test_matching_3d_matches_v1(self):
+    v1 = ChemV1.MolFromSmiles("OCC(C)CCN")
+    rdDepictorV1.Compute2DCoords(v1)
+    positions = v1.GetConformer().GetPositions()
+    positions[:, 2] = np.sin(positions[:, 0])
+    v1.GetConformer().SetPositions(positions)
+    reference = v1, ChemV2.Mol(v1)
+    for smiles in ("OCC(C)CCN", "OCCCC", "CCS"):
+      for pattern in (None, "OCC"):
+        queries = [pattern and module.MolFromSmarts(pattern) for module in (ChemV1, ChemV2)]
+        for accept_failure in (False, True):
+          for conf_id in (-1, 3):
+            with self.subTest(smiles=smiles, pattern=pattern, accept_failure=accept_failure,
+                              conf_id=conf_id):
+              mol = ChemV1.MolFromSmiles(smiles)
+              self.check((mol, ChemV2.Mol(mol)),
+                         lambda i, module, mol: module.GenerateDepictionMatching3DStructure(
+                           mol, reference[i], conf_id, queries[i], accept_failure, True))
+
+  def test_straightening_and_normalizing_match_v1(self):
+    for smiles in self.MOLECULES:
+      for conf_id in (-1, 0, 5):
+        for minimize in (False, True):
+          with self.subTest(smiles=smiles, conf_id=conf_id, minimize=minimize):
+            self.check(self.drawn(smiles, 0.3),
+                       lambda _, module, mol: module.StraightenDepiction(mol, conf_id, minimize))
+        for canonicalize, scale in itertools.product((-1, 0, 1), (-1.0, 2.0)):
+          with self.subTest(smiles=smiles, conf_id=conf_id, canonicalize=canonicalize, scale=scale):
+            self.check(
+              self.drawn(smiles, 0.3),
+              lambda _, module, mol: module.NormalizeDepiction(mol, conf_id, canonicalize, scale))
+    mol = ChemV2.MolFromSmiles("CCO")
+    rdDepictorV2.Compute2DCoords(mol, bondLength=3.0)
+    conformer = mol.GetConformer()
+    self.assertAlmostEqual(rdDepictorV2.NormalizeDepiction(mol), 0.5)
+    self.assertAlmostEqual(first_bond_length(mol), 1.5, places=5)
+    self.assertEqual(conformer.GetPositions().tolist(), coordinates(mol))
+
+  def test_threads_share_a_reference(self):
+    """Threads that draw each other's references finish, and do not affect each other."""
+    _, first = self.reference("Cc1ccncc1")
+    _, second = self.reference("Cc1ccncc1")
+
+    def draw(i):
+      mol, reference = (first, second) if i % 2 else (second, first)
+      return rdDepictorV2.GenerateDepictionMatching2DStructure(mol, reference, refPatt=reference)
+
+    with ThreadPoolExecutor(4) as pool:
+      self.assertEqual(set(pool.map(draw, range(200))), {tuple((i, i) for i in range(7))})
 
 
 if __name__ == "__main__":

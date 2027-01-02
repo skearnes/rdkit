@@ -739,23 +739,25 @@ INSTANTIATE(const RDKit::ROMol)
 INSTANTIATE(const RDKit::RDMol)
 #undef INSTANTIATE
 
-bool hasTerminalRGroupOrQueryHydrogen(const RDKit::ROMol &mol) {
+namespace {
+template <class Mol>
+bool hasTerminalRGroupOrQueryHydrogenImpl(const Mol &mol) {
   // we do not need the allowRGroups logic if there are no
   // terminal dummy atoms
-  auto atoms = mol.atoms();
-  return std::any_of(atoms.begin(), atoms.end(),
-                     RDKit::isAtomTerminalRGroupOrQueryHydrogen);
+  return std::ranges::any_of(MolHandle(mol).atoms(), [](const auto &atom) {
+    return RDKit::isAtomTerminalRGroupOrQueryHydrogen(atom);
+  });
 }
 
-std::unique_ptr<RDKit::RWMol> prepareTemplateForRGroups(
-    RDKit::RWMol &templateMol) {
+template <class Mol>
+std::unique_ptr<Mol> prepareTemplateForRGroupsImpl(Mol &templateMol) {
   auto queryParams = RDKit::MolOps::AdjustQueryParameters::noAdjustments();
   queryParams.adjustSingleBondsToDegreeOneNeighbors = true;
   queryParams.adjustSingleBondsBetweenAromaticAtoms = true;
   RDKit::MolOps::adjustQueryProperties(templateMol, &queryParams);
   std::map<unsigned int, unsigned int> removedIdxToNbrIdx;
-  std::unique_ptr<RDKit::RWMol> reducedTemplateMol;
-  for (const auto &bond : templateMol.bonds()) {
+  std::unique_ptr<Mol> reducedTemplateMol;
+  for (const auto &bond : MolHandle(std::as_const(templateMol)).bonds()) {
     int atomIdxToRemove = -1;
     int nbrIdx = -1;
     auto beginAtom = bond->getBeginAtom();
@@ -774,13 +776,14 @@ std::unique_ptr<RDKit::RWMol> prepareTemplateForRGroups(
     }
   }
   if (!removedIdxToNbrIdx.empty()) {
-    reducedTemplateMol.reset(new RDKit::RWMol(templateMol));
-    for (auto reducedTemplateAtom : reducedTemplateMol->atoms()) {
+    reducedTemplateMol.reset(new Mol(templateMol));
+    const MolHandle reducedTemplate(*reducedTemplateMol);
+    for (auto reducedTemplateAtom : reducedTemplate.atoms()) {
       auto formerIdx = reducedTemplateAtom->getIdx();
       reducedTemplateAtom->setProp(FORMER_IDX, formerIdx);
       auto it = removedIdxToNbrIdx.find(formerIdx);
       if (it != removedIdxToNbrIdx.end()) {
-        auto otherAtom = reducedTemplateMol->getAtomWithIdx(it->second);
+        auto otherAtom = reducedTemplate.getAtomWithIdx(it->second);
         std::vector<unsigned int> formerNbrIndices;
         otherAtom->getPropIfPresent(FORMER_NBR_INDICES, formerNbrIndices);
         formerNbrIndices.push_back(formerIdx);
@@ -789,16 +792,16 @@ std::unique_ptr<RDKit::RWMol> prepareTemplateForRGroups(
     }
     reducedTemplateMol->beginBatchEdit();
     for (const auto &pair : removedIdxToNbrIdx) {
-      reducedTemplateMol->removeAtom(
-          reducedTemplateMol->getAtomWithIdx(pair.first));
+      reducedTemplateMol->removeAtom(pair.first);
     }
     reducedTemplateMol->commitBatchEdit();
   }
   return reducedTemplateMol;
 }
 
-void reducedToFullMatches(const RDKit::ROMol &reducedQuery,
-                          const RDKit::ROMol &molHs,
+template <class Mol>
+void reducedToFullMatches(const MolHandle<const Mol> reducedQuery,
+                          const MolHandle<const Mol> molHs,
                           std::vector<RDKit::MatchVectType> &matches) {
   boost::dynamic_bitset<> molHsMatches(molHs.getNumAtoms());
   for (auto &match : matches) {
@@ -810,9 +813,8 @@ void reducedToFullMatches(const RDKit::ROMol &reducedQuery,
     for (auto pairIt = match.begin(); pairIt != match.end(); ++pairIt) {
       const auto reducedQueryAtom = reducedQuery.getAtomWithIdx(pairIt->first);
       const auto molAtom = molHs.getAtomWithIdx(pairIt->second);
-      unsigned int formerIdx;
-      reducedQueryAtom->getProp(FORMER_IDX, formerIdx);
-      pairIt->first = formerIdx;
+      pairIt->first =
+          reducedQueryAtom->template getProp<unsigned int>(FORMER_IDX);
       std::vector<unsigned int> formerNbrIndices;
       reducedQueryAtom->getPropIfPresent(FORMER_NBR_INDICES, formerNbrIndices);
       for (const auto &molNbr : molHs.atomNeighbors(molAtom)) {
@@ -833,8 +835,9 @@ void reducedToFullMatches(const RDKit::ROMol &reducedQuery,
   }
 }
 
-bool invertWedgingIfMolHasFlipped(RDKit::ROMol &mol,
-                                  const RDGeom::Transform3D &trans) {
+template <class Mol>
+bool invertWedgingIfMolHasFlippedImpl(Mol &mol,
+                                      const RDGeom::Transform3D &trans) {
   constexpr double FLIP_THRESHOLD = -0.99;
   auto zRot = trans.getVal(2, 2);
   bool shouldFlip = zRot < FLIP_THRESHOLD;
@@ -842,5 +845,42 @@ bool invertWedgingIfMolHasFlipped(RDKit::ROMol &mol,
     RDKit::Chirality::invertMolBlockWedgingInfo(mol);
   }
   return shouldFlip;
+}
+}  // namespace
+
+bool hasTerminalRGroupOrQueryHydrogen(const RDKit::ROMol &mol) {
+  return hasTerminalRGroupOrQueryHydrogenImpl(mol);
+}
+bool hasTerminalRGroupOrQueryHydrogen(const RDKit::RDMol &mol) {
+  return hasTerminalRGroupOrQueryHydrogenImpl(mol);
+}
+
+std::unique_ptr<RDKit::RWMol> prepareTemplateForRGroups(
+    RDKit::RWMol &templateMol) {
+  return prepareTemplateForRGroupsImpl(templateMol);
+}
+std::unique_ptr<RDKit::RDMol> prepareTemplateForRGroups(
+    RDKit::RDMol &templateMol) {
+  return prepareTemplateForRGroupsImpl(templateMol);
+}
+
+void reducedToFullMatches(const RDKit::ROMol &reducedQuery,
+                          const RDKit::ROMol &molHs,
+                          std::vector<RDKit::MatchVectType> &matches) {
+  reducedToFullMatches(MolHandle(reducedQuery), MolHandle(molHs), matches);
+}
+void reducedToFullMatches(const RDKit::RDMol &reducedQuery,
+                          const RDKit::RDMol &molHs,
+                          std::vector<RDKit::MatchVectType> &matches) {
+  reducedToFullMatches(MolHandle(reducedQuery), MolHandle(molHs), matches);
+}
+
+bool invertWedgingIfMolHasFlipped(RDKit::ROMol &mol,
+                                  const RDGeom::Transform3D &trans) {
+  return invertWedgingIfMolHasFlippedImpl(mol, trans);
+}
+bool invertWedgingIfMolHasFlipped(RDKit::RDMol &mol,
+                                  const RDGeom::Transform3D &trans) {
+  return invertWedgingIfMolHasFlippedImpl(mol, trans);
 }
 }  // namespace RDDepict

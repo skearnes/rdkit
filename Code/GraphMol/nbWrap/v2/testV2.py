@@ -38,6 +38,7 @@ from rdkit.V1.Chem import rdCIPLabeler as rdCIPLabelerV1
 from rdkit.V1.Chem import rdFingerprintGenerator as rdFingerprintGeneratorV1
 from rdkit.V2 import Chem as ChemV2
 from rdkit.V2.Chem import rdCIPLabeler as rdCIPLabelerV2
+from rdkit.V2.Chem import rdDepictor as rdDepictorV2
 from rdkit.V2.Chem import rdFingerprintGenerator as rdFingerprintGeneratorV2
 
 SMILES = [
@@ -1094,6 +1095,51 @@ class TestTransformations(unittest.TestCase):
           self.assert_same(ChemV2.DeleteSubstructs(mol, query, *args),
                            ChemV1.DeleteSubstructs(v1, v1_query, *args))
 
+  def test_most_substituted_core_matches(self):
+    """The matches with the most heavy atoms at the R groups come first, as in v1."""
+    v1_core = ChemV1.MolFromSmarts("[*:1]c1cc([*:2])ccc1[*:3]")
+    core = ChemV2.Mol(v1_core)
+    for smi, num_hydrogens in (
+      ("c1ccc(-c2ccc(-c3ccccc3)c(-c3ccccc3)c2)cc1", 0),
+      ("c1ccc(-c2ccccc2-c2ccccc2)cc1", 1),
+      ("c1ccccc1-c1ccccc1", 2),
+      ("c1ccccc1", 3),
+    ):
+      with self.subTest(smi):
+        v1 = ChemV1.AddHs(ChemV1.MolFromSmiles(smi))
+        mol = ChemV2.Mol(v1)
+        matches = mol.GetSubstructMatches(core)
+        best = ChemV2.GetMostSubstitutedCoreMatch(mol, core, matches)
+        self.assertEqual(
+          sum(
+            mol.GetAtomWithIdx(best[i]).GetAtomicNum() == 1 for i in range(len(best))
+            if core.GetAtomWithIdx(i).GetAtomicNum() == 0), num_hydrogens)
+        self.assertEqual(best, tuple(ChemV1.GetMostSubstitutedCoreMatch(v1, v1_core, matches)))
+        ordered = ChemV2.SortMatchesByDegreeOfCoreSubstitution(mol, core, matches[::-1])
+        self.assertEqual(ordered[0], best)
+        self.assertEqual(
+          ordered,
+          tuple(
+            tuple(match)
+            for match in ChemV1.SortMatchesByDegreeOfCoreSubstitution(v1, v1_core, matches[::-1])))
+
+  def test_core_matches_that_do_not_fit(self):
+    mol = ChemV2.MolFromSmiles("CCO")
+    core = ChemV2.MolFromSmarts("*C")
+    for function in (ChemV2.GetMostSubstitutedCoreMatch,
+                     ChemV2.SortMatchesByDegreeOfCoreSubstitution):
+      for matches, message in (
+        ([], "^matches must not be empty$"),
+        ([()], "^tuples in matches must not be empty$"),
+        ([(0, 1), (0, )], "one molecule atom for each of the core's atoms$"),
+        ([(0, 1, 2)], "one molecule atom for each of the core's atoms$"),
+        ([(0, 3)], "^matches has an atom the molecule lacks$"),
+        ([(0, -1)], "^matches has an atom the molecule lacks$"),
+      ):
+        with self.subTest(function=function.__name__, matches=matches):
+          with self.assertRaisesRegex(ValueError, message):
+            function(mol, core, matches)
+
   def test_delete_substructs_keeps_fixed_hydrogens(self):
     """v1 gives the nitrogen computed hydrogens as well as its stored one."""
     v1 = ChemV1.MolFromSmiles("F/C=C/c1ccc[nH]1")
@@ -1331,6 +1377,43 @@ class TestQueryAdjustments(unittest.TestCase):
 
 
 class TestStereo(unittest.TestCase):
+
+  def test_reapply_mol_block_wedging_matches_v1(self):
+    """The bonds get the mol block's wedging, also where there is no stereo center."""
+    drawn = ChemV1.MolFromSmiles("C[C@H](O)F")
+    rdDepictor.Compute2DCoords(drawn)
+    lines = ChemV1.MolToMolBlock(drawn).splitlines()
+    # a double bond that can be either, and a wedge at an atom without stereo
+    either = ChemV1.MolFromSmiles("CC=CC")
+    rdDepictor.Compute2DCoords(either)
+    either_block = ChemV1.MolToMolBlock(either).replace("  2  3  2  0", "  2  3  2  3")
+    plain = ChemV1.MolFromSmiles("CC(C)O")
+    rdDepictor.Compute2DCoords(plain)
+    plain_block = ChemV1.MolToMolBlock(plain).replace("  2  4  1  0", "  2  4  1  1")
+    # a wedged double bond, which allBondTypes matters for
+    ketone = ChemV1.MolFromSmiles("CC(C)=O")
+    rdDepictor.Compute2DCoords(ketone)
+    ketone_block = ChemV1.MolToMolBlock(ketone).replace("  2  4  2  0", "  2  4  2  1")
+    changed = 0
+    for block in ("\n".join(lines), either_block, plain_block, ketone_block):
+      v1 = ChemV1.MolFromMolBlock(block)
+      for args in ((), (False, ), (True, True), (False, True)):
+        with self.subTest(block=block, args=args):
+          expected = ChemV1.Mol(v1)
+          mol = ChemV2.Mol(v1)
+          before = [bond.GetBondDir() for bond in mol.GetBonds()]
+          ChemV1.ReapplyMolBlockWedging(expected, *args)
+          ChemV2.ReapplyMolBlockWedging(mol, *args)
+          after = [bond.GetBondDir() for bond in mol.GetBonds()]
+          self.assertEqual(after, [bond.GetBondDir() for bond in expected.GetBonds()])
+          changed += after != before
+    self.assertGreaterEqual(changed, 6)
+
+    mol = ChemV2.MolFromMolBlock(ketone_block)
+    for all_bond_types, direction in ((False, ChemV1.BondDir.NONE), (True,
+                                                                     ChemV1.BondDir.BEGINWEDGE)):
+      ChemV2.ReapplyMolBlockWedging(mol, all_bond_types)
+      self.assertEqual(mol.GetBondWithIdx(2).GetBondDir(), direction)
 
   def test_assign_stereochemistry_matches_v1(self):
     for smi, prepare in itertools.product(STEREO_SMILES + SMILES, (parsed, stereo_unassigned)):
@@ -4534,6 +4617,7 @@ class TestSignatures(unittest.TestCase):
     (ChemV1, ChemV2),
     (rdFingerprintGeneratorV1, rdFingerprintGeneratorV2),
     (rdCIPLabelerV1, rdCIPLabelerV2),
+    (rdDepictor, rdDepictorV2),
   )
   # v1 overloads that v2 binds differently, with the reason.
   EXCEPTIONS = {
@@ -4568,7 +4652,8 @@ class TestSignatures(unittest.TestCase):
     """Each v1 type in a v2 signature is in the v2 module named after the type's own."""
     modules = [
       importlib.import_module(f"rdkit.V2.Chem.{name}")
-      for name in ("rdchem", "rdmolops", "rdmolfiles", "rdCIPLabeler", "rdFingerprintGenerator")
+      for name in ("rdchem", "rdmolops", "rdmolfiles", "rdCIPLabeler", "rdDepictor",
+                   "rdFingerprintGenerator")
     ]
     functions = []
     for module in modules:
