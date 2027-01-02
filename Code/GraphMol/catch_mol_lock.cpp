@@ -229,7 +229,8 @@ TEMPLATE_TEST_CASE("Using molecules from several threads", "[threads]", NoGil,
   CHECK(first.removals.bonds == 0);
 }
 
-TEST_CASE("Writing several molecules gives them in the holders' order") {
+TEST_CASE("Writing several molecules gives them in the holders' order",
+          "[threads]") {
   MolHolder holders[] = {MolHolder(makeMol()), MolHolder(makeMol()),
                          MolHolder(makeMol())};
   auto &[first, second, third] = holders;
