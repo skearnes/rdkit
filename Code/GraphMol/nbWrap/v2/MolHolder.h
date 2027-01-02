@@ -18,6 +18,7 @@
 
 #include <GraphMol/RDMol.h>
 
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -28,6 +29,15 @@ namespace RDKit::python {
 //! Returns the Python v2 Mol that holds \c holder. Needs the GIL.
 inline nanobind::object ownerOf(MolHolder &holder) {
   return nanobind::find(&holder);
+}
+
+//! Returns a new Python v2 Mol that holds \c mol. Needs the GIL.
+inline nanobind::object makeOwner(RDMol &&mol) {
+  auto holder = std::make_unique<MolHolder>(std::move(mol));
+  auto owner =
+      nanobind::cast(holder.get(), nanobind::rv_policy::take_ownership);
+  holder.release();
+  return owner;
 }
 
 //! \name Access to a holder's molecule

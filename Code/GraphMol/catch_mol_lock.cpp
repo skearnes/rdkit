@@ -185,3 +185,25 @@ TEMPLATE_TEST_CASE("Using molecules from several threads", "[threads]", NoGil,
   CHECK(second.removals.atoms == 2 * numRepeats);
   CHECK(first.removals.bonds == 0);
 }
+
+TEST_CASE("Removals are counted") {
+  MolHolder holder(makeMol());
+  const auto write = [&holder](auto &&f) {
+    python::detail::writeMol<NoGil::Release>(holder, f);
+  };
+  write([](RDMol &mol) {
+    mol.addConformer();
+    mol.addConformer();
+  });
+  CHECK(holder.removals.conformers == 0);
+  write([](RDMol &mol) { mol.setConformerId(0, 5); });
+  CHECK(holder.removals.conformers == 0);
+  write([](RDMol &mol) { mol.removeConformer(5); });
+  CHECK(holder.removals.conformers == 1);
+  write([](RDMol &mol) { mol.clearConformers(); });
+  CHECK(holder.removals.conformers == 2);
+  write([](RDMol &mol) { mol.clearConformers(); });
+  CHECK(holder.removals.conformers == 2);
+  CHECK(holder.removals.atoms == 0);
+  CHECK(holder.removals.bonds == 0);
+}

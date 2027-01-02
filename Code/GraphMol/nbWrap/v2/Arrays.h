@@ -15,6 +15,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -38,6 +39,19 @@ Array<T, N> newArray(std::vector<T> values,
   });
   owned.release();
   return Array<T, N>(data, N, shape.data(), owner);
+}
+
+//! Returns an (atoms, 3) numpy array that owns \c positions.
+inline Array<double, 2> newPositionArray(std::vector<double> positions) {
+  const std::size_t numAtoms = positions.size() / 3;
+  return newArray<double, 2>(std::move(positions), {numAtoms, 3});
+}
+
+//! Returns a copy of the positions of the conformer at the given index.
+inline std::vector<double> copyPositions(const RDMol &mol,
+                                         std::uint32_t index) {
+  const double *begin = mol.getConformerPositionsByIndex(index);
+  return {begin, begin + 3 * std::size_t(mol.getNumAtoms())};
 }
 
 //! Adds the Mol methods that return numpy arrays.

@@ -137,7 +137,8 @@ class RDKIT_GRAPHMOL_EXPORT QueryAtom : public Atom {
 };  // end o' class
 
 namespace detail {
-inline std::string qhelper(const Atom::QUERYATOM_QUERY *q, unsigned int depth) {
+template <class Query>
+std::string qhelper(const Query *q, unsigned int depth) {
   std::string res = "";
   if (q) {
     for (unsigned int i = 0; i < depth; ++i) {

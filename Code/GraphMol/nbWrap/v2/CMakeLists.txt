@@ -7,6 +7,7 @@ rdkit_nanobind_extension(v2rdchem
                          rdchem.cpp
                          Arrays.cpp
                          AtomBond.cpp
+                         Conformers.cpp
                          Substruct.cpp
                          DEST V2/Chem
                          LINK_LIBRARIES SubstructMatch GraphMol)

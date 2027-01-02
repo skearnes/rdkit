@@ -50,12 +50,9 @@ std::tuple<IndexArray, IndexArray, IndexArray> getAdjacency(MolHolder &holder) {
 }
 
 Array<double, 2> getConformerPositions(MolHolder &holder, int32_t confId) {
-  auto positions = readMol(holder, [confId](const RDMol &mol) {
-    const double *begin = mol.getConformerPositions(confId);
-    return std::vector<double>(begin, begin + 3 * size_t(mol.getNumAtoms()));
-  });
-  const size_t numAtoms = positions.size() / 3;
-  return newArray<double, 2>(std::move(positions), {numAtoms, 3});
+  return newPositionArray(readMol(holder, [confId](const RDMol &mol) {
+    return copyPositions(mol, mol.findConformerIndex(confId));
+  }));
 }
 
 Array<double, 3> getAllConformerPositions(MolHolder &holder) {

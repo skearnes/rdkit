@@ -33,7 +33,7 @@ Code that needs both versions names each. `rdkit.V1` is another name for `rdkit`
 
 ## Molecules
 
-`ChemV2.MolFromSmiles` parses with v1's parser, converts, and then sanitizes and perceives stereo without legacy modes, whatever `ChemV1.SetUseLegacyRingFinding` and `ChemV1.SetUseLegacyStereoPerception` say. `ChemV2.Mol` converts a `ChemV1.Mol` or copies a `ChemV2.Mol`, and `ToV1()` returns a new `ChemV1.Mol`. Atoms and bonds bind part of v1's getters, under v1's names:
+`ChemV2.MolFromSmiles` parses with v1's parser, converts, and then sanitizes and perceives stereo without legacy modes, whatever `ChemV1.SetUseLegacyRingFinding` and `ChemV1.SetUseLegacyStereoPerception` say. `ChemV2.Mol` converts a `ChemV1.Mol` or copies a `ChemV2.Mol`, and `ToV1()` returns a new `ChemV1.Mol`. Atoms and bonds have most of v1's getters, under v1's names:
 
 ```pycon
 >>> mol = ChemV2.MolFromSmiles("c1ccccc1O")
@@ -72,7 +72,7 @@ v1 gives an atom two hydrogen counts, explicit (stored) and implicit (computed),
 | `atom.SetNoImplicit(False)` | `atom.SetImplicitHsFixed(False)` |
 | `atom.GetTotalNumHs()` | `atom.GetTotalNumHs()` |
 
-`GetNumImplicitHs` keeps its name but changes its meaning, so port each call by what it meant:
+v1's `GetValence`, `GetExplicitValence`, and `GetImplicitValence` split the valence between the two counts, so v2 has only `GetTotalValence()`. `GetNumImplicitHs` keeps its name but changes its meaning, so port each call by what it meant:
 
 ```pycon
 >>> v1 = ChemV1.MolFromSmiles("[CH3]C")
@@ -88,17 +88,43 @@ A loop over atoms or bonds that reads one field becomes one call that returns a 
 
 ```pycon
 >>> import numpy as np
->>> ethanol = ChemV1.MolFromSmiles("CCO")
->>> conf = ChemV1.Conformer(3)
+>>> mol = ChemV2.MolFromSmiles("CCO")
+>>> conf = ChemV2.Conformer(3)
 >>> conf.SetPositions(np.array([[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [2.0, 1.4, 0.0]]))
->>> conf_id = ethanol.AddConformer(conf)
->>> mol = ChemV2.Mol(ethanol)
+>>> conf_id = mol.AddConformer(conf)
 >>> mol.GetConformerPositions(conf_id)[2]
 array([2. , 1.4, 0. ])
 >>> mol.GetAtomicNums()
 array([6, 6, 8], dtype=uint8)
 >>> mol.GetBondAtomIndices().tolist()
 [[0, 1], [1, 2]]
+```
+
+## Conformers
+
+`ChemV2.Conformer` has v1's methods, apart from those for properties. As in v1, `AddConformer` copies a conformer and keeps its ID, even if another conformer has it, unless `assignId` is true:
+
+```pycon
+>>> mol.AddConformer(conf, assignId=True)
+1
+>>> mol.GetConformer(1).SetAtomPosition(2, [2.0, -1.4, 0.0])
+>>> [conf.GetPositions()[2].tolist() for conf in mol.GetConformers()]
+[[2.0, 1.4, 0.0], [2.0, -1.4, 0.0]]
+```
+
+## Monomer information
+
+`GetMonomerInfo()` and `GetPDBResidueInfo()` return copies, where v1 returns the atom's own. Store a change with the setter:
+
+```pycon
+>>> nitrogen = ChemV2.Mol(ChemV1.MolFromSequence("AG")).GetAtomWithIdx(0)
+>>> info = nitrogen.GetPDBResidueInfo()
+>>> info.SetChainId("B")
+>>> nitrogen.GetPDBResidueInfo().GetChainId()
+'A'
+>>> nitrogen.SetPDBResidueInfo(info)
+>>> nitrogen.GetPDBResidueInfo().GetChainId()
+'B'
 ```
 
 ## Editing
@@ -117,7 +143,7 @@ SanitizeFlags.SANITIZE_NONE
 
 There is no `GetMol()`, since the molecule needs no conversion. Drop the call, or use `ChemV2.Mol(mol)` where the copy matters.
 
-An atom or bond obtained before a removal raises when used after it, since its index may have changed. Remove in a batch edit to keep using them until it ends:
+An atom or bond obtained before a removal raises when used after it, since its index may have changed. So does a conformer once conformers have been removed. Remove in a batch edit to keep using them until it ends:
 
 ```pycon
 >>> atom = mol.GetAtomWithIdx(3)
@@ -158,7 +184,7 @@ The SMILES and CXSMILES writers and the canonical ranking functions take v1's ar
 
 ## Mol blocks
 
-`MolToMolBlock`, `MolToV2KMolBlock`, `MolToV3KMolBlock`, `MolToMolFile`, and `MolToV3KMolFile` take v1's arguments: a `ChemV1.MolWriterParams` or v1's keywords for its fields, and a conformer ID. v2 has no depictor: where v1 computes 2D coordinates to write stereo, v2 raises `ValueError`, so add coordinates to the v1 molecule before converting it.
+`MolToMolBlock`, `MolToV2KMolBlock`, `MolToV3KMolBlock`, `MolToMolFile`, and `MolToV3KMolFile` take v1's arguments: a `ChemV1.MolWriterParams` or v1's keywords for its fields, and a conformer ID. v2 has no depictor: where v1 computes 2D coordinates to write stereo, v2 raises `ValueError`, so give the molecule a conformer first.
 
 ```pycon
 >>> from rdkit.V1.Chem import rdDepictor
@@ -266,4 +292,4 @@ v1's MolOps functions hold the GIL. v2's release it: calls that only read a mole
 
 ## Not bound yet
 
-Convert with `ToV1()` for conformer objects, stereo and substance groups, parsing anything but SMILES and SMARTS, building and writing queries, and everything else outside the functions above.
+Convert with `ToV1()` for conformers' properties, stereo and substance groups, parsing anything but SMILES and SMARTS, building and writing queries, and everything else outside the functions above.

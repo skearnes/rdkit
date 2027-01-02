@@ -51,6 +51,7 @@ Removed:
 - `QueryOps::isMetal`, `hasComplexBondTypeQuery`, `hasBondTypeQuery`, and `isComplexQuery` for atom and bond queries (`87e582f40`, `057c89df6`, `a7b178274`).
 - `Code/GraphMol/RDMolQueries.h`: ring and recursive query classes, and conversions of queries to and from v1's ([#168](https://github.com/skearnes/rdkit/pull/168)). A recursive query holds its molecule but not its matches, so threads can share it.
 - `Code/GraphMol/RDMolPickler.cpp`: pickles, in a format of `RDMol`'s own ([#190](https://github.com/skearnes/rdkit/pull/190)).
+- `getConformerPositionsByIndex`, `is3DConformerByIndex`, `setConformerId`, `setConformerIs3D`, and a public `findConformerIndex`, since conformers can share an ID, and `hasQuery` for the molecule ([#197](https://github.com/skearnes/rdkit/pull/197)).
 
 ## Fixes
 
@@ -69,3 +70,4 @@ Each has a test in one of the `catch_rdmol*.cpp` files.
 - As in v1, a bookmark goes when its last atom or bond does; `clearComputedProps` resets `isStereochemDone`; a batch edit that removes anything clears computed properties; and `removeConformer` keeps the other conformers in order ([#140](https://github.com/skearnes/rdkit/pull/140)).
 - Setting a property with an empty name throws `ValueErrorException`, as in v1 ([#157](https://github.com/skearnes/rdkit/pull/157)).
 - Moving a substance group keeps whether it is valid ([#190](https://github.com/skearnes/rdkit/pull/190)).
+- `insertMol` and the `addConformer` that returns positions use the right conformer when several share an ID ([#197](https://github.com/skearnes/rdkit/pull/197)).

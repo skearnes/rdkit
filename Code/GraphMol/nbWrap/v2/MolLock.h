@@ -31,10 +31,12 @@
 
 namespace RDKit::python {
 
-//! How many times atoms and bonds have been removed from a molecule.
+//! How many times atoms, bonds, and conformers have been removed from a
+//! molecule.
 struct Removals {
   std::uint64_t atoms = 0;
   std::uint64_t bonds = 0;
+  std::uint64_t conformers = 0;
 };
 
 //! An RDMol shared with Python, with a lock that keeps writers from racing
@@ -57,25 +59,29 @@ struct MolHolder {
   std::shared_mutex lock;
 };
 
-//! Counts a removal if the molecule has fewer atoms or bonds when this is
-//! destroyed than when it was made.
+//! Counts a removal if the molecule has fewer atoms, bonds, or conformers when
+//! this is destroyed than when it was made.
 class RemovalCounter {
  public:
   explicit RemovalCounter(MolHolder &holder)
       : d_holder(holder),
         d_numAtoms(holder.mol.getNumAtoms()),
-        d_numBonds(holder.mol.getNumBonds()) {}
+        d_numBonds(holder.mol.getNumBonds()),
+        d_numConformers(holder.mol.getNumConformers()) {}
   RemovalCounter(const RemovalCounter &) = delete;
   RemovalCounter &operator=(const RemovalCounter &) = delete;
   ~RemovalCounter() {
     d_holder.removals.atoms += d_holder.mol.getNumAtoms() < d_numAtoms;
     d_holder.removals.bonds += d_holder.mol.getNumBonds() < d_numBonds;
+    d_holder.removals.conformers +=
+        d_holder.mol.getNumConformers() < d_numConformers;
   }
 
  private:
   MolHolder &d_holder;
   const std::uint32_t d_numAtoms;
   const std::uint32_t d_numBonds;
+  const std::uint32_t d_numConformers;
 };
 
 namespace detail {
@@ -145,7 +151,8 @@ auto readMols(const std::vector<MolHolder *> &holders, F &&f,
 //! result.
 /*!
   \c releaseGil works as for readMol. \c f must not touch Python objects, nor
-  remove atoms or bonds and add as many, which would not count as a removal.
+  remove atoms, bonds, or conformers and add as many, which would not count as a
+  removal.
 */
 template <class GilRelease, class F>
 auto writeMol(MolHolder &holder, F &&f, bool releaseGil = true) {
