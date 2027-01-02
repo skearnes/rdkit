@@ -132,13 +132,13 @@ jobs:
           key: ccache-rdkit-v2-release-${{ github.sha }}
       - name: Show ccache stats
         run: ccache -s
-      # rdmolOpsCatch, rdmolDescriptorsCatch, and the suites of the SMILES and
-      # SMARTS writers run as Catch2 shards, named like rdmolOpsCatch-shard-3/7,
-      # that ctest runs side by side with the other tests.
+      # rdmolOpsCatch, rdmolDescriptorsCatch, and the writers' suites run as
+      # Catch2 shards, named like rdmolOpsCatch-shard-3/7, that ctest runs side
+      # by side with the other tests.
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|rdmolStereoCatch|rdmolQueriesCatch|rdmolPicklesCatch|molLockCatch|rdmolSubgraphsCatch|rdmolFingerprintsCatch|rdmolCIPLabelerCatch|rdmolSmilesWriteCatch-shard-[0-9]+/[0-9]+|rdmolCXSmilesWriteCatch-shard-[0-9]+/[0-9]+|rdmolSmartsWriteCatch-shard-[0-9]+/[0-9]+|rdmolMolFileWriteCatch|rdmolSubstructCatch|rdmolGenericGroupsCatch|rdmolDescriptorsCatch-shard-[0-9]+/[0-9]+|${V1_TESTS// /|})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|rdmolStereoCatch|rdmolQueriesCatch|rdmolPicklesCatch|molLockCatch|rdmolSubgraphsCatch|rdmolFingerprintsCatch|rdmolCIPLabelerCatch|rdmolSmilesWriteCatch-shard-[0-9]+/[0-9]+|rdmolCXSmilesWriteCatch-shard-[0-9]+/[0-9]+|rdmolSmartsWriteCatch-shard-[0-9]+/[0-9]+|rdmolMolFileWriteCatch-shard-[0-9]+/[0-9]+|rdmolSubstructCatch|rdmolGenericGroupsCatch|rdmolDescriptorsCatch-shard-[0-9]+/[0-9]+|${V1_TESTS// /|})$"
 
   # Runs the v2 test cases that start threads under ThreadSanitizer, which
   # reports any write that races with their reads. A case that stays on one

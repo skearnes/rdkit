@@ -25,8 +25,12 @@
 #endif
 #include "MolWriters.h"
 #include "FileParsers.h"
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 namespace RDKit {
+using Shared::MolHandle;
+
 SDWriter::SDWriter(const std::string &fileName) {
   if (fileName != "-") {
     auto *tmpStream = new std::ofstream(fileName.c_str());
@@ -76,7 +80,8 @@ void SDWriter::setProps(const STR_VECT &propNames) {
 }
 
 namespace {
-void _writePropToStream(std::ostream *dp_ostream, const ROMol &mol,
+template <class Mol>
+void _writePropToStream(std::ostream *dp_ostream, MolHandle<Mol> mol,
                         const std::string &name, int d_molid) {
   PRECONDITION(dp_ostream, "no output stream");
 
@@ -85,7 +90,7 @@ void _writePropToStream(std::ostream *dp_ostream, const ROMol &mol,
   // catable to a string
   std::string pval;
   try {
-    mol.getProp(name, pval);
+    pval = mol.propString(name);
   } catch (std::bad_any_cast &) {
     return;
   }
@@ -116,13 +121,15 @@ void _writePropToStream(std::ostream *dp_ostream, const ROMol &mol,
   // empty line after the property
   (*dp_ostream) << "\n";
 }
-void _MolToSDStream(std::ostream *dp_ostream, const ROMol &mol, int confId,
+template <class Mol>
+void _MolToSDStream(std::ostream *dp_ostream, MolHandle<Mol> mol, int confId,
                     bool df_kekulize, bool df_forceV3000, int d_molid,
                     STR_VECT *props) {
   PRECONDITION(dp_ostream, "no output stream");
 
   // write the molecule
-  (*dp_ostream) << MolToMolBlock(mol, true, confId, df_kekulize, df_forceV3000);
+  (*dp_ostream) << MolToMolBlock(mol.mol(), true, confId, df_kekulize,
+                                 df_forceV3000);
 
   // now write the properties
   if (props && !props->empty()) {
@@ -136,23 +143,14 @@ void _MolToSDStream(std::ostream *dp_ostream, const ROMol &mol, int confId,
   } else {
     // if use did not specify any properties, write all non computed properties
     // out to the file
-    STR_VECT properties = mol.getPropList();
-    STR_VECT compLst;
-    mol.getPropIfPresent(RDKit::detail::computedPropName, compLst);
-
-    for (const auto &pi : properties) {
+    for (const auto &pi : mol.getPropList(true, false)) {
       // ignore any of the following properties
-      if (pi == RDKit::detail::computedPropName ||
-          pi == common_properties::_Name || pi == "_MolFileInfo" ||
+      if (pi == common_properties::_Name || pi == "_MolFileInfo" ||
           pi == "_MolFileComments" ||
           pi == common_properties::_MolFileChiralFlag) {
         continue;
       }
-
-      // check if this property is not computed
-      if (std::find(compLst.begin(), compLst.end(), pi) == compLst.end()) {
-        _writePropToStream(dp_ostream, mol, pi, d_molid);
-      }
+      _writePropToStream(dp_ostream, mol, pi, d_molid);
     }
   }
   // add the $$$$ that marks the end of a molecule
@@ -163,20 +161,34 @@ void _MolToSDStream(std::ostream *dp_ostream, const ROMol &mol, int confId,
 std::string SDWriter::getText(const ROMol &mol, int confId, bool kekulize,
                               bool forceV3000, int molid, STR_VECT *propNames) {
   std::stringstream sstr;
-  _MolToSDStream(&sstr, mol, confId, kekulize, forceV3000, molid, propNames);
+  _MolToSDStream(&sstr, MolHandle(mol), confId, kekulize, forceV3000, molid,
+                 propNames);
+  return sstr.str();
+};
+std::string SDWriter::getText(const RDMol &mol, int confId, bool kekulize,
+                              bool forceV3000, int molid, STR_VECT *propNames) {
+  std::stringstream sstr;
+  _MolToSDStream(&sstr, MolHandle(mol), confId, kekulize, forceV3000, molid,
+                 propNames);
   return sstr.str();
 };
 
 void SDWriter::write(const ROMol &mol, int confId) {
   PRECONDITION(dp_ostream, "no output stream");
-  _MolToSDStream(dp_ostream, mol, confId, df_kekulize, df_forceV3000, d_molid,
-                 &d_props);
+  _MolToSDStream(dp_ostream, MolHandle(mol), confId, df_kekulize, df_forceV3000,
+                 d_molid, &d_props);
+  ++d_molid;
+}
+void SDWriter::write(const RDMol &mol, int confId) {
+  PRECONDITION(dp_ostream, "no output stream");
+  _MolToSDStream(dp_ostream, MolHandle(mol), confId, df_kekulize, df_forceV3000,
+                 d_molid, &d_props);
   ++d_molid;
 }
 
 void SDWriter::writeProperty(const ROMol &mol, const std::string &name) {
   PRECONDITION(dp_ostream, "no output stream");
 
-  _writePropToStream(dp_ostream, mol, name, d_molid);
+  _writePropToStream(dp_ostream, MolHandle(mol), name, d_molid);
 }
 }  // namespace RDKit

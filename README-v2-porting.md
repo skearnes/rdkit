@@ -8,7 +8,7 @@ This guide shows v1 code that uses `rdkit.Chem` next to the same code with `rdki
 2. Parse with `ChemV2.MolFromSmiles(smiles)` or `ChemV2.MolFromMolBlock(block)`, or convert a v1 molecule with `ChemV2.Mol(mol)`.
 3. Replace `ChemV1.F(mol, ...)` with `ChemV2.F(mol, ...)` for each function v2 binds. Arguments, keywords, and defaults are unchanged.
 4. Replace v1's explicit-hydrogen calls ([Hydrogens](#hydrogens)).
-5. Convert back with `mol.ToV1()` for everything else, such as writing SD files.
+5. Convert back with `mol.ToV1()` for everything else, such as drawing.
 
 ## Imports
 
@@ -267,21 +267,29 @@ v2 tells whether an unspecified double bond is crossed from the atom ranks of st
 
 ## SD files
 
-`SDMolSupplier` and `ForwardSDMolSupplier` take v1's arguments and have v1's methods:
+`SDMolSupplier`, `ForwardSDMolSupplier`, and `SDWriter` take v1's arguments and have v1's methods:
 
 ```pycon
 >>> supplier = ChemV2.SDMolSupplier()
 >>> supplier.SetData(block + ">  <boiling point>\n78.2\n\n$$$$\n")
 >>> [(ChemV2.MolToSmiles(mol), mol.GetProp("boiling point")) for mol in supplier]
 [('CCO', '78.2')]
+>>> import io
+>>> file = io.StringIO()
+>>> with ChemV2.SDWriter(file) as writer:
+...     for mol in supplier:
+...         writer.write(mol)
+>>> file.getvalue().splitlines()[-4:]
+['>  <boiling point>  (1) ', '78.2', '', '$$$$']
 ```
 
-Two things differ:
+What differs:
 
 - An error that a Python file object raises while `ForwardSDMolSupplier` reads it ends the iteration and raises from `next`.
 - Threads can share a supplier. Each record goes to one of the threads that call `next`, and the GIL is released while a record is read, unless the supplier reads a Python file object.
-
-v2 has no SD file writer, so write with v1's: `writer.write(mol.ToV1())`.
+- `SDWriter` passes each record to a Python file object as it writes it, so an error that the object raises comes from `write`. v1 collects several records first.
+- Threads can share an `SDWriter`, which writes one record at a time.
+- `SDWriter` raises `ValueError` for a molecule without a conformer, as `MolToMolBlock` does.
 
 ## Substructure search
 
