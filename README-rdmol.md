@@ -73,3 +73,4 @@ Each has a test in one of the `catch_rdmol*.cpp` files.
 - Moving a substance group keeps whether it is valid ([#190](https://github.com/skearnes/rdkit/pull/190)).
 - `insertMol` and the `addConformer` that returns positions use the right conformer when several share an ID, and `addConformer` can copy one of the molecule's own ([#197](https://github.com/skearnes/rdkit/pull/197)).
 - `StereoGroups::addGroup` raises for an atom or bond given twice, as v1's `StereoGroup` does, and `setStereoGroups` merges absolute groups ([#200](https://github.com/skearnes/rdkit/pull/200)).
+- `addSubstanceGroup` raises for a group with atoms or bonds that the molecule doesn't have, which v1 stores, and `RDMolSubstanceGroup`'s errors have v1's text ([#202](https://github.com/skearnes/rdkit/pull/202)).

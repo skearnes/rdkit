@@ -13,6 +13,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <GraphMol/RDMol.h>
+#include <GraphMol/RDMolSubstanceGroup.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/nbWrap/v2/MolLock.h>
 
@@ -217,6 +218,15 @@ TEST_CASE("Removals are counted") {
   CHECK(holder.removals.stereoGroups == 1);
   write([](RDMol &mol) { mol.setStereoGroups(nullptr); });
   CHECK(holder.removals.stereoGroups == 2);
+  write([](RDMol &mol) {
+    addSubstanceGroup(mol, RDMolSubstanceGroup(&mol, "GEN"));
+    addSubstanceGroup(mol, RDMolSubstanceGroup(&mol, "GEN"));
+  });
+  CHECK(holder.removals.substanceGroups == 0);
+  write([](RDMol &mol) { mol.getSubstanceGroups().pop_back(); });
+  CHECK(holder.removals.substanceGroups == 1);
+  write([](RDMol &mol) { mol.getSubstanceGroups().clear(); });
+  CHECK(holder.removals.substanceGroups == 2);
   CHECK(holder.removals.atoms == 0);
   CHECK(holder.removals.bonds == 0);
 }

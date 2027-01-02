@@ -9,11 +9,11 @@
 //
 /*! \file Properties.h
 
-  \brief The property methods of v2's Mol, Atom, and Bond.
+  \brief The property methods of v2's Mol, Atom, Bond, and SubstanceGroup.
 
-  Each read copies what it needs into a PropertyCopy under the molecule's lock,
-  and v1's functions in props.hpp convert the copy to Python with the GIL held.
-  Values and errors are then the ones v1 gives.
+  Each read copies what it needs under the molecule's lock, into a PropertyCopy
+  or another substance group, and v1's functions in props.hpp convert the copy
+  to Python with the GIL held. Values and errors are then the ones v1 gives.
 */
 #ifndef RD_V2_PYTHON_PROPERTIES_H
 #define RD_V2_PYTHON_PROPERTIES_H
@@ -24,6 +24,7 @@
 
 #include <DataStructs/ExplicitBitVect.h>
 #include <GraphMol/RDMol.h>
+#include <GraphMol/RDMolSubstanceGroup.h>
 #include <RDGeneral/Dict.h>
 
 #include <cstdint>
@@ -97,11 +98,25 @@ auto readProperties(Self &self, F &&f) {
   }
 }
 
+//! Whether \c Self holds its properties itself, rather than in the molecule's
+//! property arrays.
 template <class Self>
-PropertyCopy copyProperty(Self &self, const std::string &key) {
-  return readProperties(self, [&key](const RDMol &mol, uint32_t index) {
-    return PropertyCopy(mol, propertyScope<Self>, index, &key);
-  });
+constexpr bool isSubstanceGroup = std::is_same_v<Self, SubstanceGroupHandle>;
+
+//! Returns a copy that holds property \c key, or with a null \c key each
+//! property that the flags include.
+template <class Self>
+auto copyProperties(Self &self, const std::string *key,
+                    bool includePrivate = true, bool includeComputed = true) {
+  if constexpr (isSubstanceGroup<Self>) {
+    return readSubstanceGroup(
+        self, [](const RDMolSubstanceGroup &group) { return group; });
+  } else {
+    return readProperties(self, [&](const RDMol &mol, uint32_t index) {
+      return PropertyCopy(mol, propertyScope<Self>, index, key, includePrivate,
+                          includeComputed);
+    });
+  }
 }
 
 template <class T, class Self>
@@ -110,6 +125,10 @@ void setProperty(Self &self, const std::string &key, const T &val,
   if constexpr (std::is_same_v<Self, MolHolder>) {
     writeMol(
         self, [&](RDMol &mol) { mol.setMolProp(key, val, computed); }, false);
+  } else if constexpr (isSubstanceGroup<Self>) {
+    writeSubstanceGroup(self, [&](RDMolSubstanceGroup &group) {
+      group.setProp(key, val, computed);
+    });
   } else {
     writeHandle(self, [&](RDMol &mol, uint32_t index) {
       if constexpr (std::is_same_v<Self, AtomHandle>) {
@@ -126,6 +145,9 @@ void clearProperty(Self &self, const std::string &key) {
   if constexpr (std::is_same_v<Self, MolHolder>) {
     writeMol(
         self, [&key](RDMol &mol) { mol.clearMolPropIfPresent(key); }, false);
+  } else if constexpr (isSubstanceGroup<Self>) {
+    writeSubstanceGroup(
+        self, [&key](RDMolSubstanceGroup &group) { group.clearProp(key); });
   } else {
     writeHandle(self, [&key](RDMol &mol, uint32_t index) {
       if constexpr (std::is_same_v<Self, AtomHandle>) {
@@ -135,6 +157,34 @@ void clearProperty(Self &self, const std::string &key) {
       }
     });
   }
+}
+
+//! Whether v1's setters for \c Self take a \c computed argument, and what the
+//! argument does.
+template <class Self>
+constexpr bool hasComputedArgument =
+    std::is_same_v<Self, MolHolder> || isSubstanceGroup<Self>;
+template <class Self>
+constexpr const char *computedDoc =
+    std::is_same_v<Self, MolHolder>
+        ? " A computed property is removed by ClearComputedProps."
+        : " GetPropNames leaves out a computed property by default.";
+
+//! Binds Get<name> for properties of type \c T, without a default.
+template <class T, class Self>
+void defineTypedGetter(nanobind::class_<Self> &cls, const std::string &name,
+                       const std::string &type) {
+  using namespace nanobind::literals;
+  cls.def(("Get" + name).c_str(),
+          [](Self &self, const std::string &key) {
+            const auto copy = copyProperties(self, &key);
+            return GetProp<std::remove_const_t<decltype(copy)>, T>(&copy, key);
+          },
+          "key"_a,
+          ("Returns property key as " + type +
+           ". Raises KeyError if it is not set, and ValueError if it cannot be "
+           "converted.")
+              .c_str());
 }
 
 //! Binds Set<name>, and Get<name> with and without a default, for properties
@@ -147,22 +197,18 @@ void defineTypedProperty(nanobind::class_<Self> &cls, const std::string &name,
   const auto setter = "Set" + name;
   const auto getter = "Get" + name;
   const auto setDoc = "Sets property key to " + type + ".";
-  const auto getDoc = "Returns property key as " + type +
-                      ". Raises KeyError if it is not set, and ValueError if "
-                      "it cannot be converted.";
   const auto getOrDefaultDoc =
       "Returns property key as " + type +
       ", or default if it is not set. Raises ValueError if it cannot be "
       "converted.";
-  if constexpr (std::is_same_v<Self, MolHolder>) {
+  if constexpr (hasComputedArgument<Self>) {
     cls.def(
         setter.c_str(),
         [](Self &self, const std::string &key, const T &val, bool computed) {
           setProperty(self, key, val, computed);
         },
         "key"_a, "val"_a, "computed"_a = false,
-        (setDoc + " A computed property is removed by ClearComputedProps.")
-            .c_str());
+        (setDoc + computedDoc<Self>).c_str());
   } else {
     cls.def(
         setter.c_str(),
@@ -171,21 +217,15 @@ void defineTypedProperty(nanobind::class_<Self> &cls, const std::string &name,
         },
         "key"_a, "val"_a, setDoc.c_str());
   }
+  defineTypedGetter<T>(cls, name, type);
   cls.def(
-         getter.c_str(),
-         [](Self &self, const std::string &key) {
-           const auto copy = copyProperty(self, key);
-           return GetProp<PropertyCopy, T>(&copy, key);
-         },
-         "key"_a, getDoc.c_str())
-      .def(
-          getter.c_str(),
-          [](Self &self, const std::string &key, nb::object defaultValue) {
-            const auto copy = copyProperty(self, key);
-            return GetPropOrDefault<PropertyCopy, T>(&copy, key,
-                                                     std::move(defaultValue));
-          },
-          "key"_a, "default"_a, getOrDefaultDoc.c_str());
+      getter.c_str(),
+      [](Self &self, const std::string &key, nb::object defaultValue) {
+        const auto copy = copyProperties(self, &key);
+        return GetPropOrDefault<std::remove_const_t<decltype(copy)>, T>(
+            &copy, key, std::move(defaultValue));
+      },
+      "key"_a, "default"_a, getOrDefaultDoc.c_str());
 }
 
 //! Binds v1's property methods, with v1's arguments and defaults.
@@ -194,14 +234,14 @@ void defineProperties(nanobind::class_<Self> &cls) {
   namespace nb = nanobind;
   using namespace nb::literals;
   constexpr bool isMol = std::is_same_v<Self, MolHolder>;
-  if constexpr (isMol) {
+  if constexpr (hasComputedArgument<Self>) {
     cls.def(
         "SetProp",
         [](Self &self, const std::string &key, const std::string &val,
            bool computed) { setProperty(self, key, val, computed); },
         "key"_a, "val"_a, "computed"_a = false,
-        "Sets property key to a string. A computed property is removed by "
-        "ClearComputedProps.");
+        (std::string("Sets property key to a string.") + computedDoc<Self>)
+            .c_str());
   } else {
     cls.def(
         "SetProp",
@@ -213,7 +253,7 @@ void defineProperties(nanobind::class_<Self> &cls) {
   cls.def(
          "GetProp",
          [](Self &self, const std::string &key, bool autoConvert) {
-           const auto copy = copyProperty(self, key);
+           const auto copy = copyProperties(self, &key);
            return GetPyProp(&copy, key, autoConvert);
          },
          "key"_a, "autoConvert"_a = false,
@@ -223,7 +263,7 @@ void defineProperties(nanobind::class_<Self> &cls) {
           "GetProp",
           [](Self &self, const std::string &key, bool autoConvert,
              nb::object defaultValue) {
-            const auto copy = copyProperty(self, key);
+            const auto copy = copyProperties(self, &key);
             return GetPyPropOrDefault(&copy, key, autoConvert,
                                       std::move(defaultValue));
           },
@@ -237,16 +277,24 @@ void defineProperties(nanobind::class_<Self> &cls) {
   cls.def(
          "HasProp",
          [](Self &self, const std::string &key) {
-           return readProperties(
-               self, [&key](const RDMol &mol, [[maybe_unused]] uint32_t index) {
-                 if constexpr (isMol) {
-                   return mol.hasProp(key);
-                 } else if constexpr (std::is_same_v<Self, AtomHandle>) {
-                   return mol.hasAtomProp(key, index);
-                 } else {
-                   return mol.hasBondProp(key, index);
-                 }
-               });
+           if constexpr (isSubstanceGroup<Self>) {
+             return readSubstanceGroup(
+                 self, [&key](const RDMolSubstanceGroup &group) {
+                   return group.hasProp(key);
+                 });
+           } else {
+             return readProperties(
+                 self,
+                 [&key](const RDMol &mol, [[maybe_unused]] uint32_t index) {
+                   if constexpr (isMol) {
+                     return mol.hasProp(key);
+                   } else if constexpr (std::is_same_v<Self, AtomHandle>) {
+                     return mol.hasAtomProp(key, index);
+                   } else {
+                     return mol.hasBondProp(key, index);
+                   }
+                 });
+           }
          },
          "key"_a, "Returns whether property key is set.")
       .def("ClearProp", &clearProperty<Self>, "key"_a,
@@ -254,10 +302,18 @@ void defineProperties(nanobind::class_<Self> &cls) {
       .def(
           "GetPropNames",
           [](Self &self, bool includePrivate, bool includeComputed) {
-            return readProperties(self, [&](const RDMol &mol, uint32_t index) {
-              return mol.getPropList(includePrivate, includeComputed,
-                                     propertyScope<Self>, index);
-            });
+            if constexpr (isSubstanceGroup<Self>) {
+              return readSubstanceGroup(
+                  self, [&](const RDMolSubstanceGroup &group) {
+                    return group.getPropList(includePrivate, includeComputed);
+                  });
+            } else {
+              return readProperties(
+                  self, [&](const RDMol &mol, uint32_t index) {
+                    return mol.getPropList(includePrivate, includeComputed,
+                                           propertyScope<Self>, index);
+                  });
+            }
           },
           "includePrivate"_a = false, "includeComputed"_a = false,
           "Returns the names of the properties that are set. Private names "
@@ -267,10 +323,7 @@ void defineProperties(nanobind::class_<Self> &cls) {
           [](Self &self, bool includePrivate, bool includeComputed,
              bool autoConvertStrings) {
             const auto copy =
-                readProperties(self, [&](const RDMol &mol, uint32_t index) {
-                  return PropertyCopy(mol, propertyScope<Self>, index, nullptr,
-                                      includePrivate, includeComputed);
-                });
+                copyProperties(self, nullptr, includePrivate, includeComputed);
             return GetPropsAsDict(copy, includePrivate, includeComputed,
                                   autoConvertStrings);
           },
@@ -285,19 +338,13 @@ void defineProperties(nanobind::class_<Self> &cls) {
 inline void defineBitVectProperties(nanobind::class_<AtomHandle> &cls) {
   using namespace nanobind::literals;
   cls.def(
-         "SetExplicitBitVectProp",
-         [](AtomHandle &self, const std::string &key,
-            const ExplicitBitVect &val) { setProperty(self, key, val, false); },
-         "key"_a, "val"_a, "Sets property key to an ExplicitBitVect.")
-      .def(
-          "GetExplicitBitVectProp",
-          [](AtomHandle &self, const std::string &key) {
-            const auto copy = copyProperty(self, key);
-            return GetProp<PropertyCopy, ExplicitBitVect>(&copy, key);
-          },
-          "key"_a,
-          "Returns property key as an ExplicitBitVect. Raises KeyError if it "
-          "is not set.");
+      "SetExplicitBitVectProp",
+      [](AtomHandle &self, const std::string &key, const ExplicitBitVect &val) {
+        setProperty(self, key, val, false);
+      },
+      "key"_a, "val"_a, "Sets property key to an ExplicitBitVect.");
+  defineTypedGetter<ExplicitBitVect>(cls, "ExplicitBitVectProp",
+                                     "an ExplicitBitVect");
 }
 
 }  // namespace RDKit::python

@@ -126,6 +126,20 @@ Stereo groups have v1's methods and functions. A group from `GetStereoGroups` ra
 
 `SetStereoGroups` also raises for a group of another molecule's bonds, which v1 takes.
 
+## Substance groups
+
+Substance groups have v1's methods and functions. As in v1, `GetMolSubstanceGroups` returns copies, and the other functions return groups of the molecule:
+
+```pycon
+>>> mol = ChemV2.MolFromSmiles("CCOC")
+>>> group = ChemV2.CreateMolDataSubstanceGroup(mol, "pKa", "4.5")
+>>> group.SetAtoms([1, 2])
+>>> ChemV2.MolToCXSmiles(mol)
+'CCOC |SgD:1,2:pKa:4.5::::|'
+```
+
+A group of the molecule raises once any substance group has been removed from it, and keeps working after others are added, where v1's refers to freed memory in both cases. `AddMolSubstanceGroup` raises `ValueError` for a group with atoms or bonds that the molecule doesn't have, which v1 stores. Reading a property as the wrong type raises `ValueError`, where v1 raises `RuntimeError`.
+
 ## Monomer information
 
 `GetMonomerInfo()` and `GetPDBResidueInfo()` return copies, where v1 returns the atom's own. Store a change with the setter:
@@ -306,4 +320,4 @@ v1's MolOps functions hold the GIL. v2's release it: calls that only read a mole
 
 ## Not bound yet
 
-Convert with `ToV1()` for conformers' properties, substance groups, parsing anything but SMILES and SMARTS, building and writing queries, and everything else outside the functions above.
+Convert with `ToV1()` for conformers' properties, parsing anything but SMILES and SMARTS, building and writing queries, and everything else outside the functions above.
