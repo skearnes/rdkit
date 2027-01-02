@@ -32,6 +32,7 @@ jobs:
       # comparisons run that body on both sides, so only v1's own tests catch
       # a change to it.
       V1_TESTS: >-
+        invariantTestsCatch
         graphmolTest1 graphmolMolOpsTest graphmoltestChirality testSGroup
         graphmolTestsCatch chiralityTestsCatch canonTestsCatch hanoiTest
         molopsTestsCatch
