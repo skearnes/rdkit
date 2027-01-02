@@ -233,6 +233,21 @@ rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels
 >>> fp = chiral.GetFingerprint(alanine)
 ```
 
+## Pickling
+
+`pickle`, `ToBinary`, and the property flags work as in v1. v2 writes its own format, and neither version reads the other's, so read a v1 pickle with v1 and convert the molecule.
+
+```pycon
+>>> import pickle
+>>> mol = ChemV2.MolFromSmiles("c1ccccc1O")
+>>> ChemV2.MolToSmiles(pickle.loads(pickle.dumps(mol)))
+'Oc1ccccc1'
+>>> v1_data = ChemV1.MolFromSmiles("CO").ToBinary()
+>>> v2_data = ChemV2.Mol(ChemV1.Mol(v1_data)).ToBinary()
+>>> ChemV2.MolToSmiles(ChemV2.Mol(v2_data))
+'CO'
+```
+
 ## Threads
 
 v1's MolOps functions hold the GIL. v2's release it: calls that only read a molecule run at the same time, and a call that changes a molecule waits until no other call is using it.
@@ -251,4 +266,4 @@ v1's MolOps functions hold the GIL. v2's release it: calls that only read a mole
 
 ## Not bound yet
 
-Convert with `ToV1()` for conformer objects, stereo and substance groups, pickling, parsing anything but SMILES and SMARTS, building and writing queries, and everything else outside the functions above.
+Convert with `ToV1()` for conformer objects, stereo and substance groups, parsing anything but SMILES and SMARTS, building and writing queries, and everything else outside the functions above.

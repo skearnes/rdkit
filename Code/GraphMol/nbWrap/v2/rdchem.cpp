@@ -9,8 +9,10 @@
 //
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 
+#include <GraphMol/MolPickler.h>
 #include <GraphMol/RDMol.h>
 #include <GraphMol/RDMolConversion.h>
 #include <GraphMol/ROMol.h>
@@ -18,6 +20,7 @@
 #include <RDGeneral/types.h>
 
 #include <string>
+#include <utility>
 
 #include "Arrays.h"
 #include "AtomBond.h"
@@ -34,8 +37,8 @@ namespace {
 
 const char *molDoc = R"DOC(A molecule stored as RDKit v2's flat arrays.
 
-Constructed empty, from a v1 Mol, which is converted, or from another
-v2 Mol, which is copied. It has the methods of v1's RWMol that add and
+Constructed empty, from a v1 Mol, which is converted, from another v2 Mol,
+which is copied, or from the bytes that ToBinary returns. It has the methods of v1's RWMol that add and
 remove atoms and bonds. As a context manager, it makes the removals in the
 block together when the block ends, or none of them if it raises. Calls that
 only read a molecule may run on it from several threads at once; a call that
@@ -43,6 +46,23 @@ changes it waits for them.)DOC";
 
 RDMol copyOf(MolHolder &holder) {
   return readMol(holder, [](const RDMol &mol) { return RDMol(mol); });
+}
+
+RDMol fromBinary(const nb::bytes &pickle, unsigned int propertyFlags) {
+  const std::string bytes(pickle.c_str(), pickle.size());
+  const nb::gil_scoped_release release;
+  RDMol mol;
+  MolPickler::molFromPickle(bytes, mol, propertyFlags);
+  return mol;
+}
+
+nb::bytes toBinary(MolHolder &holder, unsigned int propertyFlags) {
+  const std::string pickle = readMol(holder, [propertyFlags](const RDMol &mol) {
+    std::string result;
+    MolPickler::pickleMol(mol, result, propertyFlags);
+    return result;
+  });
+  return nb::bytes(pickle.data(), pickle.size());
 }
 
 void commitBatchEdit(MolHolder &holder) {
@@ -72,6 +92,24 @@ nb::class_<MolHolder> defineMol(nb::module_ &m) {
             new (self) MolHolder(copyOf(other));
           },
           "mol"_a, "Copies a v2 Mol.")
+      .def(
+          "__init__",
+          [](MolHolder *self, const nb::bytes &pickle) {
+            new (self) MolHolder(fromBinary(pickle, PicklerOps::AllProps));
+          },
+          "pklString"_a,
+          "Reads the bytes that a v2 Mol's ToBinary returns. Those of a v1 "
+          "Mol raise RuntimeError.")
+      .def(
+          "__init__",
+          [](MolHolder *self, const nb::bytes &pickle,
+             unsigned int propertyFlags) {
+            new (self) MolHolder(fromBinary(pickle, propertyFlags));
+          },
+          "pklString"_a, "propertyFlags"_a,
+          "Reads the bytes that a v2 Mol's ToBinary returns, with the "
+          "properties that propertyFlags, a combination of "
+          "PropertyPickleOptions, names.")
       .def(
           "__copy__",
           [](MolHolder &self) { return new MolHolder(copyOf(self)); },
@@ -161,6 +199,40 @@ nb::class_<MolHolder> defineMol(nb::module_ &m) {
           "includeRings"_a = true,
           "Removes the computed properties, and the rings found if "
           "includeRings is True.");
+}
+
+void definePickling(nb::class_<MolHolder> &mol) {
+  mol.def(
+         "ToBinary",
+         [](MolHolder &self) {
+           return toBinary(self, MolPickler::getDefaultPickleProperties());
+         },
+         "Returns the molecule as bytes, from which Mol makes a copy, with the "
+         "properties that GetDefaultPickleProperties names.")
+      .def(
+          "ToBinary",
+          [](MolHolder &self, unsigned int propertyFlags) {
+            return toBinary(self, propertyFlags);
+          },
+          "propertyFlags"_a,
+          "Returns the molecule as bytes, with the properties that "
+          "propertyFlags, a combination of PropertyPickleOptions, names.")
+      .def("__getstate__",
+           [](nb::handle_t<MolHolder> self) {
+             return nb::make_tuple(
+                 toBinary(nb::cast<MolHolder &>(self),
+                          MolPickler::getDefaultPickleProperties()),
+                 nb::getattr(self, "__dict__", nb::dict()));
+           })
+      .def("__setstate__", [](MolHolder &self,
+                              const std::pair<nb::bytes, nb::dict> &state) {
+        new (&self) MolHolder(fromBinary(state.first, PicklerOps::AllProps));
+        // Only a subclass's instances have attributes.
+        if (state.second.size() > 0) {
+          nb::cast<nb::dict>(ownerOf(self).attr("__dict__"))
+              .update(state.second);
+        }
+      });
 }
 
 // v1's RWMol methods. A short call holds the GIL, as in MolHolder.h.
@@ -284,15 +356,30 @@ NB_MODULE(rdchem, m) {
   m.doc() = "RDKit v2's molecule, with v1's Python names.";
   // This also registers v1's Mol, which v2's converts to and from, and v1's
   // exception translators, which v2's shared C++ exceptions go through.
-  RDKit::python::addV1Types(
-      m, "rdkit.Chem.rdchem",
-      {"AtomKekulizeException", "AtomSanitizeException", "AtomValenceException",
-       "BondDir", "BondStereo", "BondType", "ChiralType", "ConformerException",
-       "HybridizationType", "KekulizeException", "MolSanitizeException",
-       "RingInfo", "StereoDescriptor", "StereoInfo", "StereoSpecified",
-       "StereoType", "SubstructMatchParameters"});
+  RDKit::python::addV1Types(m, "rdkit.Chem.rdchem",
+                            {"AtomKekulizeException",
+                             "AtomSanitizeException",
+                             "AtomValenceException",
+                             "BondDir",
+                             "BondStereo",
+                             "BondType",
+                             "ChiralType",
+                             "ConformerException",
+                             "GetDefaultPickleProperties",
+                             "HybridizationType",
+                             "KekulizeException",
+                             "MolSanitizeException",
+                             "PropertyPickleOptions",
+                             "RingInfo",
+                             "SetDefaultPickleProperties",
+                             "StereoDescriptor",
+                             "StereoInfo",
+                             "StereoSpecified",
+                             "StereoType",
+                             "SubstructMatchParameters"});
   auto mol = RDKit::python::defineMol(m);
   RDKit::python::defineAtomsAndBonds(m, mol);
+  RDKit::python::definePickling(mol);
   RDKit::python::defineEditing(mol);
   RDKit::python::defineArrays(mol);
   RDKit::python::defineProperties(mol);

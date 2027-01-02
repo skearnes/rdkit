@@ -50,6 +50,7 @@ class BondHandle;
 
 namespace RDKit {
 
+class MolPickler;
 class RDMol;
 namespace detail {
 class ValenceCaches;
@@ -547,6 +548,13 @@ class OwnedRDValue {
   }
   ~OwnedRDValue() { RDValue::cleanup_rdvalue(d_value); }
 
+  //! Takes over the data of \c value.
+  static OwnedRDValue adopt(const RDValue &value) {
+    OwnedRDValue result;
+    result.d_value = value;
+    return result;
+  }
+
   const RDValue &get() const { return d_value; }
 
   //! Returns the value, which the caller then owns, and leaves this empty.
@@ -748,6 +756,7 @@ class RDKIT_GRAPHMOL_EXPORT Property {
   PropArray d_arrayData;
 
   friend class PropIterator;
+  friend class RDKit::MolPickler;
   friend class RDKit::RDMol;
 
  public:
@@ -883,6 +892,8 @@ class RDKIT_GRAPHMOL_EXPORT PropIterator {
   non-const calls like updatePropertyCache.
 */
 class RDKIT_GRAPHMOL_EXPORT RDMol {
+  friend class MolPickler;
+
  public:
   //! An atom or bond of the molecule: the molecule and an index, with the
   //! members of Atom or Bond. Include GraphMol/RDMolAccess.h, which defines

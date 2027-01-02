@@ -76,7 +76,7 @@ From lightest to heaviest:
 2. **A trait** tested with `if constexpr`. v2 has no legacy modes, so `MolHandle<Mol>::hasLegacyModes` is `true` for `ROMol` and `false` for `RDMol`, and `RDMol`'s entry point raises when asked for a legacy algorithm. Static members such as `useLegacyRingFinding()` read v1's switch for `ROMol` and are `false` for `RDMol`.
 3. **Work in the entry point** before or after the body, such as the fingerprint generator's `assignStereo`, which labels an `RDMol`'s copy.
 4. **A class template** that the body calls and the file specializes for `RDMol`, such as `HydrogenCounts` for `removeHs`, or a pair of overloads, such as `ensureCIPLabels`, where v1 assigns missing CIP labels to its `const` input and v2 raises.
-5. **Separate code in a file named after `RDMol`** that calls shared pieces, such as `RDMolQueries.h`'s query classes and `RDMolRecursiveMatches.h`, which holds a search's matches of recursive SMARTS.
+5. **Separate code in a file named after `RDMol`** that calls shared pieces, such as `RDMolQueries.h`'s query classes, `RDMolRecursiveMatches.h`, which holds a search's matches of recursive SMARTS, and `RDMolPickler.cpp`.
 
 Sharing pays while the types differ at a few call sites of a long body. It stops paying where each type would keep more of its own code than it shares, which is level 5.
 
@@ -102,10 +102,13 @@ Shared code costs `RDMol` little speed, and the one algorithm rewritten as a tes
 
 These are times per molecule for 300 molecules from `Code/Bench/data` (`rings_2`, `rings_4`, and `rings_6`), averaging 36 atoms, on one thread of an Apple M5 Pro on 2027-01-01, at 93f462f5c with v1's legacy modes off. They cover three ports and one rewrite. The rewrite supports only the default options, so its gain is an upper bound.
 
+### Pickling
+
+Pickling had its own version from the start. `RDMol`'s format follows its arrays, and neither type reads the other's pickles, so the two share only the code for queries, monomer information, and property values. An `RDMol` takes 1.3 µs to write and 1.4 µs to read, against 4.9 and 5.1 µs for an `ROMol`, with the same molecules, machine, and date as above, at skearnes/rdkit#190.
+
 ### Candidates
 
 - **Building molecules.** `RDMolFromSmiles` parses into an `ROMol` and converts it. Copying a molecule shows what the layout saves: 0.6 µs and 34 allocations for an `RDMol`, against 5.4 µs and 364 for an `ROMol`.
-- **Pickling**, whose format follows `RDMol`'s arrays (skearnes/rdkit#183).
 - **Substructure search**, which takes 9–18% longer on `RDMol`, if fixing the handles (skearnes/rdkit#184) doesn't close the gap.
 
 ## Rules, and what checks them

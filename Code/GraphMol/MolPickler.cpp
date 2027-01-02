@@ -12,6 +12,7 @@
 #include <GraphMol/MolPickler.h>
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/MonomerInfo.h>
+#include <GraphMol/RDMolQueries.h>
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>
 #include <RDGeneral/utils.h>
@@ -39,6 +40,7 @@ constexpr int32_t MolPickler::versionMajor = 16;
 constexpr int32_t MolPickler::versionMinor = 5;
 constexpr int32_t MolPickler::versionPatch = 0;
 constexpr int32_t MolPickler::endianId = 0xDEADBEEF;
+constexpr int32_t MolPickler::rdmolId = 0x4C4D4452;  // "RDML"
 
 void streamWrite(std::ostream &ss, MolPickler::Tags tag) {
   auto tmp = static_cast<unsigned char>(tag);
@@ -309,83 +311,76 @@ void MolPickler::addCustomPropHandler(const CustomPropHandler &handler) {
 }
 
 using namespace Queries;
-namespace PicklerOps {
+namespace {
 
-template <class T>
-QueryDetails getQueryDetails(const Query<int, T const *, true> *query) {
+template <class Target>
+PicklerOps::QueryDetails queryDetails(const Query<int, Target, true> *query) {
+  using PicklerOps::QueryDetails;
   PRECONDITION(query, "no query");
-  if (typeid(*query) == typeid(AndQuery<int, T const *, true>)) {
+  if (typeid(*query) == typeid(AndQuery<int, Target, true>)) {
     return QueryDetails(MolPickler::QUERY_AND);
-  } else if (typeid(*query) == typeid(OrQuery<int, T const *, true>)) {
+  } else if (typeid(*query) == typeid(OrQuery<int, Target, true>)) {
     return QueryDetails(MolPickler::QUERY_OR);
-  } else if (typeid(*query) == typeid(XOrQuery<int, T const *, true>)) {
+  } else if (typeid(*query) == typeid(XOrQuery<int, Target, true>)) {
     return QueryDetails(MolPickler::QUERY_XOR);
-  } else if (typeid(*query) == typeid(EqualityQuery<int, T const *, true>)) {
+  } else if (typeid(*query) == typeid(EqualityQuery<int, Target, true>)) {
     return QueryDetails(std::make_tuple(
         MolPickler::QUERY_EQUALS,
-        static_cast<const EqualityQuery<int, T const *, true> *>(query)
-            ->getVal(),
-        static_cast<const EqualityQuery<int, T const *, true> *>(query)
+        static_cast<const EqualityQuery<int, Target, true> *>(query)->getVal(),
+        static_cast<const EqualityQuery<int, Target, true> *>(query)
             ->getTol()));
-  } else if (typeid(*query) == typeid(GreaterQuery<int, T const *, true>)) {
+  } else if (typeid(*query) == typeid(GreaterQuery<int, Target, true>)) {
     return QueryDetails(std::make_tuple(
         MolPickler::QUERY_GREATER,
-        static_cast<const GreaterQuery<int, T const *, true> *>(query)
-            ->getVal(),
-        static_cast<const GreaterQuery<int, T const *, true> *>(query)
-            ->getTol()));
-  } else if (typeid(*query) ==
-             typeid(GreaterEqualQuery<int, T const *, true>)) {
+        static_cast<const GreaterQuery<int, Target, true> *>(query)->getVal(),
+        static_cast<const GreaterQuery<int, Target, true> *>(query)->getTol()));
+  } else if (typeid(*query) == typeid(GreaterEqualQuery<int, Target, true>)) {
     return QueryDetails(std::make_tuple(
         MolPickler::QUERY_GREATEREQUAL,
-        static_cast<const GreaterEqualQuery<int, T const *, true> *>(query)
+        static_cast<const GreaterEqualQuery<int, Target, true> *>(query)
             ->getVal(),
-        static_cast<const GreaterEqualQuery<int, T const *, true> *>(query)
+        static_cast<const GreaterEqualQuery<int, Target, true> *>(query)
             ->getTol()));
-  } else if (typeid(*query) == typeid(LessQuery<int, T const *, true>)) {
+  } else if (typeid(*query) == typeid(LessQuery<int, Target, true>)) {
     return QueryDetails(std::make_tuple(
         MolPickler::QUERY_LESS,
-        static_cast<const LessQuery<int, T const *, true> *>(query)->getVal(),
-        static_cast<const LessQuery<int, T const *, true> *>(query)->getTol()));
-  } else if (typeid(*query) == typeid(LessEqualQuery<int, T const *, true>)) {
+        static_cast<const LessQuery<int, Target, true> *>(query)->getVal(),
+        static_cast<const LessQuery<int, Target, true> *>(query)->getTol()));
+  } else if (typeid(*query) == typeid(LessEqualQuery<int, Target, true>)) {
     return QueryDetails(std::make_tuple(
         MolPickler::QUERY_LESSEQUAL,
-        static_cast<const LessEqualQuery<int, T const *, true> *>(query)
-            ->getVal(),
-        static_cast<const LessEqualQuery<int, T const *, true> *>(query)
+        static_cast<const LessEqualQuery<int, Target, true> *>(query)->getVal(),
+        static_cast<const LessEqualQuery<int, Target, true> *>(query)
             ->getTol()));
-  } else if (typeid(*query) == typeid(AtomRingQuery)) {
+  } else if (typeid(*query) == typeid(detail::RingQueryFor<Target>)) {
     return QueryDetails(std::make_tuple(
         MolPickler::QUERY_ATOMRING,
-        static_cast<const EqualityQuery<int, T const *, true> *>(query)
-            ->getVal(),
-        static_cast<const EqualityQuery<int, T const *, true> *>(query)
+        static_cast<const EqualityQuery<int, Target, true> *>(query)->getVal(),
+        static_cast<const EqualityQuery<int, Target, true> *>(query)
             ->getTol()));
-  } else if (typeid(*query) == typeid(HasPropQuery<T const *>)) {
+  } else if (typeid(*query) == typeid(HasPropQuery<Target>)) {
     return QueryDetails(std::make_tuple(
         MolPickler::QUERY_PROPERTY,
-        static_cast<const HasPropQuery<T const *> *>(query)->getPropName()));
-  } else if (typeid(*query) == typeid(Query<int, T const *, true>)) {
+        static_cast<const HasPropQuery<Target> *>(query)->getPropName()));
+  } else if (typeid(*query) == typeid(Query<int, Target, true>)) {
     return QueryDetails(MolPickler::QUERY_NULL);
-  } else if (typeid(*query) == typeid(RangeQuery<int, T const *, true>)) {
+  } else if (typeid(*query) == typeid(RangeQuery<int, Target, true>)) {
     char ends;
     bool lowerOpen, upperOpen;
     boost::tie(lowerOpen, upperOpen) =
-        static_cast<const RangeQuery<int, T const *, true> *>(query)
+        static_cast<const RangeQuery<int, Target, true> *>(query)
             ->getEndsOpen();
     ends = 0 | (rdcast<int>(lowerOpen) << 1) | rdcast<int>(upperOpen);
     return QueryDetails(std::make_tuple(
         MolPickler::QUERY_RANGE,
-        static_cast<const RangeQuery<int, T const *, true> *>(query)
-            ->getLower(),
-        static_cast<const RangeQuery<int, T const *, true> *>(query)
-            ->getUpper(),
-        static_cast<const RangeQuery<int, T const *, true> *>(query)->getTol(),
+        static_cast<const RangeQuery<int, Target, true> *>(query)->getLower(),
+        static_cast<const RangeQuery<int, Target, true> *>(query)->getUpper(),
+        static_cast<const RangeQuery<int, Target, true> *>(query)->getTol(),
         ends));
-  } else if (typeid(*query) == typeid(SetQuery<int, T const *, true>)) {
+  } else if (typeid(*query) == typeid(SetQuery<int, Target, true>)) {
     std::set<int32_t> tset(
-        static_cast<const SetQuery<int, T const *, true> *>(query)->beginSet(),
-        static_cast<const SetQuery<int, T const *, true> *>(query)->endSet());
+        static_cast<const SetQuery<int, Target, true> *>(query)->beginSet(),
+        static_cast<const SetQuery<int, Target, true> *>(query)->endSet());
     return QueryDetails(
         std::make_tuple(MolPickler::QUERY_SET, std::move(tset)));
   } else if (auto q = dynamic_cast<const HasPropWithValueQueryBase *>(query)) {
@@ -394,6 +389,15 @@ QueryDetails getQueryDetails(const Query<int, T const *, true> *query) {
   } else {
     throw MolPicklerException("do not know how to pickle part of the query.");
   }
+}
+
+}  // namespace
+
+namespace PicklerOps {
+
+template <class T>
+QueryDetails getQueryDetails(const Query<int, T const *, true> *query) {
+  return queryDetails(query);
 }
 template RDKIT_GRAPHMOL_EXPORT QueryDetails getQueryDetails<RDKit::Atom>(
     const Queries::Query<int, RDKit::Atom const *, true> *query);
@@ -439,8 +443,16 @@ void unpickleJointRingQ(std::istream &ss, Atom *atom) {
   atom->setProp(common_properties::_CXJointRingIDs, std::move(elem));
 }
 
-template <class T>
-void pickleQuery(std::ostream &ss, const Query<int, T const *, true> *query) {
+//! The type that counts a query's children.
+template <class Target>
+using ChildCount =
+    std::conditional_t<detail::isROMolTarget<Target>, unsigned char, uint32_t>;
+
+}  // namespace
+
+template <class Target>
+void MolPickler::_pickleQuery(std::ostream &ss,
+                              const Query<int, Target, true> *query) {
   PRECONDITION(query, "no query");
   streamWrite(ss, query->getDescription());
   if (!query->getTypeLabel().empty()) {
@@ -450,13 +462,16 @@ void pickleQuery(std::ostream &ss, const Query<int, T const *, true> *query) {
   if (query->getNegation()) {
     streamWrite(ss, MolPickler::QUERY_ISNEGATED);
   }
-  if (typeid(*query) == typeid(RecursiveStructureQuery)) {
+  if (typeid(*query) == typeid(detail::RecursiveQueryFor<Target>)) {
     streamWrite(ss, MolPickler::QUERY_RECURSIVE);
     streamWrite(ss, MolPickler::QUERY_VALUE);
-    MolPickler::pickleMol(
-        ((const RecursiveStructureQuery *)query)->getQueryMol(), ss);
+    const auto *recursive = (const detail::RecursiveQueryFor<Target> *)query;
+    if constexpr (!detail::isROMolTarget<Target>) {
+      streamWrite(ss, recursive->getSerialNumber());
+    }
+    MolPickler::pickleMol(recursive->getQueryMol(), ss);
   } else {
-    auto qdetails = PicklerOps::getQueryDetails(query);
+    auto qdetails = queryDetails(query);
     switch (qdetails.index()) {
       case 0:
         streamWrite(ss, std::get<MolPickler::Tags>(qdetails));
@@ -519,20 +534,25 @@ void pickleQuery(std::ostream &ss, const Query<int, T const *, true> *query) {
 
   // now the children:
   streamWrite(ss, MolPickler::QUERY_NUMCHILDREN,
-              static_cast<unsigned char>(query->endChildren() -
-                                         query->beginChildren()));
-  typename Query<int, T const *, true>::CHILD_VECT_CI cit;
+              static_cast<ChildCount<Target>>(query->endChildren() -
+                                              query->beginChildren()));
+  typename Query<int, Target, true>::CHILD_VECT_CI cit;
   for (cit = query->beginChildren(); cit != query->endChildren(); ++cit) {
-    pickleQuery(ss, cit->get());
+    _pickleQuery(ss, cit->get());
   }
 }
+template void MolPickler::_pickleQuery(std::ostream &,
+                                       const RDMol::QUERYATOM_QUERY *);
+template void MolPickler::_pickleQuery(std::ostream &,
+                                       const RDMol::QUERYBOND_QUERY *);
 
-template <class T>
-Query<int, T const *, true> *buildBaseQuery(std::istream &ss, T const *owner,
-                                            MolPickler::Tags tag, int version) {
-  PRECONDITION(owner, "no query");
-  std::string descr;
-  Query<int, T const *, true> *res = nullptr;
+namespace {
+
+template <class Target>
+std::unique_ptr<Query<int, Target, true>> buildBaseQuery(std::istream &ss,
+                                                         MolPickler::Tags tag,
+                                                         int version) {
+  std::unique_ptr<Query<int, Target, true>> res;
   int32_t val;
   int32_t nMembers;
   char cval;
@@ -540,114 +560,109 @@ Query<int, T const *, true> *buildBaseQuery(std::istream &ss, T const *owner,
   const unsigned int upperOpen = 1;
   switch (tag) {
     case MolPickler::QUERY_AND:
-      res = new AndQuery<int, T const *, true>();
+      res = std::make_unique<AndQuery<int, Target, true>>();
       break;
     case MolPickler::QUERY_OR:
-      res = new OrQuery<int, T const *, true>();
+      res = std::make_unique<OrQuery<int, Target, true>>();
       break;
     case MolPickler::QUERY_XOR:
-      res = new XOrQuery<int, T const *, true>();
+      res = std::make_unique<XOrQuery<int, Target, true>>();
       break;
     case MolPickler::QUERY_EQUALS:
-      res = new EqualityQuery<int, T const *, true>();
+      res = std::make_unique<EqualityQuery<int, Target, true>>();
       streamRead(ss, tag, version);
       if (tag != MolPickler::QUERY_VALUE) {
-        delete res;
         throw MolPicklerException(
             "Bad pickle format: QUERY_VALUE tag not found.");
       }
       streamRead(ss, val, version);
-      static_cast<EqualityQuery<int, T const *, true> *>(res)->setVal(val);
+      static_cast<EqualityQuery<int, Target, true> *>(res.get())->setVal(val);
       streamRead(ss, val, version);
-      static_cast<EqualityQuery<int, T const *, true> *>(res)->setTol(val);
+      static_cast<EqualityQuery<int, Target, true> *>(res.get())->setTol(val);
       break;
     case MolPickler::QUERY_GREATER:
-      res = new GreaterQuery<int, T const *, true>();
+      res = std::make_unique<GreaterQuery<int, Target, true>>();
       streamRead(ss, tag, version);
       if (tag != MolPickler::QUERY_VALUE) {
-        delete res;
         throw MolPicklerException(
             "Bad pickle format: QUERY_VALUE tag not found.");
       }
       streamRead(ss, val, version);
-      static_cast<GreaterQuery<int, T const *, true> *>(res)->setVal(val);
+      static_cast<GreaterQuery<int, Target, true> *>(res.get())->setVal(val);
       streamRead(ss, val, version);
-      static_cast<GreaterQuery<int, T const *, true> *>(res)->setTol(val);
+      static_cast<GreaterQuery<int, Target, true> *>(res.get())->setTol(val);
       break;
     case MolPickler::QUERY_GREATEREQUAL:
-      res = new GreaterEqualQuery<int, T const *, true>();
+      res = std::make_unique<GreaterEqualQuery<int, Target, true>>();
       streamRead(ss, tag, version);
       if (tag != MolPickler::QUERY_VALUE) {
-        delete res;
         throw MolPicklerException(
             "Bad pickle format: QUERY_VALUE tag not found.");
       }
       streamRead(ss, val, version);
-      static_cast<GreaterEqualQuery<int, T const *, true> *>(res)->setVal(val);
+      static_cast<GreaterEqualQuery<int, Target, true> *>(res.get())->setVal(
+          val);
       streamRead(ss, val, version);
-      static_cast<GreaterEqualQuery<int, T const *, true> *>(res)->setTol(val);
+      static_cast<GreaterEqualQuery<int, Target, true> *>(res.get())->setTol(
+          val);
       break;
     case MolPickler::QUERY_LESS:
-      res = new LessQuery<int, T const *, true>();
+      res = std::make_unique<LessQuery<int, Target, true>>();
       streamRead(ss, tag, version);
       if (tag != MolPickler::QUERY_VALUE) {
-        delete res;
         throw MolPicklerException(
             "Bad pickle format: QUERY_VALUE tag not found.");
       }
       streamRead(ss, val, version);
-      static_cast<LessQuery<int, T const *, true> *>(res)->setVal(val);
+      static_cast<LessQuery<int, Target, true> *>(res.get())->setVal(val);
       streamRead(ss, val, version);
-      static_cast<LessQuery<int, T const *, true> *>(res)->setTol(val);
+      static_cast<LessQuery<int, Target, true> *>(res.get())->setTol(val);
       break;
     case MolPickler::QUERY_LESSEQUAL:
-      res = new LessEqualQuery<int, T const *, true>();
+      res = std::make_unique<LessEqualQuery<int, Target, true>>();
       streamRead(ss, tag, version);
       if (tag != MolPickler::QUERY_VALUE) {
-        delete res;
         throw MolPicklerException(
             "Bad pickle format: QUERY_VALUE tag not found.");
       }
       streamRead(ss, val, version);
-      static_cast<LessEqualQuery<int, T const *, true> *>(res)->setVal(val);
+      static_cast<LessEqualQuery<int, Target, true> *>(res.get())->setVal(val);
       streamRead(ss, val, version);
-      static_cast<LessEqualQuery<int, T const *, true> *>(res)->setTol(val);
+      static_cast<LessEqualQuery<int, Target, true> *>(res.get())->setTol(val);
       break;
     case MolPickler::QUERY_RANGE:
-      res = new RangeQuery<int, T const *, true>();
+      res = std::make_unique<RangeQuery<int, Target, true>>();
       streamRead(ss, tag, version);
       if (tag != MolPickler::QUERY_VALUE) {
-        delete res;
         throw MolPicklerException(
             "Bad pickle format: QUERY_VALUE tag not found.");
       }
       streamRead(ss, val, version);
-      static_cast<RangeQuery<int, T const *, true> *>(res)->setLower(val);
+      static_cast<RangeQuery<int, Target, true> *>(res.get())->setLower(val);
       streamRead(ss, val, version);
-      static_cast<RangeQuery<int, T const *, true> *>(res)->setUpper(val);
+      static_cast<RangeQuery<int, Target, true> *>(res.get())->setUpper(val);
       streamRead(ss, val, version);
-      static_cast<RangeQuery<int, T const *, true> *>(res)->setTol(val);
+      static_cast<RangeQuery<int, Target, true> *>(res.get())->setTol(val);
       streamRead(ss, cval, version);
-      static_cast<RangeQuery<int, T const *, true> *>(res)->setEndsOpen(
+      static_cast<RangeQuery<int, Target, true> *>(res.get())->setEndsOpen(
           cval & lowerOpen, cval & upperOpen);
       break;
     case MolPickler::QUERY_SET:
-      res = new SetQuery<int, T const *, true>();
+      res = std::make_unique<SetQuery<int, Target, true>>();
       streamRead(ss, tag, version);
       if (tag != MolPickler::QUERY_VALUE) {
-        delete res;
         throw MolPicklerException(
             "Bad pickle format: QUERY_VALUE tag not found.");
       }
       streamRead(ss, nMembers);
       while (nMembers > 0) {
         streamRead(ss, val, version);
-        static_cast<SetQuery<int, T const *, true> *>(res)->insert(val);
+        static_cast<SetQuery<int, Target, true> *>(res.get())->insert(val);
         --nMembers;
       }
       break;
     case MolPickler::QUERY_NULL:
-      res = new Query<int, T const *, true>();
+      res = std::make_unique<Query<int, Target, true>>();
       break;
     case MolPickler::QUERY_PROPERTY: {
       streamRead(ss, tag, version);
@@ -657,7 +672,7 @@ Query<int, T const *, true> *buildBaseQuery(std::istream &ss, T const *owner,
       }
       std::string propName = "";
       streamRead(ss, propName, version);
-      res = makeHasPropQuery<T>(propName);
+      res = std::make_unique<HasPropQuery<Target>>(propName);
     } break;
     case MolPickler::QUERY_PROPERTY_WITH_VALUE: {
       streamRead(ss, tag, version);
@@ -671,32 +686,33 @@ Query<int, T const *, true> *buildBaseQuery(std::istream &ss, T const *owner,
       streamReadProp(ss, pair, MolPickler::getCustomPropHandlers());
       switch (pair.val.getTag()) {
         case RDTypeTag::IntTag:
-          res = makePropQuery<T, int>(pair.key, rdvalue_cast<int>(pair.val),
-                                      tolerance);
+          res = std::make_unique<HasPropWithValueQuery<Target, int>>(
+              pair.key, rdvalue_cast<int>(pair.val), tolerance);
           break;
         case RDTypeTag::UnsignedIntTag:
-          res = makePropQuery<T, unsigned int>(
+          res = std::make_unique<HasPropWithValueQuery<Target, unsigned int>>(
               pair.key, rdvalue_cast<unsigned int>(pair.val), tolerance);
           break;
         case RDTypeTag::BoolTag:
-          res = makePropQuery<T, bool>(pair.key, rdvalue_cast<bool>(pair.val),
-                                       tolerance);
+          res = std::make_unique<HasPropWithValueQuery<Target, bool>>(
+              pair.key, rdvalue_cast<bool>(pair.val), tolerance);
           break;
         case RDTypeTag::FloatTag:
-          res = makePropQuery<T, float>(pair.key, rdvalue_cast<float>(pair.val),
-                                        tolerance);
+          res = std::make_unique<HasPropWithValueQuery<Target, float>>(
+              pair.key, rdvalue_cast<float>(pair.val), tolerance);
           break;
         case RDTypeTag::DoubleTag:
-          res = makePropQuery<T, double>(
+          res = std::make_unique<HasPropWithValueQuery<Target, double>>(
               pair.key, rdvalue_cast<double>(pair.val), tolerance);
           break;
         case RDTypeTag::StringTag:
-          res = makePropQuery<T, std::string>(
+          res = std::make_unique<HasPropWithValueQuery<Target, std::string>>(
               pair.key, rdvalue_cast<std::string>(pair.val), tolerance);
           break;
         case RDTypeTag::AnyTag: {
           if (rdvalue_is<ExplicitBitVect>(pair.val)) {
-            res = makePropQuery<T, ExplicitBitVect>(
+            res = std::make_unique<
+                HasPropWithValueQuery<Target, ExplicitBitVect>>(
                 pair.key, rdvalue_cast<ExplicitBitVect>(pair.val), tolerance);
           } else {
             throw MolPicklerException("unknown query-type tag encountered");
@@ -712,13 +728,15 @@ Query<int, T const *, true> *buildBaseQuery(std::istream &ss, T const *owner,
   return res;
 }
 
-Query<int, Atom const *, true> *unpickleQuery(std::istream &ss,
-                                              Atom const *owner, int version) {
-  PRECONDITION(owner, "no query");
+}  // namespace
+
+template <class Target>
+std::unique_ptr<Query<int, Target, true>> MolPickler::_unpickleQuery(
+    std::istream &ss, int version) {
   std::string descr;
   std::string typeLabel = "";
   bool isNegated = false;
-  Query<int, Atom const *, true> *res;
+  std::unique_ptr<Query<int, Target, true>> res;
   streamRead(ss, descr, version);
   MolPickler::Tags tag;
   streamRead(ss, tag, version);
@@ -730,44 +748,59 @@ Query<int, Atom const *, true> *unpickleQuery(std::istream &ss,
     isNegated = true;
     streamRead(ss, tag, version);
   }
-  int32_t val;
-  ROMol *tmpMol;
-  switch (tag) {
-    case MolPickler::QUERY_ATOMRING:
-      streamRead(ss, tag, version);
-      if (tag != MolPickler::QUERY_VALUE) {
-        throw MolPicklerException(
-            "Bad pickle format: QUERY_VALUE tag not found.");
-      }
-      res = new AtomRingQuery();
-      streamRead(ss, val, version);
-      static_cast<EqualityQuery<int, Atom const *, true> *>(res)->setVal(val);
-      streamRead(ss, val, version);
-      static_cast<EqualityQuery<int, Atom const *, true> *>(res)->setTol(val);
-      break;
-    case MolPickler::QUERY_RECURSIVE:
-      streamRead(ss, tag, version);
-      if (tag != MolPickler::QUERY_VALUE) {
-        throw MolPicklerException(
-            "Bad pickle format: QUERY_VALUE tag not found.");
-      }
-      tmpMol = new ROMol();
-      MolPickler::molFromPickle(ss, tmpMol);
-      res = new RecursiveStructureQuery(tmpMol);
-      break;
-    default:
-      res = buildBaseQuery(ss, owner, tag, version);
-      break;
+  if constexpr (detail::isAtomTarget<Target>) {
+    int32_t val;
+    switch (tag) {
+      case MolPickler::QUERY_ATOMRING:
+        streamRead(ss, tag, version);
+        if (tag != MolPickler::QUERY_VALUE) {
+          throw MolPicklerException(
+              "Bad pickle format: QUERY_VALUE tag not found.");
+        }
+        res = std::make_unique<detail::RingQueryFor<Target>>();
+        streamRead(ss, val, version);
+        static_cast<EqualityQuery<int, Target, true> *>(res.get())->setVal(val);
+        streamRead(ss, val, version);
+        static_cast<EqualityQuery<int, Target, true> *>(res.get())->setTol(val);
+        break;
+      case MolPickler::QUERY_RECURSIVE:
+        streamRead(ss, tag, version);
+        if (tag != MolPickler::QUERY_VALUE) {
+          throw MolPicklerException(
+              "Bad pickle format: QUERY_VALUE tag not found.");
+        }
+        if constexpr (detail::isROMolTarget<Target>) {
+          auto tmpMol = std::make_unique<ROMol>();
+          MolPickler::molFromPickle(ss, tmpMol.get());
+          res = std::make_unique<RecursiveStructureQuery>(tmpMol.release());
+        } else {
+          unsigned int serialNumber;
+          streamRead(ss, serialNumber, version);
+          auto tmpMol = std::make_shared<RDMol>();
+          MolPickler::molFromPickle(ss, *tmpMol);
+          res = std::make_unique<RDMolRecursiveStructureQuery>(
+              std::move(tmpMol), serialNumber);
+        }
+        break;
+      default:
+        res = buildBaseQuery<Target>(ss, tag, version);
+        break;
+    }
+  } else {
+    res = buildBaseQuery<Target>(ss, tag, version);
   }
   CHECK_INVARIANT(res, "no query!");
 
   res->setNegation(isNegated);
   res->setDescription(descr);
-  if (!typeLabel.empty()) {
+  // ROMol's bond queries lose their labels (skearnes/rdkit#187).
+  constexpr bool keepsLabel =
+      detail::isAtomTarget<Target> || !detail::isROMolTarget<Target>;
+  if (keepsLabel && !typeLabel.empty()) {
     res->setTypeLabel(typeLabel);
   }
 
-  QueryOps::finalizeQueryFromDescription(res, owner);
+  QueryOps::finalizeQueryFromDescription(res.get(), Target(nullptr));
 
   // read in the children:
   streamRead(ss, tag, version);
@@ -775,56 +808,21 @@ Query<int, Atom const *, true> *unpickleQuery(std::istream &ss,
     throw MolPicklerException(
         "Bad pickle format: QUERY_NUMCHILDREN tag not found.");
   }
-  unsigned char numChildren;
+  ChildCount<Target> numChildren;
   streamRead(ss, numChildren, version);
   while (numChildren > 0) {
-    Query<int, Atom const *, true> *child = unpickleQuery(ss, owner, version);
-    res->addChild(Query<int, Atom const *, true>::CHILD_TYPE(child));
+    res->addChild(typename Query<int, Target, true>::CHILD_TYPE(
+        _unpickleQuery<Target>(ss, version).release()));
     --numChildren;
   }
   return res;
 }
-Query<int, Bond const *, true> *unpickleQuery(std::istream &ss,
-                                              Bond const *owner, int version) {
-  PRECONDITION(owner, "no query");
-  std::string descr;
-  std::string typeLabel = "";
-  bool isNegated = false;
-  Query<int, Bond const *, true> *res;
-  streamRead(ss, descr, version);
-  MolPickler::Tags tag;
-  streamRead(ss, tag, version);
-  if (tag == MolPickler::QUERY_TYPELABEL) {
-    streamRead(ss, typeLabel, version);
-    streamRead(ss, tag, version);
-  }
-  if (tag == MolPickler::QUERY_ISNEGATED) {
-    isNegated = true;
-    streamRead(ss, tag, version);
-  }
-  res = buildBaseQuery(ss, owner, tag, version);
-  CHECK_INVARIANT(res, "no query!");
+template std::unique_ptr<RDMol::QUERYATOM_QUERY> MolPickler::_unpickleQuery(
+    std::istream &, int);
+template std::unique_ptr<RDMol::QUERYBOND_QUERY> MolPickler::_unpickleQuery(
+    std::istream &, int);
 
-  res->setNegation(isNegated);
-  res->setDescription(descr);
-
-  QueryOps::finalizeQueryFromDescription(res, owner);
-
-  // read in the children:
-  streamRead(ss, tag, version);
-  if (tag != MolPickler::QUERY_NUMCHILDREN) {
-    throw MolPicklerException(
-        "Bad pickle format: QUERY_NUMCHILDREN tag not found.");
-  }
-  unsigned char numChildren;
-  streamRead(ss, numChildren, version);
-  while (numChildren > 0) {
-    Query<int, Bond const *, true> *child = unpickleQuery(ss, owner, version);
-    res->addChild(Query<int, Bond const *, true>::CHILD_TYPE(child));
-    --numChildren;
-  }
-  return res;
-}
+namespace {
 
 void pickleAtomPDBResidueInfo(std::ostream &ss,
                               const AtomPDBResidueInfo *info) {
@@ -879,7 +877,15 @@ void pickleAtomPDBResidueInfo(std::ostream &ss,
   }
 }
 
-AtomMonomerInfo *unpickleAtomPDBResidueInfo(std::istream &ss, int version) {
+AtomMonomerInfo::AtomMonomerType checkMonomerType(unsigned int type) {
+  if (type > AtomMonomerInfo::AtomMonomerType::OTHER) {
+    throw MolPicklerException("Bad pickle format: unknown monomer type.");
+  }
+  return static_cast<AtomMonomerInfo::AtomMonomerType>(type);
+}
+
+std::unique_ptr<AtomMonomerInfo> unpickleAtomPDBResidueInfo(std::istream &ss,
+                                                            int version) {
   std::string nm;
   streamRead(ss, nm, version);
   unsigned int typ;
@@ -889,13 +895,12 @@ AtomMonomerInfo *unpickleAtomPDBResidueInfo(std::istream &ss, int version) {
   // to the AtomMonomerInfo base class. Pickles made from 16.3+ will use the new
   // tags and unpickleAtomMonomerInfo to unpickle, but we need to continue to
   // support old pickles that don't use the new tags.
-  auto type = static_cast<AtomMonomerInfo::AtomMonomerType>(typ);
+  auto type = checkMonomerType(typ);
   if (type != AtomMonomerInfo::AtomMonomerType::PDBRESIDUE) {
-    auto info = new AtomMonomerInfo(type, nm);
-    return info;
+    return std::make_unique<AtomMonomerInfo>(type, nm);
   }
 
-  auto info = new AtomPDBResidueInfo(nm);
+  auto info = std::make_unique<AtomPDBResidueInfo>(nm);
   std::string sval;
   double dval;
   char cval;
@@ -989,13 +994,13 @@ void pickleAtomMonomerInfo(std::ostream &ss, const AtomMonomerInfo *info) {
   }
 }
 
-AtomMonomerInfo *unpickleAtomMonomerInfo(std::istream &ss, int version) {
+std::unique_ptr<AtomMonomerInfo> unpickleAtomMonomerInfo(std::istream &ss,
+                                                         int version) {
   std::string nm;
   std::uint8_t typ;
   streamRead(ss, nm, version);
   streamRead(ss, typ, version);
-  auto info = new AtomMonomerInfo(
-      static_cast<RDKit::AtomMonomerInfo::AtomMonomerType>(typ), nm);
+  auto info = std::make_unique<AtomMonomerInfo>(checkMonomerType(typ), nm);
 
   std::string residueName = "";
   int residueNumber = 0;
@@ -1034,6 +1039,33 @@ AtomMonomerInfo *unpickleAtomMonomerInfo(std::istream &ss, int version) {
 }
 
 }  // namespace
+
+void MolPickler::_pickleMonomerInfo(std::ostream &ss,
+                                    const AtomMonomerInfo &info) {
+  if (info.getMonomerType() == AtomMonomerInfo::PDBRESIDUE) {
+    streamWrite(ss, BEGIN_PDB_RESIDUE);
+    pickleAtomPDBResidueInfo(ss,
+                             static_cast<const AtomPDBResidueInfo *>(&info));
+    streamWrite(ss, END_PDB_RESIDUE);
+  } else {
+    streamWrite(ss, BEGIN_ATOM_MONOMER_INFO);
+    pickleAtomMonomerInfo(ss, &info);
+    streamWrite(ss, END_ATOM_MONOMER_INFO);
+  }
+}
+
+std::unique_ptr<AtomMonomerInfo> MolPickler::_unpickleMonomerInfo(
+    std::istream &ss, int version) {
+  Tags tag;
+  streamRead(ss, tag, version);
+  if (tag == BEGIN_PDB_RESIDUE) {
+    return unpickleAtomPDBResidueInfo(ss, version);
+  } else if (tag == BEGIN_ATOM_MONOMER_INFO) {
+    return unpickleAtomMonomerInfo(ss, version);
+  }
+  throw MolPicklerException(
+      "Bad pickle format: BEGIN_PDB_RESIDUE or BEGIN_ATOM_MONOMER_INFO tag not found.");
+}
 
 // Resets the `exceptionState` of the passed stream `ss` in the destructor to
 // the `exceptionState` the stream ss was in, before setting
@@ -1144,6 +1176,10 @@ void MolPickler::molFromPickle(std::istream &ss, ROMol *mol,
     mol->clearAllBondBookmarks();
 
     streamRead(ss, tmpInt);
+    if (tmpInt == rdmolId) {
+      throw MolPicklerException(
+          "the pickle holds an RDMol; read it into an RDMol, not an ROMol");
+    }
     if (tmpInt != endianId) {
       throw MolPicklerException(
           "Bad pickle format: bad endian ID or invalid file format");
@@ -1802,7 +1838,7 @@ void MolPickler::_pickleAtom(std::ostream &ss, const Atom *atom) {
   ss.write(tss.str().c_str(), tss.str().size());
   if (atom->hasQuery()) {
     streamWrite(ss, BEGINQUERY);
-    pickleQuery(ss, static_cast<const QueryAtom *>(atom)->getQuery());
+    _pickleQuery(ss, static_cast<const QueryAtom *>(atom)->getQuery());
     pickleJointRingQ(ss, atom);
     streamWrite(ss, ENDQUERY);
   }
@@ -1821,17 +1857,7 @@ void MolPickler::_pickleAtom(std::ostream &ss, const Atom *atom) {
                 atom->getProp<std::string>(common_properties::dummyLabel));
   }
   if (atom->getMonomerInfo()) {
-    if (atom->getMonomerInfo()->getMonomerType() ==
-        AtomMonomerInfo::PDBRESIDUE) {
-      streamWrite(ss, BEGIN_PDB_RESIDUE);
-      pickleAtomPDBResidueInfo(
-          ss, static_cast<const AtomPDBResidueInfo *>(atom->getMonomerInfo()));
-      streamWrite(ss, END_PDB_RESIDUE);
-    } else {
-      streamWrite(ss, BEGIN_ATOM_MONOMER_INFO);
-      pickleAtomMonomerInfo(ss, atom->getMonomerInfo());
-      streamWrite(ss, END_ATOM_MONOMER_INFO);
-    }
+    _pickleMonomerInfo(ss, *atom->getMonomerInfo());
   }
 }
 
@@ -1990,7 +2016,8 @@ Atom *MolPickler::_addAtomFromPickle(std::istream &ss, ROMol *mol,
     if (tag != BEGINQUERY) {
       throw MolPicklerException("Bad pickle format: BEGINQUERY tag not found.");
     }
-    static_cast<QueryAtom *>(atom)->setQuery(unpickleQuery(ss, atom, version));
+    static_cast<QueryAtom *>(atom)->setQuery(
+        _unpickleQuery<const Atom *>(ss, version).release());
     streamRead(ss, tag, version);
     if (version >= 16050 && tag == QUERY_JOINTRINGS) {
       unpickleJointRingQ(ss, atom);
@@ -2056,15 +2083,7 @@ Atom *MolPickler::_addAtomFromPickle(std::istream &ss, ROMol *mol,
   }
   if (version >= 7020) {
     if (hasMonomerInfo) {
-      streamRead(ss, tag, version);
-      if (tag == BEGIN_PDB_RESIDUE) {
-        atom->setMonomerInfo(unpickleAtomPDBResidueInfo(ss, version));
-      } else if (tag == BEGIN_ATOM_MONOMER_INFO) {
-        atom->setMonomerInfo(unpickleAtomMonomerInfo(ss, version));
-      } else {
-        throw MolPicklerException(
-            "Bad pickle format: BEGIN_PDB_RESIDUE or BEGIN_ATOM_MONOMER_INFO tag not found.");
-      }
+      atom->setMonomerInfo(_unpickleMonomerInfo(ss, version).release());
     }
   }
   mol->addAtom(atom, false, true);
@@ -2138,7 +2157,7 @@ void MolPickler::_pickleBond(std::ostream &ss, const Bond *bond,
   }
   if (bond->hasQuery()) {
     streamWrite(ss, BEGINQUERY);
-    pickleQuery(ss, static_cast<const QueryBond *>(bond)->getQuery());
+    _pickleQuery(ss, static_cast<const QueryBond *>(bond)->getQuery());
     streamWrite(ss, ENDQUERY);
   }
   if (!endpts.empty()) {
@@ -2250,7 +2269,8 @@ Bond *MolPickler::_addBondFromPickle(std::istream &ss, ROMol *mol, int version,
       delete bond;
       throw MolPicklerException("Bad pickle format: BEGINQUERY tag not found.");
     }
-    static_cast<QueryBond *>(bond)->setQuery(unpickleQuery(ss, bond, version));
+    static_cast<QueryBond *>(bond)->setQuery(
+        _unpickleQuery<const Bond *>(ss, version).release());
     streamRead(ss, tag, version);
     if (tag != ENDQUERY) {
       delete bond;

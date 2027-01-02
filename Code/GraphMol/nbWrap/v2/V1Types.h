@@ -25,7 +25,7 @@ namespace RDKit::python {
 /*!
   \c m should be the v2 module of the same name, and \c types the enums,
   parameter classes, results, and exceptions that its functions take, return,
-  and raise.
+  and raise, and the functions that set their defaults.
 */
 inline void addV1Types(nanobind::module_ &m, const char *v1Module,
                        std::initializer_list<const char *> types) {

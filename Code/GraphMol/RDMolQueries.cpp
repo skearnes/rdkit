@@ -77,21 +77,6 @@ namespace Functions = QueryFunctions;
 template <class Target>
 using Query = Queries::Query<int, Target, true>;
 
-template <class Target>
-constexpr bool isROMol = std::is_pointer_v<Target>;
-
-template <class Target>
-constexpr bool isAtom = std::is_same_v<Target, const Atom *> ||
-                        std::is_same_v<Target, RDMol::ConstAtomHandle>;
-
-// The query classes that match a Target.
-template <class Target>
-using RingQueryFor =
-    std::conditional_t<isROMol<Target>, AtomRingQuery, RDMolAtomRingQuery>;
-template <class Target>
-using RecursiveQueryFor =
-    std::conditional_t<isROMol<Target>, RecursiveStructureQuery,
-                       RDMolRecursiveStructureQuery>;
 int isAtomBridgeheadIn(RDMol::ConstAtomHandle at) {
   if (at.getDegree() < 3 || Functions::queryAtomRingBondCount(at) < 3) {
     return 0;
@@ -219,7 +204,7 @@ const QueryClass *exactCast(const Query<Target> &query) {
 //! The function depends on the query's class and values.
 template <class To, class From>
 std::function<int(To)> ringSizeFunction(const Query<From> &query) {
-  if constexpr (isAtom<To>) {
+  if constexpr (isAtomTarget<To>) {
     const auto inRange = [](int lower, int upper, bool lowerOpen = false,
                             bool upperOpen = false) {
       return [=](To at) {
@@ -247,7 +232,7 @@ std::function<int(To)> ringSizeFunction(const Query<From> &query) {
           exactCast<Queries::EqualityQuery<int, From, true>>(query)) {
     return [size = equals->getVal()](To target) {
       using namespace Functions;
-      if constexpr (isAtom<To>) {
+      if constexpr (isAtomTarget<To>) {
         return queryAtomIsInRingOfSize(target, size);
       } else {
         return queryBondIsInRingOfSize(target, size);
@@ -257,16 +242,17 @@ std::function<int(To)> ringSizeFunction(const Query<From> &query) {
   throwUnknown(query.getDescription());
 }
 
-//! Gives \c result the functions of \c query, which its description names.
+//! Gives \c result, which can be \c query itself, the functions of \c query,
+//! which its description names.
 template <class To, class From>
 void setFunctions(const Query<From> &query, Query<To> &result) {
   const auto description = equalityDescription(query.getDescription());
-  if (description == (isAtom<To> ? "AtomNull" : "BondNull")) {
+  if (description == (isAtomTarget<To> ? "AtomNull" : "BondNull")) {
     result.setDataFunc(nullDataFun<To>);
     result.setMatchFunc(nullQueryFun<int>);
     return;
   }
-  if (description == (isAtom<To> ? "AtomRingSize" : "BondRingSize")) {
+  if (description == (isAtomTarget<To> ? "AtomRingSize" : "BondRingSize")) {
     result.setDataFunc(ringSizeFunction<To>(query));
     return;
   }
@@ -277,13 +263,13 @@ void setFunctions(const Query<From> &query, Query<To> &result) {
     if (found == functions.end()) {
       throwUnknown(query.getDescription());
     }
-    if constexpr (isROMol<To>) {
+    if constexpr (isROMolTarget<To>) {
       result.setDataFunc(found->forROMol);
     } else {
       result.setDataFunc(found->forRDMol);
     }
   };
-  if constexpr (isAtom<To>) {
+  if constexpr (isAtomTarget<To>) {
     setFrom(atomFunctions);
   } else {
     setFrom(bondFunctions);
@@ -342,8 +328,22 @@ std::unique_ptr<Query<To>> convertPropWithValue(
   }
 }
 
-//! Converts a query whose class holds all that it needs to match, or returns
-//! null.
+//! Whether the class of \c query holds all that it needs to match.
+template <class Target>
+bool matchesWithoutFunctions(const Query<Target> &query) {
+  if constexpr (isAtomTarget<Target>) {
+    if (exactCast<RecursiveQueryFor<Target>>(query)) {
+      return true;
+    }
+  }
+  return exactCast<Queries::AndQuery<int, Target, true>>(query) ||
+         exactCast<Queries::OrQuery<int, Target, true>>(query) ||
+         exactCast<Queries::XOrQuery<int, Target, true>>(query) ||
+         exactCast<HasPropQuery<Target>>(query) ||
+         dynamic_cast<const HasPropWithValueQueryBase *>(&query);
+}
+
+//! Converts a query for which matchesWithoutFunctions is true, or returns null.
 template <class To, class From>
 std::unique_ptr<Query<To>> convertWithoutFunctions(const Query<From> &query) {
   if (exactCast<Queries::AndQuery<int, From, true>>(query)) {
@@ -355,9 +355,9 @@ std::unique_ptr<Query<To>> convertWithoutFunctions(const Query<From> &query) {
   if (exactCast<Queries::XOrQuery<int, From, true>>(query)) {
     return std::make_unique<Queries::XOrQuery<int, To, true>>();
   }
-  if constexpr (isAtom<From>) {
+  if constexpr (isAtomTarget<From>) {
     if (const auto *recursive = exactCast<RecursiveQueryFor<From>>(query)) {
-      if constexpr (isROMol<From>) {
+      if constexpr (isROMolTarget<From>) {
         const ROMol *queryMol = recursive->getQueryMol();
         if (queryMol == nullptr) {
           throw ValueErrorException("a recursive query has no molecule");
@@ -420,7 +420,7 @@ std::unique_ptr<Query<To>> convertWithFunctions(const Query<From> &query) {
                   [&](int value) { converted->insert(value); });
     res = std::move(converted);
   }
-  if constexpr (isAtom<From>) {
+  if constexpr (isAtomTarget<From>) {
     if (const auto *ring = exactCast<RingQueryFor<From>>(query)) {
       auto converted = std::make_unique<RingQueryFor<To>>(ring->getVal());
       converted->setTol(ring->getTol());
@@ -468,4 +468,21 @@ std::unique_ptr<Bond::QUERYBOND_QUERY> convertQuery(
 }
 
 }  // namespace detail
+
+namespace QueryOps {
+void finalizeQueryFromDescription(RDMol::QUERYATOM_QUERY *query,
+                                  RDMol::ConstAtomHandle) {
+  PRECONDITION(query, "no query");
+  if (!RDKit::detail::matchesWithoutFunctions(*query)) {
+    RDKit::detail::setFunctions(*query, *query);
+  }
+}
+void finalizeQueryFromDescription(RDMol::QUERYBOND_QUERY *query,
+                                  RDMol::ConstBondHandle) {
+  PRECONDITION(query, "no query");
+  if (!RDKit::detail::matchesWithoutFunctions(*query)) {
+    RDKit::detail::setFunctions(*query, *query);
+  }
+}
+}  // namespace QueryOps
 }  // namespace RDKit

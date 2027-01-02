@@ -110,6 +110,7 @@ class RDKIT_GRAPHMOL_EXPORT RDMolSubstanceGroup : private RDProps {
   RDMolSubstanceGroup(RDMolSubstanceGroup &&other) noexcept
       : RDProps(std::move(other)) {
     dp_mol = std::exchange(other.dp_mol, nullptr);
+    d_isValid = other.d_isValid;
     d_atoms = std::move(other.d_atoms);
     d_patoms = std::move(other.d_patoms);
     d_bonds = std::move(other.d_bonds);
@@ -124,6 +125,7 @@ class RDKIT_GRAPHMOL_EXPORT RDMolSubstanceGroup : private RDProps {
     }
     RDProps::operator=(std::move(other));
     dp_mol = std::exchange(other.dp_mol, nullptr);
+    d_isValid = other.d_isValid;
     d_atoms = std::move(other.d_atoms);
     d_patoms = std::move(other.d_patoms);
     d_bonds = std::move(other.d_bonds);

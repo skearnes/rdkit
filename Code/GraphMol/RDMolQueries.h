@@ -80,6 +80,24 @@ class RDKIT_GRAPHMOL_EXPORT RDMolRecursiveStructureQuery
 };
 
 namespace detail {
+//! Whether a query on a \c Target matches an ROMol's atoms or bonds rather than
+//! an RDMol's.
+template <class Target>
+constexpr bool isROMolTarget = std::is_pointer_v<Target>;
+//! Whether a query on a \c Target matches atoms rather than bonds.
+template <class Target>
+constexpr bool isAtomTarget = std::is_same_v<Target, const Atom *> ||
+                              std::is_same_v<Target, RDMol::ConstAtomHandle>;
+
+// The query classes that match a Target.
+template <class Target>
+using RingQueryFor = std::conditional_t<isROMolTarget<Target>, AtomRingQuery,
+                                        RDMolAtomRingQuery>;
+template <class Target>
+using RecursiveQueryFor =
+    std::conditional_t<isROMolTarget<Target>, RecursiveStructureQuery,
+                       RDMolRecursiveStructureQuery>;
+
 //! Converts a query between ROMol and RDMol, with its children.
 /*!
   A query keeps its class, values, negation, description, and type label. The
@@ -102,6 +120,21 @@ RDKIT_GRAPHMOL_EXPORT std::unique_ptr<Atom::QUERYATOM_QUERY> convertQuery(
 RDKIT_GRAPHMOL_EXPORT std::unique_ptr<Bond::QUERYBOND_QUERY> convertQuery(
     const RDMol::QUERYBOND_QUERY &query);
 }  // namespace detail
+
+namespace QueryOps {
+//! Gives a query, whose class and values are set, the functions that its
+//! description names.
+/*!
+  The handle is ignored, as ROMol's version ignores its atom or bond.
+
+  \throws ValueErrorException if the description is not one of RDKit's.
+*/
+RDKIT_GRAPHMOL_EXPORT void finalizeQueryFromDescription(
+    RDMol::QUERYATOM_QUERY *query, RDMol::ConstAtomHandle);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void finalizeQueryFromDescription(
+    RDMol::QUERYBOND_QUERY *query, RDMol::ConstBondHandle);
+}  // namespace QueryOps
 
 }  // namespace RDKit
 

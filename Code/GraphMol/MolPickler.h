@@ -22,6 +22,7 @@
 #include <Query/QueryObjects.h>
 
 // Std stuff
+#include <memory>
 #include <string>
 #include <sstream>
 #include <exception>
@@ -32,6 +33,8 @@
 #include <RDGeneral/BetterEnums.h>
 
 namespace RDKit {
+class AtomMonomerInfo;
+class RDMol;
 class ROMol;
 class RingInfo;
 
@@ -70,6 +73,7 @@ class RDKIT_GRAPHMOL_EXPORT MolPickler {
   static const std::int32_t versionMinor;  //!< mark the pickle minor version
   static const std::int32_t versionPatch;  //!< mark the pickle patch version
   static const std::int32_t endianId;  //!< mark the endian-ness of the pickle
+  static const std::int32_t rdmolId;   //!< starts an RDMol's pickle
 
   //! the pickle format is tagged using these tags:
   //! NOTE: if you add to this list, be sure to put new entries AT THE BOTTOM,
@@ -219,7 +223,56 @@ class RDKIT_GRAPHMOL_EXPORT MolPickler {
                               PicklerOps::PropertyPickleOptions::AllProps);
   }
 
+  //! Pickles an RDMol and sends the results to stream \c ss.
+  /*!
+    An RDMol's pickle has its own format, which only an RDMol can read. It
+    leaves out flags, bookmarks, ring families, and property values of types
+    that can't be written.
+  */
+  static void pickleMol(const RDMol &mol, std::ostream &ss,
+                        unsigned int propertyFlags);
+  //! \overload
+  //! Uses the default property flags.
+  static void pickleMol(const RDMol &mol, std::ostream &ss);
+
+  //! Pickles an RDMol into string \c res, replacing its contents.
+  static void pickleMol(const RDMol &mol, std::string &res,
+                        unsigned int propertyFlags);
+  //! \overload
+  //! Uses the default property flags.
+  static void pickleMol(const RDMol &mol, std::string &res);
+
+  //! Replaces \c mol with the RDMol pickled in a string.
+  /*!
+    \param propertyFlags  MolProps, AtomProps, and BondProps say which
+                          properties to keep, and NoConformers drops the
+                          conformers
+    \throws MolPicklerException if \c pickle isn't an RDMol's pickle or is
+            damaged, which leaves \c mol unchanged
+  */
+  static void molFromPickle(const std::string &pickle, RDMol &mol,
+                            unsigned int propertyFlags = PicklerOps::AllProps);
+  //! \overload
+  //! Reads the pickle from a stream.
+  static void molFromPickle(std::istream &ss, RDMol &mol,
+                            unsigned int propertyFlags = PicklerOps::AllProps);
+
  private:
+  class RDMolWriter;
+  class RDMolReader;
+
+  //! Pickles a query on an ROMol's or an RDMol's atoms or bonds.
+  template <class Target>
+  static void _pickleQuery(std::ostream &ss,
+                           const Queries::Query<int, Target, true> *query);
+  template <class Target>
+  static std::unique_ptr<Queries::Query<int, Target, true>> _unpickleQuery(
+      std::istream &ss, int version);
+
+  static void _pickleMonomerInfo(std::ostream &ss, const AtomMonomerInfo &info);
+  static std::unique_ptr<AtomMonomerInfo> _unpickleMonomerInfo(std::istream &ss,
+                                                               int version);
+
   //! Pickle nonquery atom data
   static std::int32_t _pickleAtomData(std::ostream &tss, const Atom *atom);
   //! depickle nonquery atom data

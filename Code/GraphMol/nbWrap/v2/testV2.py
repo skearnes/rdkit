@@ -15,12 +15,14 @@ import gc
 import importlib
 import itertools
 import logging
+import multiprocessing
 import os
+import pickle
 import random
 import re
 import tempfile
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
 import numpy as np
 
@@ -2316,6 +2318,142 @@ class TestEditing(unittest.TestCase):
     self.assertEqual(owner.GetAtomWithIdx(0), atom)
 
 
+@contextlib.contextmanager
+def pickled_properties(flags):
+  """Sets the properties that pickles keep by default to those that flags names."""
+  default = ChemV2.GetDefaultPickleProperties()
+  ChemV2.SetDefaultPickleProperties(flags)
+  try:
+    yield
+  finally:
+    ChemV2.SetDefaultPickleProperties(default)
+
+
+class NamedMol(ChemV2.Mol):
+  """A subclass whose instances have attributes."""
+
+
+def without_atom(mol, index):
+  """Returns the molecule after removing an atom, for a worker process to call."""
+  mol.RemoveAtom(index)
+  return mol
+
+
+class TestPickling(unittest.TestCase):
+
+  def write(self, mol):
+    return ChemV2.MolToCXSmiles(mol), ChemV2.MolToV3KMolBlock(mol, includeStereo=False)
+
+  @pickled_properties(ChemV2.PropertyPickleOptions.AllProps)
+  def test_round_trip(self):
+    for smi in SMILES + ["C[C@H](F)Cl |(0,0,;1,0,;2,1,;2,-1,),&1:1,$a;;;b$|", ""]:
+      mol = ChemV2.MolFromSmiles(smi)
+      mol.SetProp("_Name", smi)
+      mol.SetIntProp("count", 3)
+      with self.subTest(smiles=smi):
+        copies = [ChemV2.Mol(mol.ToBinary()), ChemV2.Mol(pklString=mol.ToBinary())]
+        for protocol in range(2, pickle.HIGHEST_PROTOCOL + 1):
+          copies.append(pickle.loads(pickle.dumps(mol, protocol)))
+        for copied in copies:
+          self.assertIs(type(copied), ChemV2.Mol)
+          self.assertEqual(copied.GetNumAtoms(), mol.GetNumAtoms())
+          if smi:
+            self.assertEqual(self.write(copied), self.write(mol))
+          self.assertEqual(ChemV1.MolToSmiles(copied.ToV1()), ChemV1.MolToSmiles(mol.ToV1()))
+
+  def test_queries(self):
+    query = ChemV2.MolFromSmarts("[$(C=O),N;!R]-[#6;D{2-}]")
+    copied = pickle.loads(pickle.dumps(query))
+    mol = ChemV2.MolFromSmiles("CC(=O)CCNCC")
+    matches = mol.GetSubstructMatches(query)
+    self.assertTrue(matches)
+    self.assertEqual(mol.GetSubstructMatches(copied), matches)
+
+  def test_property_flags(self):
+    options = ChemV2.PropertyPickleOptions
+    mol = ChemV2.MolFromSmiles("CO")
+    mol.SetProp("public", "a")
+    mol.SetProp("_private", "b")
+    mol.GetAtomWithIdx(0).SetProp("atom", "c")
+
+    def names(copied):
+      return (copied.HasProp("public"), copied.HasProp("_private"),
+              copied.GetAtomWithIdx(0).HasProp("atom"))
+
+    for flags, expected in (
+      (options.NoProps, (False, False, False)),
+      (options.MolProps, (True, False, False)),
+      (options.MolProps | options.PrivateProps, (True, True, False)),
+      (options.AtomProps, (False, False, True)),
+      (options.AllProps, (True, True, True)),
+    ):
+      with self.subTest(flags=flags):
+        self.assertEqual(names(ChemV2.Mol(mol.ToBinary(flags))), expected)
+        self.assertEqual(names(ChemV2.Mol(mol.ToBinary(propertyFlags=flags))), expected)
+        with pickled_properties(flags):
+          self.assertEqual(names(ChemV2.Mol(mol.ToBinary())), expected)
+          self.assertEqual(names(pickle.loads(pickle.dumps(mol))), expected)
+    everything = mol.ToBinary(options.AllProps)
+    self.assertEqual(names(ChemV2.Mol(everything, options.AtomProps)), (False, False, True))
+    self.assertEqual(names(ChemV2.Mol(everything, propertyFlags=options.NoProps)),
+                     (False, False, False))
+
+  def test_default_properties_match_v1(self):
+    v1 = ChemV1.MolFromSmiles("C[C@H](F)Cl")
+    v1.SetProp("_Name", "name")
+    v1.SetProp("public", "a")
+    v1.GetAtomWithIdx(0).SetAtomMapNum(3)
+    v1.GetAtomWithIdx(1).SetProp("atom", "c")
+    copied = ChemV1.Mol(v1.ToBinary())
+    mol = ChemV2.Mol(ChemV2.Mol(v1).ToBinary())
+    self.assertEqual(mol.GetPropsAsDict(True), copied.GetPropsAsDict(True))
+    self.assertEqual([atom.GetPropsAsDict(True) for atom in mol.GetAtoms()],
+                     [atom.GetPropsAsDict(True) for atom in copied.GetAtoms()])
+
+  def test_subclass_keeps_its_attributes(self):
+    mol = NamedMol(ChemV2.MolFromSmiles("CO"))
+    for attributes in ({}, {"label": "methanol", "values": [1, 2]}):
+      with self.subTest(attributes=attributes):
+        mol.__dict__.update(attributes)
+        copied = pickle.loads(pickle.dumps(mol))
+        self.assertIs(type(copied), NamedMol)
+        self.assertEqual(copied.__dict__, attributes)
+        self.assertEqual(ChemV2.MolToSmiles(copied), "CO")
+
+  def test_worker_process(self):
+    with ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool:
+      mol = pool.submit(without_atom, ChemV2.MolFromSmiles("CCO"), 0).result(timeout=120)
+    self.assertEqual(ChemV2.MolToSmiles(mol), "CO")
+
+  def test_shared_references(self):
+    mol = ChemV2.MolFromSmiles("CO")
+    first, second = pickle.loads(pickle.dumps([mol, mol]))
+    self.assertIs(first, second)
+
+  def test_unpickled_molecules_can_be_edited(self):
+    mol = pickle.loads(pickle.dumps(ChemV2.MolFromSmiles("CO")))
+    atom = mol.GetAtomWithIdx(1)
+    mol.RemoveAtom(0)
+    self.assertEqual(ChemV2.MolToSmiles(mol), "O")
+    with self.assertRaisesRegex(RuntimeError, "removed"):
+      atom.GetAtomicNum()
+
+  def test_errors(self):
+    data = ChemV2.MolFromSmiles("CO").ToBinary()
+    for damaged in (b"", b"not a pickle", data[:-1]):
+      with self.subTest(data=damaged):
+        with self.assertRaisesRegex(RuntimeError, "Bad pickle format"):
+          ChemV2.Mol(damaged)
+    with self.assertRaisesRegex(RuntimeError, "holds an ROMol"):
+      ChemV2.Mol(ChemV1.MolFromSmiles("CO").ToBinary())
+    with self.assertRaisesRegex(RuntimeError, "holds an RDMol"):
+      ChemV1.Mol(data)
+    for state in ((), (data, ), (data, None), "CO"):
+      with self.subTest(state=state):
+        with self.assertRaises(TypeError):  # with a message that lists the types
+          ChemV2.Mol.__new__(ChemV2.Mol).__setstate__(state)
+
+
 class TestSignatures(unittest.TestCase):
 
   MODULES = (
@@ -2440,6 +2578,16 @@ class TestThreads(unittest.TestCase):
 
     results = self.run_threads(*[copy_and_convert] * 8)
     self.assertEqual(set().union(*results), {"c1ccc2ccccc2c1"})
+
+  def test_concurrent_pickling(self):
+    mol = ChemV2.MolFromSmiles("C[C@H](N)C(=O)O.c1ccc2ccccc2c1")
+    data = mol.ToBinary()
+
+    def pickle_and_read():
+      return {(mol.ToBinary(), ChemV2.Mol(data).ToBinary()) for _ in range(100)}
+
+    for result in self.run_threads(*[pickle_and_read] * 8):
+      self.assertEqual(result, {(data, data)})
 
   def test_concurrent_writing(self):
     v1 = ChemV1.MolFromSmiles("C[C@H](N)C(=O)O.c1ccc2ccccc2c1")

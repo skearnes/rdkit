@@ -15,6 +15,7 @@
 #include "types.h"
 #include "Invariant.h"
 #include "RDProps.h"
+#include <algorithm>
 #include <string>
 #include <sstream>
 #include <unordered_set>
@@ -298,25 +299,48 @@ void streamRead(std::istream &ss, T &obj, int version) {
   streamRead(ss, obj);
 }
 
+//! The most elements that a read makes room for before it reads any, so that a
+//! damaged size makes the read fail rather than fill the memory.
+constexpr std::uint64_t maxUnreadElements = 1 << 16;
+
+//! reads \c size bytes from a stream
+inline std::string streamReadBytes(std::istream &ss, std::uint64_t size) {
+  std::string res;
+  while (res.size() < size) {
+    const auto start = res.size();
+    res.resize(
+        std::min(size, std::max<std::uint64_t>(2 * start, maxUnreadElements)));
+    ss.read(res.data() + start, res.size() - start);
+    if (ss.fail()) {
+      throw std::runtime_error("failed to read from stream");
+    }
+  }
+  return res;
+}
+
 inline void streamRead(std::istream &ss, std::string &what, int version) {
   RDUNUSED_PARAM(version);
   unsigned int l;
   streamRead(ss, l);
-  auto buff = std::make_unique<char[]>(l);
-  ss.read(buff.get(), sizeof(char) * l);
-  if (ss.fail()) {
-    throw std::runtime_error("failed to read from stream");
-  }
-  what = std::string(buff.get(), l);
+  what = streamReadBytes(ss, l);
 };
+
+//! makes room for element \c idx of the \c size that a read expects
+template <class T>
+void growForRead(T &val, std::uint64_t idx, std::uint64_t size) {
+  if (idx == val.size()) {
+    val.resize(boost::numeric_cast<size_t>(
+        std::min(size, std::max(2 * idx, maxUnreadElements))));
+  }
+}
 
 template <class T>
 void streamReadVec(std::istream &ss, T &val) {
   std::uint64_t size;
   streamRead(ss, size);
-  val.resize(boost::numeric_cast<size_t>(size));
-
+  val.clear();
   for (size_t i = 0; i < size; ++i) {
+    growForRead(val, i, size);
     streamRead(ss, val[i]);
   }
 }
@@ -325,9 +349,9 @@ inline void streamReadStringVec(std::istream &ss, std::vector<std::string> &val,
                                 int version) {
   std::uint64_t size;
   streamRead(ss, size);
-  val.resize(size);
-
+  val.clear();
   for (size_t i = 0; i < size; ++i) {
+    growForRead(val, i, size);
     streamRead(ss, val[i], version);
   }
 }
