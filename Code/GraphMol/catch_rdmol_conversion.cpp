@@ -22,6 +22,7 @@
 #include <GraphMol/RDMolConversion.h>
 #include <GraphMol/Atropisomers.h>
 #include <GraphMol/ChemTransforms/ChemTransforms.h>
+#include <GraphMol/ChemTransforms/MolFragmenter.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/RingInfo.h>
 #include <GraphMol/rdmol_test_molecules.h>
@@ -749,6 +750,18 @@ void removeInBatch(RWMol &mol, const Removal &removal) {
   mol.commitBatchEdit();
 }
 
+//! Clears E and Z from bonds without stereo atoms. When ROMol removes a stereo
+//! atom, it clears only cis and trans.
+void clearLabelsWithoutAtoms(ROMol &mol) {
+  for (auto bond : mol.bonds()) {
+    if ((bond->getStereo() == Bond::STEREOE ||
+         bond->getStereo() == Bond::STEREOZ) &&
+        bond->getStereoAtoms().empty()) {
+      bond->setStereo(Bond::STEREONONE);
+    }
+  }
+}
+
 //! Every \c step'th index below \c count, from \c offset.
 std::vector<uint32_t> every(uint32_t count, uint32_t step, uint32_t offset) {
   std::vector<uint32_t> result;
@@ -907,6 +920,7 @@ TEST_CASE("Removing atoms and bonds matches ROMol") {
         INFO("in a batch edit");
         RWMol expected(*mol);
         removeInBatch(expected, removal);
+        clearLabelsWithoutAtoms(expected);
         RDMol actual(original);
         removeInBatch(actual, removal);
         checkSame(expected, actual);
@@ -915,6 +929,7 @@ TEST_CASE("Removing atoms and bonds matches ROMol") {
         INFO("one call at a time, clearProps " << clearProps);
         RWMol expected(*mol);
         removeOneAtATime(expected, removal, clearProps);
+        clearLabelsWithoutAtoms(expected);
         if (!removal.first.empty()) {
           // RDMol resets its ring information whenever it removes an atom;
           // ROMol keeps it, unrenumbered, after removing an atom with no bonds.
@@ -926,6 +941,23 @@ TEST_CASE("Removing atoms and bonds matches ROMol") {
       }
     }
   }
+}
+
+TEST_CASE("Removing a double bond's stereo atom clears its stereo") {
+  // Legacy perception labels the bond Z or E, and the other one cis or trans.
+  const bool legacy = GENERATE(true, false);
+  UseLegacyStereoPerceptionFixture useLegacy(legacy);
+  const std::unique_ptr<RWMol> mol(SmilesToMol("FC=CBr.F/C(Cl)=C/Br"));
+  REQUIRE(mol);
+  RDMol rdmol = toRDMol(*mol);
+  const auto bondIdx = mol->getBondBetweenAtoms(5, 7)->getIdx();
+  const auto stereo = rdmol.getBond(bondIdx).getStereo();
+  CHECK(stereo > BondEnums::BondStereo::STEREOANY);
+  CHECK((stereo < BondEnums::BondStereo::STEREOCIS) == legacy);
+  rdmol.removeBond(mol->getBondBetweenAtoms(7, 8)->getIdx());
+  CHECK(rdmol.getBond(bondIdx).getStereo() ==
+        BondEnums::BondStereo::STEREONONE);
+  CHECK(!rdmol.getBond(bondIdx).hasStereoAtoms());
 }
 
 TEST_CASE("Removing a conformer keeps the others in order, as ROMol does") {
@@ -1098,6 +1130,29 @@ TEST_CASE("Bond valence contributions match ROMol") {
           2 * mol.getBondWithIdx(0)->getValenceContrib(
                   mol.getAtomWithIdx(atomIdx)));
   }
+}
+
+TEST_CASE("Aromatic atoms' valences match ROMol's") {
+  // The first three have too many bonds however the aromatic ones are drawn.
+  const std::string smiles =
+      GENERATE("Oc1cc2=[c](=O)c(cccn2)n1", "c1ccc[cH3]c1", "Cc1(C)=NCCCc1",
+               "c1ccc[cH2]c1", "c1cccn1C", "c1ccn2cncc2c1", "O=c1ccs(=O)cc1");
+  INFO(smiles);
+  const v2::SmilesParse::SmilesParserParams params{.sanitize = false,
+                                                   .replacements = {}};
+  const auto mol = v2::SmilesParse::MolFromSmiles(smiles, params);
+  REQUIRE(mol);
+  RDMol rdmol = toRDMol(*mol);
+  const auto expected = MolOps::detectChemistryProblems(*mol);
+  const auto actual = MolOps::detectChemistryProblems(rdmol);
+  REQUIRE(actual.size() == expected.size());
+  for (size_t i = 0; i < actual.size(); ++i) {
+    CHECK(actual[i]->getType() == expected[i]->getType());
+    CHECK(std::string(actual[i]->what()) == expected[i]->what());
+  }
+  mol->updatePropertyCache(false);
+  rdmol.updatePropertyCache(false);
+  checkSame(*mol, rdmol);
 }
 
 TEST_CASE("Molecules of queries sanitize as ROMol's do") {
@@ -2053,4 +2108,334 @@ TEST_CASE("Combining places conformers by ID") {
       }
     }
   }
+}
+
+namespace {
+
+//! The queries of the transformations' tests, as an ROMol and an RDMol.
+std::vector<std::pair<std::unique_ptr<RWMol>, RDMol>> transformationQueries() {
+  std::vector<std::pair<std::unique_ptr<RWMol>, RDMol>> res;
+  for (const char *smarts :
+       {"[#6]", "CO", "[OX2H]", "c1ccccc1", "*c1ccccc1", "[#6]~[#7]", "[Na+]",
+        "[F,Cl]", "C[C@H](F)[Cl,Br]", "C1CC1", "*C(*)O", "[C;R]1[C;R][C;R]1",
+        "[$(CO)]", "C/C=C/F", "C1CCCCC1", "[Pb]"}) {
+    std::unique_ptr<RWMol> query(SmartsToMol(smarts));
+    REQUIRE(query);
+    RDMol rdquery = toRDMol(*query);
+    res.emplace_back(std::move(query), std::move(rdquery));
+  }
+  return res;
+}
+
+//! indexedMolecules() without link nodes, which ROMol leaves stale when atoms
+//! are removed.
+std::vector<std::pair<std::string, std::unique_ptr<RWMol>>>
+transformationInputs() {
+  auto res = indexedMolecules();
+  for (const auto &[name, mol] : res) {
+    mol->clearProp(common_properties::molFileLinkNodes);
+  }
+  return res;
+}
+
+//! Checks that a transformation gives the same as ROMol's: a molecule, or none.
+void checkSameResult(ROMol *expected, const RDMol *actual) {
+  REQUIRE((actual == nullptr) == (expected == nullptr));
+  if (!expected) {
+    return;
+  }
+  for (auto atom : expected->atoms()) {
+    // Where an atom with stored hydrogens loses bonds, ROMol adds computed
+    // ones. RDMol keeps a fixed count.
+    if (atom->getNumExplicitHs() && !atom->needsUpdatePropertyCache() &&
+        atom->getNumImplicitHs()) {
+      atom->setNoImplicit(true);
+      atom->updatePropertyCache(false);
+    }
+    // The dummy atom that replaces an atom with stored hydrogens has none, a
+    // count that stays fixed for RDMol.
+    if (!atom->getAtomicNum() && atom->getIdx() < actual->getNumAtoms() &&
+        actual->getAtom(atom->getIdx()).getImplicitHsFixed()) {
+      atom->setNoImplicit(true);
+    }
+  }
+  checkSame(*expected, *actual);
+}
+
+//! Removes the stereo atoms of bonds of unknown stereo to atoms that
+//! replaceCore added. ROMol keeps those of the bond that it replaced.
+void clearDummyBondStereoAtoms(ROMol *mol) {
+  if (!mol) {
+    return;
+  }
+  for (auto bond : mol->bonds()) {
+    if (bond->getStereo() == Bond::STEREOANY &&
+        (!bond->getBeginAtom()->getAtomicNum() ||
+         !bond->getEndAtom()->getAtomicNum())) {
+      bond->getStereoAtoms().clear();
+    }
+  }
+}
+
+}  // namespace
+
+TEST_CASE("Molecules without a substructure match ROMol's") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  const auto queries = transformationQueries();
+  for (const auto &[name, mol] : transformationInputs()) {
+    const RDMol rdmol = toRDMol(*mol);
+    const std::string before = pickleOf(rdmol);
+    for (const auto &[query, rdquery] : queries) {
+      for (const bool useChirality : {false, true}) {
+        INFO(name << ", without " << MolToSmarts(*query) << ", chirality "
+                  << useChirality);
+        for (const bool onlyFrags : {false, true}) {
+          INFO("only fragments " << onlyFrags);
+          const std::unique_ptr<ROMol> expected(
+              deleteSubstructs(*mol, *query, onlyFrags, useChirality));
+          checkSameResult(
+              expected.get(),
+              deleteSubstructs(rdmol, rdquery, onlyFrags, useChirality).get());
+        }
+        const std::unique_ptr<ROMol> expected(
+            replaceSidechains(*mol, *query, useChirality));
+        checkSameResult(expected.get(),
+                        replaceSidechains(rdmol, rdquery, useChirality).get());
+      }
+    }
+    CHECK(pickleOf(rdmol) == before);
+  }
+}
+
+TEST_CASE("Molecules with replaced substructures match ROMol's") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  const auto queries = transformationQueries();
+  std::vector<std::unique_ptr<RWMol>> replacements;
+  for (const char *smiles : {"N", "[CH3:1]OC", "C1CC1", "F/C=C/[C@H](F)Cl"}) {
+    replacements.emplace_back(SmilesToMol(smiles));
+  }
+  for (const auto &[name, mol] : transformationInputs()) {
+    const RDMol rdmol = toRDMol(*mol);
+    const std::string before = pickleOf(rdmol);
+    for (const auto &[query, rdquery] : queries) {
+      for (const auto &replacement : replacements) {
+        const RDMol rdreplacement = toRDMol(*replacement);
+        for (const bool replaceAll : {false, true}) {
+          const unsigned int connection = replacement->getNumAtoms() - 1;
+          INFO(name << ", " << MolToSmarts(*query) << " to "
+                    << MolToSmiles(*replacement) << ", all " << replaceAll);
+          const auto expected = replaceSubstructs(*mol, *query, *replacement,
+                                                  replaceAll, connection, true);
+          const auto actual = replaceSubstructs(rdmol, rdquery, rdreplacement,
+                                                replaceAll, connection, true);
+          REQUIRE(actual.size() == expected.size());
+          for (size_t i = 0; i < actual.size(); ++i) {
+            checkSameResult(expected[i].get(), actual[i].get());
+          }
+        }
+      }
+    }
+    CHECK(pickleOf(rdmol) == before);
+  }
+  CHECK_THROWS_AS(replaceSubstructs(RDMol(), RDMol(), RDMol()),
+                  Invar::Invariant);
+}
+
+TEST_CASE("Molecules without a core match ROMol's") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  const auto queries = transformationQueries();
+  for (const auto &[name, mol] : transformationInputs()) {
+    const RDMol rdmol = toRDMol(*mol);
+    const std::string before = pickleOf(rdmol);
+    for (const auto &[query, rdquery] : queries) {
+      for (const bool replaceDummies : {false, true}) {
+        for (const bool requireDummyMatch : {false, true}) {
+          INFO(name << ", core " << MolToSmarts(*query) << ", replace dummies "
+                    << replaceDummies << ", require dummy match "
+                    << requireDummyMatch);
+          const std::unique_ptr<ROMol> byIndex(replaceCore(
+              *mol, *query, replaceDummies, true, requireDummyMatch, true));
+          clearDummyBondStereoAtoms(byIndex.get());
+          checkSameResult(byIndex.get(),
+                          replaceCore(rdmol, rdquery, replaceDummies, true,
+                                      requireDummyMatch, true)
+                              .get());
+          const std::unique_ptr<ROMol> expected(replaceCore(
+              *mol, *query, replaceDummies, false, requireDummyMatch, true));
+          clearDummyBondStereoAtoms(expected.get());
+          if (expected) {
+            // v1 orders the sidechains of one core atom by the addresses of
+            // their dummy atoms, and RDMol by when they were added.
+            std::vector<std::pair<unsigned int, unsigned int>> dummies;
+            for (unsigned int i = 0; i < expected->getNumAtoms(); ++i) {
+              if (expected->getAtomWithIdx(i)->getIsotope() &&
+                  !expected->getAtomWithIdx(i)->getAtomicNum()) {
+                dummies.emplace_back(byIndex->getAtomWithIdx(i)->getIsotope(),
+                                     i);
+              }
+            }
+            std::ranges::sort(dummies);
+            for (size_t i = 0; i < dummies.size(); ++i) {
+              expected->getAtomWithIdx(dummies[i].second)->setIsotope(i + 1);
+            }
+          }
+          checkSameResult(expected.get(),
+                          replaceCore(rdmol, rdquery, replaceDummies, false,
+                                      requireDummyMatch, true)
+                              .get());
+        }
+      }
+    }
+    CHECK(pickleOf(rdmol) == before);
+  }
+}
+
+TEST_CASE("Replacing a core keeps the stereo groups of the sidechains") {
+  const std::unique_ptr<ROMol> mol(
+      SmilesToMol("c1ccccc1C[C@H](F)[C@@H](O)Cl |&1:7,o2:9|"));
+  const std::unique_ptr<ROMol> core(SmartsToMol("c1ccccc1"));
+  REQUIRE(mol);
+  REQUIRE(core);
+  const std::string expected =
+      MolToCXSmiles(*"C([C@H](F)[C@@H](O)Cl)[1*] |&1:1,o2:3|"_smiles);
+  const std::unique_ptr<ROMol> res(replaceCore(*mol, *core));
+  REQUIRE(res);
+  CHECK(MolToCXSmiles(*res) == expected);
+  const auto rdres = replaceCore(toRDMol(*mol), toRDMol(*core));
+  REQUIRE(rdres);
+  CHECK(MolToCXSmiles(*rdres) == expected);
+}
+
+TEST_CASE("Murcko scaffolds match ROMol's") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  for (const auto &[name, mol] : transformationInputs()) {
+    INFO(name);
+    const RDMol rdmol = toRDMol(*mol);
+    if (!mol->getRingInfo()->isInitialized()) {
+      CHECK_THROWS_AS(MurckoDecompose(*mol), Invar::Invariant);
+      CHECK_THROWS_AS(MurckoDecompose(rdmol), Invar::Invariant);
+      continue;
+    }
+    const std::string before = pickleOf(rdmol);
+    const std::unique_ptr<ROMol> expected(MurckoDecompose(*mol));
+    const auto actual = MurckoDecompose(rdmol);
+    REQUIRE(actual);
+    // ROMol keeps the computed hydrogens of an atom whose stored ones it drops,
+    // where RDMol needs to compute them.
+    expected->updatePropertyCache(false);
+    actual->updatePropertyCache(false);
+    checkSameResult(expected.get(), actual.get());
+    CHECK(pickleOf(rdmol) == before);
+  }
+  CHECK(MurckoDecompose(RDMol())->getNumAtoms() == 0);
+}
+
+TEST_CASE("Molecules with broken bonds match ROMol's") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  std::mt19937 rng(23);
+  for (const auto &[name, mol] : transformationInputs()) {
+    if (!mol->getNumBonds()) {
+      continue;
+    }
+    const RDMol rdmol = toRDMol(*mol);
+    const std::string before = pickleOf(rdmol);
+    std::vector<unsigned int> bonds(mol->getNumBonds());
+    std::iota(bonds.begin(), bonds.end(), 0u);
+    std::vector<std::vector<unsigned int>> cuts{{}, bonds};
+    for (const auto bond : bonds) {
+      cuts.push_back({bond});
+    }
+    for (unsigned int repeat = 0; repeat < 4; ++repeat) {
+      std::ranges::shuffle(bonds, rng);
+      cuts.emplace_back(bonds.begin(),
+                        bonds.begin() + std::min<size_t>(3, bonds.size()));
+    }
+    for (const auto &cut : cuts) {
+      std::vector<std::pair<unsigned int, unsigned int>> labels;
+      std::vector<Bond::BondType> types;
+      for (unsigned int i = 0; i < cut.size(); ++i) {
+        labels.emplace_back(10 + i, 20 + i);
+        types.push_back(i % 2 ? Bond::DOUBLE : Bond::SINGLE);
+      }
+      for (const bool addDummies : {true, false}) {
+        for (const bool options : {false, true}) {
+          CAPTURE(name, cut, addDummies, options);
+          std::vector<unsigned int> expectedCounts(mol->getNumAtoms());
+          std::vector<unsigned int> counts(mol->getNumAtoms(), 7);
+          const std::unique_ptr<ROMol> expected(MolFragmenter::fragmentOnBonds(
+              *mol, cut, addDummies, options ? &labels : nullptr,
+              options ? &types : nullptr, &expectedCounts));
+          const auto actual = MolFragmenter::fragmentOnBonds(
+              rdmol, cut, addDummies, options ? &labels : nullptr,
+              options ? &types : nullptr, &counts);
+          checkSameResult(expected.get(), actual.get());
+          CHECK(counts == expectedCounts);
+        }
+      }
+    }
+    CHECK(pickleOf(rdmol) == before);
+  }
+}
+
+TEST_CASE("Molecules with some broken bonds match ROMol's") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  const std::unique_ptr<RWMol> mol(SmilesToMol("C[C@H](F)CC(=O)Nc1ccccc1"));
+  REQUIRE(mol);
+  const RDMol rdmol = toRDMol(*mol);
+  const std::vector<unsigned int> bonds{2, 0, 5, 1};
+  const std::vector<std::pair<unsigned int, unsigned int>> labels{
+      {1, 2}, {3, 4}, {5, 6}, {7, 8}};
+  const std::vector<Bond::BondType> types{Bond::SINGLE, Bond::DOUBLE,
+                                          Bond::SINGLE, Bond::TRIPLE};
+  for (const unsigned int maxToCut : {0, 1, 2, 4, 5}) {
+    CAPTURE(maxToCut);
+    std::vector<ROMOL_SPTR> expected;
+    std::vector<std::vector<unsigned int>> expectedCounts;
+    MolFragmenter::fragmentOnSomeBonds(*mol, bonds, expected, maxToCut, true,
+                                       &labels, &types, &expectedCounts);
+    std::vector<std::unique_ptr<RDMol>> actual;
+    std::vector<std::vector<unsigned int>> counts;
+    MolFragmenter::fragmentOnSomeBonds(rdmol, bonds, actual, maxToCut, true,
+                                       &labels, &types, &counts);
+    CHECK(counts == expectedCounts);
+    REQUIRE(actual.size() == expected.size());
+    for (size_t i = 0; i < actual.size(); ++i) {
+      checkSame(*expected[i], *actual[i]);
+    }
+  }
+  std::vector<std::unique_ptr<RDMol>> unused;
+  CHECK_THROWS_AS(MolFragmenter::fragmentOnSomeBonds(rdmol, {1, 1}, unused),
+                  ValueErrorException);
+  CHECK_THROWS_AS(MolFragmenter::fragmentOnBonds(rdmol, {1, 1}),
+                  ValueErrorException);
+}
+
+TEST_CASE("Molecules with broken BRICS bonds match ROMol's") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  auto molecules = transformationInputs();
+  for (const char *smiles :
+       {"CC(=O)Nc1ccc(OCC2CCN(C)CC2)cc1", "CC(C)c1ncc(C=CC(=O)O)n1CC",
+        "CS(=O)(=O)N1CCC(CC1)c1ccc2[nH]ccc2c1", "O=C(OCCSC)C1CC1/C=C/CC"}) {
+    molecules.emplace_back(smiles, SmilesToMol(smiles));
+  }
+  unsigned int numBroken = 0;
+  for (const auto &[name, mol] : molecules) {
+    INFO(name);
+    const RDMol rdmol = toRDMol(*mol);
+    if (!mol->getRingInfo()->isInitialized()) {
+      CHECK_THROWS_AS(MolFragmenter::fragmentOnBRICSBonds(*mol),
+                      Invar::Invariant);
+      CHECK_THROWS_AS(MolFragmenter::fragmentOnBRICSBonds(rdmol),
+                      Invar::Invariant);
+      continue;
+    }
+    const std::string before = pickleOf(rdmol);
+    const std::unique_ptr<ROMol> expected(
+        MolFragmenter::fragmentOnBRICSBonds(*mol));
+    checkSameResult(expected.get(),
+                    MolFragmenter::fragmentOnBRICSBonds(rdmol).get());
+    numBroken += expected->getNumAtoms() > mol->getNumAtoms();
+    CHECK(pickleOf(rdmol) == before);
+  }
+  CHECK(numBroken >= 4);
 }

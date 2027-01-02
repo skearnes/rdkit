@@ -10,7 +10,9 @@
 
 #include "MolFragmenter.h"
 
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
@@ -36,7 +38,51 @@
 #include <vector>
 
 namespace RDKit {
+using Shared::AtomHandle;
+using Shared::BondHandle;
+using Shared::MolHandle;
+
 namespace MolFragmenter {
+namespace {
+//! \name What the bodies below use for a \c Mol: the type of a copy that can be
+//! edited, the type of a smart pointer to it, and the type of a pattern for the
+//! bonds to break
+//! @{
+template <class Mol>
+struct FragmenterTypes;
+template <>
+struct FragmenterTypes<ROMol> {
+  using EditableMol = RWMol;
+  using MolPtr = ROMOL_SPTR;
+  using BondType = FragmenterBondType;
+  static ROMol *parseSmarts(const std::string &smarts) {
+    return SmartsToMol(smarts);
+  }
+};
+template <>
+struct FragmenterTypes<RDMol> {
+  using EditableMol = RDMol;
+  using MolPtr = std::unique_ptr<RDMol>;
+  //! FragmenterBondType with an RDMol for a query
+  struct BondType {
+    unsigned int atom1Label, atom2Label;
+    unsigned int atom1Type, atom2Type;
+    Bond::BondType bondType;
+    std::unique_ptr<RDMol> query;
+  };
+  static RDMol *parseSmarts(const std::string &smarts) {
+    return v2::SmilesParse::RDMolFromSmarts(smarts).release();
+  }
+};
+template <class Mol>
+using EditableMol = typename FragmenterTypes<Mol>::EditableMol;
+template <class Mol>
+using MolPtr = typename FragmenterTypes<Mol>::MolPtr;
+template <class Mol>
+using BondTypeOf = typename FragmenterTypes<Mol>::BondType;
+//! @}
+}  // namespace
+
 std::size_t hash_value(const FragmenterBondType &fbt) {
   size_t res = boost::hash<int>()((int)fbt.bondType);
   boost::hash_combine(res, fbt.atom1Label);
@@ -135,11 +181,14 @@ void constructBRICSAtomTypes(std::map<unsigned int, std::string> &defs,
   constructFragmenterAtomTypes(BRICSdefs, defs, "//", true, environs);
 }
 
-void constructFragmenterBondTypes(
-    std::istream *inStream,
-    const std::map<unsigned int, std::string> &atomTypes,
-    std::vector<FragmenterBondType> &defs, const std::string &comment,
-    bool validate, bool labelByConnector) {
+namespace {
+//! The body of constructFragmenterBondTypes.
+template <class Mol>
+void readBondTypes(std::istream *inStream,
+                   const std::map<unsigned int, std::string> &atomTypes,
+                   std::vector<BondTypeOf<Mol>> &defs,
+                   const std::string &comment, bool validate,
+                   bool labelByConnector) {
   PRECONDITION(inStream, "no stream");
   defs.clear();
   defs.resize(0);
@@ -174,7 +223,7 @@ void constructFragmenterBondTypes(
     std::string sma1 = atomTypes.find(idx1)->second;
     std::string sma2 = atomTypes.find(idx2)->second;
     std::string smarts = "[$(" + sma1 + ")]" + tokens[2] + "[$(" + sma2 + ")]";
-    ROMol *p = SmartsToMol(smarts);
+    MolPtr<Mol> p(FragmenterTypes<Mol>::parseSmarts(smarts));
     if (validate) {
       if (!p) {
         BOOST_LOG(rdWarningLog) << "cannot convert SMARTS " << smarts
@@ -182,7 +231,7 @@ void constructFragmenterBondTypes(
         continue;
       }
     }
-    FragmenterBondType fbt;
+    BondTypeOf<Mol> fbt;
     fbt.atom1Type = idx1;
     fbt.atom2Type = idx2;
     if (labelByConnector) {
@@ -209,15 +258,24 @@ void constructFragmenterBondTypes(
           fbt.bondType = Bond::AROMATIC;
           break;
         default:
-          fbt.bondType = p->getBondWithIdx(0)->getBondType();
+          fbt.bondType = MolHandle(*p).getBondWithIdx(0)->getBondType();
       }
-      fbt.query = ROMOL_SPTR(p);
     } else {
       fbt.bondType = Bond::UNSPECIFIED;
-      fbt.query = ROMOL_SPTR();
     }
-    defs.push_back(fbt);
+    fbt.query = std::move(p);
+    defs.push_back(std::move(fbt));
   }
+}
+}  // namespace
+
+void constructFragmenterBondTypes(
+    std::istream *inStream,
+    const std::map<unsigned int, std::string> &atomTypes,
+    std::vector<FragmenterBondType> &defs, const std::string &comment,
+    bool validate, bool labelByConnector) {
+  readBondTypes<ROMol>(inStream, atomTypes, defs, comment, validate,
+                       labelByConnector);
 }
 
 void constructFragmenterBondTypes(
@@ -229,7 +287,10 @@ void constructFragmenterBondTypes(
   constructFragmenterBondTypes(&istr, atomTypes, defs, comment, validate,
                                labelByConnector);
 }
-void constructBRICSBondTypes(std::vector<FragmenterBondType> &defs) {
+namespace {
+//! The body of constructBRICSBondTypes.
+template <class Mol>
+void readBRICSBondTypes(std::vector<BondTypeOf<Mol>> &defs) {
   const std::string BRICSdefs =
       "// L1\n\
 1 3 -;!@\n\
@@ -295,7 +356,13 @@ void constructBRICSBondTypes(std::vector<FragmenterBondType> &defs) {
 16 16 -;!@ // not in original paper";
   std::map<unsigned int, std::string> atTypes;
   constructBRICSAtomTypes(atTypes);
-  constructFragmenterBondTypes(BRICSdefs, atTypes, defs, "//", true, false);
+  std::stringstream istr(BRICSdefs);
+  readBondTypes<Mol>(&istr, atTypes, defs, "//", true, false);
+}
+}  // namespace
+
+void constructBRICSBondTypes(std::vector<FragmenterBondType> &defs) {
+  readBRICSBondTypes<ROMol>(defs);
 }
 
 namespace {
@@ -305,11 +372,245 @@ std::uint64_t nextBitCombo(std::uint64_t v) {
   std::uint64_t t = (v | (v - 1)) + 1;
   return t | ((((t & -t) / (v & -v)) >> 1) - 1);
 }
-}  // namespace
 
-void fragmentOnSomeBonds(
-    const ROMol &mol, const std::vector<unsigned int> &bondIndices,
-    std::vector<ROMOL_SPTR> &resMols, unsigned int maxToCut, bool addDummies,
+//! \c newBondOrders has the order of the bonds of each atom that this function
+//! has been called for.
+template <class Mol>
+void checkChiralityPostMove(MolHandle<const Mol> mol, AtomHandle<const Mol> oAt,
+                            AtomHandle<EditableMol<Mol>> nAt,
+                            BondHandle<const Mol> bond,
+                            std::map<unsigned int, INT_LIST> &newBondOrders) {
+  INT_LIST newOrder;
+
+  const int check_bond_index = static_cast<int>(bond->getIdx());
+  // since we may call this function more than once, we need to keep track of
+  // whether or not we've already been called and what the new atom order is.
+  // this was github #1734
+  if (const auto incomingOrder = newBondOrders.find(nAt->getIdx());
+      incomingOrder != newBondOrders.end()) {
+    for (int bidx : incomingOrder->second) {
+      if (bidx != check_bond_index) {
+        newOrder.push_back(bidx);
+      }
+    }
+  } else {
+    for (auto obond : mol.atomBonds(oAt)) {
+      if (obond != bond) {
+        newOrder.push_back(obond->getIdx());
+      }
+    }
+  }
+  newOrder.push_back(bond->getIdx());
+  newBondOrders[nAt->getIdx()] = newOrder;
+  unsigned int nSwaps = oAt->getPerturbationOrder(newOrder);
+  // std::copy(newOrder.begin(), newOrder.end(),
+  //           std::ostream_iterator<int>(std::cerr, ", "));
+  // std::cerr << std::endl;
+  // std::cerr<<"ccpm: "<<oAt->getIdx()<<"->"<<nAt->getIdx()<<" bond:
+  // "<<bond->getIdx()<<" swaps: "<<nSwaps<<std::endl;
+  nAt->setChiralTag(oAt->getChiralTag());
+  if (nSwaps % 2) {
+    nAt->invertChirality();
+  }
+}
+
+//! Returns the bonds next to \c bnd, other than it, that have stereo atoms.
+template <class Mol>
+std::vector<BondHandle<Mol>> getNbrStereoBonds(MolHandle<Mol> mol,
+                                               BondHandle<Mol> bnd) {
+  PRECONDITION(bnd, "null bond");
+  std::vector<BondHandle<Mol>> res;
+  for (const auto atom : {bnd->getBeginAtom(), bnd->getEndAtom()}) {
+    for (const auto obnd : mol.atomBonds(atom)) {
+      if (obnd->getIdx() != bnd->getIdx() && !obnd->getStereoAtoms().empty()) {
+        res.push_back(obnd);
+      }
+    }
+  }
+  return res;
+}
+
+//! Makes \c newAtomIdx a stereo atom of the bond wherever \c atomIdx is one.
+template <class Mol>
+void replaceStereoAtom(BondHandle<Mol> bond, unsigned int atomIdx,
+                       unsigned int newAtomIdx) {
+  for (int slot = bond->stereoAtomSlot(atomIdx); slot >= 0;
+       slot = bond->stereoAtomSlot(atomIdx)) {
+    bond->setStereoAtom(slot, newAtomIdx);
+  }
+}
+
+//! \name A copy of a bond's query, null if it has none, and a bond that gets it
+//! @{
+std::unique_ptr<Bond::QUERYBOND_QUERY> copyBondQuery(BondHandle<RWMol> bond) {
+  return std::unique_ptr<Bond::QUERYBOND_QUERY>(
+      bond->hasQuery() ? bond.descriptor()->getQuery()->copy() : nullptr);
+}
+void setBondQuery(RWMol &mol, unsigned int bondIdx,
+                  const Bond::QUERYBOND_QUERY &query) {
+  auto qb = std::make_unique<QueryBond>(*mol.getBondWithIdx(bondIdx));
+  qb->setQuery(query.copy());
+  mol.replaceBond(bondIdx, qb.get());
+}
+std::unique_ptr<RDMol::QUERYBOND_QUERY> copyBondQuery(BondHandle<RDMol> bond) {
+  return std::unique_ptr<RDMol::QUERYBOND_QUERY>(
+      bond->hasQuery() ? bond.mol().getBondQuery(bond->getIdx())->copy()
+                       : nullptr);
+}
+void setBondQuery(RDMol &mol, unsigned int bondIdx,
+                  const RDMol::QUERYBOND_QUERY &query) {
+  mol.setBondQuery(bondIdx,
+                   std::unique_ptr<RDMol::QUERYBOND_QUERY>(query.copy()));
+}
+//! @}
+
+//! The body of fragmentOnBonds with bond indices.
+template <class Mol>
+std::unique_ptr<EditableMol<Mol>> breakBonds(
+    const Mol &constMol, const std::vector<unsigned int> &bondIndices,
+    bool addDummies,
+    const std::vector<std::pair<unsigned int, unsigned int>> *dummyLabels,
+    const std::vector<Bond::BondType> *bondTypes,
+    std::vector<unsigned int> *nCutsPerAtom) {
+  const MolHandle mol(constMol);
+  PRECONDITION((!dummyLabels || dummyLabels->size() >= bondIndices.size()),
+               "bad dummyLabel vector");
+  PRECONDITION((!bondTypes || bondTypes->size() == bondIndices.size()),
+               "bad bondType vector");
+  PRECONDITION((!nCutsPerAtom || nCutsPerAtom->size() == mol.getNumAtoms()),
+               "bad nCutsPerAtom vector");
+  if (std::unordered_set<unsigned int>(bondIndices.begin(), bondIndices.end())
+          .size() < bondIndices.size()) {
+    throw ValueErrorException("bondIndices contains duplicates");
+  }
+  if (nCutsPerAtom) {
+    for (auto &nCuts : *nCutsPerAtom) {
+      nCuts = 0;
+    }
+  }
+  auto newMol = std::make_unique<EditableMol<Mol>>(constMol);
+  const MolHandle res(*newMol);
+  if (!mol.getNumAtoms() || bondIndices.empty()) {
+    return newMol;
+  }
+
+  std::vector<BondHandle<EditableMol<Mol>>> bondsToRemove;
+  bondsToRemove.reserve(bondIndices.size());
+  for (auto bondIdx : bondIndices) {
+    bondsToRemove.push_back(res->getBondWithIdx(bondIdx));
+  }
+  std::unordered_map<unsigned int, unsigned int> atomsToUpdate;
+  std::map<unsigned int, INT_LIST> newBondOrders;
+  res->beginBatchEdit();
+  for (unsigned int i = 0; i < bondsToRemove.size(); ++i) {
+    const auto bond = bondsToRemove[i];
+    unsigned int bidx = bond->getBeginAtomIdx();
+    unsigned int eidx = bond->getEndAtomIdx();
+    Bond::BondType bT = bond->getBondType();
+    Bond::BondDir bD = bond->getBondDir();
+    unsigned int bondidx;
+    const auto nbr_stereo_bonds = getNbrStereoBonds(res, bond);
+    // Grab a copy of any query on the outgoing bond if it will be needed later.
+    decltype(copyBondQuery(bond)) outQuery;
+    if (!bondTypes) {
+      outQuery = copyBondQuery(bond);
+    }
+    res->removeBond(bidx, eidx);
+    if (nCutsPerAtom) {
+      (*nCutsPerAtom)[bidx] += 1;
+      (*nCutsPerAtom)[eidx] += 1;
+    }
+    if (addDummies) {
+      unsigned int idx1 = res->addAtom(0);
+      res->getAtomWithIdx(idx1)->setIsotope(
+          dummyLabels ? (*dummyLabels)[i].first : bidx);
+      ++atomsToUpdate[idx1];
+      if (bondTypes) {
+        bT = (*bondTypes)[i];
+      }
+      res->addBond(idx1, eidx, bT);
+      bondidx = res->getNumBonds() - 1;
+      // the dummy replaces the original start atom, so the
+      // direction will be ok as long as it's one of the
+      // states associated with double bond stereo
+      if (bD == Bond::ENDDOWNRIGHT || bD == Bond::ENDUPRIGHT) {
+        res->getBondWithIdx(bondidx)->setBondDir(bD);
+      }
+      // transfer any query from the outgoing bond to the new one
+      if (outQuery) {
+        setBondQuery(*newMol, bondidx, *outQuery);
+      }
+
+      unsigned int idx2 = res->addAtom(0);
+      res->getAtomWithIdx(idx2)->setIsotope(
+          dummyLabels ? (*dummyLabels)[i].second : eidx);
+      ++atomsToUpdate[idx2];
+      res->addBond(bidx, idx2, bT);
+      bondidx = res->getNumBonds() - 1;
+      // this bond starts at the same atom, so its direction should always be
+      // correct:
+      res->getBondWithIdx(bondidx)->setBondDir(bD);
+      if (outQuery) {
+        setBondQuery(*newMol, bondidx, *outQuery);
+      }
+
+      // the dummies replace the stereo atoms that the cut takes away
+      for (const auto &nbr_bond : nbr_stereo_bonds) {
+        replaceStereoAtom(nbr_bond, bidx, idx1);
+        replaceStereoAtom(nbr_bond, eidx, idx2);
+      }
+
+      // figure out if we need to change the stereo tags on the atoms:
+      if (mol.getAtomWithIdx(bidx)->getChiralTag() ==
+              Atom::CHI_TETRAHEDRAL_CCW ||
+          mol.getAtomWithIdx(bidx)->getChiralTag() ==
+              Atom::CHI_TETRAHEDRAL_CW) {
+        checkChiralityPostMove<Mol>(
+            mol, mol.getAtomWithIdx(bidx), res->getAtomWithIdx(bidx),
+            mol.getBondBetweenAtoms(bidx, eidx), newBondOrders);
+      }
+      if (mol.getAtomWithIdx(eidx)->getChiralTag() ==
+              Atom::CHI_TETRAHEDRAL_CCW ||
+          mol.getAtomWithIdx(eidx)->getChiralTag() ==
+              Atom::CHI_TETRAHEDRAL_CW) {
+        checkChiralityPostMove<Mol>(
+            mol, mol.getAtomWithIdx(eidx), res->getAtomWithIdx(eidx),
+            mol.getBondBetweenAtoms(bidx, eidx), newBondOrders);
+      }
+
+      for (auto confIt = res->beginConformers(); confIt != res->endConformers();
+           ++confIt) {
+        const auto &conf = *confIt;
+        conf->setAtomPos(idx1, conf->getAtomPos(bidx));
+        conf->setAtomPos(idx2, conf->getAtomPos(eidx));
+      }
+    }
+    // keep track of the atoms so that we can adjust H counts later
+    ++atomsToUpdate[bidx];
+    ++atomsToUpdate[eidx];
+  }
+  res->commitBatchEdit();
+  res->clearComputedProps();
+
+  // Adjust H counts on dummies and atoms where bonds were broken.
+  // was github issues 429, 6034
+  for (auto [idx, count] : atomsToUpdate) {
+    const auto atom = res->getAtomWithIdx(idx);
+    if (!addDummies && (atom->getNoImplicit() ||
+                        (atom->getIsAromatic() && atom->getAtomicNum() != 6))) {
+      atom->setNumExplicitHs(atom->getNumExplicitHs() + count);
+    }
+    atom->updatePropertyCache(false);
+  }
+
+  return newMol;
+}
+
+//! The body of fragmentOnSomeBonds.
+template <class Mol>
+void breakSomeBonds(
+    const Mol &mol, const std::vector<unsigned int> &bondIndices,
+    std::vector<MolPtr<Mol>> &resMols, unsigned int maxToCut, bool addDummies,
     const std::vector<std::pair<unsigned int, unsigned int>> *dummyLabels,
     const std::vector<Bond::BondType> *bondTypes,
     std::vector<std::vector<unsigned int>> *nCutsPerAtom) {
@@ -361,228 +662,20 @@ void fragmentOnSomeBonds(
       nCutsPerAtom->push_back(std::vector<unsigned int>(mol.getNumAtoms()));
       lCutsPerAtom = &(nCutsPerAtom->back());
     }
-    resMols.emplace_back(fragmentOnBonds(mol, fragmentHere, addDummies,
-                                         dummyLabelsHere.get(),
-                                         bondTypesHere.get(), lCutsPerAtom));
+    resMols.emplace_back(breakBonds(mol, fragmentHere, addDummies,
+                                    dummyLabelsHere.get(), bondTypesHere.get(),
+                                    lCutsPerAtom));
 
     state = nextBitCombo(state);
   }
 }
 
-namespace {
-void checkChiralityPostMove(const ROMol &mol, const Atom *oAt, Atom *nAt,
-                            const Bond *bond) {
-  static const std::string newBondOrder = "_newBondOrder";
-  INT_LIST newOrder;
-  INT_LIST incomingOrder;
-
-  const int check_bond_index = static_cast<int>(bond->getIdx());
-  // since we may call this function more than once, we need to keep track of
-  // whether or not we've already been called and what the new atom order is.
-  // we do this with a property.
-  // this was github #1734
-  if (nAt->getPropIfPresent(newBondOrder, incomingOrder)) {
-    for (int bidx : incomingOrder) {
-      if (bidx != check_bond_index) {
-        newOrder.push_back(bidx);
-      }
-    }
-  } else {
-    for (auto obond : mol.atomBonds(oAt)) {
-      if (obond != bond) {
-        newOrder.push_back(obond->getIdx());
-      }
-    }
-  }
-  newOrder.push_back(bond->getIdx());
-  nAt->setProp(newBondOrder, newOrder, true);
-  unsigned int nSwaps = oAt->getPerturbationOrder(newOrder);
-  // std::copy(newOrder.begin(), newOrder.end(),
-  //           std::ostream_iterator<int>(std::cerr, ", "));
-  // std::cerr << std::endl;
-  // std::cerr<<"ccpm: "<<oAt->getIdx()<<"->"<<nAt->getIdx()<<" bond:
-  // "<<bond->getIdx()<<" swaps: "<<nSwaps<<std::endl;
-  nAt->setChiralTag(oAt->getChiralTag());
-  if (nSwaps % 2) {
-    nAt->invertChirality();
-  }
-}
-constexpr const char *molfragSaveStereo = "_molfragSaveStereo";
-
-std::vector<std::pair<Bond *, std::vector<int>>> getNbrBondStereo(
-    RWMol &mol, const Bond *bnd) {
-  PRECONDITION(bnd, "null bond");
-  // loop over neighboring double bonds and remove their stereo atom
-  std::vector<std::pair<Bond *, std::vector<int>>> res;
-  const auto bgn = bnd->getBeginAtom();
-  const auto end = bnd->getEndAtom();
-  for (const auto *atom : {bgn, end}) {
-    for (auto obnd : mol.atomBonds(atom)) {
-      if (obnd->getIdx() != bnd->getIdx() && !obnd->getStereoAtoms().empty()) {
-        obnd->setProp(molfragSaveStereo, obnd->getStereo());
-        res.emplace_back(obnd, obnd->getStereoAtoms());
-      }
-    }
-  }
-  return res;
-}
-}  // namespace
-
-ROMol *fragmentOnBonds(
-    const ROMol &mol, const std::vector<unsigned int> &bondIndices,
-    bool addDummies,
-    const std::vector<std::pair<unsigned int, unsigned int>> *dummyLabels,
-    const std::vector<Bond::BondType> *bondTypes,
+//! The body of fragmentOnBonds with bond patterns.
+template <class Mol>
+std::unique_ptr<EditableMol<Mol>> breakMatchingBonds(
+    const Mol &mol, const std::vector<BondTypeOf<Mol>> &bondPatterns,
+    const std::map<unsigned int, MolPtr<Mol>> *atomEnvirons,
     std::vector<unsigned int> *nCutsPerAtom) {
-  PRECONDITION((!dummyLabels || dummyLabels->size() >= bondIndices.size()),
-               "bad dummyLabel vector");
-  PRECONDITION((!bondTypes || bondTypes->size() == bondIndices.size()),
-               "bad bondType vector");
-  PRECONDITION((!nCutsPerAtom || nCutsPerAtom->size() == mol.getNumAtoms()),
-               "bad nCutsPerAtom vector");
-  if (std::unordered_set<unsigned int>(bondIndices.begin(), bondIndices.end())
-          .size() < bondIndices.size()) {
-    throw ValueErrorException("bondIndices contains duplicates");
-  }
-  if (nCutsPerAtom) {
-    for (auto &nCuts : *nCutsPerAtom) {
-      nCuts = 0;
-    }
-  }
-  std::unique_ptr<RWMol> res(new RWMol(mol));
-  if (!mol.getNumAtoms() || bondIndices.empty()) {
-    return res.release();
-  }
-
-  std::vector<Bond *> bondsToRemove;
-  bondsToRemove.reserve(bondIndices.size());
-  for (auto bondIdx : bondIndices) {
-    bondsToRemove.push_back(res->getBondWithIdx(bondIdx));
-  }
-  std::unordered_map<unsigned int, unsigned int> atomsToUpdate;
-  res->beginBatchEdit();
-  for (unsigned int i = 0; i < bondsToRemove.size(); ++i) {
-    const Bond *bond = bondsToRemove[i];
-    unsigned int bidx = bond->getBeginAtomIdx();
-    unsigned int eidx = bond->getEndAtomIdx();
-    Bond::BondType bT = bond->getBondType();
-    Bond::BondDir bD = bond->getBondDir();
-    unsigned int bondidx;
-    auto nbr_bond_stereo = getNbrBondStereo(*res, bond);
-    // Grab a copy of any query on the outgoing bond if it will be needed later.
-    auto outBond = res->getBondBetweenAtoms(bidx, eidx);
-    std::unique_ptr<Bond::QUERYBOND_QUERY> outQuery;
-    if (!bondTypes && outBond->hasQuery()) {
-      outQuery.reset(outBond->getQuery()->copy());
-    }
-    res->removeBond(bidx, eidx);
-    if (nCutsPerAtom) {
-      (*nCutsPerAtom)[bidx] += 1;
-      (*nCutsPerAtom)[eidx] += 1;
-    }
-    if (addDummies) {
-      std::unique_ptr<Atom> at1(new Atom(0));
-      std::unique_ptr<Atom> at2(new Atom(0));
-      if (dummyLabels) {
-        at1->setIsotope((*dummyLabels)[i].first);
-        at2->setIsotope((*dummyLabels)[i].second);
-      } else {
-        at1->setIsotope(bidx);
-        at2->setIsotope(eidx);
-      }
-      unsigned int idx1 = res->addAtom(at1.release(), false, true);
-      ++atomsToUpdate[idx1];
-      if (bondTypes) {
-        bT = (*bondTypes)[i];
-      }
-      bondidx = res->addBond(idx1, eidx, bT) - 1;
-      // the dummy replaces the original start atom, so the
-      // direction will be ok as long as it's one of the
-      // states associated with double bond stereo
-      if (bD == Bond::ENDDOWNRIGHT || bD == Bond::ENDUPRIGHT) {
-        res->getBondWithIdx(bondidx)->setBondDir(bD);
-      }
-      // transfer any query from the outgoing bond to the new one
-      if (outQuery) {
-        auto qb = std::make_unique<QueryBond>(*res->getBondWithIdx(bondidx));
-        qb->setQuery(outQuery->copy());
-        res->replaceBond(bondidx, qb.get());
-      }
-
-      unsigned int idx2 = res->addAtom(at2.release(), false, true);
-      ++atomsToUpdate[idx2];
-      bondidx = res->addBond(bidx, idx2, bT) - 1;
-      // this bond starts at the same atom, so its direction should always be
-      // correct:
-      res->getBondWithIdx(bondidx)->setBondDir(bD);
-      if (outQuery) {
-        auto qb = std::make_unique<QueryBond>(*res->getBondWithIdx(bondidx));
-        qb->setQuery(outQuery->copy());
-        res->replaceBond(bondidx, qb.get());
-      }
-
-      // restore stereo atoms
-      for (auto &stereo_atoms : nbr_bond_stereo) {
-        std::replace(stereo_atoms.second.begin(), stereo_atoms.second.end(),
-                     bidx, idx1);
-        std::replace(stereo_atoms.second.begin(), stereo_atoms.second.end(),
-                     eidx, idx2);
-        stereo_atoms.first->getStereoAtoms().swap(stereo_atoms.second);
-        stereo_atoms.first->setStereo(
-            stereo_atoms.first->getProp<Bond::BondStereo>(molfragSaveStereo));
-        stereo_atoms.first->clearProp(molfragSaveStereo);
-      }
-
-      // figure out if we need to change the stereo tags on the atoms:
-      if (mol.getAtomWithIdx(bidx)->getChiralTag() ==
-              Atom::CHI_TETRAHEDRAL_CCW ||
-          mol.getAtomWithIdx(bidx)->getChiralTag() ==
-              Atom::CHI_TETRAHEDRAL_CW) {
-        checkChiralityPostMove(mol, mol.getAtomWithIdx(bidx),
-                               res->getAtomWithIdx(bidx),
-                               mol.getBondBetweenAtoms(bidx, eidx));
-      }
-      if (mol.getAtomWithIdx(eidx)->getChiralTag() ==
-              Atom::CHI_TETRAHEDRAL_CCW ||
-          mol.getAtomWithIdx(eidx)->getChiralTag() ==
-              Atom::CHI_TETRAHEDRAL_CW) {
-        checkChiralityPostMove(mol, mol.getAtomWithIdx(eidx),
-                               res->getAtomWithIdx(eidx),
-                               mol.getBondBetweenAtoms(bidx, eidx));
-      }
-
-      for (auto confIt = res->beginConformers(); confIt != res->endConformers();
-           ++confIt) {
-        Conformer *conf = (*confIt).get();
-        conf->setAtomPos(idx1, conf->getAtomPos(bidx));
-        conf->setAtomPos(idx2, conf->getAtomPos(eidx));
-      }
-    }
-    // keep track of the atoms so that we can adjust H counts later
-    ++atomsToUpdate[bidx];
-    ++atomsToUpdate[eidx];
-  }
-  res->commitBatchEdit();
-  res->clearComputedProps();
-
-  // Adjust H counts on dummies and atoms where bonds were broken.
-  // was github issues 429, 6034
-  for (auto [idx, count] : atomsToUpdate) {
-    Atom *atom = res->getAtomWithIdx(idx);
-    if (!addDummies && (atom->getNoImplicit() ||
-                        (atom->getIsAromatic() && atom->getAtomicNum() != 6))) {
-      atom->setNumExplicitHs(atom->getNumExplicitHs() + count);
-    }
-    atom->updatePropertyCache(false);
-  }
-
-  return static_cast<ROMol *>(res.release());
-}
-
-ROMol *fragmentOnBonds(const ROMol &mol,
-                       const std::vector<FragmenterBondType> &bondPatterns,
-                       const std::map<unsigned int, ROMOL_SPTR> *atomEnvirons,
-                       std::vector<unsigned int> *nCutsPerAtom) {
   PRECONDITION((!nCutsPerAtom || nCutsPerAtom->size() == mol.getNumAtoms()),
                "bad nCutsPerAtom vector");
   std::vector<unsigned int> bondIndices;
@@ -592,9 +685,10 @@ ROMol *fragmentOnBonds(const ROMol &mol,
   std::map<unsigned int, bool> environsMatch;
   if (atomEnvirons) {
     for (const auto &atomEnviron : *atomEnvirons) {
-      MatchVectType mv;
+      SubstructMatchParameters params;
+      params.maxMatches = 1;
       environsMatch[atomEnviron.first] =
-          SubstructMatch(mol, *(atomEnviron.second), mv);
+          !SubstructMatch(mol, *(atomEnviron.second), params).empty();
     }
   }
 
@@ -612,10 +706,11 @@ ROMol *fragmentOnBonds(const ROMol &mol,
       continue;
     }
     // std::cerr<<"  >>> "<<fbt.atom1Label<<" "<<fbt.atom2Label<<std::endl;
-    std::vector<MatchVectType> bondMatches;
-    SubstructMatch(mol, *fbt.query.get(), bondMatches);
+    const auto bondMatches =
+        SubstructMatch(mol, *fbt.query.get(), SubstructMatchParameters());
     for (const auto &mv : bondMatches) {
-      const Bond *bond = mol.getBondBetweenAtoms(mv[0].second, mv[1].second);
+      const auto bond =
+          MolHandle(mol).getBondBetweenAtoms(mv[0].second, mv[1].second);
       // std::cerr<<"          "<<bond->getIdx()<<std::endl;
       TEST_ASSERT(bond);
       if (bondsUsed[bond->getIdx()]) {
@@ -633,8 +728,57 @@ ROMol *fragmentOnBonds(const ROMol &mol,
       bondTypes.push_back(fbt.bondType);
     }
   }
-  return fragmentOnBonds(mol, bondIndices, true, &dummyLabels, &bondTypes,
-                         nCutsPerAtom);
+  return breakBonds(mol, bondIndices, true, &dummyLabels, &bondTypes,
+                    nCutsPerAtom);
+}
+}  // namespace
+
+ROMol *fragmentOnBonds(
+    const ROMol &mol, const std::vector<unsigned int> &bondIndices,
+    bool addDummies,
+    const std::vector<std::pair<unsigned int, unsigned int>> *dummyLabels,
+    const std::vector<Bond::BondType> *bondTypes,
+    std::vector<unsigned int> *nCutsPerAtom) {
+  return breakBonds(mol, bondIndices, addDummies, dummyLabels, bondTypes,
+                    nCutsPerAtom)
+      .release();
+}
+std::unique_ptr<RDMol> fragmentOnBonds(
+    const RDMol &mol, const std::vector<unsigned int> &bondIndices,
+    bool addDummies,
+    const std::vector<std::pair<unsigned int, unsigned int>> *dummyLabels,
+    const std::vector<Bond::BondType> *bondTypes,
+    std::vector<unsigned int> *nCutsPerAtom) {
+  return breakBonds(mol, bondIndices, addDummies, dummyLabels, bondTypes,
+                    nCutsPerAtom);
+}
+
+ROMol *fragmentOnBonds(const ROMol &mol,
+                       const std::vector<FragmenterBondType> &bondPatterns,
+                       const std::map<unsigned int, ROMOL_SPTR> *atomEnvirons,
+                       std::vector<unsigned int> *nCutsPerAtom) {
+  return breakMatchingBonds(mol, bondPatterns, atomEnvirons, nCutsPerAtom)
+      .release();
+}
+
+void fragmentOnSomeBonds(
+    const ROMol &mol, const std::vector<unsigned int> &bondIndices,
+    std::vector<ROMOL_SPTR> &resMols, unsigned int maxToCut, bool addDummies,
+    const std::vector<std::pair<unsigned int, unsigned int>> *dummyLabels,
+    const std::vector<Bond::BondType> *bondTypes,
+    std::vector<std::vector<unsigned int>> *nCutsPerAtom) {
+  breakSomeBonds(mol, bondIndices, resMols, maxToCut, addDummies, dummyLabels,
+                 bondTypes, nCutsPerAtom);
+}
+void fragmentOnSomeBonds(
+    const RDMol &mol, const std::vector<unsigned int> &bondIndices,
+    std::vector<std::unique_ptr<RDMol>> &resMols, unsigned int maxToCut,
+    bool addDummies,
+    const std::vector<std::pair<unsigned int, unsigned int>> *dummyLabels,
+    const std::vector<Bond::BondType> *bondTypes,
+    std::vector<std::vector<unsigned int>> *nCutsPerAtom) {
+  breakSomeBonds(mol, bondIndices, resMols, maxToCut, addDummies, dummyLabels,
+                 bondTypes, nCutsPerAtom);
 }
 
 boost::flyweight<std::vector<FragmenterBondType>,
@@ -654,6 +798,25 @@ ROMol *fragmentOnBRICSBonds(const ROMol &mol) {
     bondPatterns = tbondPatterns;
   }
   return fragmentOnBonds(mol, bondPatterns, &(atomEnvs.get()));
+}
+
+std::unique_ptr<RDMol> fragmentOnBRICSBonds(const RDMol &mol) {
+  struct BRICSPatterns {
+    std::vector<BondTypeOf<RDMol>> bondPatterns;
+    std::map<unsigned int, std::unique_ptr<RDMol>> atomEnvirons;
+  };
+  static const BRICSPatterns patterns = [] {
+    BRICSPatterns res;
+    readBRICSBondTypes<RDMol>(res.bondPatterns);
+    std::map<unsigned int, std::string> atomTypes;
+    constructBRICSAtomTypes(atomTypes);
+    for (const auto &[idx, smarts] : atomTypes) {
+      res.atomEnvirons[idx] = v2::SmilesParse::RDMolFromSmarts(smarts);
+    }
+    return res;
+  }();
+  return breakMatchingBonds(mol, patterns.bondPatterns, &patterns.atomEnvirons,
+                            nullptr);
 }
 }  // namespace MolFragmenter
 }  // namespace RDKit

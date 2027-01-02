@@ -952,10 +952,19 @@ int RDMol::calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
   // rounding treats the two together, and is taken back out at the end.
   const uint32_t fixedHs = atom.implicitHsFixed ? atom.numImplicitHs : 0;
   uint32_t accumx2 = 2 * fixedHs;
+
+  // this only makes sense for aromatic atoms: we use it to calculate
+  // the minimum possible bond order for the atom, which is met when
+  // all incoming aromatic bonds are considered to have a bond order
+  // of 1.0 (i.e. when the mol is kekulized, they are kekulized to single bonds)
+  uint32_t minAccumx2 = 2 * fixedHs;
   if (getNumBonds() > 0) {
     auto [atomBondBegin, atomBondEnd] = getAtomBonds(atomIndex);
     for (; atomBondBegin != atomBondEnd; ++atomBondBegin) {
-      accumx2 += getTwiceBondValenceContrib(*atomBondBegin, atomIndex);
+      const uint32_t contrib =
+          getTwiceBondValenceContrib(*atomBondBegin, atomIndex);
+      accumx2 += contrib;
+      minAccumx2 += getBond(*atomBondBegin).getIsAromatic() ? 2 : contrib;
     }
   }
 
@@ -993,13 +1002,16 @@ int RDMol::calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
         pval = val;
       }
     }
+
+    // first, check that the minimum possible valence for the aromatic
+    // atom does not exceed the allowed valence for the element. Then,
     // if we're within 1.5 of the allowed valence, go ahead and take it.
     // this reflects things like the N in c1cccn1C, which starts with
     // accum of 4, but which can be kekulized to C1=CC=CN1C, where
     // the valence is 3 or the bridging N in c1ccn2cncc2c1, which starts
     // with a valence of 4.5, but can be happily kekulized down to a valence
     // of 3
-    if (accumx2 - 2 * pval <= 3) {
+    if (minAccumx2 <= uint32_t(2 * pval) && accumx2 - 2 * pval <= 3) {
       accumx2 = 2 * pval;
     }
   }
@@ -2202,7 +2214,7 @@ void RDMol::batchRemoveBonds(const boost::dynamic_bitset<> &removed) {
   const std::vector<uint32_t> newIndices =
       indicesAfterRemoving(removed, removedIndices);
 
-  // A remaining bond loses its stereo atoms, and the cis or trans stereo that
+  // A remaining bond loses its stereo atoms, and the double bond stereo that
   // needs them, when one of them is the far end of a removed bond.
   for (uint32_t bondIndex : removedIndices) {
     const uint32_t startAtom = getBond(bondIndex).beginAtomIdx;
@@ -2219,8 +2231,8 @@ void RDMol::batchRemoveBonds(const boost::dynamic_bitset<> &removed) {
           clearBondStereoAtoms(*bondIterator);
           BondData &oBondData = getBond(*bondIterator);
           const BondEnums::BondStereo stereo = oBondData.getStereo();
-          if (stereo == BondEnums::BondStereo::STEREOCIS ||
-              stereo == BondEnums::BondStereo::STEREOTRANS) {
+          if (stereo >= BondEnums::BondStereo::STEREOZ &&
+              stereo <= BondEnums::BondStereo::STEREOTRANS) {
             oBondData.setStereo(BondEnums::BondStereo::STEREONONE);
           }
         }

@@ -17,6 +17,7 @@
 
 #include <GraphMol/Bridgeheads.h>
 #include <GraphMol/ChemTransforms/ChemTransforms.h>
+#include <GraphMol/ChemTransforms/MolFragmenter.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/GenericGroups/GenericGroups.h>
 #include <GraphMol/MolOps.h>
@@ -632,6 +633,20 @@ void defineMoleculeQueries(nb::module_ &m) {
       "atom"_a, "Returns whether one of the atom's bonds is conjugated.");
 }
 
+//! Returns a holder of the molecule, or null, which Python sees as None.
+MolHolder *newHolder(std::unique_ptr<RDMol> mol) {
+  return mol ? new MolHolder(std::move(*mol)) : nullptr;
+}
+
+//! Returns a tuple of the molecules.
+nb::tuple molTuple(std::vector<std::unique_ptr<RDMol>> mols) {
+  nb::list res;
+  for (auto &mol : mols) {
+    res.append(makeOwner(std::move(*mol)));
+  }
+  return nb::tuple(res);
+}
+
 //! Returns a tuple of each fragment's atom indices.
 nb::tuple indexTuples(const std::vector<std::vector<int>> &fragments) {
   nb::list res;
@@ -661,7 +676,7 @@ nb::tuple getMolFrags(MolHolder &holder, bool asMols, bool sanitizeFrags,
   }
   std::vector<int> fragmentOf;
   std::vector<std::vector<int>> mapping;
-  const auto mols =
+  auto mols =
       readMol(holder, [sanitizeFrags, &fragmentOf, &mapping](const RDMol &mol) {
         return MolOps::getMolFrags(mol, sanitizeFrags, &fragmentOf, &mapping);
       });
@@ -669,11 +684,7 @@ nb::tuple getMolFrags(MolHolder &holder, bool asMols, bool sanitizeFrags,
     fragsList.append(fragment);
   }
   mappingList.extend(indexTuples(mapping));
-  nb::list res;
-  for (const auto &mol : mols) {
-    res.append(makeOwner(std::move(*mol)));
-  }
-  return nb::tuple(res);
+  return molTuple(std::move(mols));
 }
 
 MolHolder *renumberAtoms(MolHolder &holder, const nb::object &newOrder) {
@@ -695,6 +706,231 @@ MolHolder *combineMolecules(MolHolder &mol1, MolHolder &mol2,
                               return combineMols(*mols[0], *mols[1], origin);
                             });
   return new MolHolder(std::move(*res));
+}
+
+MolHolder *removeCore(MolHolder &mol, MolHolder &core, bool replaceDummies,
+                      bool labelByIndex, bool requireDummyMatch,
+                      bool useChirality) {
+  return newHolder(
+      readMols({&mol, &core}, [&](const std::vector<const RDMol *> &mols) {
+        return replaceCore(*mols[0], *mols[1], replaceDummies, labelByIndex,
+                           requireDummyMatch, useChirality);
+      }));
+}
+
+MolHolder *removeMatchedCore(MolHolder &mol, MolHolder &core,
+                             const nb::sequence &matches, bool replaceDummies,
+                             bool labelByIndex, bool requireDummyMatch) {
+  MatchVectType match;
+  bool hasCoreIndices = true;
+  for (const auto entry : matches) {
+    if (nb::isinstance<nb::sequence>(entry)) {
+      match.push_back(nb::cast<std::pair<int, int>>(entry));
+    } else {
+      hasCoreIndices = false;
+      match.emplace_back(static_cast<int>(match.size()), nb::cast<int>(entry));
+    }
+  }
+  return newHolder(
+      readMols({&mol, &core}, [&](const std::vector<const RDMol *> &mols) {
+        if (!hasCoreIndices && match.size() != mols[1]->getNumAtoms()) {
+          throw ValueErrorException(
+              "matches must have a (core atom, molecule atom) pair for each "
+              "match, or one molecule atom for each of the core's atoms");
+        }
+        return replaceCore(*mols[0], *mols[1], match, replaceDummies,
+                           labelByIndex, requireDummyMatch);
+      }));
+}
+
+using DummyLabels = std::vector<std::pair<unsigned int, unsigned int>>;
+using BondTypes = std::vector<Bond::BondType>;
+
+//! Converts the indices of bonds to break, of which there must be some.
+std::vector<unsigned int> bondIndicesToBreak(
+    const nb::object &bondIndices, const std::optional<BondTypes> &bondTypes) {
+  const auto res = pythonObjectToVect<unsigned int>(bondIndices);
+  if (!res || res->empty()) {
+    throw ValueErrorException("empty bond indices");
+  }
+  if (bondTypes && bondTypes->size() != res->size()) {
+    throw ValueErrorException(
+        "bondTypes must have one entry for each of the bondIndices");
+  }
+  return *res;
+}
+
+//! Throws ValueErrorException if the molecule lacks one of the bonds.
+void checkBondIndices(const RDMol &mol,
+                      const std::vector<unsigned int> &bondIndices) {
+  for (const auto bond : bondIndices) {
+    if (bond >= mol.getNumBonds()) {
+      throw ValueErrorException("bondIndices has a bond the molecule lacks");
+    }
+  }
+}
+
+MolHolder *breakBonds(MolHolder &holder, const nb::object &bondIndices,
+                      bool addDummies,
+                      const std::optional<DummyLabels> &dummyLabels,
+                      const std::optional<BondTypes> &bondTypes,
+                      nb::object cutsPerAtom) {
+  const auto bonds = bondIndicesToBreak(bondIndices, bondTypes);
+  std::vector<unsigned int> cuts;
+  if (!cutsPerAtom.is_none()) {
+    cuts.resize(nb::len(cutsPerAtom));
+  }
+  auto res = readMol(holder, [&](const RDMol &mol) {
+    checkBondIndices(mol, bonds);
+    if (!cutsPerAtom.is_none() && cuts.size() < mol.getNumAtoms()) {
+      throw ValueErrorException("cutsPerAtom shorter than the number of atoms");
+    }
+    return MolFragmenter::fragmentOnBonds(
+        mol, bonds, addDummies, dummyLabels ? &*dummyLabels : nullptr,
+        bondTypes ? &*bondTypes : nullptr,
+        cutsPerAtom.is_none() ? nullptr : &cuts);
+  });
+  for (size_t atom = 0; atom < cuts.size(); ++atom) {
+    cutsPerAtom[atom] = cuts[atom];
+  }
+  return newHolder(std::move(res));
+}
+
+nb::tuple breakSomeBonds(MolHolder &holder, const nb::object &bondIndices,
+                         unsigned int numToBreak, bool addDummies,
+                         const std::optional<DummyLabels> &dummyLabels,
+                         const std::optional<BondTypes> &bondTypes,
+                         bool returnCutsPerAtom) {
+  const auto bonds = bondIndicesToBreak(bondIndices, bondTypes);
+  std::vector<std::vector<unsigned int>> cuts;
+  auto mols = readMol(holder, [&](const RDMol &mol) {
+    checkBondIndices(mol, bonds);
+    std::vector<std::unique_ptr<RDMol>> res;
+    MolFragmenter::fragmentOnSomeBonds(mol, bonds, res, numToBreak, addDummies,
+                                       dummyLabels ? &*dummyLabels : nullptr,
+                                       bondTypes ? &*bondTypes : nullptr,
+                                       returnCutsPerAtom ? &cuts : nullptr);
+    return res;
+  });
+  auto res = molTuple(std::move(mols));
+  if (!returnCutsPerAtom) {
+    return res;
+  }
+  nb::list cutTuples;
+  for (const auto &counts : cuts) {
+    cutTuples.append(newTuple(counts));
+  }
+  return nb::make_tuple(res, nb::tuple(cutTuples));
+}
+
+//! Binds functions that remove or replace parts of a molecule.
+void defineTransformations(nb::module_ &m) {
+  m.def(
+      "DeleteSubstructs",
+      [](MolHolder &mol, MolHolder &query, bool onlyFrags, bool useChirality) {
+        return newHolder(readMols(
+            {&mol, &query}, [&](const std::vector<const RDMol *> &mols) {
+              return deleteSubstructs(*mols[0], *mols[1], onlyFrags,
+                                      useChirality);
+            }));
+      },
+      "mol"_a, "query"_a, "onlyFrags"_a = false, "useChirality"_a = false,
+      nb::rv_policy::take_ownership,
+      "Returns a copy of the molecule without the atoms that match the query, "
+      "as v1's DeleteSubstructs does. With onlyFrags, removes only whole "
+      "fragments.");
+  m.def(
+      "ReplaceSubstructs",
+      [](MolHolder &mol, MolHolder &query, MolHolder &replacement,
+         bool replaceAll, unsigned int replacementConnectionPoint,
+         bool useChirality) {
+        return molTuple(readMols({&mol, &query, &replacement},
+                                 [&](const std::vector<const RDMol *> &mols) {
+                                   return replaceSubstructs(
+                                       *mols[0], *mols[1], *mols[2], replaceAll,
+                                       replacementConnectionPoint,
+                                       useChirality);
+                                 }));
+      },
+      "mol"_a, "query"_a, "replacement"_a, "replaceAll"_a = false,
+      "replacementConnectionPoint"_a = 0, "useChirality"_a = false,
+      "Returns a tuple of copies of the molecule, each with one match of the "
+      "query replaced, or with replaceAll one copy with every match replaced, "
+      "as v1's ReplaceSubstructs does.\n\n"
+      "The replacement's atom replacementConnectionPoint gets the bonds of the "
+      "atom that matches the query's first atom. Without a match, the tuple "
+      "holds a copy of the molecule.");
+  m.def(
+      "ReplaceSidechains",
+      [](MolHolder &mol, MolHolder &coreQuery, bool useChirality) {
+        return newHolder(readMols(
+            {&mol, &coreQuery}, [&](const std::vector<const RDMol *> &mols) {
+              return replaceSidechains(*mols[0], *mols[1], useChirality);
+            }));
+      },
+      "mol"_a, "coreQuery"_a, "useChirality"_a = false,
+      nb::rv_policy::take_ownership,
+      "Returns the part of the molecule that matches the query, with a dummy "
+      "atom for each sidechain, as v1's ReplaceSidechains does. Returns None "
+      "without a match.");
+  m.def("ReplaceCore", &removeMatchedCore, "mol"_a, "core"_a, "matches"_a,
+        "replaceDummies"_a = true, "labelByIndex"_a = false,
+        "requireDummyMatch"_a = false, nb::rv_policy::take_ownership,
+        "Returns the molecule's sidechains, with dummy atoms where they meet "
+        "the core, as v1's ReplaceCore does.\n\n"
+        "matches says which atoms are the core: a result of GetSubstructMatch, "
+        "or a (core atom, molecule atom) pair for each match. The other "
+        "arguments are those of the function without matches.");
+  m.def(
+      "ReplaceCore", &removeCore, "mol"_a, "coreQuery"_a,
+      "replaceDummies"_a = true, "labelByIndex"_a = false,
+      "requireDummyMatch"_a = false, "useChirality"_a = false,
+      nb::rv_policy::take_ownership,
+      "Returns the molecule's sidechains, with dummy atoms where they meet "
+      "the core, which is the query's first match.\n\n"
+      "The dummy atoms' isotopes number them from 1, or with labelByIndex are "
+      "the indices of the query's atoms. replaceDummies says whether atoms "
+      "that match the query's dummy atoms belong to the core. Returns None "
+      "without a match, and with requireDummyMatch if a sidechain is attached "
+      "where the query has no dummy atom.");
+  m.def(
+      "MurckoDecompose",
+      [](MolHolder &holder) {
+        return newHolder(readMol(
+            holder, [](const RDMol &mol) { return MurckoDecompose(mol); }));
+      },
+      "mol"_a, nb::rv_policy::take_ownership,
+      "Returns the molecule's Murcko scaffold: its rings and the atoms that "
+      "link them.");
+  m.def(
+      "FragmentOnBRICSBonds",
+      [](MolHolder &holder) {
+        return newHolder(readMol(holder, [](const RDMol &mol) {
+          return MolFragmenter::fragmentOnBRICSBonds(mol);
+        }));
+      },
+      "mol"_a, nb::rv_policy::take_ownership,
+      "Returns a copy of the molecule with its BRICS bonds broken.");
+  m.def("FragmentOnBonds", &breakBonds, "mol"_a, "bondIndices"_a,
+        "addDummies"_a = true, "dummyLabels"_a = nb::none(),
+        "bondTypes"_a = nb::none(), "cutsPerAtom"_a = nb::none(),
+        nb::rv_policy::take_ownership,
+        "Returns a copy of the molecule with the bonds broken, as v1's "
+        "FragmentOnBonds does.\n\n"
+        "addDummies says whether to put a dummy atom at each end. Its isotope "
+        "is the index of the atom it stands for, unless dummyLabels has a pair "
+        "for each bond: the label of the dummy that stands for the bond's "
+        "first atom, and that for its second. bondTypes has the type of each "
+        "bond's new bonds, by default its own type. cutsPerAtom can be a list "
+        "with an entry for each atom, to fill with the number of its bonds "
+        "that were broken.");
+  m.def("FragmentOnSomeBonds", &breakSomeBonds, "mol"_a, "bondIndices"_a,
+        "numToBreak"_a = 1, "addDummies"_a = true, "dummyLabels"_a = nb::none(),
+        "bondTypes"_a = nb::none(), "returnCutsPerAtom"_a = false,
+        "Returns a tuple of copies of the molecule, one for each way to choose "
+        "numToBreak of the bonds, with those broken as FragmentOnBonds breaks "
+        "them. With returnCutsPerAtom, returns a tuple of that and, for each "
+        "copy, a tuple of the number of each atom's bonds that were broken.");
 }
 
 //! Binds functions that split, renumber, and combine molecules.
@@ -744,4 +980,5 @@ NB_MODULE(rdmolops, m) {
   RDKit::python::defineMatrices(m);
   RDKit::python::defineMoleculeQueries(m);
   RDKit::python::defineFragments(m);
+  RDKit::python::defineTransformations(m);
 }

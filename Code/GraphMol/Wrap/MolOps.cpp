@@ -1645,14 +1645,17 @@ MergeQueryHs";
     - DeleteSubstructs('CCOCCl.Cl','Cl') -> 'CCOC'\n\
 \n";
     python::def(
-        "DeleteSubstructs", deleteSubstructs,
+        "DeleteSubstructs",
+        static_cast<ROMol *(*)(const ROMol &, const ROMol &, bool, bool)>(
+            deleteSubstructs),
         (python::arg("mol"), python::arg("query"),
          python::arg("onlyFrags") = false, python::arg("useChirality") = false),
         docString.c_str(),
         python::return_value_policy<python::manage_new_object>());
     docString = "Do a Murcko decomposition and return the scaffold";
-    python::def("MurckoDecompose", MurckoDecompose, (python::arg("mol")),
-                docString.c_str(),
+    python::def("MurckoDecompose",
+                static_cast<ROMol *(*)(const ROMol &)>(MurckoDecompose),
+                (python::arg("mol")), docString.c_str(),
                 python::return_value_policy<python::manage_new_object>());
     docString = "Combine the atoms from two molecules to produce a third";
     python::def(
@@ -2890,7 +2893,9 @@ ARGUMENTS:\n\
 \n\
     - ReplaceSidechains('C1CC2C1CCC2','C1CCC1') -> '[Xa]C1CCC1[Xb]'\n\
 \n";
-    python::def("ReplaceSidechains", replaceSidechains,
+    python::def("ReplaceSidechains",
+                static_cast<ROMol *(*)(const ROMol &, const ROMol &, bool)>(
+                    replaceSidechains),
                 (python::arg("mol"), python::arg("coreQuery"),
                  python::arg("useChirality") = false),
                 docString.c_str(),
@@ -3039,7 +3044,9 @@ EXAMPLES:\n\n\
                 python::return_value_policy<python::manage_new_object>());
 
     docString = "Return a new molecule with all BRICS bonds broken";
-    python::def("FragmentOnBRICSBonds", MolFragmenter::fragmentOnBRICSBonds,
+    python::def("FragmentOnBRICSBonds",
+                static_cast<ROMol *(*)(const ROMol &)>(
+                    MolFragmenter::fragmentOnBRICSBonds),
                 (python::arg("mol")), docString.c_str(),
                 python::return_value_policy<python::manage_new_object>());
 

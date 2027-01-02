@@ -16,6 +16,8 @@
 #include <RDGeneral/BetterEnums.h>
 
 namespace RDKit {
+class RDMol;
+
 namespace MolFragmenter {
 struct RDKIT_CHEMTRANSFORMS_EXPORT FragmenterBondType {
   unsigned int atom1Label, atom2Label;
@@ -59,6 +61,14 @@ RDKIT_CHEMTRANSFORMS_EXPORT ROMol *fragmentOnBonds(
     const std::vector<Bond::BondType> *bondTypes = nullptr,
     std::vector<unsigned int> *nCutsPerAtom = nullptr);
 //! \overload
+RDKIT_CHEMTRANSFORMS_EXPORT std::unique_ptr<RDMol> fragmentOnBonds(
+    const RDMol &mol, const std::vector<unsigned int> &bondIndices,
+    bool addDummies = true,
+    const std::vector<std::pair<unsigned int, unsigned int>> *dummyLabels =
+        nullptr,
+    const std::vector<Bond::BondType> *bondTypes = nullptr,
+    std::vector<unsigned int> *nCutsPerAtom = nullptr);
+//! \overload
 RDKIT_CHEMTRANSFORMS_EXPORT ROMol *fragmentOnBonds(
     const ROMol &mol, const std::vector<FragmenterBondType> &bondPatterns,
     const std::map<unsigned int, ROMOL_SPTR> *atomEnvirons = nullptr,
@@ -66,6 +76,15 @@ RDKIT_CHEMTRANSFORMS_EXPORT ROMol *fragmentOnBonds(
 RDKIT_CHEMTRANSFORMS_EXPORT void fragmentOnSomeBonds(
     const ROMol &mol, const std::vector<unsigned int> &bondIndices,
     std::vector<ROMOL_SPTR> &resMols, unsigned int maxToCut = 1,
+    bool addDummies = true,
+    const std::vector<std::pair<unsigned int, unsigned int>> *dummyLabels =
+        nullptr,
+    const std::vector<Bond::BondType> *bondTypes = nullptr,
+    std::vector<std::vector<unsigned int>> *nCutsPerAtom = nullptr);
+//! \overload
+RDKIT_CHEMTRANSFORMS_EXPORT void fragmentOnSomeBonds(
+    const RDMol &mol, const std::vector<unsigned int> &bondIndices,
+    std::vector<std::unique_ptr<RDMol>> &resMols, unsigned int maxToCut = 1,
     bool addDummies = true,
     const std::vector<std::pair<unsigned int, unsigned int>> *dummyLabels =
         nullptr,
@@ -79,6 +98,9 @@ RDKIT_CHEMTRANSFORMS_EXPORT void fragmentOnSomeBonds(
 
 */
 RDKIT_CHEMTRANSFORMS_EXPORT ROMol *fragmentOnBRICSBonds(const ROMol &mol);
+//! \overload
+RDKIT_CHEMTRANSFORMS_EXPORT std::unique_ptr<RDMol> fragmentOnBRICSBonds(
+    const RDMol &mol);
 
 RDKIT_CHEMTRANSFORMS_EXPORT void constructFragmenterAtomTypes(
     std::istream *inStream, std::map<unsigned int, std::string> &defs,

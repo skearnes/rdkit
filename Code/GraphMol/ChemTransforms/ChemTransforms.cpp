@@ -36,18 +36,25 @@
 #include <GraphMol/ChemTransforms/ChemTransforms.h>
 
 namespace RDKit {
+using Shared::AtomHandle;
+using Shared::BondHandle;
 using Shared::MolHandle;
 
-namespace details {
-void updateSubMolConfs(const ROMol &mol, RWMol &res,
-                       boost::dynamic_bitset<> &removedAtoms) {
+namespace {
+//! The type of a copy of a \c Mol that can be edited.
+template <class Mol>
+using EditableMol =
+    std::conditional_t<std::is_same_v<Mol, RDMol>, RDMol, RWMol>;
+
+//! The body of details::updateSubMolConfs.
+template <class Mol, class Res>
+void updateConformers(MolHandle<Mol> mol, MolHandle<Res> res,
+                      const boost::dynamic_bitset<> &removedAtoms) {
   // update conformer information:
   res.clearConformers();
   for (auto citer = mol.beginConformers(); citer != mol.endConformers();
        ++citer) {
-    auto *newConf = new Conformer(res.getNumAtoms());
-    newConf->setId((*citer)->getId());
-    newConf->set3D((*citer)->is3D());
+    const auto newConf = res.addConformer((*citer)->getId(), (*citer)->is3D());
     int aIdx = 0;
     for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
       if (!removedAtoms[i]) {
@@ -55,39 +62,65 @@ void updateSubMolConfs(const ROMol &mol, RWMol &res,
         ++aIdx;
       }
     }
-    res.addConformer(newConf, false);
   }
 }
-void copyStereoGroups(const std::map<const Atom *, Atom *> &molAtomMap,
-                      const ROMol &mol, RWMol &newMol) {
+
+//! The body of details::copyStereoGroups. \c newAtomOf gives the atom of
+//! \c newMol that stands for an atom of \c mol, or no atom.
+template <class Mol, class NewMol, class NewAtomOf>
+void copyGroupsToNewAtoms(MolHandle<Mol> mol, MolHandle<NewMol> newMol,
+                          const NewAtomOf &newAtomOf) {
   // Copy over any stereo groups that lie in the new molecule
-  if (!mol.getStereoGroups().empty()) {
-    std::vector<StereoGroup> newStereoGroups;
-    for (auto &stereoGroup : mol.getStereoGroups()) {
-      std::vector<Atom *> newStereoAtoms;
-      std::vector<Bond *> newStereoBonds;
+  if (mol.numStereoGroups()) {
+    auto newStereoGroups = newMol.newStereoGroups();
+    for (const auto stereoGroup : mol.getStereoGroups()) {
+      std::vector<Shared::AtomDescriptor<NewMol>> newStereoAtoms;
+      std::vector<Shared::BondDescriptor<NewMol>> newStereoBonds;
       for (const auto stereoGroupAtom : stereoGroup.getAtoms()) {
-        if (auto found = molAtomMap.find(stereoGroupAtom);
-            found != molAtomMap.end()) {
-          newStereoAtoms.push_back(found->second);
+        if (const auto found = newAtomOf(stereoGroupAtom)) {
+          newStereoAtoms.push_back(found.descriptor());
         }
       }
       for (const auto stereoGroupBond : stereoGroup.getBonds()) {
-        auto foundFirst = molAtomMap.find(stereoGroupBond->getBeginAtom());
-        auto foundSecond = molAtomMap.find(stereoGroupBond->getEndAtom());
+        const auto foundFirst = newAtomOf(stereoGroupBond->getBeginAtom());
+        const auto foundSecond = newAtomOf(stereoGroupBond->getEndAtom());
 
-        if (foundFirst != molAtomMap.end() && foundSecond != molAtomMap.end()) {
-          newStereoBonds.push_back(newMol.getBondBetweenAtoms(
-              foundFirst->second->getIdx(), foundSecond->second->getIdx()));
+        if (foundFirst && foundSecond) {
+          newStereoBonds.push_back(
+              newMol
+                  .getBondBetweenAtoms(foundFirst->getIdx(),
+                                       foundSecond->getIdx())
+                  .descriptor());
         }
       }
       if (!newStereoAtoms.empty()) {
-        newStereoGroups.emplace_back(stereoGroup.getGroupType(), newStereoAtoms,
-                                     newStereoBonds, stereoGroup.getReadId());
+        newMol.addStereoGroup(newStereoGroups, stereoGroup.getGroupType(),
+                              std::move(newStereoAtoms),
+                              std::move(newStereoBonds),
+                              stereoGroup.getReadId());
       }
     }
     newMol.setStereoGroups(std::move(newStereoGroups));
   }
+}
+}  // namespace
+
+namespace details {
+void updateSubMolConfs(const ROMol &mol, RWMol &res,
+                       boost::dynamic_bitset<> &removedAtoms) {
+  updateConformers(MolHandle(mol), MolHandle(res), removedAtoms);
+}
+void copyStereoGroups(const std::map<const Atom *, Atom *> &molAtomMap,
+                      const ROMol &mol, RWMol &newMol) {
+  copyGroupsToNewAtoms(
+      MolHandle(mol), MolHandle(newMol),
+      [&molAtomMap, &newMol](const auto &atom) -> AtomHandle<RWMol> {
+        const auto found = molAtomMap.find(atom.descriptor());
+        if (found == molAtomMap.end()) {
+          return nullptr;
+        }
+        return {newMol, found->second};
+      });
 }
 }  // namespace details
 
@@ -103,17 +136,35 @@ struct SideChainMapping {
   SideChainMapping(int molIndex, int coreIndex, bool useMatch)
       : molIndex(molIndex), coreIndex(coreIndex), useMatch(useMatch) {}
 };
-}  // namespace
 
-ROMol *deleteSubstructs(const ROMol &mol, const ROMol &query, bool onlyFrags,
-                        bool useChirality) {
-  auto *res = new RWMol(mol, false);
-  std::vector<MatchVectType> fgpMatches;
+//! The parameters of the searches for the substructures to change.
+SubstructMatchParameters searchParameters(bool useChirality) {
+  SubstructMatchParameters params;
+  params.uniquify = true;
+  params.recursionPossible = true;
+  params.useChirality = useChirality;
+  return params;
+}
+
+//! The first match of the query, empty if there is none.
+template <class Mol>
+MatchVectType firstMatch(const Mol &mol, const Mol &query, bool useChirality) {
+  auto params = searchParameters(useChirality);
+  params.maxMatches = 1;
+  auto matches = SubstructMatch(mol, query, params);
+  return matches.empty() ? MatchVectType() : std::move(matches.front());
+}
+
+//! The body of RDKit::deleteSubstructs.
+template <class Mol>
+std::unique_ptr<EditableMol<Mol>> deleteMatches(const Mol &mol,
+                                                const Mol &query,
+                                                bool onlyFrags,
+                                                bool useChirality) {
+  auto res = std::make_unique<EditableMol<Mol>>(mol);
   // do the substructure matching and get the atoms that match the query
-  const bool uniquify = true;
-  const bool recursionPossible = true;
-  SubstructMatch(*res, query, fgpMatches, uniquify, recursionPossible,
-                 useChirality);
+  const auto fgpMatches =
+      SubstructMatch(*res, query, searchParameters(useChirality));
 
   // if didn't find any matches nothing to be done here
   // simply return a copy of the molecule
@@ -174,7 +225,7 @@ ROMol *deleteSubstructs(const ROMol &mol, const ROMol &query, bool onlyFrags,
   }
   res->commitBatchEdit();
 
-  details::updateSubMolConfs(mol, *res, removedAtoms);
+  updateConformers(MolHandle(mol), MolHandle(*res), removedAtoms);
 
   res->clearComputedProps(true);
   // update our properties, but allow unhappiness:
@@ -183,26 +234,38 @@ ROMol *deleteSubstructs(const ROMol &mol, const ROMol &query, bool onlyFrags,
   return res;
 }
 
-std::vector<ROMOL_SPTR> replaceSubstructs(
-    const ROMol &mol, const ROMol &query, const ROMol &replacement,
-    bool replaceAll, unsigned int replacementConnectionPoint,
-    bool useChirality) {
+//! Adds a bond and drops the valences its atoms had without it, which
+//! RDMol::addBond, unlike RWMol's, leaves alone.
+template <class Mol>
+void addBondToAtoms(MolHandle<Mol> mol, unsigned int beginAtomIdx,
+                    unsigned int endAtomIdx, Bond::BondType type) {
+  mol.addBond(beginAtomIdx, endAtomIdx, type);
+  if constexpr (std::is_same_v<Mol, RDMol>) {
+    mol.mol().getAtom(beginAtomIdx).clearPropertyCache();
+    mol.mol().getAtom(endAtomIdx).clearPropertyCache();
+  }
+}
+
+//! The body of RDKit::replaceSubstructs. \c MolPtr is the type of the pointers
+//! it returns.
+template <class MolPtr, class Mol>
+std::vector<MolPtr> replaceMatches(const Mol &mol, const Mol &query,
+                                   const Mol &replacement, bool replaceAll,
+                                   unsigned int replacementConnectionPoint,
+                                   bool useChirality) {
   PRECONDITION(replacementConnectionPoint < replacement.getNumAtoms(),
                "bad replacementConnectionPoint");
-  std::vector<ROMOL_SPTR> res;
-  std::vector<MatchVectType> fgpMatches;
+  std::vector<MolPtr> res;
 
   boost::dynamic_bitset<> removedAtoms(mol.getNumAtoms());
   // do the substructure matching and get the atoms that match the query
-  const bool uniquify = true;
-  const bool recursionPossible = true;
-  SubstructMatch(mol, query, fgpMatches, uniquify, recursionPossible,
-                 useChirality);
+  const auto fgpMatches =
+      SubstructMatch(mol, query, searchParameters(useChirality));
 
   // if we didn't find any matches, there's nothing to be done here
   // simply return a list with a copy of the starting molecule
   if (fgpMatches.size() == 0) {
-    res.push_back(ROMOL_SPTR(new ROMol(mol, false)));
+    res.push_back(MolPtr(new Mol(mol)));
     res[0]->clearComputedProps(false);
     return res;
   }
@@ -220,9 +283,10 @@ std::vector<ROMOL_SPTR> replaceSubstructs(
     std::sort(sortMatch.begin(), sortMatch.end());
 
     if (!replaceAll || !res.size()) {
-      res.push_back(ROMOL_SPTR(new ROMol(mol, false)));
+      res.push_back(MolPtr(new Mol(mol)));
     }
-    RWMol *newMol = static_cast<RWMol *>(res.rbegin()->get());
+    auto *newMol = static_cast<EditableMol<Mol> *>(res.rbegin()->get());
+    const MolHandle newMolHandle(*newMol);
 
     // we need a tab to the orig number of atoms because the
     // new molecule will start numbered above this:
@@ -233,19 +297,20 @@ std::vector<ROMOL_SPTR> replaceSubstructs(
 
     // loop over the central atom's (the first atom in match) bonds
     // and duplicate any that connect to the remainder of the molecule:
-    Atom *origAtom = newMol->getAtomWithIdx(match[0]);
-    ROMol::ADJ_ITER nbrIdx, endNbrs;
-    boost::tie(nbrIdx, endNbrs) = newMol->getAtomNeighbors(origAtom);
-    while (nbrIdx != endNbrs) {
+    // (adding a bond can invalidate the range of neighbors, so copy it)
+    std::vector<unsigned int> nbrs;
+    for (const auto nbr : newMolHandle.getAtomWithIdx(match[0])->neighbors()) {
+      nbrs.push_back(nbr->getIdx());
+    }
+    for (const auto nbrIdx : nbrs) {
       // we don't want to duplicate any "intra-match" bonds:
       if (!std::binary_search(sortMatch.begin(), sortMatch.end(),
-                              int(*nbrIdx))) {
-        Bond *oBond = newMol->getBondBetweenAtoms(match[0], *nbrIdx);
+                              int(nbrIdx))) {
+        const auto oBond = newMolHandle.getBondBetweenAtoms(match[0], nbrIdx);
         CHECK_INVARIANT(oBond, "required bond not found");
-        newMol->addBond(numOrigAtoms + replacementConnectionPoint, *nbrIdx,
-                        oBond->getBondType());
+        addBondToAtoms(newMolHandle, numOrigAtoms + replacementConnectionPoint,
+                       nbrIdx, oBond->getBondType());
       }
-      nbrIdx++;
     }
 
     if (replaceAll) {
@@ -267,7 +332,7 @@ std::vector<ROMOL_SPTR> replaceSubstructs(
   if (delList.size()) {
     if (replaceAll) {
       // remove the atoms from the delList:
-      auto *newMol = static_cast<RWMol *>(res[0].get());
+      auto *newMol = static_cast<EditableMol<Mol> *>(res[0].get());
       newMol->beginBatchEdit();
       for (auto idx : delList) {
         removedAtoms.set(idx);
@@ -279,7 +344,9 @@ std::vector<ROMOL_SPTR> replaceSubstructs(
     // clear conformers and computed props and do basic updates
     // on the resulting molecules, but allow unhappiness:
     for (auto &re : res) {
-      details::updateSubMolConfs(mol, *(RWMol *)re.get(), removedAtoms);
+      updateConformers(MolHandle(mol),
+                       MolHandle(static_cast<EditableMol<Mol> &>(*re)),
+                       removedAtoms);
       re->clearComputedProps(true);
       re->updatePropertyCache(false);
     }
@@ -287,18 +354,17 @@ std::vector<ROMOL_SPTR> replaceSubstructs(
   return res;
 }
 
-ROMol *replaceSidechains(const ROMol &mol, const ROMol &coreQuery,
-                         bool useChirality) {
-  MatchVectType matchV;
-
+//! The body of RDKit::replaceSidechains.
+template <class Mol>
+std::unique_ptr<EditableMol<Mol>> sidechainsToDummies(const Mol &mol,
+                                                      const Mol &coreQuery,
+                                                      bool useChirality) {
   // do the substructure matching and get the atoms that match the query
-  const bool recursionPossible = true;
-  bool matchFound =
-      SubstructMatch(mol, coreQuery, matchV, recursionPossible, useChirality);
+  const auto matchV = firstMatch(mol, coreQuery, useChirality);
 
   // if we didn't find any matches, there's nothing to be done here
   // simply return null to indicate the problem
-  if (!matchFound || matchV.size() == 0) {
+  if (matchV.size() == 0) {
     return nullptr;
   }
 
@@ -307,7 +373,8 @@ ROMol *replaceSidechains(const ROMol &mol, const ROMol &coreQuery,
     matchingIndices[mvit.second] = 1;
   }
 
-  auto *newMol = new RWMol(mol);
+  auto res = std::make_unique<EditableMol<Mol>>(mol);
+  const MolHandle newMol(*res);
   boost::dynamic_bitset<> keepSet(newMol->getNumAtoms());
   std::vector<unsigned int> dummyIndices;
   for (auto mvit : matchV) {
@@ -315,28 +382,25 @@ ROMol *replaceSidechains(const ROMol &mol, const ROMol &coreQuery,
     // if the atom in the molecule has higher degree than the atom in the
     // core, we have an attachment point:
     if (newMol->getAtomWithIdx(mvit.second)->getDegree() >
-        coreQuery.getAtomWithIdx(mvit.first)->getDegree()) {
-      ROMol::ADJ_ITER nbrIdx, endNbrs;
-      boost::tie(nbrIdx, endNbrs) =
-          newMol->getAtomNeighbors(newMol->getAtomWithIdx(mvit.second));
-      while (nbrIdx != endNbrs) {
-        if (!matchingIndices[*nbrIdx]) {
+        MolHandle(coreQuery).getAtomWithIdx(mvit.first)->getDegree()) {
+      for (const auto at : newMol->getAtomWithIdx(mvit.second)->neighbors()) {
+        if (!matchingIndices[at->getIdx()]) {
           // this neighbor isn't in the match, convert it to a dummy atom and
           // save it
-          keepSet.set(*nbrIdx);
-          dummyIndices.push_back(*nbrIdx);
-          Atom *at = newMol->getAtomWithIdx(*nbrIdx);
-          Bond *b = newMol->getBondBetweenAtoms(mvit.second, *nbrIdx);
+          keepSet.set(at->getIdx());
+          dummyIndices.push_back(at->getIdx());
+          const auto b = newMol->getBondBetweenAtoms(mvit.second, at->getIdx());
           if (b) {
             b->setIsAromatic(false);
             b->setBondType(Bond::SINGLE);
           }
           at->setAtomicNum(0);
-          at->setNumExplicitHs(0);
+          if (at->getNumExplicitHs()) {
+            at->setNumExplicitHs(0);
+          }
           at->setIsAromatic(false);
           at->setIsotope(dummyIndices.size());
         }
-        ++nbrIdx;
       }
     }
   }
@@ -344,7 +408,7 @@ ROMol *replaceSidechains(const ROMol &mol, const ROMol &coreQuery,
   newMol->beginBatchEdit();
   for (const auto at : newMol->atoms()) {
     if (!keepSet.test(at->getIdx())) {
-      newMol->removeAtom(at);
+      res->removeAtom(at->getIdx());
       removedAtoms.set(at->getIdx());
     }
   }
@@ -362,40 +426,20 @@ ROMol *replaceSidechains(const ROMol &mol, const ROMol &coreQuery,
   }
   newMol->commitBatchEdit();
 
-  details::updateSubMolConfs(mol, *newMol, removedAtoms);
+  updateConformers(MolHandle(mol), newMol, removedAtoms);
 
   // clear computed props and do basic updates on the
   // the resulting molecule, but allow unhappiness:
   newMol->clearComputedProps(true);
   newMol->updatePropertyCache(false);
-  return static_cast<ROMol *>(newMol);
+  return res;
 }
 
-ROMol *replaceCore(const ROMol &mol, const ROMol &coreQuery,
-                   bool replaceDummies, bool labelByIndex,
-                   bool requireDummyMatch, bool useChirality) {
-  MatchVectType matchV;
-
-  // do the substructure matching and get the atoms that match the query
-  const bool recursionPossible = true;
-  bool matchFound =
-      SubstructMatch(mol, coreQuery, matchV, recursionPossible, useChirality);
-
-  // if we didn't find any matches, there's nothing to be done here
-  // simply return null to indicate the problem
-  if (!matchFound || matchV.size() == 0) {
-    return nullptr;
-  }
-
-  return replaceCore(mol, coreQuery, matchV, replaceDummies, labelByIndex,
-                     requireDummyMatch);
-}
-
-namespace {
 const std::string replaceCoreDummyBond = "_replaceCoreDummyBond";
 
-int findNbrBond(RWMol &mol, Bond *bond, Atom *bondAtom,
-                std::span<const int> bring,
+template <class Mol>
+int findNbrBond(MolHandle<Mol> mol, BondHandle<Mol> bond,
+                AtomHandle<Mol> bondAtom, std::span<const int> bring,
                 const boost::dynamic_bitset<> &removedAtoms) {
   int res = -1;
   for (const auto nbrBond : mol.atomBonds(bondAtom)) {
@@ -411,7 +455,8 @@ int findNbrBond(RWMol &mol, Bond *bond, Atom *bondAtom,
   return res;
 }
 
-void setSubMolBrokenRingStereo(RWMol &mol,
+template <class Mol>
+void setSubMolBrokenRingStereo(MolHandle<Mol> mol,
                                const boost::dynamic_bitset<> &removedAtoms) {
   PRECONDITION(mol.getRingInfo() && mol.getRingInfo()->isInitialized(),
                "bad ringinfo");
@@ -454,11 +499,68 @@ void setSubMolBrokenRingStereo(RWMol &mol,
     }
   }
 }
-}  // namespace
 
-ROMol *replaceCore(const ROMol &mol, const ROMol &core,
-                   const MatchVectType &matchV, bool replaceDummies,
-                   bool labelByIndex, bool requireDummyMatch) {
+//! \name Bonds from a sidechain to the core, with a new dummy atom in place of
+//! the core atom
+/*!
+  dummyBond describes the bond, and addDummyBond adds it to the molecule, which
+  has to wait until no loop goes through the sidechain atom's bonds. Stereo
+  settings of the bond cannot be preserved.
+*/
+//! @{
+std::unique_ptr<Bond> dummyBond(BondHandle<RWMol> connectingBond,
+                                unsigned int sidechainAtomIdx,
+                                unsigned int dummyIdx) {
+  std::unique_ptr<Bond> bnd(connectingBond.descriptor()->copy());
+  if (bnd->getStereo() > Bond::STEREOANY) {
+    bnd->setStereo(Bond::STEREOANY);
+  }
+  if (bnd->getBeginAtomIdx() == sidechainAtomIdx) {
+    bnd->setEndAtomIdx(dummyIdx);
+  } else {
+    bnd->setBeginAtomIdx(dummyIdx);
+  }
+  return bnd;
+}
+void addDummyBond(RWMol &mol, std::unique_ptr<Bond> &&bnd) {
+  bnd->setProp(replaceCoreDummyBond, 1);
+  mol.addBond(bnd.release(), true);
+}
+
+struct RDMolDummyBond {
+  std::uint32_t connectingBondIdx;
+  atomindex_t beginAtomIdx;
+  atomindex_t endAtomIdx;
+};
+RDMolDummyBond dummyBond(BondHandle<RDMol> connectingBond,
+                         unsigned int sidechainAtomIdx, unsigned int dummyIdx) {
+  if (connectingBond->getBeginAtomIdx() == sidechainAtomIdx) {
+    return {connectingBond->getIdx(), sidechainAtomIdx, dummyIdx};
+  }
+  return {connectingBond->getIdx(), dummyIdx, sidechainAtomIdx};
+}
+void addDummyBond(RDMol &mol, const RDMolDummyBond &bnd) {
+  const auto type = mol.getBond(bnd.connectingBondIdx).getBondType();
+  const auto stereo = mol.getBond(bnd.connectingBondIdx).getStereo();
+  mol.addBond(bnd.beginAtomIdx, bnd.endAtomIdx, type, false);
+  const auto newBondIdx = mol.getNumBonds() - 1;
+  // This drops the stereo atoms, which the dummy atom is not bonded to.
+  mol.replaceBond(newBondIdx, mol, bnd.connectingBondIdx);
+  if (stereo > BondEnums::BondStereo::STEREOANY) {
+    mol.getBond(newBondIdx).setStereo(BondEnums::BondStereo::STEREOANY);
+  }
+  mol.setSingleBondProp(replaceCoreDummyBond, newBondIdx, 1);
+}
+//! @}
+
+//! The body of RDKit::replaceCore with a match.
+template <class Mol>
+std::unique_ptr<EditableMol<Mol>> coreToDummies(MolHandle<const Mol> mol,
+                                                MolHandle<const Mol> core,
+                                                const MatchVectType &matchV,
+                                                bool replaceDummies,
+                                                bool labelByIndex,
+                                                bool requireDummyMatch) {
   unsigned int origNumAtoms = mol.getNumAtoms();
   std::vector<std::pair<int, SideChainMapping>> matches;
   matches.reserve(origNumAtoms);
@@ -500,8 +602,7 @@ ROMol *replaceCore(const ROMol &mol, const ROMol &core,
             coreAtom->getDegree() == 1,
             "Multiple core atoms match a mol atom, but one of the core "
             "atoms has degree > 1 ");
-        auto coreNeighborIdx =
-            core[*core.getAtomNeighbors(coreAtom).first]->getIdx();
+        auto coreNeighborIdx = (*coreAtom->neighbors().begin())->getIdx();
         auto molNeighborMatch =
             std::ranges::find_if(matchV, [coreNeighborIdx](auto p) {
               return p.first == static_cast<int>(coreNeighborIdx);
@@ -523,10 +624,12 @@ ROMol *replaceCore(const ROMol &mol, const ROMol &core,
     }
   }
 
-  auto *newMol = new RWMol(mol);
-  std::vector<Atom *> keepList;
-  std::map<Atom *, int> dummyAtomMap;
-  std::map<const Atom *, Atom *> molAtomMap;
+  auto res = std::make_unique<EditableMol<Mol>>(mol.mol());
+  const MolHandle newMol(*res);
+  boost::dynamic_bitset<> keepAtoms(origNumAtoms);
+  // the core atom that each new dummy atom stands for, in the order in which
+  // the dummies are added to the molecule
+  std::vector<unsigned int> dummyAtomNbrs;
 
   // go through the matches in query order, not target molecule
   //  order
@@ -545,47 +648,43 @@ ROMol *replaceCore(const ROMol &mol, const ROMol &core,
               }
               return p1.second.coreIndex < p2.second.coreIndex;
             });
-  std::vector<std::pair<int, Atom *>> dummies;
+  std::vector<std::pair<int, Shared::AtomDescriptor<EditableMol<Mol>>>> dummies;
 
-  std::list<Bond *> allNewBonds;
   for (const auto &match : matches) {
     const auto &mappingInfo = match.second;
 
     if (!mappingInfo.useMatch) {
-      Atom *sidechainAtom = newMol->getAtomWithIdx(mappingInfo.molIndex);
+      const auto sidechainAtom = newMol->getAtomWithIdx(mappingInfo.molIndex);
       // we're keeping the sidechain atoms:
-      keepList.push_back(sidechainAtom);
-      molAtomMap[mol.getAtomWithIdx(mappingInfo.molIndex)] = sidechainAtom;
+      keepAtoms.set(mappingInfo.molIndex);
 
       // loop over our neighbors and see if any are in the match:
       std::list<unsigned int> nbrList;
-      ROMol::ADJ_ITER nbrIter, endNbrs;
-      boost::tie(nbrIter, endNbrs) = newMol->getAtomNeighbors(sidechainAtom);
-      while (nbrIter != endNbrs && (*nbrIter) < origNumAtoms) {
+      for (const auto nbr : sidechainAtom->neighbors()) {
+        if (nbr->getIdx() >= origNumAtoms) {
+          break;
+        }
         // we need to add bonds and atoms to the molecule while looping
         // over neighbors. This invalidates iterators, so collect a list
         // of our neighbors now:
-        nbrList.push_back(*nbrIter);
-        ++nbrIter;
+        nbrList.push_back(nbr->getIdx());
       }
       unsigned int whichNbr = 0;
-      std::list<Bond *> newBonds;
+      std::list<decltype(dummyBond(newMol->getBondWithIdx(0), 0, 0))> newBonds;
       for (unsigned int nbrIdx : nbrList) {
-        Bond *connectingBond =
+        const auto connectingBond =
             newMol->getBondBetweenAtoms(mappingInfo.molIndex, nbrIdx);
         bool bondToCore = matchingIndices[nbrIdx] > -1;
-        auto coreBond =
-            bondToCore && allIndices[nbrIdx] > -1 && mappingInfo.coreIndex > -1
-                ? core.getBondBetweenAtoms(mappingInfo.coreIndex,
-                                           allIndices[nbrIdx])
-                : nullptr;
+        bool coreBond =
+            bondToCore && allIndices[nbrIdx] > -1 &&
+            mappingInfo.coreIndex > -1 &&
+            core.getBondBetweenAtoms(mappingInfo.coreIndex, allIndices[nbrIdx]);
         if (bondToCore && multipleMappedMolAtoms[mappingInfo.molIndex] &&
             mappingInfo.coreIndex > -1) {
           // The core has multiple atoms that map onto this mol atom - check we
           // have matched correct core bond.
           // Otherwise we can use this bond only if nobody else owns it.
-          if (coreBond == nullptr &&
-              multipleOwnedBonds[connectingBond->getIdx()]) {
+          if (!coreBond && multipleOwnedBonds[connectingBond->getIdx()]) {
             bondToCore = false;
           }
         }
@@ -594,16 +693,15 @@ ROMol *replaceCore(const ROMol &mol, const ROMol &core,
           if (requireDummyMatch &&
               core.getAtomWithIdx(matchingIndices[nbrIdx])->getAtomicNum() !=
                   0) {
-            delete newMol;
             return nullptr;
           }
-          auto *newAt = new Atom(0);
+          const auto newAt = newMol->getAtomWithIdx(newMol->addAtom(0));
 
           // if we were not in the matching list, still keep
           //  the original indices (replaceDummies=False)
           int mapping = mappingInfo.coreIndex;
           // If we don't have a core bond, the label belongs to the neighbor
-          if (coreBond == nullptr) {
+          if (!coreBond) {
             mapping = allIndices[nbrIdx];
           }
 
@@ -612,28 +710,14 @@ ROMol *replaceCore(const ROMol &mol, const ROMol &core,
           //  order
           //  right now so save and sort later.
           if (mapping != -1) {
-            dummies.emplace_back(mapping, newAt);
+            dummies.emplace_back(mapping, newAt.descriptor());
           } else {
-            dummies.emplace_back(matchingIndices[nbrIdx], newAt);
+            dummies.emplace_back(matchingIndices[nbrIdx], newAt.descriptor());
           }
 
-          newMol->addAtom(newAt, false, true);
-          dummyAtomMap[newAt] = nbrIdx;
-          keepList.push_back(newAt);
-          Bond *bnd = connectingBond->copy();
-          // If the connecting bond has stereo settings those cannot be
-          // preserved
-          if (bnd->getStereo() > Bond::STEREOANY) {
-            bnd->setStereo(Bond::STEREOANY);
-          }
-          if (bnd->getBeginAtomIdx() ==
-              static_cast<size_t>(mappingInfo.molIndex)) {
-            bnd->setEndAtomIdx(newAt->getIdx());
-          } else {
-            bnd->setBeginAtomIdx(newAt->getIdx());
-          }
-          newBonds.push_back(bnd);
-          allNewBonds.push_back(bnd);
+          dummyAtomNbrs.push_back(nbrIdx);
+          newBonds.push_back(
+              dummyBond(connectingBond, mappingInfo.molIndex, newAt->getIdx()));
 
           // Check to see if we are breaking a stereo bond definition, by
           // removing one of the stereo atoms If so, set to the new atom
@@ -643,11 +727,8 @@ ROMol *replaceCore(const ROMol &mol, const ROMol &core,
             }
 
             if (bond->getStereo() > Bond::STEREOANY) {
-              auto &stereoAtoms = bond->getStereoAtoms();
-              for (int &stereoAtom : stereoAtoms) {
-                if (stereoAtom == static_cast<int>(nbrIdx)) {
-                  stereoAtom = static_cast<int>(newAt->getIdx());
-                }
+              if (const int slot = bond->stereoAtomSlot(nbrIdx); slot >= 0) {
+                bond->setStereoAtom(slot, newAt->getIdx());
               }
             }
           }
@@ -663,7 +744,7 @@ ROMol *replaceCore(const ROMol &mol, const ROMol &core,
           if (sidechainAtom->getChiralTag() == Atom::CHI_TETRAHEDRAL_CW ||
               sidechainAtom->getChiralTag() == Atom::CHI_TETRAHEDRAL_CCW) {
             bool switchIt = false;
-            switch (newMol->getAtomDegree(sidechainAtom)) {
+            switch (sidechainAtom->getDegree()) {
               case 4:
                 //     start:         ordering:        swap?
                 //   N[C@](F)(Cl)C -> F[C@@](Cl)(C)X    yes
@@ -700,8 +781,7 @@ ROMol *replaceCore(const ROMol &mol, const ROMol &core,
       }
       // add the bonds now, after we've finished the loop over neighbors:
       for (auto &newBond : newBonds) {
-        newBond->setProp(replaceCoreDummyBond, 1);
-        newMol->addBond(newBond, true);
+        addDummyBond(*res, std::move(newBond));
       }
     }
   }
@@ -710,53 +790,61 @@ ROMol *replaceCore(const ROMol &mol, const ROMol &core,
     // sort the mapping indices, but label from 1..N
     std::stable_sort(dummies.begin(), dummies.end());
     for (size_t nDummy = 0; nDummy < dummies.size(); ++nDummy) {
-      dummies[nDummy].second->setIsotope(nDummy + 1);
+      AtomHandle<EditableMol<Mol>>(*res, dummies[nDummy].second)
+          ->setIsotope(nDummy + 1);
     }
   } else {
     // don't sort, just label by the index
     for (auto &dummy : dummies) {
-      dummy.second->setIsotope(dummy.first);
+      AtomHandle<EditableMol<Mol>>(*res, dummy.second)->setIsotope(dummy.first);
     }
   }
 
-  std::vector<Atom *> delList;
   boost::dynamic_bitset<> removedAtoms(mol.getNumAtoms());
+  // the index that each atom we keep has once the others are gone
+  std::vector<unsigned int> newIndices(origNumAtoms);
+  unsigned int numKept = 0;
   bool removedRingAtom = false;
   newMol->beginBatchEdit();
-  for (const auto at : newMol->atoms()) {
-    if (std::find(keepList.begin(), keepList.end(), at) == keepList.end()) {
-      newMol->removeAtom(at);
-      removedAtoms.set(at->getIdx());
+  for (unsigned int i = 0; i < origNumAtoms; ++i) {
+    if (keepAtoms[i]) {
+      newIndices[i] = numKept++;
+    } else {
+      res->removeAtom(i);
+      removedAtoms.set(i);
       if (!removedRingAtom && mol.getRingInfo() &&
           mol.getRingInfo()->isInitialized() &&
-          mol.getRingInfo()->numAtomRings(at->getIdx())) {
+          mol.getRingInfo()->numAtomRings(i)) {
         removedRingAtom = true;
       }
     }
   }
   if (removedRingAtom) {
-    setSubMolBrokenRingStereo(*newMol, removedAtoms);
+    setSubMolBrokenRingStereo(newMol, removedAtoms);
     for (auto bond : newMol->bonds()) {
       bond->clearProp(replaceCoreDummyBond);
     }
   }
   newMol->commitBatchEdit();
 
-  details::updateSubMolConfs(mol, *newMol, removedAtoms);
+  updateConformers(mol, newMol, removedAtoms);
 
   // Update any terminal dummy atom coordinates after removing atoms not in the
-  // keeplist and calling updateSubMolConfs
-  for (auto &newBond : allNewBonds) {
+  // keeplist and calling updateSubMolConfs. Each dummy atom has one new bond,
+  // and those follow the other bonds.
+  for (unsigned int bondIdx = newMol->getNumBonds() - dummyAtomNbrs.size();
+       bondIdx < newMol->getNumBonds(); ++bondIdx) {
+    const auto newBond = newMol->getBondWithIdx(bondIdx);
     auto beginAtom = newBond->getBeginAtom();
     auto endAtom = newBond->getEndAtom();
     CHECK_INVARIANT(beginAtom->getDegree() == 1 || endAtom->getDegree() == 1,
                     "neither atom has degree one");
     if (newMol->getNumConformers()) {
       if (endAtom->getAtomicNum() == 0 && endAtom->getDegree() == 1) {
-        MolOps::setTerminalAtomCoords(*newMol, endAtom->getIdx(),
+        MolOps::setTerminalAtomCoords(*res, endAtom->getIdx(),
                                       beginAtom->getIdx());
       } else {
-        MolOps::setTerminalAtomCoords(*newMol, beginAtom->getIdx(),
+        MolOps::setTerminalAtomCoords(*res, beginAtom->getIdx(),
                                       endAtom->getIdx());
       }
     }
@@ -766,35 +854,74 @@ ROMol *replaceCore(const ROMol &mol, const ROMol &core,
   // point:
   for (auto citer = mol.beginConformers(); citer != mol.endConformers();
        ++citer) {
-    Conformer &newConf = newMol->getConformer((*citer)->getId());
-    for (auto &iter : dummyAtomMap) {
-      newConf.setAtomPos(iter.first->getIdx(),
-                         (*citer)->getAtomPos(iter.second));
+    const auto newConf = newMol->editableConformer((*citer)->getId());
+    for (unsigned int i = 0; i < dummyAtomNbrs.size(); ++i) {
+      newConf->setAtomPos(numKept + i, (*citer)->getAtomPos(dummyAtomNbrs[i]));
     }
   }
 
   // copy over stereo groups
-  details::copyStereoGroups(molAtomMap, mol, *newMol);
+  copyGroupsToNewAtoms(
+      mol, newMol, [&](const auto &atom) -> AtomHandle<EditableMol<Mol>> {
+        if (!keepAtoms[atom->getIdx()]) {
+          return nullptr;
+        }
+        return newMol->getAtomWithIdx(newIndices[atom->getIdx()]);
+      });
 
   // clear computed props and do basic updates on
   // the resulting molecule, but allow unhappiness:
   newMol->clearComputedProps(true);
   newMol->updatePropertyCache(false);
 
-  return static_cast<ROMol *>(newMol);
+  return res;
 }
 
-ROMol *MurckoDecompose(const ROMol &mol) {
-  auto *res = new RWMol(mol);
-  unsigned int nAtoms = res->getNumAtoms();
-  if (!nAtoms) {
-    return res;
+//! The body of RDKit::replaceCore without a match.
+template <class Mol>
+std::unique_ptr<EditableMol<Mol>> matchedCoreToDummies(
+    const Mol &mol, const Mol &coreQuery, bool replaceDummies,
+    bool labelByIndex, bool requireDummyMatch, bool useChirality) {
+  // do the substructure matching and get the atoms that match the query
+  const auto matchV = firstMatch(mol, coreQuery, useChirality);
+
+  // if we didn't find any matches, there's nothing to be done here
+  // simply return null to indicate the problem
+  if (matchV.size() == 0) {
+    return nullptr;
   }
 
-  // start by getting the shortest paths matrix:
+  return coreToDummies<Mol>(MolHandle(mol), MolHandle(coreQuery), matchV,
+                            replaceDummies, labelByIndex, requireDummyMatch);
+}
+
+//! \name The shortest paths matrix, which ROMol stores
+//! @{
+boost::shared_array<int> pathMatrix(const ROMol &mol) {
   MolOps::getDistanceMat(mol, false, false, true);
   boost::shared_array<int> pathMat;
   mol.getProp(common_properties::DistanceMatrix_Paths, pathMat);
+  return pathMat;
+}
+std::vector<int> pathMatrix(const RDMol &mol) {
+  std::vector<int> pathMat;
+  MolOps::getDistanceMat(mol, false, false, &pathMat);
+  return pathMat;
+}
+//! @}
+
+//! The body of RDKit::MurckoDecompose.
+template <class Mol>
+std::unique_ptr<EditableMol<Mol>> murckoScaffold(const Mol &mol) {
+  auto newMol = std::make_unique<EditableMol<Mol>>(mol);
+  const MolHandle res(*newMol);
+  unsigned int nAtoms = res->getNumAtoms();
+  if (!nAtoms) {
+    return newMol;
+  }
+
+  // start by getting the shortest paths matrix:
+  const auto pathMat = pathMatrix(mol);
 
   boost::dynamic_bitset<> keepAtoms(nAtoms);
   const RingInfo *ringInfo = res->getRingInfo();
@@ -829,7 +956,7 @@ ROMol *MurckoDecompose(const ROMol &mol) {
   res->beginBatchEdit();
   for (unsigned int i = 0; i < nAtoms; ++i) {
     if (!keepAtoms[i]) {
-      Atom *atom = res->getAtomWithIdx(i);
+      const auto atom = res->getAtomWithIdx(i);
       bool removeIt = true;
 
       // check if the atom has a neighboring keeper:
@@ -848,28 +975,26 @@ ROMol *MurckoDecompose(const ROMol &mol) {
             nbr->setNumExplicitHs(1);
           } else if (nbr->getNoImplicit() ||
                      nbr->getChiralTag() != Atom::CHI_UNSPECIFIED) {
-            nbr->setNoImplicit(false);
-            nbr->setNumExplicitHs(0);
+            nbr->clearExplicitHs();
             nbr->setChiralTag(Atom::CHI_UNSPECIFIED);
           }
         }
       }
 
       if (removeIt) {
-        res->removeAtom(atom);
+        newMol->removeAtom(atom->getIdx());
         removedAtoms.set(atom->getIdx());
       }
     }
   }
   res->commitBatchEdit();
 
-  details::updateSubMolConfs(mol, *res, removedAtoms);
+  updateConformers(MolHandle(mol), res, removedAtoms);
   res->clearComputedProps();
 
-  return (ROMol *)res;
+  return newMol;
 }
 
-namespace {
 //! Gives the atoms of \c mol2, which follow those of \c mol1 in \c res, their
 //! positions plus \c offset, in the conformers whose IDs \c mol2 has.
 template <class Mol>
@@ -899,6 +1024,77 @@ void combineConformers(MolHandle<Mol> res, MolHandle<const Mol> mol1,
   }
 }
 }  // namespace
+
+ROMol *deleteSubstructs(const ROMol &mol, const ROMol &query, bool onlyFrags,
+                        bool useChirality) {
+  return deleteMatches(mol, query, onlyFrags, useChirality).release();
+}
+std::unique_ptr<RDMol> deleteSubstructs(const RDMol &mol, const RDMol &query,
+                                        bool onlyFrags, bool useChirality) {
+  return deleteMatches(mol, query, onlyFrags, useChirality);
+}
+
+std::vector<ROMOL_SPTR> replaceSubstructs(
+    const ROMol &mol, const ROMol &query, const ROMol &replacement,
+    bool replaceAll, unsigned int replacementConnectionPoint,
+    bool useChirality) {
+  return replaceMatches<ROMOL_SPTR>(mol, query, replacement, replaceAll,
+                                    replacementConnectionPoint, useChirality);
+}
+std::vector<std::unique_ptr<RDMol>> replaceSubstructs(
+    const RDMol &mol, const RDMol &query, const RDMol &replacement,
+    bool replaceAll, unsigned int replacementConnectionPoint,
+    bool useChirality) {
+  return replaceMatches<std::unique_ptr<RDMol>>(
+      mol, query, replacement, replaceAll, replacementConnectionPoint,
+      useChirality);
+}
+
+ROMol *replaceSidechains(const ROMol &mol, const ROMol &coreQuery,
+                         bool useChirality) {
+  return sidechainsToDummies(mol, coreQuery, useChirality).release();
+}
+std::unique_ptr<RDMol> replaceSidechains(const RDMol &mol,
+                                         const RDMol &coreQuery,
+                                         bool useChirality) {
+  return sidechainsToDummies(mol, coreQuery, useChirality);
+}
+
+ROMol *replaceCore(const ROMol &mol, const ROMol &core,
+                   const MatchVectType &matchV, bool replaceDummies,
+                   bool labelByIndex, bool requireDummyMatch) {
+  return coreToDummies<ROMol>(MolHandle(mol), MolHandle(core), matchV,
+                              replaceDummies, labelByIndex, requireDummyMatch)
+      .release();
+}
+std::unique_ptr<RDMol> replaceCore(const RDMol &mol, const RDMol &core,
+                                   const MatchVectType &matchV,
+                                   bool replaceDummies, bool labelByIndex,
+                                   bool requireDummyMatch) {
+  return coreToDummies<RDMol>(MolHandle(mol), MolHandle(core), matchV,
+                              replaceDummies, labelByIndex, requireDummyMatch);
+}
+
+ROMol *replaceCore(const ROMol &mol, const ROMol &coreQuery,
+                   bool replaceDummies, bool labelByIndex,
+                   bool requireDummyMatch, bool useChirality) {
+  return matchedCoreToDummies(mol, coreQuery, replaceDummies, labelByIndex,
+                              requireDummyMatch, useChirality)
+      .release();
+}
+std::unique_ptr<RDMol> replaceCore(const RDMol &mol, const RDMol &coreQuery,
+                                   bool replaceDummies, bool labelByIndex,
+                                   bool requireDummyMatch, bool useChirality) {
+  return matchedCoreToDummies(mol, coreQuery, replaceDummies, labelByIndex,
+                              requireDummyMatch, useChirality);
+}
+
+ROMol *MurckoDecompose(const ROMol &mol) {
+  return murckoScaffold(mol).release();
+}
+std::unique_ptr<RDMol> MurckoDecompose(const RDMol &mol) {
+  return murckoScaffold(mol);
+}
 
 ROMol *combineMols(const ROMol &mol1, const ROMol &mol2,
                    RDGeom::Point3D offset) {

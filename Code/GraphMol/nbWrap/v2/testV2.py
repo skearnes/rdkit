@@ -1061,6 +1061,199 @@ def describe_stereo_info(infos):
            list(info.controllingAtoms)) for info in infos]
 
 
+class TestTransformations(unittest.TestCase):
+  """Removing and replacing substructures, and breaking bonds."""
+
+  MOLECULES = ("CC(=O)Nc1ccc(OCC2CCN(C)CC2)cc1", "C[C@H](F)CC.[Na+].[Cl-]", "F/C=C/c1ccco1",
+               "C1CC1CC1CCC1", "CCO", "OC1CC2C1CCC2")
+  QUERIES = ("[#6]", "CO", "c1ccccc1", "*c1ccccc1", "C1CC1", "C1CCC1", "[Na+]", "C[C@H](F)C",
+             "[Pb]", "[#6]~[#7]")
+
+  def pairs(self):
+    """Yields each molecule and query of v1's, with their v2 copies, after a label."""
+    for smi in self.MOLECULES:
+      v1 = ChemV1.MolFromSmiles(smi)
+      for smarts in self.QUERIES:
+        v1_query = ChemV1.MolFromSmarts(smarts)
+        yield f"{smi} {smarts}", v1, v1_query, ChemV2.Mol(v1), ChemV2.Mol(v1_query)
+
+  def assert_same(self, actual, expected):
+    """Asserts that two results are the same molecule, or are both None."""
+    if expected is None:
+      self.assertIsNone(actual)
+      return
+    self.assertIsInstance(actual, ChemV2.Mol)
+    for canonical in (True, False):
+      self.assertEqual(ChemV2.MolToSmiles(actual, canonical=canonical),
+                       ChemV1.MolToSmiles(expected, canonical=canonical))
+
+  def test_delete_substructs_matches_v1(self):
+    for label, v1, v1_query, mol, query in self.pairs():
+      with self.subTest(label):
+        for args in ((), (True, ), (False, True)):
+          self.assert_same(ChemV2.DeleteSubstructs(mol, query, *args),
+                           ChemV1.DeleteSubstructs(v1, v1_query, *args))
+
+  def test_delete_substructs_keeps_fixed_hydrogens(self):
+    """v1 gives the nitrogen computed hydrogens as well as its stored one."""
+    v1 = ChemV1.MolFromSmiles("F/C=C/c1ccc[nH]1")
+    v1_query = ChemV1.MolFromSmarts("[#6]")
+    self.assertEqual(ChemV1.MolToSmiles(ChemV1.DeleteSubstructs(v1, v1_query)), "F.[nH3]")
+    actual = ChemV2.DeleteSubstructs(ChemV2.Mol(v1), ChemV2.Mol(v1_query))
+    self.assertEqual(ChemV2.MolToSmiles(actual), "F.[nH]")
+
+  def test_replaced_stereo_atom(self):
+    """A double bond loses its stereo with a stereo atom, for E and Z as for cis and trans."""
+    query = ChemV2.MolFromSmarts("Cl")
+    replacement = ChemV2.MolFromSmiles("O")
+    for mol in (ChemV2.Mol(ChemV1.MolFromSmiles("F/C(C)=C(/Cl)C")),
+                ChemV2.MolFromSmiles("F/C(C)=C(/Cl)C")):
+      (actual, ) = ChemV2.ReplaceSubstructs(mol, query, replacement)
+      self.assertEqual(ChemV2.MolToSmiles(actual), "CC(O)=C(C)F")
+
+  def test_replace_substructs_matches_v1(self):
+    v1_replacement = ChemV1.MolFromSmiles("NO")
+    replacement = ChemV2.Mol(v1_replacement)
+    for label, v1, v1_query, mol, query in self.pairs():
+      with self.subTest(label):
+        for kwargs in ({}, {"replaceAll": True}, {"replacementConnectionPoint": 1}):
+          actual = ChemV2.ReplaceSubstructs(mol, query, replacement, **kwargs)
+          expected = ChemV1.ReplaceSubstructs(v1, v1_query, v1_replacement, **kwargs)
+          self.assertIsInstance(actual, tuple)
+          self.assertEqual(len(actual), len(expected))
+          for pair in zip(actual, expected):
+            self.assert_same(*pair)
+
+  def test_replace_sidechains_matches_v1(self):
+    for label, v1, v1_query, mol, query in self.pairs():
+      with self.subTest(label):
+        for args in ((), (True, )):
+          self.assert_same(ChemV2.ReplaceSidechains(mol, query, *args),
+                           ChemV1.ReplaceSidechains(v1, v1_query, *args))
+
+  def test_replace_core_matches_v1(self):
+    for label, v1, v1_query, mol, query in self.pairs():
+      with self.subTest(label):
+        for kwargs in ({
+            "replaceDummies": True
+        }, {
+            "replaceDummies": False
+        }, {
+            "requireDummyMatch": True
+        }):
+          self.assert_same(ChemV2.ReplaceCore(mol, query, labelByIndex=True, **kwargs),
+                           ChemV1.ReplaceCore(v1, v1_query, labelByIndex=True, **kwargs))
+
+  def test_replace_core_takes_a_match(self):
+    v1 = ChemV1.MolFromSmiles("C1ONNCC1")
+    v1_core = ChemV1.MolFromSmiles("NN")
+    mol, core = ChemV2.Mol(v1), ChemV2.Mol(v1_core)
+    matches = mol.GetSubstructMatches(core, uniquify=False)
+    self.assertEqual(len(matches), 2)
+    for match in [*matches, ((1, 2), (0, 3)), [[0, 2], [1, 3]]]:
+      with self.subTest(match=match):
+        self.assert_same(ChemV2.ReplaceCore(mol, core, match),
+                         ChemV1.ReplaceCore(v1, v1_core, match))
+
+  def test_replace_core_takes_positional_flags(self):
+    mol = ChemV2.MolFromSmiles("C1CNCC1")
+    core = ChemV2.MolFromSmarts("[*]N[*]")
+    self.assertEqual(ChemV2.MolToSmiles(ChemV2.ReplaceCore(mol, core, True)), "[1*]CC[2*]")
+    self.assertEqual(ChemV2.MolToSmiles(ChemV2.ReplaceCore(mol, core, False)), "[1*]CCCC[2*]")
+
+  def test_replace_core_rejects_other_matches(self):
+    mol = ChemV2.MolFromSmiles("CCN")
+    core = ChemV2.MolFromSmiles("CC")
+    for match, message in (
+      ((0, ), "one molecule atom for each"),
+      ((0, 1, 2), "one molecule atom for each"),
+      ((0, 9), "out of bounds of the target molecule"),
+      ((-1, 0), "out of bounds of the target molecule"),
+      (((5, 0), ), "out of bounds of the core molecule"),
+    ):
+      with self.subTest(match=match):
+        with self.assertRaisesRegex(ValueError, message):
+          ChemV2.ReplaceCore(mol, core, match)
+
+  def test_murcko_and_brics_match_v1(self):
+    for smi in self.MOLECULES:
+      v1 = ChemV1.MolFromSmiles(smi)
+      mol = ChemV2.Mol(v1)
+      with self.subTest(smiles=smi):
+        self.assert_same(ChemV2.MurckoDecompose(mol), ChemV1.MurckoDecompose(v1))
+        self.assert_same(ChemV2.FragmentOnBRICSBonds(mol), ChemV1.FragmentOnBRICSBonds(v1))
+
+  def test_fragment_on_bonds_matches_v1(self):
+    options = ({}, {
+      "addDummies": False
+    }, {
+      "dummyLabels": ((1, 2), [3, 4])
+    }, {
+      "bondTypes": [ChemV1.BondType.DOUBLE, ChemV1.BondType.SINGLE]
+    })
+    for smi in self.MOLECULES:
+      v1 = ChemV1.MolFromSmiles(smi)
+      mol = ChemV2.Mol(v1)
+      for bonds in ((0, 1), [1, 0]):
+        for kwargs in options:
+          with self.subTest(smiles=smi, bonds=bonds, **kwargs):
+            cuts = [7] * mol.GetNumAtoms()
+            v1_cuts = [7] * mol.GetNumAtoms()
+            actual = ChemV2.FragmentOnBonds(mol, bonds, cutsPerAtom=cuts, **kwargs)
+            expected = ChemV1.FragmentOnBonds(v1, bonds, cutsPerAtom=v1_cuts, **kwargs)
+            self.assert_same(actual, expected)
+            self.assertEqual(cuts, v1_cuts)
+            self.assertEqual(sum(cuts), 4)
+            self.assert_same(ChemV2.FragmentOnBonds(mol, bonds, **kwargs), expected)
+
+  def test_fragment_on_some_bonds_matches_v1(self):
+    v1 = ChemV1.MolFromSmiles("CC(=O)Nc1ccccc1")
+    mol = ChemV2.Mol(v1)
+    for args in ((), (2, ), (2, False), (3, True, [(1, 2), (3, 4), (5, 6)])):
+      with self.subTest(args=args):
+        expected, v1_cuts = ChemV1.FragmentOnSomeBonds(v1, (0, 2, 3), *args, returnCutsPerAtom=True)
+        actual, cuts = ChemV2.FragmentOnSomeBonds(mol, (0, 2, 3), *args, returnCutsPerAtom=True)
+        self.assertEqual(cuts, v1_cuts)
+        without_cuts = ChemV2.FragmentOnSomeBonds(mol, (0, 2, 3), *args)
+        for copies in (actual, without_cuts):
+          self.assertIsInstance(copies, tuple)
+          self.assertEqual(len(copies), len(expected))
+          for pair in zip(copies, expected):
+            self.assert_same(*pair)
+
+  def test_fragment_functions_reject_bad_arguments(self):
+    mol = ChemV2.MolFromSmiles("CCO")
+    single = ChemV1.BondType.SINGLE
+    for function in (ChemV2.FragmentOnBonds, ChemV2.FragmentOnSomeBonds):
+      for args, kwargs, message in (
+        (((), ), {}, "empty bond indices"),
+        (((0, 2), ), {}, "a bond the molecule lacks"),
+        (((1, 1), ), {}, "duplicates"),
+        (((0, 1), ), {
+          "bondTypes": [single]
+        }, "one entry for each"),
+      ):
+        with self.subTest(function=function.__name__, args=args, **kwargs):
+          with self.assertRaisesRegex(ValueError, message):
+            function(mol, *args, **kwargs)
+    with self.assertRaisesRegex(ValueError, "shorter than the number of atoms"):
+      ChemV2.FragmentOnBonds(mol, (0, ), cutsPerAtom=[0, 0])
+
+  def test_input_is_unchanged(self):
+    mol = ChemV2.MolFromSmiles("C[C@H](F)CC1CC1")
+    query = ChemV2.MolFromSmarts("C1CC1")
+    before = mol.ToBinary(), query.ToBinary()
+    ChemV2.DeleteSubstructs(mol, query)
+    ChemV2.ReplaceSubstructs(mol, query, mol)
+    ChemV2.ReplaceSidechains(mol, query)
+    ChemV2.ReplaceCore(mol, query)
+    ChemV2.ReplaceCore(mol, query, mol.GetSubstructMatch(query))
+    ChemV2.MurckoDecompose(mol)
+    ChemV2.FragmentOnBonds(mol, [0])
+    ChemV2.FragmentOnSomeBonds(mol, [0, 1])
+    ChemV2.FragmentOnBRICSBonds(mol)
+    self.assertEqual((mol.ToBinary(), query.ToBinary()), before)
+
 class TestStereo(unittest.TestCase):
 
   def test_assign_stereochemistry_matches_v1(self):
@@ -3811,6 +4004,11 @@ class TestEditing(unittest.TestCase):
             getattr(v1, method)()
             getattr(mol, method)()
             batch = not batch
+          # When v1 removes a bond's stereo atom, it clears only cis and trans.
+          for bond in v1.GetBonds():
+            if (bond.GetStereo() in (ChemV1.BondStereo.STEREOE, ChemV1.BondStereo.STEREOZ)
+                and not bond.GetStereoAtoms()):
+              bond.SetStereo(ChemV1.BondStereo.STEREONONE)
           self.assert_same_mol(v1, mol)
 
   def test_insert_mol_matches_v1(self):

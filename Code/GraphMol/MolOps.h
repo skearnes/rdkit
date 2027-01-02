@@ -1224,9 +1224,13 @@ RDKIT_GRAPHMOL_EXPORT double *getDistanceMat(
     const ROMol &mol, bool useBO = false, bool useAtomWts = false,
     bool force = false, const char *propNamePrefix = nullptr);
 //! \overload
-/// Computes the matrix on each call and stores nothing on the molecule
+/// Computes the matrix on each call and stores nothing on the molecule. If \c
+/// paths is not null, it receives the matrix of shortest paths, in which entry
+/// i * getNumAtoms() + j is the atom before j on the path from i to j, or -1 if
+/// there is none.
 RDKIT_GRAPHMOL_EXPORT std::vector<double> getDistanceMat(
-    const RDMol &mol, bool useBO = false, bool useAtomWts = false);
+    const RDMol &mol, bool useBO = false, bool useAtomWts = false,
+    std::vector<int> *paths = nullptr);
 
 //! Computes the molecule's topological distance matrix
 /*!
