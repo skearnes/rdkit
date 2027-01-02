@@ -19,6 +19,7 @@
 #include <GraphMol/GraphMol.h>
 #include <GraphMol/MolAlign/AlignMolecules.h>
 #include <GraphMol/MolAlign/O3AAlignMolecules.h>
+#include <GraphMol/MolAlign/nbWrap/BestAlignmentParams.h>
 #include <GraphMol/ForceFieldHelpers/MMFF/AtomTyper.h>
 #include <GraphMol/Descriptors/Crippen.h>
 #include <Geometry/Transform3D.h>
@@ -29,68 +30,6 @@ using namespace nb::literals;
 using namespace RDKit;
 
 namespace {
-
-// -- Sequence translation helpers --
-
-MatchVectType nbTranslateAtomMap(nb::object obj) {
-  MatchVectType result;
-  if (obj.is_none()) return result;
-  nb::sequence seq = nb::cast<nb::sequence>(obj);
-  size_t n = nb::len(seq);
-  for (size_t i = 0; i < n; ++i) {
-    nb::sequence pair = nb::cast<nb::sequence>(seq[i]);
-    if (nb::len(pair) != 2) {
-      throw nb::value_error("Incorrect format for an atomMap");
-    }
-    result.push_back({nb::cast<int>(pair[0]), nb::cast<int>(pair[1])});
-  }
-  return result;
-}
-
-std::vector<MatchVectType> nbTranslateAtomMapSeq(nb::object obj) {
-  std::vector<MatchVectType> result;
-  if (obj.is_none()) return result;
-  nb::sequence seq = nb::cast<nb::sequence>(obj);
-  size_t n = nb::len(seq);
-  for (size_t i = 0; i < n; ++i) {
-    result.push_back(nbTranslateAtomMap(nb::cast<nb::object>(seq[i])));
-  }
-  return result;
-}
-
-std::vector<double> nbTranslateDoubleVec(nb::object obj) {
-  std::vector<double> result;
-  if (obj.is_none()) return result;
-  nb::sequence seq = nb::cast<nb::sequence>(obj);
-  size_t n = nb::len(seq);
-  for (size_t i = 0; i < n; ++i) {
-    result.push_back(nb::cast<double>(seq[i]));
-  }
-  return result;
-}
-
-std::vector<unsigned int> nbTranslateUIntVec(nb::object obj) {
-  std::vector<unsigned int> result;
-  if (obj.is_none()) return result;
-  nb::sequence seq = nb::cast<nb::sequence>(obj);
-  size_t n = nb::len(seq);
-  for (size_t i = 0; i < n; ++i) {
-    result.push_back(nb::cast<unsigned int>(seq[i]));
-  }
-  return result;
-}
-
-std::unique_ptr<RDNumeric::DoubleVector> makeDoubleVector(nb::object obj) {
-  if (obj.is_none()) return nullptr;
-  nb::sequence seq = nb::cast<nb::sequence>(obj);
-  size_t n = nb::len(seq);
-  if (n == 0) return nullptr;
-  auto dv = std::make_unique<RDNumeric::DoubleVector>(n);
-  for (size_t i = 0; i < n; ++i) {
-    dv->setVal(i, nb::cast<double>(seq[i]));
-  }
-  return dv;
-}
 
 // -- Return value helpers --
 
@@ -144,38 +83,6 @@ parseConstraints(nb::object constraintMap, nb::object constraintWeights,
   }
   return {std::move(cMap), std::move(cWts)};
 }
-
-// -- NbBestAlignmentParams --
-
-struct NbBestAlignmentParams {
-  int maxMatches = 1000000;
-  bool symmetrizeConjugatedTerminalGroups = true;
-  bool ignoreHs = true;
-  int numThreads = 1;
-  std::vector<MatchVectType> map;
-  std::vector<double> weights;
-
-  std::pair<MolAlign::BestAlignmentParams,
-            std::unique_ptr<RDNumeric::DoubleVector>>
-  toNative() const {
-    MolAlign::BestAlignmentParams params;
-    params.maxMatches = maxMatches;
-    params.symmetrizeConjugatedTerminalGroups =
-        symmetrizeConjugatedTerminalGroups;
-    params.ignoreHs = ignoreHs;
-    params.numThreads = numThreads;
-    params.map = map;
-    std::unique_ptr<RDNumeric::DoubleVector> weightsVec;
-    if (!weights.empty()) {
-      weightsVec = std::make_unique<RDNumeric::DoubleVector>(weights.size());
-      for (unsigned int i = 0; i < weights.size(); ++i) {
-        weightsVec->setVal(i, weights[i]);
-      }
-      params.weights = weightsVec.get();
-    }
-    return {params, std::move(weightsVec)};
-  }
-};
 
 // -- NbO3A --
 

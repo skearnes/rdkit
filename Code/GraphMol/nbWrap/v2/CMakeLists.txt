@@ -60,6 +60,18 @@ rdkit_nanobind_extension(v2rdDepictor
                          LINK_LIBRARIES Depictor GraphMol)
 set_target_properties(v2rdDepictor PROPERTIES OUTPUT_NAME rdDepictor)
 
+rdkit_nanobind_extension(v2rdMolTransforms
+                         rdMolTransforms.cpp
+                         DEST V2/Chem
+                         LINK_LIBRARIES MolTransforms GraphMol)
+set_target_properties(v2rdMolTransforms PROPERTIES OUTPUT_NAME rdMolTransforms)
+
+rdkit_nanobind_extension(v2rdMolAlign
+                         rdMolAlign.cpp
+                         DEST V2/Chem
+                         LINK_LIBRARIES MolAlign GraphMol)
+set_target_properties(v2rdMolAlign PROPERTIES OUTPUT_NAME rdMolAlign)
+
 # The v2 bindings compile without warnings, and these settings keep them so.
 # v1's modules do not compile cleanly with -Wextra, so a whole-build -Werror
 # would fail on them.
@@ -72,10 +84,12 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
   target_compile_options(v2rdMolDescriptors PRIVATE -Wall -Wextra)
   target_compile_options(v2rdChemReactions PRIVATE -Wall -Wextra)
   target_compile_options(v2rdDepictor PRIVATE -Wall -Wextra)
+  target_compile_options(v2rdMolTransforms PRIVATE -Wall -Wextra)
+  target_compile_options(v2rdMolAlign PRIVATE -Wall -Wextra)
 endif()
 set_target_properties(v2rdchem v2rdmolops v2rdmolfiles v2rdFingerprintGenerator
                       v2rdCIPLabeler v2rdMolDescriptors v2rdChemReactions
-                      v2rdDepictor
+                      v2rdDepictor v2rdMolTransforms v2rdMolAlign
                       PROPERTIES COMPILE_WARNING_AS_ERROR ON)
 
 add_pytest(pyV2 ${CMAKE_CURRENT_SOURCE_DIR}/testV2.py)
@@ -87,9 +101,12 @@ add_pytest(pyV2MolDescriptors
            ${CMAKE_CURRENT_SOURCE_DIR}/testMolDescriptors.py)
 add_pytest(pyV2ChemReactions ${CMAKE_CURRENT_SOURCE_DIR}/testChemReactions.py)
 add_pytest(pyV2Depictor ${CMAKE_CURRENT_SOURCE_DIR}/testDepictor.py)
+add_pytest(pyV2MolTransforms ${CMAKE_CURRENT_SOURCE_DIR}/testMolTransforms.py)
+add_pytest(pyV2MolAlign ${CMAKE_CURRENT_SOURCE_DIR}/testMolAlign.py)
 if(RDK_BUILD_NANOBIND_WRAPPERS)
   # A deadlock in the thread tests shows up as a timeout.
   set_tests_properties(pyV2 pyV2FingerprintGenerator pyV2CIPLabeler
                        pyV2MolDescriptors pyV2ChemReactions pyV2Depictor
+                       pyV2MolTransforms pyV2MolAlign
                        PROPERTIES TIMEOUT 300)
 endif()

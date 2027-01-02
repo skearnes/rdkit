@@ -27,6 +27,10 @@
 #include <RDGeneral/Exceptions.h>
 #include <RDGeneral/Invariant.h>
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <functional>
 #include <limits>
@@ -40,7 +44,6 @@
 
 using namespace RDKit;
 using Catch::Matchers::ContainsSubstring;
-using Catch::Matchers::WithinAbs;
 using ConstConformer = RDMolConformer<const RDMol>;
 using MutableConformer = RDMolConformer<RDMol>;
 
@@ -97,13 +100,24 @@ Outcome outcomeOf(const std::function<std::vector<double>()> &call) {
   }
 }
 
+//! The largest difference between the values of two lists of the same size.
+//! NaNs match each other alone.
+double largestDifference(const std::vector<double> &expected,
+                         const std::vector<double> &actual) {
+  REQUIRE(actual.size() == expected.size());
+  double res = 0.0;
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    if (std::isnan(expected[i]) != std::isnan(actual[i])) {
+      return std::numeric_limits<double>::infinity();
+    }
+    res = std::max(res, std::abs(expected[i] - actual[i]));
+  }
+  return res;
+}
+
 void checkSameOutcome(const Outcome &expected, const Outcome &actual) {
   CHECK(actual.error == expected.error);
-  REQUIRE(actual.values.size() == expected.values.size());
-  for (std::size_t i = 0; i < expected.values.size(); ++i) {
-    INFO("value " << i);
-    CHECK_THAT(actual.values[i], WithinAbs(expected.values[i], 1e-8));
-  }
+  CHECK(largestDifference(expected.values, actual.values) < 1e-8);
 }
 
 template <class Conf>

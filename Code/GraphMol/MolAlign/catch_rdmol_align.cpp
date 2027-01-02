@@ -27,11 +27,12 @@
 #include <RDGeneral/Invariant.h>
 
 #include <algorithm>
-#include <cstdint>
+#include <cmath>
+#include <cstddef>
 #include <exception>
 #include <functional>
+#include <limits>
 #include <memory>
-#include <numeric>
 #include <random>
 #include <string>
 #include <thread>
@@ -109,6 +110,21 @@ Outcome outcomeOf(const std::function<std::vector<double>()> &call) {
   }
 }
 
+//! The largest difference between the values of two lists of the same size.
+//! NaNs match each other alone.
+double largestDifference(const std::vector<double> &expected,
+                         const std::vector<double> &actual) {
+  REQUIRE(actual.size() == expected.size());
+  double res = 0.0;
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    if (std::isnan(expected[i]) != std::isnan(actual[i])) {
+      return std::numeric_limits<double>::infinity();
+    }
+    res = std::max(res, std::abs(expected[i] - actual[i]));
+  }
+  return res;
+}
+
 //! The IDs and positions of the conformers.
 template <class Mol>
 std::vector<double> conformersOf(const Mol &molecule) {
@@ -144,16 +160,9 @@ Outcome checkSameAlignment(const ROMol &probe, const ROMol &reference,
       [&] { return align(static_cast<ROMol &>(probeCopy), reference); });
   const auto actual = outcomeOf([&] { return align(rdprobe, rdreference); });
   CHECK(actual.error == expected.error);
-  const auto checkValues = [](const std::vector<double> &wanted,
-                              const std::vector<double> &found) {
-    REQUIRE(found.size() == wanted.size());
-    for (std::size_t i = 0; i < wanted.size(); ++i) {
-      INFO("value " << i);
-      CHECK_THAT(found[i], WithinAbs(wanted[i], 1e-8));
-    }
-  };
-  checkValues(expected.values, actual.values);
-  checkValues(conformersOf(probeCopy), conformersOf(rdprobe));
+  CHECK(largestDifference(expected.values, actual.values) < 1e-8);
+  CHECK(largestDifference(conformersOf(probeCopy), conformersOf(rdprobe)) <
+        1e-8);
   CHECK(conformersOf(rdreference) == conformersOf(reference));
   rdprobe.clearConformers();
   probeCopy.clearConformers();
