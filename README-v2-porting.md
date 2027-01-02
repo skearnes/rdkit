@@ -345,6 +345,19 @@ rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels
 >>> fp = chiral.GetFingerprint(alanine)
 ```
 
+## Descriptors
+
+`rdkit.V2.Chem.rdMolDescriptors` has v1's masses, formula, atom, bond, and ring counts, Labute and polar surface areas, and Crippen descriptors, under v1's names. v2 stores none of them on the molecule, so each call computes its result, and `force` has no effect:
+
+```pycon
+>>> from rdkit.V2.Chem import rdMolDescriptors
+>>> aspirin = ChemV2.MolFromSmiles("CC(=O)Oc1ccccc1C(=O)O")
+>>> rdMolDescriptors.CalcMolFormula(aspirin), rdMolDescriptors.CalcNumRotatableBonds(aspirin)
+('C9H8O4', 2)
+>>> round(rdMolDescriptors.CalcTPSA(aspirin), 1)
+63.6
+```
+
 ## Pickling
 
 `pickle`, `ToBinary`, and the property flags work as in v1. v2 writes its own format, and neither version reads the other's, so read a v1 pickle with v1 and convert the molecule.

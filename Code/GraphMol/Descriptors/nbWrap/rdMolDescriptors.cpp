@@ -62,6 +62,11 @@ using namespace nb::literals;
 struct AtomPairsParameters {};
 
 namespace {
+//! Picks the overload that takes an ROMol from a descriptor's overloads.
+template <class Result, class... Args>
+constexpr auto romolOverload(Result (*func)(const RDKit::ROMol &, Args...)) {
+  return func;
+}
 
 static std::string nanobindInternalsKeyName;
 
@@ -1275,8 +1280,8 @@ the Wildman-Cripppen logp and mr value)DOC");
   m.attr("_CalcCrippenDescriptors_version") =
       RDKit::Descriptors::crippenVersion;
 
-  m.def("CalcLabuteASA", RDKit::Descriptors::calcLabuteASA, "mol"_a,
-        "includeHs"_a = true, "force"_a = false,
+  m.def("CalcLabuteASA", romolOverload(RDKit::Descriptors::calcLabuteASA),
+        "mol"_a, "includeHs"_a = true, "force"_a = false,
         "returns the Labute ASA value for a molecule");
   m.attr("_CalcLabuteASA_version") = RDKit::Descriptors::labuteASAVersion;
 
@@ -1284,42 +1289,46 @@ the Wildman-Cripppen logp and mr value)DOC");
         "includeHs"_a = true, "force"_a = false,
         "returns a list of atomic contributions to the Labute ASA");
 
-  m.def("CalcTPSA", RDKit::Descriptors::calcTPSA, "mol"_a, "force"_a = false,
-        "includeSandP"_a = false, "returns the TPSA value for a molecule");
+  m.def("CalcTPSA", romolOverload(RDKit::Descriptors::calcTPSA), "mol"_a,
+        "force"_a = false, "includeSandP"_a = false,
+        "returns the TPSA value for a molecule");
   m.attr("_CalcTPSA_version") = RDKit::Descriptors::tpsaVersion;
 
   m.def("_CalcTPSAContribs", computeTPSAContribs, "mol"_a, "force"_a = false,
         "includeSandP"_a = false,
         "returns a list of atomic contributions to the TPSA");
 
-  m.def("_CalcMolWt", RDKit::Descriptors::calcAMW, "mol"_a,
+  m.def("_CalcMolWt", romolOverload(RDKit::Descriptors::calcAMW), "mol"_a,
         "onlyHeavy"_a = false, "returns the molecule's molecular weight");
   m.attr("_CalcMolWt_version") = "1.0.0";
 
-  m.def("CalcExactMolWt", RDKit::Descriptors::calcExactMW, "mol"_a,
-        "onlyHeavy"_a = false, "returns the molecule's exact molecular weight");
+  m.def("CalcExactMolWt", romolOverload(RDKit::Descriptors::calcExactMW),
+        "mol"_a, "onlyHeavy"_a = false,
+        "returns the molecule's exact molecular weight");
   m.attr("_CalcExactMolWt_version") = "1.0.0";
 
-  m.def("CalcMolFormula", RDKit::Descriptors::calcMolFormula, "mol"_a,
-        "separateIsotopes"_a = false, "abbreviateHIsotopes"_a = true,
+  m.def("CalcMolFormula", romolOverload(RDKit::Descriptors::calcMolFormula),
+        "mol"_a, "separateIsotopes"_a = false, "abbreviateHIsotopes"_a = true,
         "returns the molecule's formula");
   m.attr("_CalcMolFormula_version") = "1.3.0";
 
-  m.def("CalcNumLipinskiHBD", RDKit::Descriptors::calcLipinskiHBD, "mol"_a,
+  m.def("CalcNumLipinskiHBD",
+        romolOverload(RDKit::Descriptors::calcLipinskiHBD), "mol"_a,
         "returns the number of Lipinski H-bond donors for a molecule");
   m.attr("_CalcNumLipinskiHBD_version") =
       RDKit::Descriptors::lipinskiHBDVersion;
 
-  m.def("CalcNumLipinskiHBA", RDKit::Descriptors::calcLipinskiHBA, "mol"_a,
+  m.def("CalcNumLipinskiHBA",
+        romolOverload(RDKit::Descriptors::calcLipinskiHBA), "mol"_a,
         "returns the number of Lipinski H-bond acceptors for a molecule");
   m.attr("_CalcNumLipinskiHBA_version") =
       RDKit::Descriptors::lipinskiHBAVersion;
 
-  m.def("CalcNumHBD", RDKit::Descriptors::calcNumHBD, "mol"_a,
+  m.def("CalcNumHBD", romolOverload(RDKit::Descriptors::calcNumHBD), "mol"_a,
         "returns the number of H-bond donors for a molecule");
   m.attr("_CalcNumHBD_version") = RDKit::Descriptors::NumHBDVersion;
 
-  m.def("CalcNumHBA", RDKit::Descriptors::calcNumHBA, "mol"_a,
+  m.def("CalcNumHBA", romolOverload(RDKit::Descriptors::calcNumHBA), "mol"_a,
         "returns the number of H-bond acceptors for a molecule");
   m.attr("_CalcNumHBA_version") = RDKit::Descriptors::NumHBAVersion;
 
@@ -1382,91 +1391,98 @@ strict = NumRotatableBondsOptions.StrictLinkages - handles linkages between ring
   m.attr("_CalcNumRotatableBonds_version") =
       RDKit::Descriptors::NumRotatableBondsVersion;
 
-  m.def("CalcNumRings", RDKit::Descriptors::calcNumRings, "mol"_a,
-        "returns the number of rings for a molecule");
+  m.def("CalcNumRings", romolOverload(RDKit::Descriptors::calcNumRings),
+        "mol"_a, "returns the number of rings for a molecule");
   m.attr("_CalcNumRings_version") = RDKit::Descriptors::NumRingsVersion;
 
-  m.def("CalcNumAromaticRings", RDKit::Descriptors::calcNumAromaticRings,
-        "mol"_a, "returns the number of aromatic rings for a molecule");
+  m.def("CalcNumAromaticRings",
+        romolOverload(RDKit::Descriptors::calcNumAromaticRings), "mol"_a,
+        "returns the number of aromatic rings for a molecule");
   m.attr("_CalcNumAromaticRings_version") =
       RDKit::Descriptors::NumAromaticRingsVersion;
 
-  m.def("CalcNumSaturatedRings", RDKit::Descriptors::calcNumSaturatedRings,
-        "mol"_a, "returns the number of saturated rings for a molecule");
+  m.def("CalcNumSaturatedRings",
+        romolOverload(RDKit::Descriptors::calcNumSaturatedRings), "mol"_a,
+        "returns the number of saturated rings for a molecule");
   m.attr("_CalcNumSaturatedRings_version") =
       RDKit::Descriptors::NumSaturatedRingsVersion;
 
-  m.def("CalcNumHeterocycles", RDKit::Descriptors::calcNumHeterocycles, "mol"_a,
+  m.def("CalcNumHeterocycles",
+        romolOverload(RDKit::Descriptors::calcNumHeterocycles), "mol"_a,
         "returns the number of heterocycles for a molecule");
   m.attr("_CalcNumHeterocycles_version") =
       RDKit::Descriptors::NumHeterocyclesVersion;
 
   m.def("CalcNumAromaticHeterocycles",
-        RDKit::Descriptors::calcNumAromaticHeterocycles, "mol"_a,
+        romolOverload(RDKit::Descriptors::calcNumAromaticHeterocycles), "mol"_a,
         "returns the number of aromatic heterocycles for a molecule");
   m.attr("_CalcNumAromaticHeterocycles_version") =
       RDKit::Descriptors::NumAromaticHeterocyclesVersion;
 
   m.def("CalcNumAromaticCarbocycles",
-        RDKit::Descriptors::calcNumAromaticCarbocycles, "mol"_a,
+        romolOverload(RDKit::Descriptors::calcNumAromaticCarbocycles), "mol"_a,
         "returns the number of aromatic carbocycles for a molecule");
   m.attr("_CalcNumAromaticCarbocycles_version") =
       RDKit::Descriptors::NumAromaticCarbocyclesVersion;
 
   m.def("CalcNumSaturatedHeterocycles",
-        RDKit::Descriptors::calcNumSaturatedHeterocycles, "mol"_a,
-        "returns the number of saturated heterocycles for a molecule");
+        romolOverload(RDKit::Descriptors::calcNumSaturatedHeterocycles),
+        "mol"_a, "returns the number of saturated heterocycles for a molecule");
   m.attr("_CalcNumSaturatedHeterocycles_version") =
       RDKit::Descriptors::NumSaturatedHeterocyclesVersion;
 
   m.def("CalcNumSaturatedCarbocycles",
-        RDKit::Descriptors::calcNumSaturatedCarbocycles, "mol"_a,
+        romolOverload(RDKit::Descriptors::calcNumSaturatedCarbocycles), "mol"_a,
         "returns the number of saturated carbocycles for a molecule");
   m.attr("_CalcNumSaturatedCarbocycles_version") =
       RDKit::Descriptors::NumSaturatedCarbocyclesVersion;
 
-  m.def("CalcNumAliphaticRings", RDKit::Descriptors::calcNumAliphaticRings,
-        "mol"_a,
+  m.def("CalcNumAliphaticRings",
+        romolOverload(RDKit::Descriptors::calcNumAliphaticRings), "mol"_a,
         "returns the number of aliphatic (containing at least one non-aromatic "
         "bond) rings for a molecule");
   m.attr("_CalcNumAliphaticRings_version") =
       RDKit::Descriptors::NumAliphaticRingsVersion;
 
   m.def("CalcNumAliphaticHeterocycles",
-        RDKit::Descriptors::calcNumAliphaticHeterocycles, "mol"_a,
+        romolOverload(RDKit::Descriptors::calcNumAliphaticHeterocycles),
+        "mol"_a,
         "returns the number of aliphatic (containing at least one non-aromatic "
         "bond) heterocycles for a molecule");
   m.attr("_CalcNumAliphaticHeterocycles_version") =
       RDKit::Descriptors::NumAliphaticHeterocyclesVersion;
 
   m.def("CalcNumAliphaticCarbocycles",
-        RDKit::Descriptors::calcNumAliphaticCarbocycles, "mol"_a,
+        romolOverload(RDKit::Descriptors::calcNumAliphaticCarbocycles), "mol"_a,
         "returns the number of aliphatic (containing at least one non-aromatic "
         "bond) carbocycles for a molecule");
   m.attr("_CalcNumAliphaticCarbocycles_version") =
       RDKit::Descriptors::NumAliphaticCarbocyclesVersion;
 
-  m.def("CalcNumHeavyAtoms", RDKit::Descriptors::calcNumHeavyAtoms, "mol"_a,
+  m.def("CalcNumHeavyAtoms",
+        romolOverload(RDKit::Descriptors::calcNumHeavyAtoms), "mol"_a,
         "returns the number of heavy atoms for a molecule");
   m.attr("_CalcNumHeavyAtoms_version") =
       RDKit::Descriptors::NumHeavyAtomsVersion;
 
-  m.def("CalcNumAtoms", RDKit::Descriptors::calcNumAtoms, "mol"_a,
-        "returns the total number of atoms for a molecule");
+  m.def("CalcNumAtoms", romolOverload(RDKit::Descriptors::calcNumAtoms),
+        "mol"_a, "returns the total number of atoms for a molecule");
   m.attr("_CalcNumAtoms_version") = RDKit::Descriptors::NumAtomsVersion;
 
-  m.def("CalcNumHeteroatoms", RDKit::Descriptors::calcNumHeteroatoms, "mol"_a,
+  m.def("CalcNumHeteroatoms",
+        romolOverload(RDKit::Descriptors::calcNumHeteroatoms), "mol"_a,
         "returns the number of heteroatoms for a molecule");
   m.attr("_CalcNumHeteroatoms_version") =
       RDKit::Descriptors::NumHeteroatomsVersion;
 
-  m.def("CalcNumAmideBonds", RDKit::Descriptors::calcNumAmideBonds, "mol"_a,
+  m.def("CalcNumAmideBonds",
+        romolOverload(RDKit::Descriptors::calcNumAmideBonds), "mol"_a,
         "returns the number of amide bonds in a molecule");
   m.attr("_CalcNumAmideBonds_version") =
       RDKit::Descriptors::NumAmideBondsVersion;
 
-  m.def("CalcFractionCSP3", RDKit::Descriptors::calcFractionCSP3, "mol"_a,
-        "returns the fraction of C atoms that are SP3 hybridized");
+  m.def("CalcFractionCSP3", romolOverload(RDKit::Descriptors::calcFractionCSP3),
+        "mol"_a, "returns the fraction of C atoms that are SP3 hybridized");
   m.attr("_CalcFractionCSP3_version") = RDKit::Descriptors::FractionCSP3Version;
 
   m.def("SlogP_VSA_", CalcSlogPVSA, "mol"_a, "bins"_a = nb::none(),
@@ -1624,16 +1640,16 @@ assigning hybridization)DOC");
 
   m.attr("_CalcNumAtomStereoCenters_version") =
       RDKit::Descriptors::NumAtomStereoCentersVersion;
-  m.def("CalcNumAtomStereoCenters", RDKit::Descriptors::numAtomStereoCenters,
-        "mol"_a,
+  m.def("CalcNumAtomStereoCenters",
+        romolOverload(RDKit::Descriptors::numAtomStereoCenters), "mol"_a,
         "Returns the total number of atomic stereocenters (specified and "
         "unspecified)");
 
   m.attr("_CalcNumUnspecifiedAtomStereoCenters_version") =
       RDKit::Descriptors::NumUnspecifiedAtomStereoCentersVersion;
   m.def("CalcNumUnspecifiedAtomStereoCenters",
-        RDKit::Descriptors::numUnspecifiedAtomStereoCenters, "mol"_a,
-        "Returns the number of unspecified atomic stereocenters");
+        romolOverload(RDKit::Descriptors::numUnspecifiedAtomStereoCenters),
+        "mol"_a, "Returns the number of unspecified atomic stereocenters");
 
   nb::class_<RDKit::Descriptors::Properties>(
       m, "Properties",

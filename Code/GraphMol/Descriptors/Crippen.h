@@ -22,6 +22,7 @@
 #include <boost/smart_ptr.hpp>
 
 namespace RDKit {
+class RDMol;
 class ROMol;
 namespace Descriptors {
 const std::string crippenVersion = "1.2.0";
@@ -52,6 +53,13 @@ RDKIT_DESCRIPTORS_EXPORT void getCrippenAtomContribs(
     std::vector<double> &mrContribs, bool force = false,
     std::vector<unsigned int> *atomTypes = nullptr,
     std::vector<std::string> *atomTypeLabels = nullptr);
+//! \overload
+/*! Stores nothing on \c mol, so \c force has no effect. */
+RDKIT_DESCRIPTORS_EXPORT void getCrippenAtomContribs(
+    const RDMol &mol, std::vector<double> &logpContribs,
+    std::vector<double> &mrContribs, bool force = false,
+    std::vector<unsigned int> *atomTypes = nullptr,
+    std::vector<std::string> *atomTypeLabels = nullptr);
 
 //! generate Wildman-Crippen LogP and MR estimates for a molecule
 /*!
@@ -70,6 +78,12 @@ RDKIT_DESCRIPTORS_EXPORT void getCrippenAtomContribs(
 
 */
 RDKIT_DESCRIPTORS_EXPORT void calcCrippenDescriptors(const ROMol &mol,
+                                                     double &logp, double &mr,
+                                                     bool includeHs = true,
+                                                     bool force = false);
+//! \overload
+/*! Stores nothing on \c mol, so \c force has no effect. */
+RDKIT_DESCRIPTORS_EXPORT void calcCrippenDescriptors(const RDMol &mol,
                                                      double &logp, double &mr,
                                                      bool includeHs = true,
                                                      bool force = false);
@@ -93,6 +107,8 @@ const std::string CrippenClogPVersion = crippenVersion;
     \param mol        the molecule of interest
  */
 RDKIT_DESCRIPTORS_EXPORT double calcClogP(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcClogP(const RDMol &mol);
 
 const std::string CrippenMRVersion = crippenVersion;
 //! calculate the default Wildman-Crippen MR Estimate for a molecule
@@ -101,6 +117,8 @@ const std::string CrippenMRVersion = crippenVersion;
     \param mol        the molecule of interest
  */
 RDKIT_DESCRIPTORS_EXPORT double calcMR(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcMR(const RDMol &mol);
 
 //! singleton class for retrieving Crippen parameters
 /*!

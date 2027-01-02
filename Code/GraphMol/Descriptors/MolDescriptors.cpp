@@ -10,6 +10,7 @@
 #include <RDGeneral/Invariant.h>
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/MolOps.h>
+#include <GraphMol/RDMol.h>
 #include "MolDescriptors.h"
 #include <map>
 #include <list>
@@ -23,9 +24,15 @@ const std::string amwVersion = "1.0.0";
 double calcAMW(const ROMol &mol, bool onlyHeavy) {
   return MolOps::getAvgMolWt(mol, onlyHeavy);
 }
+double calcAMW(const RDMol &mol, bool onlyHeavy) {
+  return MolOps::getAvgMolWt(mol, onlyHeavy);
+}
 
 const std::string NumHeavyAtomsVersion = "1.0.0";
 unsigned int calcNumHeavyAtoms(const ROMol &mol) {
+  return mol.getNumHeavyAtoms();
+}
+unsigned int calcNumHeavyAtoms(const RDMol &mol) {
   return mol.getNumHeavyAtoms();
 }
 
@@ -34,14 +41,25 @@ unsigned int calcNumAtoms(const ROMol &mol) {
   bool onlyExplicit = false;
   return mol.getNumAtoms(onlyExplicit);
 }
+unsigned int calcNumAtoms(const RDMol &mol) {
+  bool onlyExplicit = false;
+  return mol.getNumAtoms(onlyExplicit);
+}
 
 const std::string exactmwVersion = "1.1.0";
 double calcExactMW(const ROMol &mol, bool onlyHeavy) {
   return MolOps::getExactMolWt(mol, onlyHeavy);
 }
+double calcExactMW(const RDMol &mol, bool onlyHeavy) {
+  return MolOps::getExactMolWt(mol, onlyHeavy);
+}
 
 static std::string _molFormulaVersion = "1.3.0";
 std::string calcMolFormula(const ROMol &mol, bool separateIsotopes,
+                           bool abbreviateHIsotopes) {
+  return MolOps::getMolFormula(mol, separateIsotopes, abbreviateHIsotopes);
+}
+std::string calcMolFormula(const RDMol &mol, bool separateIsotopes,
                            bool abbreviateHIsotopes) {
   return MolOps::getMolFormula(mol, separateIsotopes, abbreviateHIsotopes);
 }
