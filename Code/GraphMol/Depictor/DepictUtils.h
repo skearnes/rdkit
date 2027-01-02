@@ -36,6 +36,23 @@ class MolHandle;
 namespace RDDepict {
 
 RDKIT_DEPICTOR_EXPORT extern double BOND_LEN;
+
+//! Sets the bond length of the coordinates that this thread computes until the
+//! object is destroyed. BOND_LEN, which all threads read, stays the same.
+class RDKIT_DEPICTOR_EXPORT ScopedBondLength {
+ public:
+  //! Has no effect unless \c bondLength is positive.
+  explicit ScopedBondLength(double bondLength);
+  ScopedBondLength(const ScopedBondLength &) = delete;
+  ScopedBondLength &operator=(const ScopedBondLength &) = delete;
+  ~ScopedBondLength();
+
+ private:
+  double d_previous;
+};
+//! The length that this thread's ScopedBondLength sets, or else BOND_LEN.
+RDKIT_DEPICTOR_EXPORT double getBondLength();
+
 RDKIT_DEPICTOR_EXPORT extern double COLLISION_THRES;
 RDKIT_DEPICTOR_EXPORT extern double BOND_THRES;
 RDKIT_DEPICTOR_EXPORT extern double ANGLE_OPEN;

@@ -19,6 +19,7 @@
 #include <GraphMol/ChemReactions/ReactionParser.h>
 #include <GraphMol/ChemReactions/ReactionRunner.h>
 #include <GraphMol/ChemReactions/ReactionUtils.h>
+#include <GraphMol/Depictor/DepictUtils.h>
 #include <GraphMol/RDMol.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 
@@ -34,6 +35,7 @@
 
 #include "../props.hpp"
 #include "MolHolder.h"
+#include "RandomSeed.h"
 #include "Substruct.h"
 #include "V1Types.h"
 
@@ -164,6 +166,29 @@ void changeReaction(ReactionHolder &self, F &&f) {
       return;
     }
   }
+}
+
+void compute2DCoords(const ReactionHolder &self, double spacing,
+                     bool updateProps, bool canonOrient,
+                     unsigned int nFlipsPerSample, unsigned int nSample,
+                     int sampleSeed, bool permuteDeg4Nodes, double bondLength) {
+  const int seed = nSample ? toSeed(sampleSeed) : sampleSeed;
+  writeTemplates(self, [&](RDMolReaction &rxn) {
+    std::vector<MolHolder *> holders;
+    addHolders(rxn.getReactants(), holders);
+    addHolders(rxn.getProducts(), holders);
+    // writeMols misses a conformer that is removed where another is added.
+    std::erase_if(holders, [](const MolHolder *holder) {
+      return !holder->mol.getNumConformers();
+    });
+    const RDDepict::ScopedBondLength scope(bondLength);
+    RDDepict::compute2DCoordsForReaction(rxn, spacing, updateProps, canonOrient,
+                                         nFlipsPerSample, nSample, seed,
+                                         permuteDeg4Nodes);
+    for (MolHolder *holder : holders) {
+      ++holder->removals.conformers;
+    }
+  });
 }
 
 void initialize(ReactionHolder &self, bool silent) {
@@ -831,8 +856,8 @@ void defineWriters(nb::module_ &m) {
       "reaction"_a, "separateAgents"_a = false, "forceV3000"_a = false,
       R"DOC(Returns the text of an MDL RXN file, V2000 unless forceV3000 is set.
 
-Agents are written as reactants unless separateAgents is set. In V2000, raises
-ValueError for a template without a conformer.)DOC");
+Agents are written as reactants unless separateAgents is set. In V2000, a
+template without a conformer is written with 2D coordinates.)DOC");
   m.def(
       "ReactionToV3KRxnBlock",
       [](const ReactionHolder &reaction, bool separateAgents) {
@@ -888,6 +913,22 @@ void defineFunctions(nb::module_ &m) {
       "reaction"_a, "queryReaction"_a, "includeAgents"_a = false,
       "Returns whether each template of queryReaction is a substructure of one "
       "of the reaction's.");
+  m.def(
+      "Compute2DCoordsForReaction", &compute2DCoords, "reaction"_a,
+      "spacing"_a = 1.0, "updateProps"_a = true, "canonOrient"_a = true,
+      "nFlipsPerSample"_a = 0, "nSample"_a = 0, "sampleSeed"_a = 0,
+      "permuteDeg4Nodes"_a = false, "bondLength"_a = -1.0,
+      R"DOC(Gives the reactant and product templates 2D coordinates, side by side.
+
+Replaces their conformers. Other Python threads run while it works.
+
+Args:
+    reaction: the v2 ChemicalReaction to draw.
+    spacing: how much space to leave between the templates.
+    updateProps: first find each template's conjugation and hybridization,
+        which gives better drawings but fails for some templates.
+    canonOrient, nFlipsPerSample, nSample, sampleSeed, permuteDeg4Nodes,
+    bondLength: as for rdDepictor.Compute2DCoords.)DOC");
   m.def("HasReactantTemplateSubstructMatch",
         &hasTemplateSubstructMatch<&hasReactantTemplateSubstructMatch>,
         "reaction"_a, "queryReaction"_a,

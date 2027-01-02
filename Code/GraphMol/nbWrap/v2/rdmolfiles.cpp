@@ -803,8 +803,8 @@ const char *molToMolBlockDoc =
 
 Takes v1's MolToMolBlock arguments: a Chem.MolWriterParams or v1's keywords
 for its fields, and the ID of the conformer to write, or -1 for the first.
-With includeStereo set, a molecule without a conformer raises ValueError,
-where v1 computes 2D coordinates. A missing conformer raises
+With includeStereo set, a molecule without a conformer is written with 2D
+coordinates, and gets no conformer itself. A missing conformer raises
 Chem.ConformerException. Other Python threads run while it writes.)DOC";
 
 const char *molToV2KMolBlockDoc =

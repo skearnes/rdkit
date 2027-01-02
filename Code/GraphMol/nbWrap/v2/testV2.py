@@ -3500,15 +3500,12 @@ class TestCXSmilesWriting(unittest.TestCase):
 def mol_block_writing_mols():
   """Returns (label, v1 molecule, v2 copy) for each input of the mol block writers' tests.
 
-  Each molecule has a conformer, since v2's writers do not compute coordinates. The CXSMILES and
-  mol files add substance groups, enhanced stereo, and wedged bonds; one molecule is 3D. The SMARTS
-  hold queries that mol blocks have fields for, and others.
+  The CXSMILES and mol files add substance groups, enhanced stereo, and wedged bonds; one molecule
+  is 3D. The SMARTS hold queries that mol blocks have fields for, and others. Only molecules that
+  come with conformers have them.
   """
   labeled = [(label, v1) for label, v1, _ in writing_mols() + cx_writing_mols()]
   labeled += [(smarts, ChemV1.MolFromSmarts(smarts)) for smarts in SMARTS + WRITING_SMARTS]
-  for _, v1 in labeled:
-    if not v1.GetNumConformers():
-      rdDepictor.Compute2DCoords(v1)
   labeled.append(("alanine with a 3D conformer", with_conformers("C[C@H](N)C(=O)O", [0])))
   return [(label, v1, ChemV2.Mol(v1)) for label, v1 in labeled]
 
@@ -3527,8 +3524,6 @@ class TestMolBlockWriting(unittest.TestCase):
 
   WRITERS = ("MolToMolBlock", "MolToV2KMolBlock", "MolToV3KMolBlock")
   FILE_WRITERS = ("MolToMolFile", "MolToV3KMolFile")
-  NO_COORDINATES = ("RDMol's mol block writer cannot compute coordinates: the molecule needs a "
-                    "conformer, or includeStereo false")
 
   def setUp(self):
     # v2's writers read the atom ranks of the new stereo perception, not legacy
@@ -3595,16 +3590,18 @@ class TestMolBlockWriting(unittest.TestCase):
             getattr(module, name)(molecule, ChemV1.MolWriterParams(), 7)
 
   def test_without_a_conformer(self):
-    # v1 computes 2D coordinates to write stereo; v2 has no depictor.
     v1 = ChemV1.MolFromSmiles("C[C@H](N)C(=O)O")
     mol = ChemV2.Mol(v1)
     params = ChemV1.MolWriterParams()
     params.includeStereo = False
     for name in self.WRITERS:
       with self.subTest(writer=name):
-        with self.assertRaisesRegex(ValueError, re.escape(self.NO_COORDINATES)):
-          getattr(ChemV2, name)(mol)
-        self.assertEqual(getattr(ChemV2, name)(mol, params), getattr(ChemV1, name)(v1, params))
+        block = getattr(ChemV2, name)(mol)
+        self.assertEqual(block, getattr(ChemV1, name)(v1))
+        flat = getattr(ChemV2, name)(mol, params)
+        self.assertEqual(flat, getattr(ChemV1, name)(v1, params))
+        self.assertNotEqual(flat, block)
+    self.assertEqual(mol.GetNumConformers(), 0)
 
   def test_more_than_999_atoms(self):
     v1 = ChemV1.MolFromSmiles("C" * 1000)
@@ -4929,8 +4926,6 @@ class TestSDWriter(unittest.TestCase):
     file = io.StringIO()
     writer = ChemV2.SDWriter(file)
     writer.write(mol)
-    with self.assertRaisesRegex(ValueError, "the molecule needs a conformer"):
-      writer.write(ChemV2.MolFromSmiles("CC"))
     with self.assertRaisesRegex(ValueError, "Can.t find conformation with ID: 9"):
       writer.write(mol, confId=9)
     with self.assertRaisesRegex(TypeError, "incompatible function arguments"):

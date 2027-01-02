@@ -238,7 +238,7 @@ EmbeddedFragOf<Mol>::EmbeddedFragOf(BondHandle<const Mol> dblBond) {
   // the end atom goes on the x-axis
   EmbeddedAtom eeatm;
   eeatm.aid = endAtm;
-  eeatm.loc = RDGeom::Point2D(BOND_LEN, 0.0);
+  eeatm.loc = RDGeom::Point2D(getBondLength(), 0.0);
   eeatm.nbr1 = begAtm;
   eeatm.CisTransNbr = nbrAtms[1];
   if (stype == RDKit::Bond::STEREOZ || stype == RDKit::Bond::STEREOCIS) {
@@ -1132,7 +1132,7 @@ void EmbeddedFragOf<Mol>::addAtomToAtomWithNoAng(unsigned int aid,
   RDGeom::Transform2D trans;
   trans.SetTransform(origin, angle);
   trans.TransformPoint(currLoc);
-  currLoc *= BOND_LEN;
+  currLoc *= getBondLength();
   currLoc += refLoc;
 
   // now compute the normal at this new point for the next addition
@@ -1777,12 +1777,19 @@ void EmbeddedFragOf<Mol>::randomSampleFlipsAndPermutations(
     return;
   }
 
-  auto &generator = RDKit::getRandomGenerator();
+  // With a seed, sampling an RDMol leaves the generator that all of RDKit
+  // shares alone, so that threads can sample at the same time.
+  RDKit::rng_type ownGenerator;
+  auto &generator = std::is_same_v<Mol, RDKit::RDMol> && seed > 0
+                        ? ownGenerator
+                        : RDKit::getRandomGenerator();
   if (seed > 0) {
     generator.seed(seed);
   }
   RDKit::uniform_int dist(0, nt - 1);
   RDKit::int_source_type intRandomSrc(generator, dist);
+  RDKit::uniform_double realDist(0.0, 1.0);
+  RDKit::double_source_type realRandomSrc(generator, realDist);
 
   RDGeom::INT_POINT2D_MAP bestCrdMap;
   auto bestDens = this->mimicDistMatAndDensityCostFunc(dmat, mimicDmatWt);
@@ -1809,7 +1816,7 @@ void EmbeddedFragOf<Mol>::randomSampleFlipsAndPermutations(
         auto bndPairs = findBondsPairsToPermuteDeg4(
             d_eatoms.at(ai).loc, deg4NbrBids.at(d4i), nbrLocs);
 
-        auto rval = RDKit::getRandomVal();
+        auto rval = realRandomSrc();
         unsigned int fbi = 0;
         if (rval > 0.5) {
           fbi = 1;

@@ -110,6 +110,10 @@ RDKIT_DEPICTOR_EXPORT unsigned int compute2DCoords(
     RDKit::ROMol &mol, const Compute2DCoordParameters &params);
 //! An RDMol's coordinates never come from CoordGen, so preferCoordGen and
 //! Compute2DCoordParameters::forceRDKit have no effect.
+//!
+//! Several threads may draw at once, but only one may sample without a
+//! positive seed, since the random numbers then come from the generator that
+//! all of RDKit shares.
 RDKIT_DEPICTOR_EXPORT unsigned int compute2DCoords(
     RDKit::RDMol &mol, const Compute2DCoordParameters &params);
 

@@ -10,6 +10,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <GraphMol/Conformer.h>
+#include <GraphMol/Depictor/DepictUtils.h>
 #include <GraphMol/Depictor/RDDepictor.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/RDMol.h>
@@ -19,6 +20,7 @@
 #include <GraphMol/rdmol_test_molecules.h>
 #include <GraphMol/test_fixtures.h>
 #include <RDGeneral/Exceptions.h>
+#include <RDGeneral/utils.h>
 
 #include <cmath>
 #include <filesystem>
@@ -31,6 +33,7 @@
 
 using namespace RDKit;
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::WithinAbs;
 using RDDepict::Compute2DCoordParameters;
 
 namespace {
@@ -329,6 +332,90 @@ TEST_CASE("RDMols without atoms, and unsanitized ones, get 2D coordinates") {
     mol->updatePropertyCache(false);
     checkSameCoordinates(*mol, mimic);
   }
+}
+
+TEST_CASE("A bond length applies to one thread until it goes out of scope") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  const auto length = [](const ROMol &mol) {
+    auto rdmol = toRDMol(mol);
+    const auto coords = positions(rdmol, RDDepict::compute2DCoords(rdmol));
+    return std::hypot(coords[0][0] - coords[1][0], coords[0][1] - coords[1][1]);
+  };
+  for (const auto &smiles :
+       {"CCO", "c1ccccc1", "Cl[Pt@SP1](Cl)(<-N)<-N", "Cl[As@TB1](F)(Br)(N)S",
+        "Cl[Co@OH1](F)(Br)(N)(S)O"}) {
+    INFO(smiles);
+    const auto mol = parse(smiles);
+    CHECK_THAT(length(*mol), WithinAbs(1.5, 1e-5));
+    {
+      const RDDepict::ScopedBondLength outer(3.0);
+      CHECK_THAT(length(*mol), WithinAbs(3.0, 1e-5));
+      {
+        const RDDepict::ScopedBondLength inner(1.0);
+        CHECK_THAT(length(*mol), WithinAbs(1.0, 1e-5));
+        // neither sets a length
+        const RDDepict::ScopedBondLength zero(0.0);
+        const RDDepict::ScopedBondLength negative(-1.0);
+        CHECK_THAT(length(*mol), WithinAbs(1.0, 1e-5));
+      }
+      CHECK_THAT(length(*mol), WithinAbs(3.0, 1e-5));
+      double other = 0.0;
+      std::thread([&] { other = length(*mol); }).join();
+      CHECK_THAT(other, WithinAbs(1.5, 1e-5));
+    }
+    CHECK_THAT(length(*mol), WithinAbs(1.5, 1e-5));
+  }
+}
+
+TEST_CASE("Sampling an RDMol with a seed leaves the shared generator alone") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  auto mol = toRDMol(*parse("CC(C)(C)c1ccc(cc1)C(C)(C)CCOCC(C)(C)C"));
+  Compute2DCoordParameters params;
+  params.nFlipsPerSample = 3;
+  params.nSamples = 5;
+  params.permuteDeg4Nodes = true;
+  const auto before = getRandomGenerator(42);
+  params.sampleSeed = 7;
+  RDDepict::compute2DCoords(mol, params);
+  RDDepict::compute2DCoordsMimicDistMat(mol);
+  CHECK(getRandomGenerator() == before);
+  params.sampleSeed = 0;
+  RDDepict::compute2DCoords(mol, params);
+  CHECK(getRandomGenerator() != before);
+}
+
+TEST_CASE("Threads sample RDMols with their own seeds and bond lengths",
+          "[threads]") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  const auto mol = toRDMol(*parse("CC(C)(C)c1ccc(cc1)C(C)(C)CCOCC(C)(C)C"));
+  const auto compute = [&mol](int thread) {
+    const RDDepict::ScopedBondLength scope(1.0 + thread);
+    Compute2DCoordParameters params;
+    params.nFlipsPerSample = 3;
+    params.nSamples = 5;
+    params.sampleSeed = 1 + thread;
+    params.permuteDeg4Nodes = true;
+    RDMol copy(mol);
+    return positions(copy, RDDepict::compute2DCoords(copy, params));
+  };
+  constexpr int numThreads = 4;
+  std::vector<Positions> expected;
+  for (int i = 0; i < numThreads; ++i) {
+    expected.push_back(compute(i));
+  }
+  std::vector<int> numWrong(numThreads);
+  std::vector<std::thread> threads;
+  for (int i = 0; i < numThreads; ++i) {
+    threads.emplace_back([&compute, &expected, &numWrong, i] {
+      for (int repeat = 0; repeat < 20; ++repeat) {
+        numWrong[i] += compute(i) != expected[i];
+      }
+    });
+  }
+  for (auto &thread : threads) {
+    thread.join();
+  }
+  CHECK(numWrong == std::vector<int>(numThreads));
 }
 
 TEST_CASE("Threads draw RDMols while the ring templates change", "[threads]") {

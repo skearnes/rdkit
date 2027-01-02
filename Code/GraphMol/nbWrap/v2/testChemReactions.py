@@ -2,6 +2,7 @@
 
 import copy
 import gc
+import math
 import os
 import sys
 import unittest
@@ -28,7 +29,7 @@ REACTIONS = [
 
 # What v1's module has that v2's does not.
 NOT_BOUND = {
-  "AddRecursiveQueriesToReaction", "CartesianProductStrategy", "Compute2DCoordsForReaction",
+  "AddRecursiveQueriesToReaction", "CartesianProductStrategy",
   "CreateDifferenceFingerprintForReaction", "CreateStructuralFingerprintForReaction",
   "EnumerateLibrary", "EnumerateLibraryBase", "EnumerateLibraryCanSerialize", "EnumerationParams",
   "EnumerationStrategyBase", "EvenSamplePairsStrategy", "FingerprintType",
@@ -490,10 +491,12 @@ class TestReadersAndWriters(ReactionTestCase):
             ]
             self.assertEqual(written, expected)
 
-  def test_v2000_needs_a_conformer(self):
+  def test_templates_without_conformers(self):
     rxn = rdChemReactionsV2.ReactionFromSmarts(AMIDE)
-    with self.assertRaisesRegex(ValueError, "onformer"):
-      rdChemReactionsV2.ReactionToRxnBlock(rxn)
+    self.assertEqual(
+      rdChemReactionsV2.ReactionToRxnBlock(rxn),
+      rdChemReactionsV1.ReactionToRxnBlock(rdChemReactionsV1.ReactionFromSmarts(AMIDE)))
+    self.assertEqual(rxn.GetReactantTemplate(0).GetNumConformers(), 0)
 
   def test_random_smiles(self):
     rxn = rdChemReactionsV2.ReactionFromSmiles("CC(=O)OCCN>>CC(=O)O.OCCN")
@@ -518,6 +521,47 @@ class TestReadersAndWriters(ReactionTestCase):
     self.assertEqual(
       rdChemReactionsV2.ReactionToSmarts(rdChemReactionsV2.ReactionFromMolecule(mol)),
       rdChemReactionsV1.ReactionToSmarts(rdChemReactionsV1.ReactionFromMolecule(v1Mol)))
+
+
+class TestDrawing(ReactionTestCase):
+
+  @staticmethod
+  def coordinates(rxn):
+    """Returns the coordinates of a reaction's reactants and products."""
+    return [
+      mol.GetConformer().GetPositions().tolist()
+      for mol in (*rxn.GetReactants(), *rxn.GetProducts())
+    ]
+
+  def test_matches_v1(self):
+    sampling = {"nFlipsPerSample": 3, "nSample": 5, "sampleSeed": 3, "permuteDeg4Nodes": True}
+    for smarts in (AMIDE, AGENTS, "CC(C)(C)OC(=O)NCc1ccccc1>>NCc1ccccc1"):
+      for kwargs in ({}, {"spacing": 4.0}, {"updateProps": False, "canonOrient": False}, sampling):
+        with self.subTest(smarts=smarts, kwargs=kwargs):
+          v1 = rdChemReactionsV1.ReactionFromSmarts(smarts)
+          rxn = rdChemReactionsV2.ReactionFromSmarts(smarts)
+          rdChemReactionsV1.Compute2DCoordsForReaction(v1, **kwargs)
+          self.assertIsNone(rdChemReactionsV2.Compute2DCoordsForReaction(rxn, **kwargs))
+          self.assertEqual(self.coordinates(rxn), self.coordinates(v1))
+          self.assertEqual([mol.GetNumConformers() for mol in rxn.GetAgents()],
+                           [0] * rxn.GetNumAgentTemplates())
+
+  def test_bond_length(self):
+    rxn = rdChemReactionsV2.ReactionFromSmarts(AMIDE)
+    for bond_length, expected in ((3.0, 3.0), (-1.0, 1.5)):
+      rdChemReactionsV2.Compute2DCoordsForReaction(rxn, bondLength=bond_length)
+      for positions in self.coordinates(rxn):
+        if len(positions) > 1:
+          self.assertAlmostEqual(math.dist(positions[0], positions[1]), expected)
+
+  def test_replaced_conformers(self):
+    rxn = rdChemReactionsV2.ReactionFromSmarts(AMIDE)
+    rdChemReactionsV2.Compute2DCoordsForReaction(rxn)
+    conformers = [mol.GetConformer() for mol in (*rxn.GetReactants(), *rxn.GetProducts())]
+    rdChemReactionsV2.Compute2DCoordsForReaction(rxn)
+    for conformer in conformers:
+      with self.assertRaisesRegex(RuntimeError, "conformer"):
+        conformer.GetPositions()
 
 
 class TestFunctions(ReactionTestCase):

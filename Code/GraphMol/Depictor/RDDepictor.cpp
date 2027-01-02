@@ -67,11 +67,12 @@ template <class Mol>
 void embedSquarePlanar(MolHandle<const Mol> mol, AtomHandle<const Mol> atom,
                        std::list<EmbeddedFragOf<Mol>> &efrags,
                        const std::vector<std::uint64_t> &atomRanks) {
-  static const RDGeom::Point2D idealPoints[] = {
-      RDGeom::Point2D(ISQRT2 * BOND_LEN, ISQRT2 * BOND_LEN),
-      RDGeom::Point2D(ISQRT2 * BOND_LEN, -ISQRT2 * BOND_LEN),
-      RDGeom::Point2D(-ISQRT2 * BOND_LEN, -ISQRT2 * BOND_LEN),
-      RDGeom::Point2D(-ISQRT2 * BOND_LEN, ISQRT2 * BOND_LEN),
+  const double bondLength = getBondLength();
+  const RDGeom::Point2D idealPoints[] = {
+      RDGeom::Point2D(ISQRT2 * bondLength, ISQRT2 * bondLength),
+      RDGeom::Point2D(ISQRT2 * bondLength, -ISQRT2 * bondLength),
+      RDGeom::Point2D(-ISQRT2 * bondLength, -ISQRT2 * bondLength),
+      RDGeom::Point2D(-ISQRT2 * bondLength, ISQRT2 * bondLength),
   };
   PRECONDITION(atom, "bad atom");
   if (atom->getChiralTag() != RDKit::Atom::ChiralType::CHI_SQUAREPLANAR) {
@@ -106,13 +107,14 @@ template <class Mol>
 void embedTBP(MolHandle<const Mol> mol, AtomHandle<const Mol> atom,
               std::list<EmbeddedFragOf<Mol>> &efrags,
               const std::vector<std::uint64_t> &atomRanks) {
-  static const RDGeom::Point2D idealPoints[] = {
-      RDGeom::Point2D(0, BOND_LEN),                        // axial
-      RDGeom::Point2D(0, -BOND_LEN),                       // axial
-      RDGeom::Point2D(-SQRT3_2 * BOND_LEN, BOND_LEN / 2),  // equatorial
-      RDGeom::Point2D(-SQRT3_2 * BOND_LEN,
-                      -BOND_LEN / 2),  // equatorial
-      RDGeom::Point2D(BOND_LEN, 0),    // equatorial
+  const double bondLength = getBondLength();
+  const RDGeom::Point2D idealPoints[] = {
+      RDGeom::Point2D(0, bondLength),                          // axial
+      RDGeom::Point2D(0, -bondLength),                         // axial
+      RDGeom::Point2D(-SQRT3_2 * bondLength, bondLength / 2),  // equatorial
+      RDGeom::Point2D(-SQRT3_2 * bondLength,
+                      -bondLength / 2),  // equatorial
+      RDGeom::Point2D(bondLength, 0),    // equatorial
   };
   PRECONDITION(atom, "bad atom");
   if (atom->getChiralTag() !=
@@ -144,13 +146,14 @@ template <class Mol>
 void embedOctahedral(MolHandle<const Mol> mol, AtomHandle<const Mol> atom,
                      std::list<EmbeddedFragOf<Mol>> &efrags,
                      const std::vector<std::uint64_t> &atomRanks) {
-  static const RDGeom::Point2D idealPoints[] = {
-      RDGeom::Point2D(0, BOND_LEN),                         // axial
-      RDGeom::Point2D(0, -BOND_LEN),                        // axial
-      RDGeom::Point2D(SQRT3_2 * BOND_LEN, BOND_LEN / 2),    // equatorial
-      RDGeom::Point2D(SQRT3_2 * BOND_LEN, -BOND_LEN / 2),   // equatorial
-      RDGeom::Point2D(-SQRT3_2 * BOND_LEN, -BOND_LEN / 2),  // equatorial
-      RDGeom::Point2D(-SQRT3_2 * BOND_LEN, BOND_LEN / 2),   // equatorial
+  const double bondLength = getBondLength();
+  const RDGeom::Point2D idealPoints[] = {
+      RDGeom::Point2D(0, bondLength),                           // axial
+      RDGeom::Point2D(0, -bondLength),                          // axial
+      RDGeom::Point2D(SQRT3_2 * bondLength, bondLength / 2),    // equatorial
+      RDGeom::Point2D(SQRT3_2 * bondLength, -bondLength / 2),   // equatorial
+      RDGeom::Point2D(-SQRT3_2 * bondLength, -bondLength / 2),  // equatorial
+      RDGeom::Point2D(-SQRT3_2 * bondLength, bondLength / 2),   // equatorial
   };
   PRECONDITION(atom, "bad atom");
   if (atom->getChiralTag() != RDKit::Atom::ChiralType::CHI_OCTAHEDRAL) {

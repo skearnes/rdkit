@@ -23,6 +23,8 @@
 namespace {
 static const char *FORMER_NBR_INDICES = "__formerNbrIndices";
 static const char *FORMER_IDX = "__formerIdx";
+// what ScopedBondLength sets, or 0
+thread_local double threadBondLength = 0.0;
 }  // end anonymous namespace
 
 namespace RDDepict {
@@ -30,6 +32,17 @@ using RDKit::Shared::AtomHandle;
 using RDKit::Shared::MolHandle;
 
 double BOND_LEN = 1.5;
+ScopedBondLength::ScopedBondLength(double bondLength)
+    : d_previous(threadBondLength) {
+  if (bondLength > 0) {
+    threadBondLength = bondLength;
+  }
+}
+ScopedBondLength::~ScopedBondLength() { threadBondLength = d_previous; }
+double getBondLength() {
+  return threadBondLength > 0 ? threadBondLength : BOND_LEN;
+}
+
 double COLLISION_THRES = 0.70;
 double BOND_THRES = 0.50;
 double ANGLE_OPEN = 0.1222;  // that is about 7 deg
@@ -87,7 +100,7 @@ RDGeom::INT_POINT2D_MAP embedRing(const RDKit::INT_VECT &ring) {
   double ang = 2 * M_PI / na;
 
   // compute the arm length
-  double al = BOND_LEN / (sqrt(2 * (1 - cos(ang))));
+  double al = getBondLength() / (sqrt(2 * (1 - cos(ang))));
 
   RDGeom::INT_POINT2D_MAP res;
 

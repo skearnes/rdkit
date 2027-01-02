@@ -246,17 +246,10 @@ The SMILES, CXSMILES, SMARTS, and CXSMARTS writers and the canonical ranking fun
 
 ## Mol blocks
 
-`MolToMolBlock`, `MolToV2KMolBlock`, `MolToV3KMolBlock`, `MolToMolFile`, and `MolToV3KMolFile` take v1's arguments: a `ChemV1.MolWriterParams` or v1's keywords for its fields, and a conformer ID. v2 has no depictor: where v1 computes 2D coordinates to write stereo, v2 raises `ValueError`, so give the molecule a conformer first.
+`MolToMolBlock`, `MolToV2KMolBlock`, `MolToV3KMolBlock`, `MolToMolFile`, and `MolToV3KMolFile` take v1's arguments: a `ChemV1.MolWriterParams` or v1's keywords for its fields, and a conformer ID. As in v1, a molecule without a conformer is written with 2D coordinates unless `includeStereo` is off:
 
 ```pycon
->>> from rdkit.V1.Chem import rdDepictor
 >>> ethanol = ChemV1.MolFromSmiles("CCO")
->>> ChemV2.MolToMolBlock(ChemV2.Mol(ethanol))
-Traceback (most recent call last):
-    ...
-rdkit.rdBase.ValueErrorException: RDMol's mol block writer cannot compute coordinates: the molecule needs a conformer, or includeStereo false
->>> rdDepictor.Compute2DCoords(ethanol)
-0
 >>> block = ChemV2.MolToMolBlock(ChemV2.Mol(ethanol), forceV3000=True)
 >>> block == ChemV1.MolToMolBlock(ethanol, forceV3000=True)
 True
@@ -297,7 +290,6 @@ What differs:
 - Threads can share a supplier. Each record goes to one of the threads that call `next`, and the GIL is released while a record is read, unless the supplier reads a Python file object.
 - `SDWriter` passes each record to a Python file object as it writes it, so an error that the object raises comes from `write`. v1 collects several records first.
 - Threads can share an `SDWriter`, which writes one record at a time.
-- `SDWriter` raises `ValueError` for a molecule without a conformer, as `MolToMolBlock` does.
 
 ## Substructure search
 
@@ -334,10 +326,9 @@ Three cases raise `ValueError` where v1 gives an answer:
 `ChemicalReaction(v1_reaction)` converts a v1 reaction. As in v1, a reaction shares its templates with Python, so editing one changes the reaction. These differ from v1:
 
 - `RunReactants`, `RunReactant`, and the writers leave the reactants unchanged. Only `Initialize`, which running a reaction calls if needed, and the functions whose names say so change a template.
-- `ReactionToRxnBlock` raises `ValueError` for a template without a conformer, since v2 has no depictor. `forceV3000=True` and `ReactionToV3KRxnBlock` write zeros for its coordinates.
 - Running a reaction raises `ValueError` if `GetSubstructParams()` has a Python function, as a substructure search does.
 
-These are not in v2: pickling, fingerprints, `SanitizeRxn`, `PreprocessReaction`, `AddRecursiveQueriesToReaction`, `Compute2DCoordsForReaction`, library enumeration, and the MRV, CDXML, and PNG formats.
+These are not in v2: pickling, fingerprints, `SanitizeRxn`, `PreprocessReaction`, `AddRecursiveQueriesToReaction`, library enumeration, and the MRV, CDXML, and PNG formats.
 
 ## Stereo and CIP labels
 
@@ -409,6 +400,28 @@ rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels
 >>> round(rdMolDescriptors.CalcTPSA(aspirin), 1)
 63.6
 ```
+
+## 2D coordinates
+
+`rdkit.V2.Chem.rdDepictor` has v1's `Compute2DCoords` and `Compute2DCoordsMimicDistmat`, which take v1's arguments and give v1's coordinates:
+
+```pycon
+>>> from rdkit.V2.Chem import rdDepictor
+>>> mol = ChemV2.MolFromSmiles("CCO")
+>>> rdDepictor.Compute2DCoords(mol)
+0
+>>> mol.GetConformer().GetPositions().round(2).tolist()
+[[-1.3, -0.25, 0.0], [0.0, 0.5, 0.0], [1.3, -0.25, 0.0]]
+```
+
+These differ from v1:
+
+- RDKit always draws v2's molecules, so `forceRDKit` has no effect, and `SetPreferCoordGen` and the other CoordGen functions are not in v2.
+- `bondLength` applies to one call. In v1 it can change the coordinates of later calls (skearnes/rdkit#244).
+- Random samples drawn without a positive `sampleSeed` differ from v1's.
+- `SetRingSystemTemplates`, `AddRingSystemTemplates`, and `LoadDefaultRingSystemTemplates` are v1's, and change the templates of both versions.
+
+These are not in v2: `GenerateDepictionMatching2DStructure`, `GenerateDepictionMatching3DStructure`, `StraightenDepiction`, and `NormalizeDepiction`.
 
 ## Pickling
 

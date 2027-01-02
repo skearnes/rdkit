@@ -50,6 +50,7 @@ jobs:
         testDescriptors descriptorsTestCatch
         testChemTransforms chemTransformsTestCatch
         testReaction rxnTestCatch testReactionFingerprints testEnumeration
+        depictorCatch
     steps:
       - uses: actions/checkout@v7
       # Const RDMol methods stay safe to call from several threads at once
@@ -119,7 +120,7 @@ jobs:
         id: build
         run: |
           read -ra v1_tests <<< "$V1_TESTS"
-          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch rdmolCanonCatch rdmolStereoCatch rdmolQueriesCatch rdmolPicklesCatch molLockCatch rdmolSubgraphsCatch rdmolFingerprintsCatch rdmolCIPLabelerCatch rdmolSmilesWriteCatch rdmolCXSmilesWriteCatch rdmolSmartsWriteCatch rdmolMolFileWriteCatch rdmolSubstructCatch rdmolGenericGroupsCatch rdmolDescriptorsCatch rdmolReactionsCatch rdmolReactionIOCatch "${v1_tests[@]}"
+          cmake --build build --target rdmolCatch rdmolConversionCatch rdmolOpsCatch rdmolCanonCatch rdmolStereoCatch rdmolQueriesCatch rdmolPicklesCatch molLockCatch rdmolSubgraphsCatch rdmolFingerprintsCatch rdmolCIPLabelerCatch rdmolSmilesWriteCatch rdmolCXSmilesWriteCatch rdmolSmartsWriteCatch rdmolMolFileWriteCatch rdmolSubstructCatch rdmolGenericGroupsCatch rdmolDescriptorsCatch rdmolReactionsCatch rdmolReactionIOCatch rdmolDepictorCatch "${v1_tests[@]}"
       # Keep only the entries this build used, so the cache does not grow
       # with every change. A failed build still stores what it compiled.
       - name: Trim ccache
@@ -139,7 +140,7 @@ jobs:
       - name: Test
         env:
           RDBASE: ${{ github.workspace }}
-        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|rdmolStereoCatch|rdmolQueriesCatch|rdmolPicklesCatch|molLockCatch|rdmolSubgraphsCatch|rdmolFingerprintsCatch|rdmolCIPLabelerCatch|rdmolSmilesWriteCatch-shard-[0-9]+/[0-9]+|rdmolCXSmilesWriteCatch-shard-[0-9]+/[0-9]+|rdmolSmartsWriteCatch-shard-[0-9]+/[0-9]+|rdmolMolFileWriteCatch-shard-[0-9]+/[0-9]+|rdmolSubstructCatch|rdmolGenericGroupsCatch|rdmolDescriptorsCatch-shard-[0-9]+/[0-9]+|rdmolReactionsCatch|rdmolReactionIOCatch|${V1_TESTS// /|})$"
+        run: ctest --test-dir build --output-on-failure --no-tests=error --parallel "$(nproc)" -R "^(rdmolCatch|rdmolConversionCatch|rdmolOpsCatch-shard-[0-9]+/[0-9]+|rdmolCanonCatch|rdmolStereoCatch|rdmolQueriesCatch|rdmolPicklesCatch|molLockCatch|rdmolSubgraphsCatch|rdmolFingerprintsCatch|rdmolCIPLabelerCatch|rdmolSmilesWriteCatch-shard-[0-9]+/[0-9]+|rdmolCXSmilesWriteCatch-shard-[0-9]+/[0-9]+|rdmolSmartsWriteCatch-shard-[0-9]+/[0-9]+|rdmolMolFileWriteCatch-shard-[0-9]+/[0-9]+|rdmolSubstructCatch|rdmolGenericGroupsCatch|rdmolDescriptorsCatch-shard-[0-9]+/[0-9]+|rdmolReactionsCatch|rdmolReactionIOCatch|rdmolDepictorCatch|${V1_TESTS// /|})$"
 
   # Runs the v2 test cases that start threads under ThreadSanitizer, which
   # reports any write that races with their reads. A case that stays on one
@@ -162,7 +163,7 @@ jobs:
         rdmolCIPLabelerCatch rdmolCanonCatch rdmolStereoCatch rdmolSmilesWriteCatch
         rdmolSmartsWriteCatch rdmolMolFileWriteCatch rdmolSubstructCatch
         rdmolPicklesCatch molLockCatch rdmolDescriptorsCatch
-        rdmolReactionsCatch rdmolReactionIOCatch
+        rdmolReactionsCatch rdmolReactionIOCatch rdmolDepictorCatch
     steps:
       - uses: actions/checkout@v7
       - name: Check that THREADED_TESTS lists every suite with [threads] cases
