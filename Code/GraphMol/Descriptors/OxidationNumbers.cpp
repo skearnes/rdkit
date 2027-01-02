@@ -15,14 +15,20 @@
 // and therefore also subject to the MIT licence as detailed at
 // https://github.com/syngenta/linchemin/blob/f44fda38e856eaa876483c94284ee6788d2c27f4/LICENSE
 
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/Descriptors/OxidationNumbers.h>
+
+#include <utility>
+#include <vector>
 
 namespace RDKit {
 namespace Descriptors {
 
 namespace {
-int calcOxidationNumberByEN(const Atom *atom) {
+template <class Mol>
+int calcOxidationNumberByEN(const Shared::AtomHandle<Mol> atom) {
   const static std::map<int, float> pauling_en_map = {
       {1, 2.2},   {3, 0.98},  {4, 1.57},  {5, 2.04},  {6, 2.55},  {7, 3.04},
       {8, 3.44},  {9, 3.98},  {11, 0.93}, {12, 1.31}, {13, 1.61}, {14, 1.9},
@@ -93,8 +99,22 @@ void calcOxidationNumbers(const ROMol &mol) {
   RDKit::MolOps::Kekulize(molCp);
   for (const auto &atom : mol.atoms()) {
     auto cpAtom = molCp.getAtomWithIdx(atom->getIdx());
-    int oxNum = calcOxidationNumberByEN(cpAtom);
+    int oxNum =
+        calcOxidationNumberByEN(Shared::AtomHandle<const ROMol>(molCp, cpAtom));
     atom->setProp<int>(common_properties::OxidationNumber, oxNum);
+  }
+}
+
+void calcOxidationNumbers(RDMol &mol) {
+  RDMol molCp(mol);
+  MolOps::Kekulize(molCp);
+  std::vector<int> oxNums;
+  oxNums.reserve(mol.getNumAtoms());
+  for (const auto atom : Shared::MolHandle(std::as_const(molCp)).atoms()) {
+    oxNums.push_back(calcOxidationNumberByEN(atom));
+  }
+  for (unsigned int i = 0; i < oxNums.size(); ++i) {
+    mol.setSingleAtomProp(common_properties::OxidationNumber, i, oxNums[i]);
   }
 }
 

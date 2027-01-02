@@ -15,6 +15,7 @@
 
 namespace RDKit {
 class ROMol;
+class RDMol;
 RDKIT_PARTIALCHARGES_EXPORT void computeGasteigerCharges(
     const ROMol *mol, int nIter = 12, bool throwOnParamFailure = false);
 RDKIT_PARTIALCHARGES_EXPORT void computeGasteigerCharges(
@@ -22,6 +23,15 @@ RDKIT_PARTIALCHARGES_EXPORT void computeGasteigerCharges(
 RDKIT_PARTIALCHARGES_EXPORT void computeGasteigerCharges(
     const ROMol &mol, std::vector<double> &charges, int nIter = 12,
     bool throwOnParamFailure = false);
+
+//! Calculates the charges and stores them on the atoms.
+RDKIT_PARTIALCHARGES_EXPORT void computeGasteigerCharges(
+    RDMol &mol, int nIter = 12, bool throwOnParamFailure = false);
+//! Calculates the charges and stores nothing on the molecule. \c hCharges, if
+//! not null, receives the total charge of each atom's implicit hydrogens.
+RDKIT_PARTIALCHARGES_EXPORT void computeGasteigerCharges(
+    const RDMol &mol, std::vector<double> &charges, int nIter = 12,
+    bool throwOnParamFailure = false, std::vector<double> *hCharges = nullptr);
 }  // namespace RDKit
 
 #endif
