@@ -2290,6 +2290,22 @@ TEST_CASE("Molecules without a core match ROMol's") {
   }
 }
 
+TEST_CASE("Replacing a core keeps the stereo groups of the sidechains") {
+  const std::unique_ptr<ROMol> mol(
+      SmilesToMol("c1ccccc1C[C@H](F)[C@@H](O)Cl |&1:7,o2:9|"));
+  const std::unique_ptr<ROMol> core(SmartsToMol("c1ccccc1"));
+  REQUIRE(mol);
+  REQUIRE(core);
+  const std::string expected =
+      MolToCXSmiles(*"C([C@H](F)[C@@H](O)Cl)[1*] |&1:1,o2:3|"_smiles);
+  const std::unique_ptr<ROMol> res(replaceCore(*mol, *core));
+  REQUIRE(res);
+  CHECK(MolToCXSmiles(*res) == expected);
+  const auto rdres = replaceCore(toRDMol(*mol), toRDMol(*core));
+  REQUIRE(rdres);
+  CHECK(MolToCXSmiles(*rdres) == expected);
+}
+
 TEST_CASE("Murcko scaffolds match ROMol's") {
   UseLegacyStereoPerceptionFixture useLegacy(false);
   for (const auto &[name, mol] : transformationInputs()) {
