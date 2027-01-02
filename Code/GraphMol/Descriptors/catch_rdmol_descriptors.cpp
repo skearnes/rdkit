@@ -277,8 +277,7 @@ TEST_CASE("Descriptors of an RDMol find what it has not stored") {
       const auto mol = v2::SmilesParse::MolFromSmiles(smiles);
       REQUIRE(mol);
       RDMol rdmol = toRDMol(*mol);
-      MolOps::fastFindRings(rdmol);
-      REQUIRE(!rdmol.getRingInfo().isSssrOrBetter());
+      rdmol.getRingInfo().reset();
       const auto before = pickled(rdmol);
       std::vector<unsigned int> atoms;
       std::vector<unsigned int> expected;
@@ -297,6 +296,9 @@ TEST_CASE("Descriptors of an RDMol find what it has not stored") {
     const auto mol = v2::SmilesParse::MolFromSmiles("C[C@H](F)C(Cl)Br", params);
     REQUIRE(mol);
     MolOps::sanitizeMol(*mol);
+    for (auto atom : mol->atoms()) {
+      atom->clearProp(common_properties::_ChiralityPossible);
+    }
     const RDMol rdmol = toRDMol(*mol);
     REQUIRE(!rdmol.getIsStereochemDone());
     CHECK(numAtomStereoCenters(rdmol) == 2);
