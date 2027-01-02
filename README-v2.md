@@ -14,7 +14,7 @@ The `rdkit-v2` branch of [skearnes/rdkit](https://github.com/skearnes/rdkit) mov
 
 v1's molecule, `ROMol` (and `RWMol`), is a graph of `Atom` and `Bond` objects. v2's, `RDMol`, holds the same chemistry in flat arrays addressed by atom and bond index. The branch ports v1's algorithms to `RDMol` one at a time (skearnes/rdkit#14), working toward v1 itself adopting `RDMol`.
 
-- **One body per algorithm.** v1 and v2 run the same code: a template over the molecule type in v1's own source file, built for both types, with an overload for `RDMol` in v1's header. [README-shared.md](README-shared.md) describes the design.
+- **One body per algorithm.** v1 and v2 run the same code: a template over the molecule type in v1's own source file, built for both types, with an overload for `RDMol` in v1's header. [README-shared.md](README-shared.md) describes the design, and when an algorithm gets an `RDMol`-only version instead.
 - **v2 runs on the `RDMol` itself.** v2 code never converts an `RDMol` to run v1 code on it.
 - **v2 changes two rules.** Each atom holds one implicit-hydrogen count ([Hydrogens](#hydrogens)), and `const` methods are safe to call from several threads at once ([Threads](#threads)).
 - **v2 has no legacy modes.** Where v1 keeps a legacy code path behind a global switch, such as `Chirality::setUseLegacyStereoPerception` or `MolOps::setUseLegacyRingFinding`, v2 ports only the path that v1 runs with the switch off, and never reads the switch.
