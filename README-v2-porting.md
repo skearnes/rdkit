@@ -402,4 +402,4 @@ v1's MolOps functions hold the GIL. v2's release it: calls that only read a mole
 
 ## Not bound yet
 
-Convert with `ToV1()` for conformers' properties, reading formats other than SMILES, SMARTS, mol blocks, and SD files, building queries and writing them as mol blocks, and everything else outside the functions above.
+Convert with `ToV1()` for conformers' properties, reading formats other than SMILES, SMARTS, mol blocks, and SD files, building queries, and everything else outside the functions above.

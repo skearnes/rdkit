@@ -27,8 +27,18 @@
 #include <string>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace RDKit {
+
+//! Whether the atom's query is a list of elements, as in the SMARTS [C,N] and
+//! [!C;!N]. False for an atom without a query.
+RDKIT_GRAPHMOL_EXPORT bool isAtomListQuery(const RDMol &mol,
+                                           unsigned int atomIdx);
+//! Appends to \c vals the atomic numbers in \c q, the query of an atom that
+//! isAtomListQuery accepts.
+RDKIT_GRAPHMOL_EXPORT void getAtomListQueryVals(const RDMol::QUERYATOM_QUERY *q,
+                                                std::vector<int> &vals);
 
 namespace detail {
 //! Gives \c copy the negation, description, and type label of \c query.
