@@ -23,9 +23,11 @@
 #include <GraphMol/SanitException.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
+#include <GraphMol/Substruct/SubstructUtils.h>
 #include <GraphMol/rdmol_test_molecules.h>
 #include <RDGeneral/Exceptions.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 #include <functional>
@@ -456,6 +458,33 @@ TEST_CASE("The templates for one match and all matches take an RDMol") {
   CHECK(match == MatchVectType{{0, 0}});
   std::vector<MatchVectType> matches;
   CHECK(SubstructMatch(*mol, *query, matches) == 2);
+}
+
+TEST_CASE("The most substituted matches of a core are ROMol's") {
+  const auto core = smarts("[*:1]c1cc([*:2])ccc1[*:3]");
+  for (const auto &[smiles, numHydrogens] :
+       std::vector<std::pair<std::string, int>>{
+           {"c1ccc(-c2ccc(-c3ccccc3)c(-c3ccccc3)c2)cc1", 0},
+           {"c1ccc(-c2ccccc2-c2ccccc2)cc1", 1},
+           {"c1ccccc1", 3}}) {
+    CAPTURE(smiles);
+    const auto mol = MolFromSmiles(smiles);
+    REQUIRE(mol);
+    MolOps::addHs(*mol);
+    const auto rdMol = toRDMol(*mol);
+    const auto matches = SubstructMatch(rdMol, core.rdmol);
+    const auto &best = getMostSubstitutedCoreMatch(rdMol, core.rdmol, matches);
+    CHECK(best == getMostSubstitutedCoreMatch(*mol, *core.romol, matches));
+    CHECK(std::ranges::count_if(best, [&](const auto &pair) {
+            return core.romol->getAtomWithIdx(pair.first)->getAtomicNum() ==
+                       0 &&
+                   mol->getAtomWithIdx(pair.second)->getAtomicNum() == 1;
+          }) == numHydrogens);
+    CHECK(sortMatchesByDegreeOfCoreSubstitution(rdMol, core.rdmol, matches) ==
+          sortMatchesByDegreeOfCoreSubstitution(*mol, *core.romol, matches));
+    CHECK_THROWS_AS(getMostSubstitutedCoreMatch(rdMol, core.rdmol, {}),
+                    Invar::Invariant);
+  }
 }
 
 TEST_CASE("Empty molecules have no matches") {

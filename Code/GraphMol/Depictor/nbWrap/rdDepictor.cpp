@@ -563,10 +563,11 @@ adjustMolBlockWedging is True)DOC")
   forceRDKit -    (optional) use RDKit to generate coordinates even if
                   preferCoordGen is set to true)DOC");
 
-  m.def(
-      "StraightenDepiction", RDDepict::straightenDepiction,
-      "mol"_a, "confId"_a = -1, "minimizeRotation"_a = false,
-      R"DOC(Rotate the 2D depiction such that the majority of bonds have a
+  m.def("StraightenDepiction",
+        static_cast<void (*)(RDKit::ROMol &, int, bool)>(
+            &RDDepict::straightenDepiction),
+        "mol"_a, "confId"_a = -1, "minimizeRotation"_a = false,
+        R"DOC(Rotate the 2D depiction such that the majority of bonds have a
   30-degree angle with the X axis.
   ARGUMENTS:
 
@@ -580,10 +581,11 @@ adjustMolBlockWedging is True)DOC")
                      with the goal of altering the initial orientation as
                      little as possible .)DOC");
 
-  m.def(
-      "NormalizeDepiction", RDDepict::normalizeDepiction,
-      "mol"_a, "confId"_a = -1, "canonicalize"_a = 1, "scaleFactor"_a = -1.,
-      R"DOC(Normalizes the 2D depiction.
+  m.def("NormalizeDepiction",
+        static_cast<double (*)(RDKit::ROMol &, int, int, double)>(
+            &RDDepict::normalizeDepiction),
+        "mol"_a, "confId"_a = -1, "canonicalize"_a = 1, "scaleFactor"_a = -1.,
+        R"DOC(Normalizes the 2D depiction.
 If canonicalize is != 0, the depiction is subjected to a canonical
 transformation such that its main axis is aligned along the X axis
 (canonicalize >0, the default) or the Y axis (canonicalize <0).

@@ -296,6 +296,11 @@ RDKIT_DEPICTOR_EXPORT void generateDepictionMatching2DStructure(
     RDKit::ROMol &mol, const RDKit::ROMol &reference,
     const RDKit::MatchVectType &refMatchVect, int confId = -1,
     const ConstrainedDepictionParams &params = ConstrainedDepictionParams());
+//! \overload
+RDKIT_DEPICTOR_EXPORT void generateDepictionMatching2DStructure(
+    RDKit::RDMol &mol, const RDKit::RDMol &reference,
+    const RDKit::MatchVectType &refMatchVect, int confId = -1,
+    const ConstrainedDepictionParams &params = ConstrainedDepictionParams());
 
 //! \brief Overload
 /*!
@@ -314,6 +319,10 @@ RDKIT_DEPICTOR_EXPORT void generateDepictionMatching2DStructure(
 */
 RDKIT_DEPICTOR_EXPORT void generateDepictionMatching2DStructure(
     RDKit::ROMol &mol, const RDKit::ROMol &reference,
+    const RDKit::MatchVectType &refMatchVect, int confId, bool forceRDKit);
+//! For an RDMol, \c forceRDKit has no effect.
+RDKIT_DEPICTOR_EXPORT void generateDepictionMatching2DStructure(
+    RDKit::RDMol &mol, const RDKit::RDMol &reference,
     const RDKit::MatchVectType &refMatchVect, int confId, bool forceRDKit);
 
 //! \brief Compute 2D coordinates constrained to a reference;
@@ -371,6 +380,11 @@ RDKIT_DEPICTOR_EXPORT RDKit::MatchVectType generateDepictionMatching2DStructure(
     const RDKit::ROMol *referencePattern =
         static_cast<const RDKit::ROMol *>(nullptr),
     const ConstrainedDepictionParams &params = ConstrainedDepictionParams());
+//! \overload
+RDKIT_DEPICTOR_EXPORT RDKit::MatchVectType generateDepictionMatching2DStructure(
+    RDKit::RDMol &mol, const RDKit::RDMol &reference, int confId = -1,
+    const RDKit::RDMol *referencePattern = nullptr,
+    const ConstrainedDepictionParams &params = ConstrainedDepictionParams());
 
 //! \brief Compute 2D coordinates where a piece of the molecule is
 ///  constrained to have the same coordinates as a reference.
@@ -411,6 +425,11 @@ RDKIT_DEPICTOR_EXPORT RDKit::MatchVectType generateDepictionMatching2DStructure(
     RDKit::ROMol &mol, const RDKit::ROMol &reference, int confId,
     const RDKit::ROMol *referencePattern, bool acceptFailure,
     bool forceRDKit = false, bool allowOptionalAttachments = false);
+//! For an RDMol, \c forceRDKit has no effect.
+RDKIT_DEPICTOR_EXPORT RDKit::MatchVectType generateDepictionMatching2DStructure(
+    RDKit::RDMol &mol, const RDKit::RDMol &reference, int confId,
+    const RDKit::RDMol *referencePattern, bool acceptFailure,
+    bool forceRDKit = false, bool allowOptionalAttachments = false);
 
 //! \brief Generate a 2D depiction for a molecule where all or part of
 ///  it mimics the coordinates of a 3D reference structure.
@@ -440,6 +459,11 @@ RDKIT_DEPICTOR_EXPORT void generateDepictionMatching3DStructure(
     RDKit::ROMol &mol, const RDKit::ROMol &reference, int confId = -1,
     RDKit::ROMol *referencePattern = nullptr, bool acceptFailure = false,
     bool forceRDKit = false);
+//! For an RDMol, \c forceRDKit has no effect.
+RDKIT_DEPICTOR_EXPORT void generateDepictionMatching3DStructure(
+    RDKit::RDMol &mol, const RDKit::RDMol &reference, int confId = -1,
+    const RDKit::RDMol *referencePattern = nullptr, bool acceptFailure = false,
+    bool forceRDKit = false);
 
 //! \brief Rotate the 2D depiction such that the majority of bonds have an
 //! angle with the X axis which is a multiple of 30 degrees.
@@ -457,6 +481,10 @@ RDKIT_DEPICTOR_EXPORT void generateDepictionMatching3DStructure(
 */
 
 RDKIT_DEPICTOR_EXPORT void straightenDepiction(RDKit::ROMol &mol,
+                                               int confId = -1,
+                                               bool minimizeRotation = false);
+//! \overload
+RDKIT_DEPICTOR_EXPORT void straightenDepiction(RDKit::RDMol &mol,
                                                int confId = -1,
                                                bool minimizeRotation = false);
 
@@ -487,6 +515,11 @@ RDKIT_DEPICTOR_EXPORT void straightenDepiction(RDKit::ROMol &mol,
 */
 
 RDKIT_DEPICTOR_EXPORT double normalizeDepiction(RDKit::ROMol &mol,
+                                                int confId = -1,
+                                                int canonicalize = 1,
+                                                double scaleFactor = -1.0);
+//! \overload
+RDKIT_DEPICTOR_EXPORT double normalizeDepiction(RDKit::RDMol &mol,
                                                 int confId = -1,
                                                 int canonicalize = 1,
                                                 double scaleFactor = -1.0);

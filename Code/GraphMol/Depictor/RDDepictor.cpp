@@ -24,6 +24,7 @@
 #include <GraphMol/MolAccess.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/RDMolAccess.h>
+#include <GraphMol/RDMolConformer.h>
 #include <GraphMol/Rings.h>
 #include <GraphMol/QueryAtom.h>
 #include <Geometry/point.h>
@@ -36,6 +37,8 @@
 #include <boost/dynamic_bitset.hpp>
 #include <algorithm>
 #include <limits>
+#include <type_traits>
+#include <utility>
 
 namespace RDDepict {
 using RDKit::Shared::AtomHandle;
@@ -793,13 +796,36 @@ unsigned int compute2DCoordsMimicDistMat(
 }
 
 namespace {
-void removeAllConformersButOne(RDKit::ROMol &mol, int confId) {
+//! \name A conformer of either type of molecule
+//! @{
+const RDKit::Conformer &conformerOf(const RDKit::ROMol &mol, int confId) {
+  return mol.getConformer(confId);
+}
+RDKit::Conformer &conformerOf(RDKit::ROMol &mol, int confId) {
+  return mol.getConformer(confId);
+}
+template <class Mol>
+  requires std::is_same_v<std::remove_const_t<Mol>, RDKit::RDMol>
+RDKit::RDMolConformer<Mol> conformerOf(Mol &mol, int confId) {
+  return RDKit::RDMolConformer(mol, confId);
+}
+void setConformerId(RDKit::ROMol &mol, unsigned int confId) {
+  mol.getConformer().setId(confId);
+}
+void setConformerId(RDKit::RDMol &mol, unsigned int confId) {
+  mol.setConformerId(0, confId);
+}
+//! @}
+
+template <class Mol>
+void removeAllConformersButOne(Mol &mol, int confId) {
+  const MolHandle molecule(mol);
   std::vector<int> conformerIndicesToRemove;
-  for (auto confIt = mol.beginConformers(); confIt != mol.endConformers();
-       ++confIt) {
+  for (auto confIt = molecule.beginConformers();
+       confIt != molecule.endConformers(); ++confIt) {
     int i = (*confIt)->getId();
     if ((confId != -1 && i == confId) ||
-        (confId == -1 && confIt == mol.beginConformers())) {
+        (confId == -1 && confIt == molecule.beginConformers())) {
       continue;
     }
     conformerIndicesToRemove.push_back(i);
@@ -808,18 +834,17 @@ void removeAllConformersButOne(RDKit::ROMol &mol, int confId) {
     mol.removeConformer(i);
   }
   CHECK_INVARIANT(mol.getNumConformers() == 1, "");
-  mol.getConformer().setId(0);
+  setConformerId(mol, 0);
 }
-}  // namespace
 
 //! \brief Compute 2D coordinates where a piece of the molecule is
 ///  hard or soft-constrained to have the same coordinates as a reference.
 ///  Correspondences between reference and molecule atom indices
 ///  are determined by refMatchVect.
-void generateDepictionMatching2DStructure(
-    RDKit::ROMol &mol, const RDKit::ROMol &reference,
-    const RDKit::MatchVectType &refMatchVect, int confId,
-    const ConstrainedDepictionParams &p) {
+template <class Mol>
+void generateDepictionMatching2DStructureImpl(
+    Mol &mol, const Mol &reference, const RDKit::MatchVectType &refMatchVect,
+    int confId, const ConstrainedDepictionParams &p) {
   if (refMatchVect.size() > reference.getNumAtoms()) {
     throw DepictException(
         "When a refMatchVect is provided, it must have size "
@@ -849,7 +874,7 @@ void generateDepictionMatching2DStructure(
         [](auto &pair) { return std::make_pair(pair.second, pair.first); });
     RDKit::MolAlign::getAlignmentTransform(mol, reference, trans,
                                            p.existingConfId, confId, &atomMap);
-    MolTransforms::transformConformer(mol.getConformer(p.existingConfId),
+    MolTransforms::transformConformer(conformerOf(mol, p.existingConfId),
                                       trans);
     removeAllConformersButOne(mol, p.existingConfId);
     if (!shouldClearWedgingInfo) {
@@ -857,7 +882,7 @@ void generateDepictionMatching2DStructure(
     }
   } else {
     RDGeom::INT_POINT2D_MAP coordMap;
-    const RDKit::Conformer &refConf = reference.getConformer(confId);
+    const auto &refConf = conformerOf(reference, confId);
     for (const auto &mv : refMatchVect) {
       const auto &pt3 = refConf.getAtomPos(mv.first);
       coordMap[mv.second] = RDGeom::Point2D(pt3.x, pt3.y);
@@ -881,9 +906,8 @@ void generateDepictionMatching2DStructure(
         // if any of the bonds that have wedging information from the molblock
         // has at least one atom which is not part of the scaffold, we cannot
         // preserve wedging information
-        auto molBonds = mol.bonds();
-        shouldClearWedgingInfo = std::any_of(
-            molBonds.begin(), molBonds.end(),
+        shouldClearWedgingInfo = std::ranges::any_of(
+            MolHandle(std::as_const(mol)).bonds(),
             [&molMatchingIndices](const auto b) {
               return (
                   (b->hasProp(RDKit::common_properties::_MolFileBondStereo) ||
@@ -895,12 +919,15 @@ void generateDepictionMatching2DStructure(
       if (!shouldClearWedgingInfo) {
         // check that scaffold coordinates have not changed, which may
         // happen when using CoordGen
-        const auto &molPos = mol.getConformer(newConfId).getPositions();
-        const auto &refPos = refConf.getPositions();
+        // (mol can be its own reference, and the new conformer then
+        // invalidates an RDMol's refConf)
+        const auto &molConf = conformerOf(std::as_const(mol), newConfId);
+        const auto &currentRefConf = conformerOf(reference, confId);
         shouldClearWedgingInfo = std::any_of(
             refMatchVect.begin(), refMatchVect.end(),
-            [&molPos, &refPos, MSD_THRESHOLD](const auto &pair) {
-              return (molPos.at(pair.second) - refPos.at(pair.first))
+            [&molConf, &currentRefConf, MSD_THRESHOLD](const auto &pair) {
+              return (molConf.getAtomPos(pair.second) -
+                      currentRefConf.getAtomPos(pair.first))
                          .lengthSq() > MSD_THRESHOLD;
             });
       }
@@ -933,6 +960,22 @@ void generateDepictionMatching2DStructure(
     invertWedgingIfMolHasFlipped(mol, trans);
   }
 }
+}  // namespace
+
+void generateDepictionMatching2DStructure(
+    RDKit::ROMol &mol, const RDKit::ROMol &reference,
+    const RDKit::MatchVectType &refMatchVect, int confId,
+    const ConstrainedDepictionParams &p) {
+  generateDepictionMatching2DStructureImpl(mol, reference, refMatchVect, confId,
+                                           p);
+}
+void generateDepictionMatching2DStructure(
+    RDKit::RDMol &mol, const RDKit::RDMol &reference,
+    const RDKit::MatchVectType &refMatchVect, int confId,
+    const ConstrainedDepictionParams &p) {
+  generateDepictionMatching2DStructureImpl(mol, reference, refMatchVect, confId,
+                                           p);
+}
 
 // Overload
 void generateDepictionMatching2DStructure(
@@ -942,19 +985,27 @@ void generateDepictionMatching2DStructure(
   p.forceRDKit = forceRDKit;
   generateDepictionMatching2DStructure(mol, reference, refMatchVect, confId, p);
 }
+void generateDepictionMatching2DStructure(
+    RDKit::RDMol &mol, const RDKit::RDMol &reference,
+    const RDKit::MatchVectType &refMatchVect, int confId, bool) {
+  generateDepictionMatching2DStructure(mol, reference, refMatchVect, confId);
+}
 
+namespace {
 //! \brief Compute 2D coordinates where a piece of the molecule is
 ///  hard or soft-constrained to have the same coordinates as a reference.
-RDKit::MatchVectType generateDepictionMatching2DStructure(
-    RDKit::ROMol &mol, const RDKit::ROMol &reference, int confId,
-    const RDKit::ROMol *referencePattern,
+template <class Mol>
+RDKit::MatchVectType generateDepictionMatching2DStructureImpl(
+    Mol &mol, const Mol &reference, int confId, const Mol *referencePattern,
     const ConstrainedDepictionParams &params) {
+  using EditableMol =
+      std::conditional_t<std::is_same_v<Mol, RDKit::ROMol>, RDKit::RWMol, Mol>;
   // reference with added Hs
-  std::unique_ptr<RDKit::RWMol> referenceHs;
+  std::unique_ptr<EditableMol> referenceHs;
   // mol with added Hs
-  std::unique_ptr<RDKit::RWMol> molHs;
+  std::unique_ptr<EditableMol> molHs;
   // query with adjusted dummies and bond orders
-  std::unique_ptr<RDKit::RWMol> queryAdj;
+  std::unique_ptr<EditableMol> queryAdj;
   // MatchVectType mapping reference atom indices to mol atom indices
   RDKit::MatchVectType matchVect;
   // holds multiple matches between reference atom indices
@@ -967,35 +1018,34 @@ RDKit::MatchVectType generateDepictionMatching2DStructure(
   // and referencePattern atom indices
   auto &bestPatternToRefMatch = patternToRefMatch;
   // reference to referencePattern (if non-null) or reference
-  const RDKit::ROMol &query =
-      (referencePattern ? *referencePattern : reference);
+  const Mol &query = (referencePattern ? *referencePattern : reference);
   // mapping of referencePattern atom indices to reference atom indices
   std::vector<int> patternToRefMapping(query.getNumAtoms(), -1);
   // reference to mol or, if allowRGroups is true, molHs
-  const RDKit::ROMol *prbMol = &mol;
+  const Mol *prbMol = &mol;
   // reference to query or, if allowRGroups is true, queryAdj
-  const RDKit::ROMol *refMol = &query;
+  const Mol *refMol = &query;
   // local copy of ConstrainedDepictionParams
   ConstrainedDepictionParams p(params);
   // we do not need the allowRGroups logic if there are no
   // terminal dummy atoms
   p.allowRGroups = p.allowRGroups && hasTerminalRGroupOrQueryHydrogen(query);
-  std::unique_ptr<RDKit::ROMol> reducedQuery;
+  std::unique_ptr<Mol> reducedQuery;
   if (p.allowRGroups) {
-    molHs.reset(new RDKit::RWMol(mol));
+    molHs.reset(new EditableMol(mol));
     RDKit::MolOps::addHs(*molHs);
-    queryAdj.reset(new RDKit::RWMol(query));
+    queryAdj.reset(new EditableMol(query));
     reducedQuery = prepareTemplateForRGroups(*queryAdj);
-    prbMol = static_cast<const RDKit::ROMol *>(molHs.get());
+    prbMol = static_cast<const Mol *>(molHs.get());
     refMol = reducedQuery ? reducedQuery.get()
-                          : static_cast<const RDKit::ROMol *>(queryAdj.get());
+                          : static_cast<const Mol *>(queryAdj.get());
   }
   if (referencePattern) {
     // if referencePattern has more atoms than reference and allowRGroups
     // is true, then add Hs to reference and find the mapping that maps the
     // largest number of heavy atoms to referencePattern
     if (p.allowRGroups) {
-      referenceHs.reset(new RDKit::RWMol(reference));
+      referenceHs.reset(new EditableMol(reference));
       RDKit::MolOps::addHs(*referenceHs);
       CHECK_INVARIANT(queryAdj, "");
       patternToRefMatches = RDKit::SubstructMatch(*referenceHs, *refMol);
@@ -1054,7 +1104,8 @@ RDKit::MatchVectType generateDepictionMatching2DStructure(
           RDKit::MatchVectType prunedMatch;
           prunedMatch.reserve(match.size());
           for (const auto &pair : match) {
-            const auto refAtom = queryAdj->getAtomWithIdx(pair.first);
+            const auto refAtom =
+                MolHandle(std::as_const(*queryAdj)).getAtomWithIdx(pair.first);
             if (isAtomTerminalRGroupOrQueryHydrogen(refAtom)) {
               // skip the match if it is an added H
               if (pair.second >= numMolAtoms) {
@@ -1117,7 +1168,7 @@ RDKit::MatchVectType generateDepictionMatching2DStructure(
       // swap again as we want to return (reference atom idx, mol atom idx)
       std::for_each(matchVect.begin(), matchVect.end(),
                     [](auto &pair) { std::swap(pair.first, pair.second); });
-      MolTransforms::transformConformer(mol.getConformer(p.existingConfId),
+      MolTransforms::transformConformer(conformerOf(mol, p.existingConfId),
                                         trans);
       removeAllConformersButOne(mol, p.existingConfId);
       if (p.adjustMolBlockWedging) {
@@ -1168,6 +1219,22 @@ RDKit::MatchVectType generateDepictionMatching2DStructure(
   }
   return matchVect;
 }
+}  // namespace
+
+RDKit::MatchVectType generateDepictionMatching2DStructure(
+    RDKit::ROMol &mol, const RDKit::ROMol &reference, int confId,
+    const RDKit::ROMol *referencePattern,
+    const ConstrainedDepictionParams &params) {
+  return generateDepictionMatching2DStructureImpl(mol, reference, confId,
+                                                  referencePattern, params);
+}
+RDKit::MatchVectType generateDepictionMatching2DStructure(
+    RDKit::RDMol &mol, const RDKit::RDMol &reference, int confId,
+    const RDKit::RDMol *referencePattern,
+    const ConstrainedDepictionParams &params) {
+  return generateDepictionMatching2DStructureImpl(mol, reference, confId,
+                                                  referencePattern, params);
+}
 
 // Overload
 RDKit::MatchVectType generateDepictionMatching2DStructure(
@@ -1181,14 +1248,26 @@ RDKit::MatchVectType generateDepictionMatching2DStructure(
   return generateDepictionMatching2DStructure(mol, reference, confId,
                                               referencePattern, p);
 }
+RDKit::MatchVectType generateDepictionMatching2DStructure(
+    RDKit::RDMol &mol, const RDKit::RDMol &reference, int confId,
+    const RDKit::RDMol *referencePattern, bool acceptFailure, bool,
+    bool allowOptionalAttachments) {
+  ConstrainedDepictionParams p;
+  p.acceptFailure = acceptFailure;
+  p.allowRGroups = allowOptionalAttachments;
+  return generateDepictionMatching2DStructure(mol, reference, confId,
+                                              referencePattern, p);
+}
 
+namespace {
 //! \brief Generate a 2D depiction for a molecule where all or part of
 //   it mimics the coordinates of a 3D reference structure.
-void generateDepictionMatching3DStructure(RDKit::ROMol &mol,
-                                          const RDKit::ROMol &reference,
-                                          int confId,
-                                          RDKit::ROMol *referencePattern,
-                                          bool acceptFailure, bool forceRDKit) {
+template <class Mol>
+void generateDepictionMatching3DStructureImpl(Mol &mol, const Mol &reference,
+                                              int confId,
+                                              const Mol *referencePattern,
+                                              bool acceptFailure,
+                                              bool forceRDKit) {
   auto num_ats = mol.getNumAtoms();
   if (!referencePattern && reference.getNumAtoms() < num_ats) {
     if (acceptFailure) {
@@ -1224,7 +1303,7 @@ void generateDepictionMatching3DStructure(RDKit::ROMol &mol,
     }
   }
 
-  const RDKit::Conformer &conf = reference.getConformer(confId);
+  const auto &conf = conformerOf(reference, confId);
   // the distance matrix is a triangular representation
   DOUBLE_SMART_PTR dmat(new double[num_ats * (num_ats - 1) / 2]);
   // negative distances are ignored, so initialise to -1.0 so subset by
@@ -1247,8 +1326,28 @@ void generateDepictionMatching3DStructure(RDKit::ROMol &mol,
   compute2DCoordsMimicDistMat(mol, &dmat, false, true, 0.5, 3, 100, 25, true,
                               forceRDKit);
 }
+}  // namespace
 
-void straightenDepiction(RDKit::ROMol &mol, int confId, bool minimizeRotation) {
+void generateDepictionMatching3DStructure(RDKit::ROMol &mol,
+                                          const RDKit::ROMol &reference,
+                                          int confId,
+                                          RDKit::ROMol *referencePattern,
+                                          bool acceptFailure, bool forceRDKit) {
+  generateDepictionMatching3DStructureImpl<RDKit::ROMol>(
+      mol, reference, confId, referencePattern, acceptFailure, forceRDKit);
+}
+void generateDepictionMatching3DStructure(RDKit::RDMol &mol,
+                                          const RDKit::RDMol &reference,
+                                          int confId,
+                                          const RDKit::RDMol *referencePattern,
+                                          bool acceptFailure, bool forceRDKit) {
+  generateDepictionMatching3DStructureImpl(
+      mol, reference, confId, referencePattern, acceptFailure, forceRDKit);
+}
+
+namespace {
+template <class Mol>
+void straightenDepictionImpl(Mol &mol, int confId, bool minimizeRotation) {
   if (!mol.getNumBonds()) {
     return;
   }
@@ -1258,13 +1357,12 @@ void straightenDepiction(RDKit::ROMol &mol, int confId, bool minimizeRotation) {
   constexpr double INCR_DEG = 30.;
   constexpr double HALF_INCR_DEG = 0.5 * INCR_DEG;
   constexpr double QUARTER_INCR_DEG = 0.25 * INCR_DEG;
-  auto &conf = mol.getConformer(confId);
-  auto &pos = conf.getPositions();
+  auto &&conf = conformerOf(mol, confId);
   std::unordered_map<int, DepictorLocal::ThetaBin> thetaBins;
-  for (const auto b : mol.bonds()) {
+  for (const auto b : MolHandle(std::as_const(mol)).bonds()) {
     auto bi = b->getBeginAtomIdx();
     auto ei = b->getEndAtomIdx();
-    auto bv = pos.at(bi) - pos.at(ei);
+    auto bv = conf.getAtomPos(bi) - conf.getAtomPos(ei);
     bv.x = (bv.x < 0.) ? std::min(-ALMOST_ZERO, bv.x)
                        : std::max(ALMOST_ZERO, bv.x);
     auto theta = RAD2DEG * atan(bv.y / bv.x);
@@ -1330,19 +1428,20 @@ void straightenDepiction(RDKit::ROMol &mol, int confId, bool minimizeRotation) {
   }
 }
 
-double normalizeDepiction(RDKit::ROMol &mol, int confId, int canonicalize,
-                          double scaleFactor) {
+template <class Mol>
+double normalizeDepictionImpl(Mol &mol, int confId, int canonicalize,
+                              double scaleFactor) {
   constexpr double SCALE_FACTOR_THRESHOLD = 1.e-5;
   if (!mol.getNumBonds()) {
     return -1.;
   }
-  auto &conf = mol.getConformer(confId);
+  auto &&conf = conformerOf(mol, confId);
   if (scaleFactor < 0.0) {
     constexpr double RDKIT_BOND_LEN = 1.5;
     int mostCommonBondLengthInt = -1;
     unsigned int maxCount = 0;
     std::unordered_map<int, unsigned int> binnedBondLengths;
-    for (const auto b : mol.bonds()) {
+    for (const auto b : MolHandle(std::as_const(mol)).bonds()) {
       int bondLength =
           static_cast<int>(MolTransforms::getBondLength(
                                conf, b->getBeginAtomIdx(), b->getEndAtomIdx()) *
@@ -1367,7 +1466,8 @@ double normalizeDepiction(RDKit::ROMol &mol, int confId, int canonicalize,
   std::unique_ptr<RDGeom::Transform3D> canonTrans;
   auto ctd = MolTransforms::computeCentroid(conf);
   if (canonicalize) {
-    canonTrans.reset(MolTransforms::computeCanonicalTransform(conf, &ctd));
+    canonTrans = std::unique_ptr<RDGeom::Transform3D>(
+        MolTransforms::computeCanonicalTransform(conf, &ctd));
     if (canonicalize < 0) {
       RDGeom::Transform3D rotate90;
       rotate90.SetRotation(0., 1., RDGeom::Point3D(0., 0., 1.));
@@ -1393,5 +1493,22 @@ double normalizeDepiction(RDKit::ROMol &mol, int confId, int canonicalize,
     scaleFactor = -1.;
   }
   return scaleFactor;
+}
+}  // namespace
+
+void straightenDepiction(RDKit::ROMol &mol, int confId, bool minimizeRotation) {
+  straightenDepictionImpl(mol, confId, minimizeRotation);
+}
+void straightenDepiction(RDKit::RDMol &mol, int confId, bool minimizeRotation) {
+  straightenDepictionImpl(mol, confId, minimizeRotation);
+}
+
+double normalizeDepiction(RDKit::ROMol &mol, int confId, int canonicalize,
+                          double scaleFactor) {
+  return normalizeDepictionImpl(mol, confId, canonicalize, scaleFactor);
+}
+double normalizeDepiction(RDKit::RDMol &mol, int confId, int canonicalize,
+                          double scaleFactor) {
+  return normalizeDepictionImpl(mol, confId, canonicalize, scaleFactor);
 }
 }  // namespace RDDepict

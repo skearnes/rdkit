@@ -606,7 +606,9 @@ BOOST_PYTHON_MODULE(rdDepictor) {
                      with the goal of altering the initial orientation as\n\
                      little as possible .";
 
-  python::def("StraightenDepiction", RDDepict::straightenDepiction,
+  python::def("StraightenDepiction",
+              static_cast<void (*)(RDKit::ROMol &, int, bool)>(
+                  &RDDepict::straightenDepiction),
               (python::arg("mol"), python::arg("confId") = -1,
                python::arg("minimizeRotation") = false),
               docString.c_str());
@@ -633,7 +635,9 @@ scaleFactor  - (optional) if >0.0, the scaling factor to apply. The default\n\
 RETURNS: the applied scaling factor.";
 
   python::def(
-      "NormalizeDepiction", RDDepict::normalizeDepiction,
+      "NormalizeDepiction",
+      static_cast<double (*)(RDKit::ROMol &, int, int, double)>(
+          &RDDepict::normalizeDepiction),
       (python::arg("mol"), python::arg("confId") = -1,
        python::arg("canonicalize") = 1, python::arg("scaleFactor") = -1.),
       docString.c_str());

@@ -10,6 +10,7 @@
 #include "RDMolRecursiveMatches.h"
 #include <set>
 #include <RDGeneral/utils.h>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/RDKitQueries.h>
 
@@ -28,11 +29,12 @@ namespace detail {
 // to matches for each terminal dummy atom matching hydrogen.
 // To make the sort stable in case of ties, a fraction of 1.0
 // is added to each score based on match indices.
+template <class Mol>
 class ScoreMatchesByDegreeOfCoreSubstitution {
  public:
   typedef std::pair<unsigned int, double> IdxScorePair;
   ScoreMatchesByDegreeOfCoreSubstitution(
-      const RDKit::ROMol &mol, const RDKit::ROMol &query,
+      const Mol &mol, const Mol &query,
       const std::vector<RDKit::MatchVectType> &matches)
       : d_mol(mol),
         d_query(query),
@@ -92,8 +94,8 @@ class ScoreMatchesByDegreeOfCoreSubstitution {
     penalty += i / d_sumIndices;
     return penalty;
   }
-  const RDKit::ROMol &d_mol;
-  const RDKit::ROMol &d_query;
+  const Shared::MolHandle<const Mol> d_mol;
+  const Shared::MolHandle<const Mol> d_query;
   const std::vector<RDKit::MatchVectType> &d_matches;
   std::vector<IdxScorePair> d_matchIdxVsScore;
   double d_sumIndices;
@@ -328,6 +330,13 @@ const MatchVectType &getMostSubstitutedCoreMatch(
                                                              matches);
   return matchScorer.getMostSubstitutedCoreMatch();
 }
+const MatchVectType &getMostSubstitutedCoreMatch(
+    const RDMol &mol, const RDMol &core,
+    const std::vector<MatchVectType> &matches) {
+  detail::ScoreMatchesByDegreeOfCoreSubstitution matchScorer(mol, core,
+                                                             matches);
+  return matchScorer.getMostSubstitutedCoreMatch();
+}
 
 std::vector<MatchVectType> sortMatchesByDegreeOfCoreSubstitution(
     const ROMol &mol, const ROMol &core,
@@ -336,12 +345,30 @@ std::vector<MatchVectType> sortMatchesByDegreeOfCoreSubstitution(
                                                              matches);
   return matchScorer.sortMatchesByDegreeOfCoreSubstitution();
 }
+std::vector<MatchVectType> sortMatchesByDegreeOfCoreSubstitution(
+    const RDMol &mol, const RDMol &core,
+    const std::vector<MatchVectType> &matches) {
+  detail::ScoreMatchesByDegreeOfCoreSubstitution matchScorer(mol, core,
+                                                             matches);
+  return matchScorer.sortMatchesByDegreeOfCoreSubstitution();
+}
 
-bool isAtomTerminalRGroupOrQueryHydrogen(const Atom *atom) {
+template <class Mol>
+bool isAtomTerminalRGroupOrQueryHydrogen(const Shared::AtomHandle<Mol> &atom) {
   return (atom->getDegree() == 1 && isAtomDummy(atom)) ||
          (atom->hasQuery() &&
-          describeQuery(atom).find("AtomAtomicNum 1 = val") !=
+          detail::qhelper(atom->getQuery(), 0).find("AtomAtomicNum 1 = val") !=
               std::string::npos);
+}
+template RDKIT_SUBSTRUCTMATCH_EXPORT bool isAtomTerminalRGroupOrQueryHydrogen(
+    const Shared::AtomHandle<const ROMol> &atom);
+template RDKIT_SUBSTRUCTMATCH_EXPORT bool isAtomTerminalRGroupOrQueryHydrogen(
+    const Shared::AtomHandle<const RWMol> &atom);
+template RDKIT_SUBSTRUCTMATCH_EXPORT bool isAtomTerminalRGroupOrQueryHydrogen(
+    const Shared::AtomHandle<const RDMol> &atom);
+bool isAtomTerminalRGroupOrQueryHydrogen(const Atom *atom) {
+  return isAtomTerminalRGroupOrQueryHydrogen(
+      Shared::AtomHandle<const ROMol>(atom->getOwningMol(), atom));
 }
 
 #define PT_OPT_GET(opt) params.opt = pt.get(#opt, params.opt)
