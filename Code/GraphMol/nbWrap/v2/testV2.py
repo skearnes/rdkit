@@ -4004,6 +4004,11 @@ class TestEditing(unittest.TestCase):
             getattr(v1, method)()
             getattr(mol, method)()
             batch = not batch
+          # When v1 removes a bond's stereo atom, it clears only cis and trans.
+          for bond in v1.GetBonds():
+            if (bond.GetStereo() in (ChemV1.BondStereo.STEREOE, ChemV1.BondStereo.STEREOZ)
+                and not bond.GetStereoAtoms()):
+              bond.SetStereo(ChemV1.BondStereo.STEREONONE)
           self.assert_same_mol(v1, mol)
 
   def test_insert_mol_matches_v1(self):
