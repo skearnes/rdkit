@@ -11,8 +11,11 @@
 #ifndef RD_UFFBUILDER_H
 #define RD_UFFBUILDER_H
 
+#include <cstdint>
+#include <memory>
 #include <vector>
 #include <string>
+#include <Geometry/point.h>
 #include <boost/shared_array.hpp>
 #include <boost/scoped_ptr.hpp>
 #ifdef RDK_BUILD_THREADSAFE_SSS
@@ -28,6 +31,7 @@ class AtomicParams;
 
 namespace RDKit {
 class ROMol;
+class RDMol;
 namespace UFF {
 typedef std::vector<const ForceFields::UFF::AtomicParams *> AtomicParamVect;
 
@@ -75,6 +79,26 @@ RDKIT_FORCEFIELDHELPERS_EXPORT ForceFields::ForceField *constructForceField(
     ROMol &mol, const AtomicParamVect &params, double vdwThresh = 100.0,
     int confId = -1, bool ignoreInterfragInteractions = true);
 
+//! \name UFF force fields of an RDMol
+//! @{
+//! As for an ROMol, except that the force field works on copies of the
+//! conformer's positions.
+/*!
+  \param positions  gets the positions of the conformer. The force field refers
+                    to them, so they have to outlive it and stay where they
+                    are. RDMolConformer::setPositions() gives them back to the
+                    molecule.
+*/
+RDKIT_FORCEFIELDHELPERS_EXPORT std::unique_ptr<ForceFields::ForceField>
+constructForceField(const RDMol &mol, RDGeom::POINT3D_VECT &positions,
+                    double vdwThresh = 100.0, int confId = -1,
+                    bool ignoreInterfragInteractions = true);
+RDKIT_FORCEFIELDHELPERS_EXPORT std::unique_ptr<ForceFields::ForceField>
+constructForceField(const RDMol &mol, RDGeom::POINT3D_VECT &positions,
+                    const AtomicParamVect &params, double vdwThresh = 100.0,
+                    int confId = -1, bool ignoreInterfragInteractions = true);
+//! @}
+
 namespace Tools {
 class RDKIT_FORCEFIELDHELPERS_EXPORT DefaultTorsionBondSmarts {
  public:
@@ -105,10 +129,21 @@ RDKIT_FORCEFIELDHELPERS_EXPORT std::uint8_t getTwoBitCell(
     boost::shared_array<std::uint8_t> &res, unsigned int pos);
 RDKIT_FORCEFIELDHELPERS_EXPORT boost::shared_array<std::uint8_t>
 buildNeighborMatrix(const ROMol &mol);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT boost::shared_array<std::uint8_t>
+buildNeighborMatrix(const RDMol &mol);
 RDKIT_FORCEFIELDHELPERS_EXPORT void addBonds(const ROMol &mol,
                                              const AtomicParamVect &params,
                                              ForceFields::ForceField *field);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addBonds(const RDMol &mol,
+                                             const AtomicParamVect &params,
+                                             ForceFields::ForceField *field);
 RDKIT_FORCEFIELDHELPERS_EXPORT void addAngles(const ROMol &mol,
+                                              const AtomicParamVect &params,
+                                              ForceFields::ForceField *field);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addAngles(const RDMol &mol,
                                               const AtomicParamVect &params,
                                               ForceFields::ForceField *field);
 RDKIT_FORCEFIELDHELPERS_EXPORT void addNonbonded(
@@ -116,12 +151,27 @@ RDKIT_FORCEFIELDHELPERS_EXPORT void addNonbonded(
     ForceFields::ForceField *field,
     boost::shared_array<std::uint8_t> neighborMatrix, double vdwThresh = 100.0,
     bool ignoreInterfragInteractions = true);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addNonbonded(
+    const RDMol &mol, int confId, const AtomicParamVect &params,
+    ForceFields::ForceField *field,
+    boost::shared_array<std::uint8_t> neighborMatrix, double vdwThresh = 100.0,
+    bool ignoreInterfragInteractions = true);
 RDKIT_FORCEFIELDHELPERS_EXPORT void addTorsions(
     const ROMol &mol, const AtomicParamVect &params,
     ForceFields::ForceField *field,
     const std::string &torsionBondSmarts = DefaultTorsionBondSmarts::string());
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addTorsions(
+    const RDMol &mol, const AtomicParamVect &params,
+    ForceFields::ForceField *field,
+    const std::string &torsionBondSmarts = DefaultTorsionBondSmarts::string());
 RDKIT_FORCEFIELDHELPERS_EXPORT void addInversions(
     const ROMol &mol, const AtomicParamVect &params,
+    ForceFields::ForceField *field);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addInversions(
+    const RDMol &mol, const AtomicParamVect &params,
     ForceFields::ForceField *field);
 }  // namespace Tools
 }  // namespace UFF

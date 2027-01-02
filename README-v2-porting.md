@@ -461,6 +461,38 @@ Nothing is stored on the molecule, so `ComputePrincipalAxesAndMoments` computes 
 
 These are not in v2: Open3DALIGN (`GetO3A` and the functions around it) and `RandomTransform`.
 
+## Force fields
+
+`rdkit.V2.Chem.rdForceFieldHelpers` has v1's functions for UFF and for empty force fields, which take v1's arguments and give v1's results. v2 has no embedding, so the conformers come from v1:
+
+```pycon
+>>> from rdkit.V1.Chem import rdDistGeom
+>>> from rdkit.V2.Chem import rdForceFieldHelpers
+>>> v1_mol = ChemV1.AddHs(ChemV1.MolFromSmiles("CCO"))
+>>> rdDistGeom.EmbedMolecule(v1_mol, randomSeed=42)
+0
+>>> mol = ChemV2.Mol(v1_mol)
+>>> rdForceFieldHelpers.UFFOptimizeMolecule(mol)
+0
+>>> field = rdForceFieldHelpers.UFFGetMoleculeForceField(mol)
+>>> energy = field.CalcEnergy()
+>>> field.UFFAddDistanceConstraint(0, 2, False, 2.5, 2.6, 1000.0)
+>>> field.CalcEnergy() > energy
+True
+>>> field.Minimize()
+0
+>>> field.Positions()[:3] == tuple(mol.GetConformer().GetPositions()[0])
+True
+```
+
+These differ from v1:
+
+- The class is `rdForceFieldHelpers.ForceField`. It keeps its molecule alive, and raises `RuntimeError` once the molecule has gained or lost atoms or lost conformers.
+- It needs no `Initialize`. v1 needs it after `AddExtraPoint`, and when the conformer has moved, or `CalcEnergy` and `CalcGrad` use distances from its earlier positions (skearnes/rdkit#271).
+- `OptimizeMoleculeConfs` raises `ValueError` if the molecule has another number of atoms than the force field.
+
+These are not in v2: the functions for MMFF, apart from a force field's constraints.
+
 ## Pickling
 
 `pickle`, `ToBinary`, and the property flags work as in v1. v2 writes its own format, and neither version reads the other's, so read a v1 pickle with v1 and convert the molecule.
