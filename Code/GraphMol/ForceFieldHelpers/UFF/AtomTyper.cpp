@@ -7,7 +7,9 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/RDMolAccess.h>
 #include <ForceField/UFF/Params.h>
 #include <ForceField/UFF/Utils.h>
 #include <ForceField/UFF/BondStretch.h>
@@ -19,14 +21,17 @@
 #include "AtomTyper.h"
 
 namespace RDKit {
+using Shared::AtomHandle;
+using Shared::BondHandle;
+using Shared::MolHandle;
 namespace UFF {
 using namespace ForceFields::UFF;
 
 namespace Tools {
 // ---------------------------------------------------------------
-void addAtomChargeFlags(const Atom *atom, std::string &atomKey,
-                        bool tolerateChargeMismatch) {
-  PRECONDITION(atom, "bad atom");
+template <class Mol>
+static void addAtomChargeFlags(AtomHandle<Mol> atom, std::string &atomKey,
+                               bool tolerateChargeMismatch) {
   int totalValence = atom->getTotalValence();
   int fc = atom->getFormalCharge();
   // FIX: come up with some way of handling metals here
@@ -412,8 +417,8 @@ void addAtomChargeFlags(const Atom *atom, std::string &atomKey,
 }
 
 // ---------------------------------------------------------------
-std::string getAtomLabel(const Atom *atom) {
-  PRECONDITION(atom, "bad atom");
+template <class Mol>
+static std::string getAtomLabel(AtomHandle<Mol> atom) {
   int atNum = atom->getAtomicNum();
   std::string atomKey = atom->getSymbol();
   if (atomKey.size() == 1) {
@@ -464,8 +469,7 @@ std::string getAtomLabel(const Atom *atom) {
               break;
 
             case Atom::SP2:
-              if ((atom->getIsAromatic() ||
-                   MolOps::atomHasConjugatedBond(atom)) &&
+              if ((atom->getIsAromatic() || atom->atomHasConjugatedBond()) &&
                   (atNum == 6 || atNum == 7 || atNum == 8 || atNum == 16)) {
                 atomKey += 'R';
               } else {
@@ -498,14 +502,40 @@ std::string getAtomLabel(const Atom *atom) {
     }
   }
   // special cases by element type:
-  addAtomChargeFlags(atom, atomKey);
+  const bool tolerateChargeMismatch = true;
+  addAtomChargeFlags(atom, atomKey, tolerateChargeMismatch);
   return atomKey;
+}
+
+void addAtomChargeFlags(const Atom *atom, std::string &atomKey,
+                        bool tolerateChargeMismatch) {
+  PRECONDITION(atom, "bad atom");
+  addAtomChargeFlags(
+      AtomHandle<const ROMol>(Shared::detail::owningMolOrEmpty(atom), atom),
+      atomKey, tolerateChargeMismatch);
+}
+void addAtomChargeFlags(const RDMol &mol, unsigned int atomIdx,
+                        std::string &atomKey, bool tolerateChargeMismatch) {
+  URANGE_CHECK(atomIdx, mol.getNumAtoms());
+  addAtomChargeFlags(MolHandle(mol).getAtomWithIdx(atomIdx), atomKey,
+                     tolerateChargeMismatch);
+}
+
+std::string getAtomLabel(const Atom *atom) {
+  PRECONDITION(atom, "bad atom");
+  return getAtomLabel(
+      AtomHandle<const ROMol>(Shared::detail::owningMolOrEmpty(atom), atom));
+}
+std::string getAtomLabel(const RDMol &mol, unsigned int atomIdx) {
+  URANGE_CHECK(atomIdx, mol.getNumAtoms());
+  return getAtomLabel(MolHandle(mol).getAtomWithIdx(atomIdx));
 }
 }  // end of namespace Tools
 
+namespace {
 // ---------------------------------------------------------------
-std::pair<AtomicParamVect, bool> getAtomTypes(const ROMol &mol,
-                                              const std::string &) {
+template <class Mol>
+std::pair<AtomicParamVect, bool> getAtomTypes(MolHandle<Mol> mol) {
   bool foundAll = true;
   auto params = ParamCollection::getParams();
 
@@ -513,7 +543,7 @@ std::pair<AtomicParamVect, bool> getAtomTypes(const ROMol &mol,
   paramVect.resize(mol.getNumAtoms());
 
   for (unsigned int i = 0; i < mol.getNumAtoms(); i++) {
-    const Atom *atom = mol.getAtomWithIdx(i);
+    const auto atom = mol.getAtomWithIdx(i);
 
     // construct the atom key:
     std::string atomKey = Tools::getAtomLabel(atom);
@@ -532,16 +562,17 @@ std::pair<AtomicParamVect, bool> getAtomTypes(const ROMol &mol,
   return std::make_pair(paramVect, foundAll);
 }
 
-bool getUFFBondStretchParams(const ROMol &mol, unsigned int idx1,
+template <class Mol>
+bool getUFFBondStretchParams(MolHandle<Mol> mol, unsigned int idx1,
                              unsigned int idx2, UFFBond &uffBondStretchParams) {
   auto params = ParamCollection::getParams();
   unsigned int idx[2] = {idx1, idx2};
   AtomicParamVect paramVect(2);
   unsigned int i;
-  const Bond *bond = mol.getBondBetweenAtoms(idx1, idx2);
+  const auto bond = mol.getBondBetweenAtoms(idx1, idx2);
   bool res = bond != nullptr;
   for (i = 0; res && (i < 2); ++i) {
-    const Atom *atom = mol.getAtomWithIdx(idx[i]);
+    const auto atom = mol.getAtomWithIdx(idx[i]);
     std::string atomKey = Tools::getAtomLabel(atom);
     paramVect[i] = (*params)(atomKey);
     res = paramVect[i] != nullptr;
@@ -556,14 +587,15 @@ bool getUFFBondStretchParams(const ROMol &mol, unsigned int idx1,
   return res;
 }
 
-bool getUFFAngleBendParams(const ROMol &mol, unsigned int idx1,
+template <class Mol>
+bool getUFFAngleBendParams(MolHandle<Mol> mol, unsigned int idx1,
                            unsigned int idx2, unsigned int idx3,
                            UFFAngle &uffAngleBendParams) {
   auto params = ParamCollection::getParams();
   unsigned int idx[3] = {idx1, idx2, idx3};
   AtomicParamVect paramVect(3);
   unsigned int i;
-  const Bond *bond[2];
+  BondHandle<Mol> bond[2];
   bool res = true;
   for (i = 0; res && (i < 3); ++i) {
     if (i < 2) {
@@ -571,7 +603,7 @@ bool getUFFAngleBendParams(const ROMol &mol, unsigned int idx1,
       res = bond[i] != nullptr;
     }
     if (res) {
-      const Atom *atom = mol.getAtomWithIdx(idx[i]);
+      const auto atom = mol.getAtomWithIdx(idx[i]);
       std::string atomKey = Tools::getAtomLabel(atom);
       paramVect[i] = (*params)(atomKey);
       res = paramVect[i] != nullptr;
@@ -588,14 +620,15 @@ bool getUFFAngleBendParams(const ROMol &mol, unsigned int idx1,
   return res;
 }
 
-bool getUFFTorsionParams(const ROMol &mol, unsigned int idx1, unsigned int idx2,
-                         unsigned int idx3, unsigned int idx4,
-                         UFFTor &uffTorsionParams) {
+template <class Mol>
+bool getUFFTorsionParams(MolHandle<Mol> mol, unsigned int idx1,
+                         unsigned int idx2, unsigned int idx3,
+                         unsigned int idx4, UFFTor &uffTorsionParams) {
   auto params = ParamCollection::getParams();
   unsigned int idx[4] = {idx1, idx2, idx3, idx4};
   AtomicParamVect paramVect(2);
   unsigned int i;
-  const Bond *bond = mol.getBondBetweenAtoms(idx2, idx3);
+  const auto bond = mol.getBondBetweenAtoms(idx2, idx3);
   int atNum[2];
   Atom::HybridizationType hyb[2];
   bool res = true;
@@ -604,14 +637,14 @@ bool getUFFTorsionParams(const ROMol &mol, unsigned int idx1, unsigned int idx2,
     if (i < 3) {
       res = mol.getBondBetweenAtoms(idx[i], idx[i + 1]) != nullptr;
     }
-    const Atom *atom = mol.getAtomWithIdx(idx[i]);
+    const auto atom = mol.getAtomWithIdx(idx[i]);
     if ((i == 1) || (i == 2)) {
       unsigned int j = i - 1;
       atNum[j] = atom->getAtomicNum();
       hyb[j] = atom->getHybridization();
       std::string atomKey = Tools::getAtomLabel(atom);
       paramVect[j] = (*params)(atomKey);
-      res = paramVect[j] != nullptr;
+      res = res && paramVect[j] != nullptr;
     } else if (atom->getHybridization() == Atom::SP2) {
       hasSP2 = true;
     }
@@ -664,7 +697,8 @@ bool getUFFTorsionParams(const ROMol &mol, unsigned int idx1, unsigned int idx2,
   return res;
 }
 
-bool getUFFInversionParams(const ROMol &mol, unsigned int idx1,
+template <class Mol>
+bool getUFFInversionParams(MolHandle<Mol> mol, unsigned int idx1,
                            unsigned int idx2, unsigned int idx3,
                            unsigned int idx4, UFFInv &uffInversionParams) {
   unsigned int idx[4] = {idx1, idx2, idx3, idx4};
@@ -676,7 +710,7 @@ bool getUFFInversionParams(const ROMol &mol, unsigned int idx1,
   bool isBoundToSP2O = false;
   unsigned int at2AtomicNum = 0;
   for (i = 0; res && (i < 4); ++i) {
-    const Atom *atom = mol.getAtomWithIdx(idx[i]);
+    const auto atom = mol.getAtomWithIdx(idx[i]);
     if (i == 1) {
       at2AtomicNum = atom->getAtomicNum();
       if (res) {
@@ -710,7 +744,8 @@ bool getUFFInversionParams(const ROMol &mol, unsigned int idx1,
   return res;
 }
 
-bool getUFFVdWParams(const ROMol &mol, unsigned int idx1, unsigned int idx2,
+template <class Mol>
+bool getUFFVdWParams(MolHandle<Mol> mol, unsigned int idx1, unsigned int idx2,
                      UFFVdW &uffVdWParams) {
   bool res = true;
   auto params = ParamCollection::getParams();
@@ -718,7 +753,8 @@ bool getUFFVdWParams(const ROMol &mol, unsigned int idx1, unsigned int idx2,
   AtomicParamVect paramVect(2);
   unsigned int i;
   for (i = 0; res && (i < 2); ++i) {
-    const Atom *atom = mol.getAtomWithIdx(idx[i]);
+    URANGE_CHECK(idx[i], mol.getNumAtoms());
+    const auto atom = mol.getAtomWithIdx(idx[i]);
     std::string atomKey = Tools::getAtomLabel(atom);
     paramVect[i] = (*params)(atomKey);
     res = paramVect[i] != nullptr;
@@ -730,6 +766,75 @@ bool getUFFVdWParams(const ROMol &mol, unsigned int idx1, unsigned int idx2,
         UFF::Utils::calcNonbondedDepth(paramVect[0], paramVect[1]);
   }
   return res;
+}
+}  // namespace
+
+std::pair<AtomicParamVect, bool> getAtomTypes(const ROMol &mol,
+                                              const std::string &) {
+  return getAtomTypes(MolHandle(mol));
+}
+std::pair<AtomicParamVect, bool> getAtomTypes(const RDMol &mol,
+                                              const std::string &) {
+  return getAtomTypes(MolHandle(mol));
+}
+
+bool getUFFBondStretchParams(const ROMol &mol, unsigned int idx1,
+                             unsigned int idx2, UFFBond &uffBondStretchParams) {
+  return getUFFBondStretchParams(MolHandle(mol), idx1, idx2,
+                                 uffBondStretchParams);
+}
+bool getUFFBondStretchParams(const RDMol &mol, unsigned int idx1,
+                             unsigned int idx2, UFFBond &uffBondStretchParams) {
+  return getUFFBondStretchParams(MolHandle(mol), idx1, idx2,
+                                 uffBondStretchParams);
+}
+
+bool getUFFAngleBendParams(const ROMol &mol, unsigned int idx1,
+                           unsigned int idx2, unsigned int idx3,
+                           UFFAngle &uffAngleBendParams) {
+  return getUFFAngleBendParams(MolHandle(mol), idx1, idx2, idx3,
+                               uffAngleBendParams);
+}
+bool getUFFAngleBendParams(const RDMol &mol, unsigned int idx1,
+                           unsigned int idx2, unsigned int idx3,
+                           UFFAngle &uffAngleBendParams) {
+  return getUFFAngleBendParams(MolHandle(mol), idx1, idx2, idx3,
+                               uffAngleBendParams);
+}
+
+bool getUFFTorsionParams(const ROMol &mol, unsigned int idx1, unsigned int idx2,
+                         unsigned int idx3, unsigned int idx4,
+                         UFFTor &uffTorsionParams) {
+  return getUFFTorsionParams(MolHandle(mol), idx1, idx2, idx3, idx4,
+                             uffTorsionParams);
+}
+bool getUFFTorsionParams(const RDMol &mol, unsigned int idx1, unsigned int idx2,
+                         unsigned int idx3, unsigned int idx4,
+                         UFFTor &uffTorsionParams) {
+  return getUFFTorsionParams(MolHandle(mol), idx1, idx2, idx3, idx4,
+                             uffTorsionParams);
+}
+
+bool getUFFInversionParams(const ROMol &mol, unsigned int idx1,
+                           unsigned int idx2, unsigned int idx3,
+                           unsigned int idx4, UFFInv &uffInversionParams) {
+  return getUFFInversionParams(MolHandle(mol), idx1, idx2, idx3, idx4,
+                               uffInversionParams);
+}
+bool getUFFInversionParams(const RDMol &mol, unsigned int idx1,
+                           unsigned int idx2, unsigned int idx3,
+                           unsigned int idx4, UFFInv &uffInversionParams) {
+  return getUFFInversionParams(MolHandle(mol), idx1, idx2, idx3, idx4,
+                               uffInversionParams);
+}
+
+bool getUFFVdWParams(const ROMol &mol, unsigned int idx1, unsigned int idx2,
+                     UFFVdW &uffVdWParams) {
+  return getUFFVdWParams(MolHandle(mol), idx1, idx2, uffVdWParams);
+}
+bool getUFFVdWParams(const RDMol &mol, unsigned int idx1, unsigned int idx2,
+                     UFFVdW &uffVdWParams) {
+  return getUFFVdWParams(MolHandle(mol), idx1, idx2, uffVdWParams);
 }
 }  // namespace UFF
 }  // namespace RDKit

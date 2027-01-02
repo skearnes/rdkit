@@ -9,7 +9,10 @@
 #include <cmath>
 
 #include <RDGeneral/Invariant.h>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/RDMolConformer.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
 
@@ -20,16 +23,21 @@
 #include "AtomTyper.h"
 #include "Builder.h"
 namespace RDKit {
+using Shared::AtomHandle;
+using Shared::BondHandle;
+using Shared::MolHandle;
 namespace UFF {
 using namespace ForceFields::UFF;
 
 namespace Tools {
+namespace {
 // ------------------------------------------------------------------------
 //
 //
 //
 // ------------------------------------------------------------------------
-void addBonds(const ROMol &mol, const AtomicParamVect &params,
+template <class Mol>
+void addBonds(MolHandle<Mol> mol, const AtomicParamVect &params,
               ForceFields::ForceField *field) {
   PRECONDITION(mol.getNumAtoms() == params.size(), "bad parameters");
   PRECONDITION(field, "bad forcefield");
@@ -48,6 +56,17 @@ void addBonds(const ROMol &mol, const AtomicParamVect &params,
       field->contribs().push_back(ForceFields::ContribPtr(contrib));
     }
   }
+}
+
+}  // namespace
+
+void addBonds(const ROMol &mol, const AtomicParamVect &params,
+              ForceFields::ForceField *field) {
+  addBonds(MolHandle(mol), params, field);
+}
+void addBonds(const RDMol &mol, const AtomicParamVect &params,
+              ForceFields::ForceField *field) {
+  addBonds(MolHandle(mol), params, field);
 }
 
 unsigned int twoBitCellPos(unsigned int nAtoms, int i, int j) {
@@ -75,6 +94,7 @@ std::uint8_t getTwoBitCell(boost::shared_array<std::uint8_t> &res,
   return ((res[twoBitPos] & twoBitMask) >> shift);
 }
 
+namespace {
 // ------------------------------------------------------------------------
 //
 // the two-bit matrix returned by this contains:
@@ -87,7 +107,8 @@ std::uint8_t getTwoBitCell(boost::shared_array<std::uint8_t> &res,
 //  on the result
 //
 // ------------------------------------------------------------------------
-boost::shared_array<std::uint8_t> buildNeighborMatrix(const ROMol &mol) {
+template <class Mol>
+boost::shared_array<std::uint8_t> buildNeighborMatrix(MolHandle<Mol> mol) {
   const std::uint8_t RELATION_1_X_INIT = RELATION_1_X | (RELATION_1_X << 2) |
                                          (RELATION_1_X << 4) |
                                          (RELATION_1_X << 6);
@@ -136,47 +157,38 @@ boost::shared_array<std::uint8_t> buildNeighborMatrix(const ROMol &mol) {
 //
 //
 // ------------------------------------------------------------------------
-void addAngles(const ROMol &mol, const AtomicParamVect &params,
+template <class Mol>
+void addAngles(MolHandle<Mol> mol, const AtomicParamVect &params,
                ForceFields::ForceField *field) {
   PRECONDITION(mol.getNumAtoms() == params.size(), "bad parameters");
   PRECONDITION(field, "bad forcefield");
-  ROMol::ADJ_ITER nbr1Idx;
-  ROMol::ADJ_ITER end1Nbrs;
-  ROMol::ADJ_ITER nbr2Idx;
-  ROMol::ADJ_ITER end2Nbrs;
-  RingInfo *rings = mol.getRingInfo();
+  const RingInfo *rings = mol.getRingInfo();
 
   unsigned int nAtoms = mol.getNumAtoms();
   for (unsigned int j = 0; j < nAtoms; j++) {
     if (!params[j]) {
       continue;
     }
-    const Atom *atomJ = mol.getAtomWithIdx(j);
+    const auto atomJ = mol.getAtomWithIdx(j);
     if (atomJ->getDegree() == 1) {
       continue;
     }
-    boost::tie(nbr1Idx, end1Nbrs) = mol.getAtomNeighbors(atomJ);
-    for (; nbr1Idx != end1Nbrs; nbr1Idx++) {
-      const Atom *atomI = mol[*nbr1Idx];
-      unsigned int i = atomI->getIdx();
+    auto nbrs = mol.atomNeighbors(atomJ);
+    for (auto nbr1 = nbrs.begin(); nbr1 != nbrs.end(); ++nbr1) {
+      unsigned int i = (*nbr1)->getIdx();
       if (!params[i]) {
         continue;
       }
-      boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(atomJ);
-      for (; nbr2Idx != end2Nbrs; nbr2Idx++) {
-        if (nbr2Idx < (nbr1Idx + 1)) {
-          continue;
-        }
-        const Atom *atomK = mol[*nbr2Idx];
-        unsigned int k = atomK->getIdx();
+      for (auto nbr2 = std::ranges::next(nbr1); nbr2 != nbrs.end(); ++nbr2) {
+        unsigned int k = (*nbr2)->getIdx();
         if (!params[k]) {
           continue;
         }
         // skip special cases:
         if (!(atomJ->getHybridization() == Atom::SP3D &&
               atomJ->getDegree() == 5)) {
-          const Bond *b1 = mol.getBondBetweenAtoms(i, j);
-          const Bond *b2 = mol.getBondBetweenAtoms(k, j);
+          const auto b1 = mol.getBondBetweenAtoms(i, j);
+          const auto b2 = mol.getBondBetweenAtoms(k, j);
           // FIX: recognize amide bonds here.
           AngleBendContrib *contrib;
           int order = 0;
@@ -246,8 +258,9 @@ void addAngles(const ROMol &mol, const AtomicParamVect &params,
 //
 //
 // ------------------------------------------------------------------------
-void addTrigonalBipyramidAngles(const Atom *atom, const ROMol &mol, int confId,
-                                const AtomicParamVect &params,
+template <class Mol>
+void addTrigonalBipyramidAngles(AtomHandle<Mol> atom, MolHandle<Mol> mol,
+                                int confId, const AtomicParamVect &params,
                                 ForceFields::ForceField *field) {
   PRECONDITION(atom, "bad atom");
   PRECONDITION(atom->getHybridization() == Atom::SP3D, "bad hybridization");
@@ -255,30 +268,24 @@ void addTrigonalBipyramidAngles(const Atom *atom, const ROMol &mol, int confId,
   PRECONDITION(mol.getNumAtoms() == params.size(), "bad parameters");
   PRECONDITION(field, "bad forcefield");
 
-  const Bond *ax1 = nullptr, *ax2 = nullptr;
-  const Bond *eq1 = nullptr, *eq2 = nullptr, *eq3 = nullptr;
+  BondHandle<Mol> ax1, ax2;
+  BondHandle<Mol> eq1, eq2, eq3;
 
-  const Conformer &conf = mol.getConformer(confId);
+  const auto conf = mol.getConformer(confId);
   //------------------------------------------------------------
   // identify the axial and equatorial bonds:
   double mostNeg = 100.0;
-  ROMol::OEDGE_ITER beg1, end1;
-  boost::tie(beg1, end1) = mol.getAtomBonds(atom);
   unsigned int aid = atom->getIdx();
-  while (beg1 != end1) {
-    const Bond *bond1 = mol[*beg1];
+  for (const auto bond1 : mol.atomBonds(atom)) {
     unsigned int oaid = bond1->getOtherAtomIdx(aid);
     RDGeom::Point3D v1 =
-        conf.getAtomPos(aid).directionVector(conf.getAtomPos(oaid));
+        conf->getAtomPos(aid).directionVector(conf->getAtomPos(oaid));
 
-    ROMol::OEDGE_ITER beg2, end2;
-    boost::tie(beg2, end2) = mol.getAtomBonds(atom);
-    while (beg2 != end2) {
-      const Bond *bond2 = mol[*beg2];
+    for (const auto bond2 : mol.atomBonds(atom)) {
       if (bond2->getIdx() > bond1->getIdx()) {
         unsigned int oaid2 = bond2->getOtherAtomIdx(aid);
         RDGeom::Point3D v2 =
-            conf.getAtomPos(aid).directionVector(conf.getAtomPos(oaid2));
+            conf->getAtomPos(aid).directionVector(conf->getAtomPos(oaid2));
         double dot = v1.dotProduct(v2);
         if (dot < mostNeg) {
           mostNeg = dot;
@@ -286,17 +293,12 @@ void addTrigonalBipyramidAngles(const Atom *atom, const ROMol &mol, int confId,
           ax2 = bond2;
         }
       }
-      ++beg2;
     }
-    ++beg1;
   }
   CHECK_INVARIANT(ax1, "axial bond not found");
   CHECK_INVARIANT(ax2, "axial bond not found");
 
-  boost::tie(beg1, end1) = mol.getAtomBonds(atom);
-  while (beg1 != end1) {
-    const Bond *bond = mol[*beg1];
-    ++beg1;
+  for (const auto bond : mol.atomBonds(atom)) {
     if (bond == ax1 || bond == ax2) {
       continue;
     }
@@ -410,7 +412,8 @@ void addTrigonalBipyramidAngles(const Atom *atom, const ROMol &mol, int confId,
 //
 //
 // ------------------------------------------------------------------------
-void addAngleSpecialCases(const ROMol &mol, int confId,
+template <class Mol>
+void addAngleSpecialCases(MolHandle<Mol> mol, int confId,
                           const AtomicParamVect &params,
                           ForceFields::ForceField *field) {
   PRECONDITION(mol.getNumAtoms() == params.size(), "bad parameters");
@@ -418,7 +421,7 @@ void addAngleSpecialCases(const ROMol &mol, int confId,
 
   unsigned int nAtoms = mol.getNumAtoms();
   for (unsigned int i = 0; i < nAtoms; i++) {
-    const Atom *atom = mol.getAtomWithIdx(i);
+    const auto atom = mol.getAtomWithIdx(i);
     // trigonal bipyramidal:
     if ((atom->getHybridization() == Atom::SP3D && atom->getDegree() == 5)) {
       addTrigonalBipyramidAngles(atom, mol, confId, params, field);
@@ -431,7 +434,8 @@ void addAngleSpecialCases(const ROMol &mol, int confId,
 //
 //
 // ------------------------------------------------------------------------
-void addNonbonded(const ROMol &mol, int confId, const AtomicParamVect &params,
+template <class Mol>
+void addNonbonded(MolHandle<Mol> mol, int confId, const AtomicParamVect &params,
                   ForceFields::ForceField *field,
                   boost::shared_array<std::uint8_t> neighborMatrix,
                   double vdwThresh, bool ignoreInterfragInteractions) {
@@ -440,12 +444,11 @@ void addNonbonded(const ROMol &mol, int confId, const AtomicParamVect &params,
 
   INT_VECT fragMapping;
   if (ignoreInterfragInteractions) {
-    std::vector<ROMOL_SPTR> molFrags =
-        MolOps::getMolFrags(mol, true, &fragMapping);
+    MolOps::getMolFrags(mol, fragMapping);
   }
 
   unsigned int nAtoms = mol.getNumAtoms();
-  const Conformer &conf = mol.getConformer(confId);
+  const auto conf = mol.getConformer(confId);
   for (unsigned int i = 0; i < nAtoms; i++) {
     if (!params[i]) {
       continue;
@@ -457,7 +460,7 @@ void addNonbonded(const ROMol &mol, int confId, const AtomicParamVect &params,
       }
       if (getTwoBitCell(neighborMatrix, twoBitCellPos(nAtoms, i, j)) >=
           RELATION_1_4) {
-        double dist = (conf.getAtomPos(i) - conf.getAtomPos(j)).length();
+        double dist = (conf->getAtomPos(i) - conf->getAtomPos(j)).length();
         if (dist < vdwThresh *
                        UFF::Utils::calcNonbondedMinimum(params[i], params[j])) {
           vdWContrib *contrib;
@@ -467,6 +470,39 @@ void addNonbonded(const ROMol &mol, int confId, const AtomicParamVect &params,
       }
     }
   }
+}
+
+}  // namespace
+
+boost::shared_array<std::uint8_t> buildNeighborMatrix(const ROMol &mol) {
+  return buildNeighborMatrix(MolHandle(mol));
+}
+boost::shared_array<std::uint8_t> buildNeighborMatrix(const RDMol &mol) {
+  return buildNeighborMatrix(MolHandle(mol));
+}
+
+void addAngles(const ROMol &mol, const AtomicParamVect &params,
+               ForceFields::ForceField *field) {
+  addAngles(MolHandle(mol), params, field);
+}
+void addAngles(const RDMol &mol, const AtomicParamVect &params,
+               ForceFields::ForceField *field) {
+  addAngles(MolHandle(mol), params, field);
+}
+
+void addNonbonded(const ROMol &mol, int confId, const AtomicParamVect &params,
+                  ForceFields::ForceField *field,
+                  boost::shared_array<std::uint8_t> neighborMatrix,
+                  double vdwThresh, bool ignoreInterfragInteractions) {
+  addNonbonded(MolHandle(mol), confId, params, field, neighborMatrix, vdwThresh,
+               ignoreInterfragInteractions);
+}
+void addNonbonded(const RDMol &mol, int confId, const AtomicParamVect &params,
+                  ForceFields::ForceField *field,
+                  boost::shared_array<std::uint8_t> neighborMatrix,
+                  double vdwThresh, bool ignoreInterfragInteractions) {
+  addNonbonded(MolHandle(mol), confId, params, field, neighborMatrix, vdwThresh,
+               ignoreInterfragInteractions);
 }
 
 const std::string DefaultTorsionBondSmarts::ds_string =
@@ -492,57 +528,68 @@ const ROMol *DefaultTorsionBondSmarts::query() {
   return ds_instance.get();
 }
 
-// ------------------------------------------------------------------------
-//
-//
-//
-// ------------------------------------------------------------------------
-void addTorsions(const ROMol &mol, const AtomicParamVect &params,
-                 ForceFields::ForceField *field,
-                 const std::string &torsionBondSmarts) {
-  PRECONDITION(mol.getNumAtoms() == params.size(), "bad parameters");
-  PRECONDITION(field, "bad forcefield");
-
-  // find all of the torsion bonds:
+namespace {
+//! Every match of the SMARTS for the bonds of torsions.
+std::vector<MatchVectType> findTorsionBonds(
+    const ROMol &mol, const std::string &torsionBondSmarts) {
   std::vector<MatchVectType> matchVect;
   const ROMol *defaultQuery = DefaultTorsionBondSmarts::query();
   const ROMol *query = (torsionBondSmarts == DefaultTorsionBondSmarts::string())
                            ? defaultQuery
                            : SmartsToMol(torsionBondSmarts);
   TEST_ASSERT(query);
-  unsigned int nHits = SubstructMatch(mol, *query, matchVect);
+  SubstructMatch(mol, *query, matchVect);
   if (query != defaultQuery) {
     delete query;
   }
+  return matchVect;
+}
+std::vector<MatchVectType> findTorsionBonds(
+    const RDMol &mol, const std::string &torsionBondSmarts) {
+  static const std::unique_ptr<const RDMol> defaultQuery =
+      v2::SmilesParse::RDMolFromSmarts(DefaultTorsionBondSmarts::string());
+  if (torsionBondSmarts == DefaultTorsionBondSmarts::string()) {
+    return SubstructMatch(mol, *defaultQuery);
+  }
+  const auto query = v2::SmilesParse::RDMolFromSmarts(torsionBondSmarts);
+  TEST_ASSERT(query);
+  return SubstructMatch(mol, *query);
+}
 
-  for (unsigned int i = 0; i < nHits; i++) {
-    MatchVectType match = matchVect[i];
+// ------------------------------------------------------------------------
+//
+//
+//
+// ------------------------------------------------------------------------
+template <class Mol>
+void addTorsions(MolHandle<Mol> mol, const AtomicParamVect &params,
+                 ForceFields::ForceField *field,
+                 const std::string &torsionBondSmarts) {
+  PRECONDITION(mol.getNumAtoms() == params.size(), "bad parameters");
+  PRECONDITION(field, "bad forcefield");
+
+  // find all of the torsion bonds:
+  for (const auto &match : findTorsionBonds(mol, torsionBondSmarts)) {
     TEST_ASSERT(match.size() == 2);
     int idx1 = match[0].second;
     int idx2 = match[1].second;
     if (!params[idx1] || !params[idx2]) {
       continue;
     }
-    const Bond *bond = mol.getBondBetweenAtoms(idx1, idx2);
+    const auto bond = mol.getBondBetweenAtoms(idx1, idx2);
     std::vector<TorsionAngleContrib *> contribsHere;
     TEST_ASSERT(bond);
-    const Atom *atom1 = mol.getAtomWithIdx(idx1);
-    const Atom *atom2 = mol.getAtomWithIdx(idx2);
+    const auto atom1 = mol.getAtomWithIdx(idx1);
+    const auto atom2 = mol.getAtomWithIdx(idx2);
 
     if ((atom1->getHybridization() == Atom::SP2 ||
          atom1->getHybridization() == Atom::SP3) &&
         (atom2->getHybridization() == Atom::SP2 ||
          atom2->getHybridization() == Atom::SP3)) {
-      ROMol::OEDGE_ITER beg1, end1;
-      boost::tie(beg1, end1) = mol.getAtomBonds(atom1);
-      while (beg1 != end1) {
-        const Bond *tBond1 = mol[*beg1];
+      for (const auto tBond1 : mol.atomBonds(atom1)) {
         if (tBond1 != bond) {
           int bIdx = tBond1->getOtherAtomIdx(idx1);
-          ROMol::OEDGE_ITER beg2, end2;
-          boost::tie(beg2, end2) = mol.getAtomBonds(atom2);
-          while (beg2 != end2) {
-            const Bond *tBond2 = mol[*beg2];
+          for (const auto tBond2 : mol.atomBonds(atom2)) {
             if (tBond2 != bond && tBond2 != tBond1) {
               int eIdx = tBond2->getOtherAtomIdx(idx2);
               // make sure this isn't a three-membered ring:
@@ -572,10 +619,8 @@ void addTorsions(const ROMol &mol, const AtomicParamVect &params,
                 //}
               }
             }
-            beg2++;
           }
         }
-        beg1++;
       }
     }
     // now divide the force constant for each contribution to the torsion energy
@@ -591,16 +636,15 @@ void addTorsions(const ROMol &mol, const AtomicParamVect &params,
 //
 //
 // ------------------------------------------------------------------------
-void addInversions(const ROMol &mol, const AtomicParamVect &params,
+template <class Mol>
+void addInversions(MolHandle<Mol> mol, const AtomicParamVect &params,
                    ForceFields::ForceField *field) {
   PRECONDITION(mol.getNumAtoms() == params.size(), "bad parameters");
   PRECONDITION(field, "bad forcefield");
 
   unsigned int idx[4];
   unsigned int n[4];
-  const Atom *atom[4];
-  ROMol::ADJ_ITER nbrIdx;
-  ROMol::ADJ_ITER endNbrs;
+  AtomHandle<Mol> atom[4];
 
   for (idx[1] = 0; idx[1] < mol.getNumAtoms(); ++idx[1]) {
     atom[1] = mol.getAtomWithIdx(idx[1]);
@@ -619,11 +663,10 @@ void addInversions(const ROMol &mol, const AtomicParamVect &params,
         (atom[1]->getHybridization() != Atom::SP2)) {
       continue;
     }
-    boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom[1]);
     unsigned int i = 0;
     bool isBoundToSP2O = false;
-    for (; nbrIdx != endNbrs; ++nbrIdx) {
-      atom[i] = mol[*nbrIdx];
+    for (const auto nbr : mol.atomNeighbors(atom[1])) {
+      atom[i] = nbr;
       idx[i] = atom[i]->getIdx();
       // if the central atom is sp2 carbon and is
       // bound to sp2 oxygen, set a flag
@@ -665,17 +708,41 @@ void addInversions(const ROMol &mol, const AtomicParamVect &params,
     }
   }
 }
+}  // namespace
+
+void addTorsions(const ROMol &mol, const AtomicParamVect &params,
+                 ForceFields::ForceField *field,
+                 const std::string &torsionBondSmarts) {
+  addTorsions(MolHandle(mol), params, field, torsionBondSmarts);
+}
+void addTorsions(const RDMol &mol, const AtomicParamVect &params,
+                 ForceFields::ForceField *field,
+                 const std::string &torsionBondSmarts) {
+  addTorsions(MolHandle(mol), params, field, torsionBondSmarts);
+}
+
+void addInversions(const ROMol &mol, const AtomicParamVect &params,
+                   ForceFields::ForceField *field) {
+  addInversions(MolHandle(mol), params, field);
+}
+void addInversions(const RDMol &mol, const AtomicParamVect &params,
+                   ForceFields::ForceField *field) {
+  addInversions(MolHandle(mol), params, field);
+}
 }  // end of namespace Tools
 
+namespace {
 // ------------------------------------------------------------------------
 //
 //
 //
 // ------------------------------------------------------------------------
-ForceFields::ForceField *constructForceField(ROMol &mol,
-                                             const AtomicParamVect &params,
-                                             double vdwThresh, int confId,
-                                             bool ignoreInterfragInteractions) {
+//! \param positions  the atoms' positions, for the force field to change
+template <class Mol>
+std::unique_ptr<ForceFields::ForceField> constructForceField(
+    MolHandle<Mol> mol, const AtomicParamVect &params,
+    RDGeom::PointPtrVect &&positions, double vdwThresh, int confId,
+    bool ignoreInterfragInteractions) {
   PRECONDITION(mol.getNumAtoms() == params.size(), "bad parameters");
 
   if (MolOps::needsHs(mol)) {
@@ -687,10 +754,7 @@ ForceFields::ForceField *constructForceField(ROMol &mol,
   std::unique_ptr<ForceFields::ForceField> res(new ForceFields::ForceField());
 
   // add the atomic positions:
-  Conformer &conf = mol.getConformer(confId);
-  for (unsigned int i = 0; i < mol.getNumAtoms(); i++) {
-    res->positions().push_back(&conf.getAtomPos(i));
-  }
+  res->positions() = std::move(positions);
 
   Tools::addBonds(mol, params, res.get());
   Tools::addAngles(mol, params, res.get());
@@ -702,7 +766,37 @@ ForceFields::ForceField *constructForceField(ROMol &mol,
   Tools::addTorsions(mol, params, res.get());
   Tools::addInversions(mol, params, res.get());
 
-  return res.release();
+  return res;
+}
+}  // namespace
+
+ForceFields::ForceField *constructForceField(ROMol &mol,
+                                             const AtomicParamVect &params,
+                                             double vdwThresh, int confId,
+                                             bool ignoreInterfragInteractions) {
+  PRECONDITION(mol.getNumAtoms() == params.size(), "bad parameters");
+  RDGeom::PointPtrVect points;
+  Conformer &conf = mol.getConformer(confId);
+  for (unsigned int i = 0; i < mol.getNumAtoms(); i++) {
+    points.push_back(&conf.getAtomPos(i));
+  }
+  return constructForceField(MolHandle(std::as_const(mol)), params,
+                             std::move(points), vdwThresh, confId,
+                             ignoreInterfragInteractions)
+      .release();
+}
+std::unique_ptr<ForceFields::ForceField> constructForceField(
+    const RDMol &mol, RDGeom::POINT3D_VECT &positions,
+    const AtomicParamVect &params, double vdwThresh, int confId,
+    bool ignoreInterfragInteractions) {
+  PRECONDITION(mol.getNumAtoms() == params.size(), "bad parameters");
+  positions = RDMolConformer(mol, confId).copyPositions();
+  RDGeom::PointPtrVect points;
+  for (auto &position : positions) {
+    points.push_back(&position);
+  }
+  return constructForceField(MolHandle(mol), params, std::move(points),
+                             vdwThresh, confId, ignoreInterfragInteractions);
 }
 
 // ------------------------------------------------------------------------
@@ -718,6 +812,12 @@ ForceFields::ForceField *constructForceField(ROMol &mol, double vdwThresh,
   boost::tie(params, foundAll) = getAtomTypes(mol);
   return constructForceField(mol, params, vdwThresh, confId,
                              ignoreInterfragInteractions);
+}
+std::unique_ptr<ForceFields::ForceField> constructForceField(
+    const RDMol &mol, RDGeom::POINT3D_VECT &positions, double vdwThresh,
+    int confId, bool ignoreInterfragInteractions) {
+  return constructForceField(mol, positions, getAtomTypes(mol).first, vdwThresh,
+                             confId, ignoreInterfragInteractions);
 }
 }  // namespace UFF
 }  // namespace RDKit

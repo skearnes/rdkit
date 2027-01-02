@@ -22,6 +22,7 @@ class AtomicParams;
 }  // namespace ForceFields
 namespace RDKit {
 class ROMol;
+class RDMol;
 class Atom;
 
 namespace UFF {
@@ -29,27 +30,57 @@ typedef std::vector<const ForceFields::UFF::AtomicParams *> AtomicParamVect;
 
 RDKIT_FORCEFIELDHELPERS_EXPORT std::pair<AtomicParamVect, bool> getAtomTypes(
     const ROMol &mol, const std::string &paramData = "");
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT std::pair<AtomicParamVect, bool> getAtomTypes(
+    const RDMol &mol, const std::string &paramData = "");
 RDKIT_FORCEFIELDHELPERS_EXPORT bool getUFFBondStretchParams(
     const ROMol &mol, unsigned int idx1, unsigned int idx2,
+    ForceFields::UFF::UFFBond &uffBondStretchParams);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT bool getUFFBondStretchParams(
+    const RDMol &mol, unsigned int idx1, unsigned int idx2,
     ForceFields::UFF::UFFBond &uffBondStretchParams);
 RDKIT_FORCEFIELDHELPERS_EXPORT bool getUFFAngleBendParams(
     const ROMol &mol, unsigned int idx1, unsigned int idx2, unsigned int idx3,
     ForceFields::UFF::UFFAngle &uffAngleBendParams);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT bool getUFFAngleBendParams(
+    const RDMol &mol, unsigned int idx1, unsigned int idx2, unsigned int idx3,
+    ForceFields::UFF::UFFAngle &uffAngleBendParams);
 RDKIT_FORCEFIELDHELPERS_EXPORT bool getUFFTorsionParams(
     const ROMol &mol, unsigned int idx1, unsigned int idx2, unsigned int idx3,
+    unsigned int idx4, ForceFields::UFF::UFFTor &uffTorsionParams);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT bool getUFFTorsionParams(
+    const RDMol &mol, unsigned int idx1, unsigned int idx2, unsigned int idx3,
     unsigned int idx4, ForceFields::UFF::UFFTor &uffTorsionParams);
 RDKIT_FORCEFIELDHELPERS_EXPORT bool getUFFInversionParams(
     const ROMol &mol, unsigned int idx1, unsigned int idx2, unsigned int idx3,
     unsigned int idx4, ForceFields::UFF::UFFInv &uffInversionParams);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT bool getUFFInversionParams(
+    const RDMol &mol, unsigned int idx1, unsigned int idx2, unsigned int idx3,
+    unsigned int idx4, ForceFields::UFF::UFFInv &uffInversionParams);
 RDKIT_FORCEFIELDHELPERS_EXPORT bool getUFFVdWParams(
     const ROMol &mol, unsigned int idx1, unsigned int idx2,
+    ForceFields::UFF::UFFVdW &uffVdWParams);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT bool getUFFVdWParams(
+    const RDMol &mol, unsigned int idx1, unsigned int idx2,
     ForceFields::UFF::UFFVdW &uffVdWParams);
 
 namespace Tools {
 // these functions are primarily exposed so they can be tested.
 RDKIT_FORCEFIELDHELPERS_EXPORT void addAtomChargeFlags(
     const Atom *atom, std::string &atomKey, bool tolerateChargeMismatch = true);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addAtomChargeFlags(
+    const RDMol &mol, unsigned int atomIdx, std::string &atomKey,
+    bool tolerateChargeMismatch = true);
 RDKIT_FORCEFIELDHELPERS_EXPORT std::string getAtomLabel(const Atom *atom);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT std::string getAtomLabel(const RDMol &mol,
+                                                        unsigned int atomIdx);
 }  // namespace Tools
 }  // namespace UFF
 }  // namespace RDKit

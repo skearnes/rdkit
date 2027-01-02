@@ -11,7 +11,9 @@
 #ifndef RD_UFFCONVENIENCE_H
 #define RD_UFFCONVENIENCE_H
 #include <ForceField/ForceField.h>
+#include <Geometry/point.h>
 #include <GraphMol/ForceFieldHelpers/FFConvenience.h>
+#include <GraphMol/RDMolConformer.h>
 #include <RDGeneral/RDThreads.h>
 #include "Builder.h"
 
@@ -46,6 +48,17 @@ inline std::pair<int, double> UFFOptimizeMolecule(
       ForceFieldsHelper::OptimizeMolecule(*ff, maxIters);
   return res;
 }
+//! \overload
+inline std::pair<int, double> UFFOptimizeMolecule(
+    RDMol &mol, int maxIters = 1000, double vdwThresh = 10.0, int confId = -1,
+    bool ignoreInterfragInteractions = true) {
+  RDGeom::POINT3D_VECT positions;
+  const auto ff = UFF::constructForceField(mol, positions, vdwThresh, confId,
+                                           ignoreInterfragInteractions);
+  const auto res = ForceFieldsHelper::OptimizeMolecule(*ff, maxIters);
+  RDMolConformer(mol, confId).setPositions(positions);
+  return res;
+}
 
 //! Convenience function for optimizing all of a molecule's conformations using
 /// UFF
@@ -73,6 +86,17 @@ inline void UFFOptimizeMoleculeConfs(ROMol &mol,
                                      bool ignoreInterfragInteractions = true) {
   std::unique_ptr<ForceFields::ForceField> ff(UFF::constructForceField(
       mol, vdwThresh, -1, ignoreInterfragInteractions));
+  ForceFieldsHelper::OptimizeMoleculeConfs(mol, *ff, res, numThreads, maxIters);
+}
+//! \overload
+inline void UFFOptimizeMoleculeConfs(RDMol &mol,
+                                     std::vector<std::pair<int, double>> &res,
+                                     int numThreads = 1, int maxIters = 1000,
+                                     double vdwThresh = 10.0,
+                                     bool ignoreInterfragInteractions = true) {
+  RDGeom::POINT3D_VECT positions;
+  const auto ff = UFF::constructForceField(mol, positions, vdwThresh, -1,
+                                           ignoreInterfragInteractions);
   ForceFieldsHelper::OptimizeMoleculeConfs(mol, *ff, res, numThreads, maxIters);
 }
 }  // end of namespace UFF

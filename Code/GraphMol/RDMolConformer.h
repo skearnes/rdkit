@@ -97,6 +97,16 @@ class RDMolConformer {
     pos[1] = position.y;
     pos[2] = position.z;
   }
+  //! Sets the position of each atom.
+  void setPositions(const RDGeom::POINT3D_VECT &positions) const
+    requires(!std::is_const_v<Mol>)
+  {
+    PRECONDITION(positions.size() == getNumAtoms(),
+                 "wrong number of positions");
+    for (unsigned int i = 0; i < getNumAtoms(); ++i) {
+      setAtomPos(i, positions[i]);
+    }
+  }
 
  private:
   using Coordinate =
