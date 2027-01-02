@@ -3379,17 +3379,10 @@ TEST_CASE("addHs matches ROMol on its branch examples") {
   }
 }
 
-TEST_CASE("addHs matches ROMol on the corpus and the benchmark sets") {
-  std::vector<std::string> smiles = corpus();
-  smiles.insert(smiles.end(), ringSmiles().begin(), ringSmiles().end());
-  smiles.insert(smiles.end(), sanitizationSmiles().begin(),
-                sanitizationSmiles().end());
-  for (const auto &sets :
-       {ringBenchSets(), sizeBenchSets(), chemistryBenchSets()}) {
-    for (const auto &[benchmark, label] : benchSmiles(sets)) {
-      smiles.push_back(benchmark);
-    }
-  }
+namespace {
+
+//! Checks each addHs step on the molecules, without and with conformers.
+void checkAddHs(const std::vector<std::string> &smiles) {
   for (const auto &step : addHsSteps()) {
     DYNAMIC_SECTION(step.name) {
       for (const auto &s : smiles) {
@@ -3401,6 +3394,45 @@ TEST_CASE("addHs matches ROMol on the corpus and the benchmark sets") {
         checkStep(step, conformerMolecules(*parsed)[0]);
       }
     }
+  }
+}
+
+//! Checks each addHs step on the molecules of the named benchmark sets.
+void checkAddHsOnBenchSets(const std::vector<std::string> &sets) {
+  std::vector<std::string> smiles;
+  for (const auto &[benchmark, label] : benchSmiles(sets)) {
+    smiles.push_back(benchmark);
+  }
+  checkAddHs(smiles);
+}
+
+}  // namespace
+
+TEST_CASE("addHs matches ROMol on the corpus and ring examples") {
+  std::vector<std::string> smiles = corpus();
+  smiles.insert(smiles.end(), ringSmiles().begin(), ringSmiles().end());
+  smiles.insert(smiles.end(), sanitizationSmiles().begin(),
+                sanitizationSmiles().end());
+  checkAddHs(smiles);
+}
+
+// Split by group of benchmark sets, as the sanitization test cases are.
+TEST_CASE("addHs matches ROMol on the ring benchmark sets") {
+  checkAddHsOnBenchSets(ringBenchSets());
+}
+
+TEST_CASE("addHs matches ROMol on the size benchmark sets") {
+  checkAddHsOnBenchSets(sizeBenchSets());
+}
+
+TEST_CASE("addHs matches ROMol on the chemistry benchmark sets") {
+  checkAddHsOnBenchSets(chemistryBenchSets());
+}
+
+TEST_CASE("addHs matches ROMol on an empty molecule") {
+  for (const auto &step : addHsSteps()) {
+    INFO(step.name);
+    checkStep(step, RWMol());
   }
 }
 
