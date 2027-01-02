@@ -245,8 +245,7 @@ std::string resultOrError(F &&f) {
 template <class Mol>
 using Writer = std::function<std::string(const Mol &)>;
 
-//! Checks that two writers make the same text, and that RDMol's leaves the
-//! molecule as it was.
+//! Checks that RDMol's writer makes the text that ROMol's does.
 void checkWriters(const RWMol &input, const RDMol &rdmol,
                   const Writer<ROMol> &v1, const Writer<RDMol> &v2) {
   const RWMol mol(input);
@@ -254,7 +253,8 @@ void checkWriters(const RWMol &input, const RDMol &rdmol,
   CHECK(resultOrError([&] { return v2(rdmol); }) == expected);
 }
 
-//! Checks every SMARTS and SMILES writer against ROMol's.
+//! Checks every SMARTS and SMILES writer against ROMol's, and that they leave
+//! the RDMol as it was.
 void checkMolecule(const RWMol &input) {
   const RDMol rdmol = toRDMol(input);
   std::string before;

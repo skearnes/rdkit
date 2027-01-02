@@ -645,9 +645,10 @@ TEST_CASE("Queries use the mol block's fields where it has them") {
   }
   SECTION("other atoms") {
     const auto [v2000, v3000] = blocksOf("[C;D2,D3]-[#6]");
-    CHECK_THAT(v2000, ContainsSubstring("V    1 [C&D2,C&D3]") ||
-                          ContainsSubstring("V    1 [C;D2,D3]"));
-    CHECK_THAT(v3000, ContainsSubstring("QUERYTYPE=SMARTSQ"));
+    CHECK_THAT(v2000, ContainsSubstring("\nV    1 [C;D2,D3]\n"));
+    CHECK_THAT(v3000,
+               ContainsSubstring(
+                   "QUERYTYPE=SMARTSQ QUERYOP== FIELDDATA=\"[C;D2,D3]\""));
   }
   SECTION("bonds") {
     const auto [v2000, v3000] = blocksOf("C-,=C-,:C=,:C~C@C!@C");
