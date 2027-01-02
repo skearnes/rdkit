@@ -1510,11 +1510,9 @@ void prepareMol(MolHandle<Mol> trwmol, const MolWriterParams &params,
     trwmol.kekulizeForWriting();
   }
 
-  if constexpr (std::is_same_v<Mol, ROMol>) {
-    if (params.includeStereo && !trwmol.getNumConformers()) {
-      // generate coordinates so that the stereo we generate makes sense
-      RDDepict::compute2DCoords(trwmol);
-    }
+  if (params.includeStereo && !trwmol.getNumConformers()) {
+    // generate coordinates so that the stereo we generate makes sense
+    RDDepict::compute2DCoords(trwmol);
   }
   addAdditionalSubstanceGroups(trwmol);
 }
@@ -1532,11 +1530,6 @@ std::string writeMolBlock(const ROMol &mol, const MolWriterParams &params,
 
 std::string writeMolBlock(const RDMol &mol, const MolWriterParams &params,
                           int confId, MolFileFormat whichFormat) {
-  if (params.includeStereo && !mol.getNumConformers()) {
-    throw ValueErrorException(
-        "RDMol's mol block writer cannot compute coordinates: the molecule needs "
-        "a conformer, or includeStereo false");
-  }
   RDKit::Utils::LocaleSwitcher switcher;
   RDMol copy(mol);
   boost::dynamic_bitset<> aromaticBonds(copy.getNumBonds());

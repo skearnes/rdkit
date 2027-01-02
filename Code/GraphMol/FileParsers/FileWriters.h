@@ -45,8 +45,6 @@ RDKIT_FILEPARSERS_EXPORT std::string MolToMolBlock(
   The writer works on a copy, so the molecule is unchanged, and several
   threads may write one molecule at once.
 
-  \throws ValueErrorException if \c params.includeStereo is set and the molecule
-  has no conformer, since the writer cannot compute coordinates for an RDMol.
   \throws ConformerException if there is no conformer with \c confId.
 */
 RDKIT_FILEPARSERS_EXPORT std::string MolToMolBlock(

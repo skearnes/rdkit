@@ -606,6 +606,31 @@ TEST_CASE("A copy of a reaction of RDMols can share its templates") {
                     ContainsSubstring("bad molecule"));
 }
 
+TEST_CASE("Reactions of RDMols are drawn as ROMols' are") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  for (const auto &example : examples()) {
+    INFO(example.reaction);
+    for (const bool updateProps : {true, false}) {
+      const std::unique_ptr<ChemicalReaction> v1(
+          RxnSmartsToChemicalReaction(example.reaction));
+      REQUIRE(v1);
+      auto rxn = toRDMolReaction(*v1);
+      const double spacing = 2.5;
+      RDDepict::compute2DCoordsForReaction(*v1, spacing, updateProps, true);
+      RDDepict::compute2DCoordsForReaction(rxn, spacing, updateProps, true);
+      const auto compare = [](const MOL_SPTR_VECT &expected,
+                              const RDMolReaction::Templates &actual) {
+        REQUIRE(actual.size() == expected.size());
+        for (size_t i = 0; i < expected.size(); ++i) {
+          checkSame(*expected[i], *actual[i]);
+        }
+      };
+      compare(v1->getReactants(), rxn.getReactants());
+      compare(v1->getProducts(), rxn.getProducts());
+    }
+  }
+}
+
 TEST_CASE("Threads share one const reaction and its reactants", "[threads]") {
   const auto setup =
       setUp({"[C:1](=[O:2])O.[N:3][C:4]>>[C:1](=[O:2])[N:3][C:4]",

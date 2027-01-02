@@ -280,9 +280,7 @@ RDKIT_CHEMREACTIONS_EXPORT std::string ChemicalReactionToV3KRxnBlock(
 //! \name Readers and writers for a reaction of RDMols
 /*!
   Each does what the function for a ChemicalReaction does, and the writers
-  leave the templates unchanged. ChemicalReactionToRxnBlock throws
-  ValueErrorException for a template without a conformer unless \c forceV3000
-  is set, since the writer cannot compute coordinates for an RDMol.
+  leave the templates unchanged.
 */
 //! @{
 RDKIT_CHEMREACTIONS_EXPORT std::unique_ptr<RDMolReaction>

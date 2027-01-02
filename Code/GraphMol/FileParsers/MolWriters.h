@@ -168,8 +168,6 @@ class RDKIT_FILEPARSERS_EXPORT SDWriter : public MolWriter {
                              bool kekulize = true, bool force_V3000 = false,
                              int molid = -1, STR_VECT *propNames = nullptr);
   //! \overload
-  //! \throws ValueErrorException if the molecule has no conformer, as
-  //! MolToMolBlock does.
   static std::string getText(const RDMol &mol, int confId = defaultConfId,
                              bool kekulize = true, bool force_V3000 = false,
                              int molid = -1, STR_VECT *propNames = nullptr);
@@ -177,8 +175,6 @@ class RDKIT_FILEPARSERS_EXPORT SDWriter : public MolWriter {
   //! \brief write a new molecule to the file
   void write(const ROMol &mol, int confId = defaultConfId) override;
   //! \overload
-  //! \throws ValueErrorException if the molecule has no conformer, as
-  //! MolToMolBlock does. Nothing is written then.
   void write(const RDMol &mol, int confId = defaultConfId);
 
   //! \brief flush the ostream
