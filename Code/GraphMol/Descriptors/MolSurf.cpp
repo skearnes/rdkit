@@ -123,13 +123,14 @@ double getTPSAAtomContribs(MolHandle<Mol> mol, std::vector<double> &Vi,
                            bool force, bool includeSandP) {
   TEST_ASSERT(Vi.size() >= mol.getNumAtoms());
   double res = 0;
-  std::string pname =
-      (boost::format("%s-%s") % common_properties::_tpsa % includeSandP).str();
-  std::string contribsName =
-      (boost::format("%s-%s") % common_properties::_tpsaAtomContribs %
-       includeSandP)
-          .str();
+  std::string pname;
+  std::string contribsName;
   if constexpr (storesResults<Mol>) {
+    pname = (boost::format("%s-%s") % common_properties::_tpsa % includeSandP)
+                .str();
+    contribsName = (boost::format("%s-%s") %
+                    common_properties::_tpsaAtomContribs % includeSandP)
+                       .str();
     if (!force && mol.hasProp(contribsName)) {
       mol.mol().getProp(contribsName, Vi);
       mol.mol().getProp(pname, res);
