@@ -121,8 +121,7 @@ AtomHandle<RDMol> addAtomCopy(MolHandle<RDMol> mol,
 
 //! Gives an atom the query of another.
 void copyAtomQuery(AtomHandle<RWMol> to, AtomHandle<const ROMol> from) {
-  // finally: if the reactant atom is a query we should copy over the
-  // query information. We need to replace the atom to do this
+  // Only a QueryAtom holds a query, so we need to replace the atom.
   QueryAtom newAtom(*to.descriptor());
   newAtom.setQuery(from->getQuery()->copy());
   // replaceAtom copies
