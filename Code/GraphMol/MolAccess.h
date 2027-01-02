@@ -284,6 +284,28 @@ class MolHandle<Mol> {
     return conf->getAtomPos(atomIdx);
   }
 
+  //! \name The conformers, to change, as iterators to pointers
+  //! @{
+  auto beginConformers() const
+    requires(!std::is_const_v<Mol>)
+  {
+    return mol().beginConformers();
+  }
+  auto endConformers() const
+    requires(!std::is_const_v<Mol>)
+  {
+    return mol().endConformers();
+  }
+  //! @}
+  //! Allocates space for the positions of \c numAtoms atoms.
+  void reserveConformers(unsigned int numAtoms) const
+    requires(!std::is_const_v<Mol>)
+  {
+    for (auto conf = beginConformers(); conf != endConformers(); ++conf) {
+      (*conf)->reserve(numAtoms);
+    }
+  }
+
   // Substance groups.
   auto &getSubstanceGroups() const { return RDKit::getSubstanceGroups(mol()); }
   //! A substance group of the type for the molecule, which addSubstanceGroup
@@ -454,6 +476,18 @@ class MolHandle<Mol> {
     requires(isEditable)
   {
     mol().rollbackBatchEdit();
+  }
+  //! Adds an atom of the element and returns its index.
+  unsigned int addAtom(unsigned int atomicNum) const
+    requires(isEditable)
+  {
+    return mol().addAtom(new Atom(atomicNum), false, true);
+  }
+  void addBond(unsigned int beginAtomIdx, unsigned int endAtomIdx,
+               Bond::BondType type) const
+    requires(isEditable)
+  {
+    mol().addBond(beginAtomIdx, endAtomIdx, type);
   }
   //! Removes the atom and its bonds.
   void removeAtom(AtomDescriptor atom, bool clearProps) const
@@ -678,6 +712,22 @@ class AtomHandle<Mol>
   {
     descriptor()->setNumRadicalElectrons(num);
   }
+  void setIsotope(unsigned int isotope) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setIsotope(isotope);
+  }
+  //! The atom's monomer information, or null.
+  AtomMonomerInfo *getMonomerInfo() const
+    requires(!std::is_const_v<Mol>)
+  {
+    return descriptor()->getMonomerInfo();
+  }
+  void setMonomerInfo(std::unique_ptr<AtomMonomerInfo> info) const
+    requires(!std::is_const_v<Mol>)
+  {
+    descriptor()->setMonomerInfo(info.release());
+  }
   void setAtomMapNum(int mapNum) const
     requires(!std::is_const_v<Mol>)
   {
@@ -755,7 +805,7 @@ class AtomHandle<Mol>
     descriptor()->setNumExplicitHs(0);
   }
   //! Updates the atom's cached valences.
-  void updatePropertyCache(bool strict) const
+  void updatePropertyCache(bool strict = true) const
     requires(!std::is_const_v<Mol>)
   {
     descriptor()->updatePropertyCache(strict);

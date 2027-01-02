@@ -1350,7 +1350,9 @@ struct molops_wrapper {
 \n\
   RETURNS: Nothing\n\
 \n";
-    python::def("SetTerminalAtomCoords", MolOps::setTerminalAtomCoords,
+    python::def("SetTerminalAtomCoords",
+                (void (*)(ROMol &, unsigned int,
+                          unsigned int))&MolOps::setTerminalAtomCoords,
                 docString.c_str(), python::args("mol", "idx", "otherIdx"));
 
     // ------------------------------------------------------------------------
@@ -3513,7 +3515,8 @@ enantiomer" or "OR enantiomer". CIP labels, if present, are removed.
 )DOC");
 
     python::def("_TestSetProps", testSetProps, python::arg("mol"));
-    python::def("NeedsHs", MolOps::needsHs, (python::arg("mol")),
+    python::def("NeedsHs", (bool (*)(const ROMol &))&MolOps::needsHs,
+                (python::arg("mol")),
                 "returns whether or not the molecule needs to have Hs added");
     python::def(
         "CountAtomElec", (int (*)(const Atom *))&MolOps::countAtomElec,

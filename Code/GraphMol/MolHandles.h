@@ -288,6 +288,9 @@ concept WritableAtomHandleApi =
       { atom.setHybridization(hybridization) } -> std::same_as<void>;
       { atom.setFormalCharge(0) } -> std::same_as<void>;
       { atom.setNumRadicalElectrons(0u) } -> std::same_as<void>;
+      { atom.setIsotope(0u) } -> std::same_as<void>;
+      { atom.getMonomerInfo() } -> std::same_as<AtomMonomerInfo *>;
+      { atom.setMonomerInfo(nullptr) } -> std::same_as<void>;
       { atom.setAtomMapNum(0) } -> std::same_as<void>;
       { atom.setChiralTag(tag) } -> std::same_as<void>;
       { atom.invertChirality() } -> std::same_as<void>;
@@ -489,6 +492,18 @@ concept WritableMolHandleApi =
         molecule.findPotentialStereo(true, true)
       } -> std::same_as<std::vector<Chirality::StereoInfo>>;
       { molecule.cleanupAtropisomerStereoGroups() } -> std::same_as<void>;
+      // Conformers.
+      { (*molecule.beginConformers())->is3D() } -> std::same_as<bool>;
+      {
+        (*molecule.beginConformers())->getAtomPos(0u)
+      } -> std::convertible_to<RDGeom::Point3D>;
+      {
+        (*molecule.beginConformers())->setAtomPos(0u, RDGeom::Point3D())
+      } -> std::same_as<void>;
+      {
+        ++molecule.beginConformers() != molecule.endConformers()
+      } -> std::same_as<bool>;
+      { molecule.reserveConformers(0u) } -> std::same_as<void>;
       // Substance groups.
       {
         molecule.addSubstanceGroup(molecule.newSubstanceGroup(sgroupType))
@@ -523,6 +538,8 @@ concept EditableMolHandleApi =
       { molecule.beginBatchEdit() } -> std::same_as<void>;
       { molecule.commitBatchEdit() } -> std::same_as<void>;
       { molecule.rollbackBatchEdit() } -> std::same_as<void>;
+      { molecule.addAtom(1u) } -> std::same_as<unsigned int>;
+      { molecule.addBond(0u, 1u, Bond::SINGLE) } -> std::same_as<void>;
       { molecule.removeAtom(atom, false) } -> std::same_as<void>;
       { molecule.sanitizeMol() } -> std::same_as<void>;
       { molecule.sanitizeMol(operationThatFailed, 0u) } -> std::same_as<void>;

@@ -47,7 +47,7 @@ Code that needs both versions names each. `rdkit.V1` is another name for `rdkit`
 
 ## MolOps functions
 
-v2 binds v1's sanitization, Kekulization, aromaticity, ring-finding, stereo, and hydrogen-removal functions under v1's names. Those that change the molecule do so in place, as v1's do; `RemoveHs` and `RemoveAllHs` return a new one. Failures raise v1's exceptions.
+v2 binds v1's sanitization, Kekulization, aromaticity, ring-finding, stereo, and hydrogen functions under v1's names. Those that change the molecule do so in place, as v1's do; `AddHs`, `RemoveHs`, and `RemoveAllHs` return a new one. Failures raise v1's exceptions.
 
 ```pycon
 >>> mol = ChemV2.Mol(ChemV1.MolFromSmiles("c1ccccc1C1CC1", sanitize=False))
@@ -55,9 +55,9 @@ v2 binds v1's sanitization, Kekulization, aromaticity, ring-finding, stereo, and
 SanitizeFlags.SANITIZE_NONE
 >>> ChemV2.GetSSSR(mol)
 [[6, 7, 8], [0, 1, 2, 3, 4, 5]]
->>> with_hs = ChemV2.Mol(ChemV1.AddHs(ChemV1.MolFromSmiles("CO")))
->>> ChemV2.RemoveHs(with_hs).GetNumAtoms()
-2
+>>> with_hs = ChemV2.AddHs(ChemV2.MolFromSmiles("CO"))
+>>> with_hs.GetNumAtoms(), ChemV2.RemoveHs(with_hs).GetNumAtoms()
+(6, 2)
 ```
 
 ## Hydrogens
