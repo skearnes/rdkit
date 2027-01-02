@@ -979,22 +979,28 @@ Atom *replaceAtomWithQueryAtom(RWMol *mol, Atom *atom) {
   mol->replaceAtom(idx, &qa);
   return mol->getAtomWithIdx(idx);
 }
-void replaceAtomWithQueryAtom(RDMol &mol, unsigned int atomIdx) {
-  URANGE_CHECK(atomIdx, mol.getNumAtoms());
-  if (mol.hasAtomQuery(atomIdx)) {
-    return;
-  }
-  const Shared::AtomHandle<const RDMol> atom(mol, atomIdx);
+std::unique_ptr<RDMol::QUERYATOM_QUERY> makeQueryOfAtom(const RDMol &mol,
+                                                        unsigned int atomIdx) {
+  const auto atom = Shared::MolHandle(mol).getAtomWithIdx(atomIdx);
   // The fields that QueryAtom's constructor makes a query of.
   Atom fields(atom->getAtomicNum());
   fields.setIsotope(atom->getIsotope());
   fields.setFormalCharge(atom->getFormalCharge());
   fields.setNumRadicalElectrons(atom->getNumRadicalElectrons());
-  QueryAtom qa(fields);
-  if (atom->hasProp(common_properties::_hasMassQuery)) {
-    qa.expandQuery(makeAtomMassQuery(static_cast<int>(atom->getMass())));
+  return RDKit::detail::convertQuery(*QueryAtom(fields).getQuery());
+}
+void replaceAtomWithQueryAtom(RDMol &mol, unsigned int atomIdx) {
+  URANGE_CHECK(atomIdx, mol.getNumAtoms());
+  if (mol.hasAtomQuery(atomIdx)) {
+    return;
   }
-  mol.setAtomQuery(atomIdx, RDKit::detail::convertQuery(*qa.getQuery()));
+  mol.setAtomQuery(atomIdx, makeQueryOfAtom(mol, atomIdx));
+  const auto atom = Shared::MolHandle(mol).getAtomWithIdx(atomIdx);
+  if (atom->hasProp(common_properties::_hasMassQuery)) {
+    const std::unique_ptr<Atom::QUERYATOM_QUERY> massQuery(
+        makeAtomMassQuery(static_cast<int>(atom->getMass())));
+    expandAtomQuery(mol, atomIdx, RDKit::detail::convertQuery(*massQuery));
+  }
 }
 
 void finalizeAtomRingSizeQuery(Queries::Query<int, Atom const *, true> *query,

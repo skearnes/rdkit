@@ -132,6 +132,23 @@ RDKIT_GRAPHMOL_EXPORT std::unique_ptr<Bond::QUERYBOND_QUERY> convertQuery(
 }  // namespace detail
 
 namespace QueryOps {
+//! The query that QueryAtom's constructor makes of an atom without one, from
+//! its element, isotope, charge, and radical electrons.
+RDKIT_GRAPHMOL_EXPORT std::unique_ptr<RDMol::QUERYATOM_QUERY> makeQueryOfAtom(
+    const RDMol &mol, unsigned int atomIdx);
+//! Combines an atom's query with another, as QueryAtom::expandQuery does.
+/*!
+  \param mol            the molecule to change
+  \param atomIdx        an atom with a query
+  \param what           the query to add
+  \param how            how to combine the queries
+  \param maintainOrder  if false, \c what goes before the atom's query
+*/
+RDKIT_GRAPHMOL_EXPORT void expandAtomQuery(
+    RDMol &mol, unsigned int atomIdx,
+    std::unique_ptr<RDMol::QUERYATOM_QUERY> what,
+    Queries::CompositeQueryType how = Queries::COMPOSITE_AND,
+    bool maintainOrder = true);
 //! Gives a query, whose class and values are set, the functions that its
 //! description names.
 /*!

@@ -266,6 +266,9 @@ rdkit_catch_test(rdmolPicklesCatch catch_rdmol_pickles.cpp
 rdkit_catch_test(rdmolQueriesCatch catch_rdmol_queries.cpp
         LINK_LIBRARIES SmilesParse GraphMol threadsTagCatch)
 
+rdkit_catch_test(rdmolAdjustQueryCatch catch_rdmol_adjustquery.cpp
+        LINK_LIBRARIES FileParsers SmilesParse GraphMol threadsTagCatch)
+
 rdkit_catch_test(rdmolStereoCatch catch_rdmol_stereo.cpp
         LINK_LIBRARIES FileParsers SmilesParse GraphMol threadsTagCatch)
 
