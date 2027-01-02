@@ -8,10 +8,13 @@
 //  of the RDKit source tree.
 //
 #include <GraphMol/GraphMol.h>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/QueryAtom.h>
 #include <GraphMol/QueryBond.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/QueryOps.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/RDMolQueries.h>
 #include <GraphMol/AtomIterators.h>
 #include <GraphMol/BondIterators.h>
 
@@ -22,14 +25,102 @@
 #include <boost/tokenizer.hpp>
 #include <RDGeneral/BoostEndInclude.h>
 
-#include <vector>
 #include <algorithm>
+#include <memory>
+#include <vector>
 
 namespace RDKit {
+using Shared::AtomHandle;
+using Shared::BondHandle;
+using Shared::MolHandle;
+
 namespace {
-bool isMapped(const Atom *atom) {
+template <class Mol>
+bool isMapped(const AtomHandle<Mol> atom) {
   return atom->hasProp(common_properties::molAtomMapNumber);
 }
+
+//! Replaces atoms and bonds with new ones that have a query, which the
+//! functions own. An atom keeps its properties.
+template <class Mol>
+class QueryReplacer;
+
+template <>
+class QueryReplacer<RWMol> {
+ public:
+  explicit QueryReplacer(MolHandle<RWMol> mol) : d_mol(mol.mol()) {}
+  void replaceAtom(unsigned int idx, Atom::QUERYATOM_QUERY *query) {
+    d_atom.setQuery(query);
+    constexpr bool updateLabel = false;
+    constexpr bool preserveProps = true;
+    d_mol.replaceAtom(idx, &d_atom, updateLabel, preserveProps);
+  }
+  void replaceBond(unsigned int idx, Bond::QUERYBOND_QUERY *query,
+                   bool preserveProps = false) {
+    d_bond.setQuery(query);
+    d_mol.replaceBond(idx, &d_bond, preserveProps);
+  }
+
+ private:
+  RWMol &d_mol;
+  QueryAtom d_atom;
+  QueryBond d_bond;
+};
+
+template <>
+class QueryReplacer<RDMol> {
+ public:
+  explicit QueryReplacer(MolHandle<RDMol> mol) : d_mol(mol.mol()) {
+    d_template.addAtom();
+    d_template.addAtom();
+    d_template.addBond(0, 1, BondEnums::BondType::UNSPECIFIED);
+  }
+  void replaceAtom(unsigned int idx, Atom::QUERYATOM_QUERY *query) {
+    const std::unique_ptr<Atom::QUERYATOM_QUERY> owned(query);
+    constexpr bool preserveProps = true;
+    d_mol.replaceAtom(idx, d_template, 0, preserveProps);
+    d_mol.setAtomQuery(idx, detail::convertQuery(*owned));
+  }
+  void replaceBond(unsigned int idx, Bond::QUERYBOND_QUERY *query,
+                   bool preserveProps = false) {
+    const std::unique_ptr<Bond::QUERYBOND_QUERY> owned(query);
+    d_mol.replaceBond(idx, d_template, 0, preserveProps);
+    d_mol.setBondQuery(idx, detail::convertQuery(*owned));
+  }
+
+ private:
+  RDMol &d_mol;
+  RDMol d_template;
+};
+
+//! \name Adds a query, which the functions own, to that of an atom. An atom
+//! without one first gets that of QueryAtom's constructor.
+//! @{
+AtomHandle<RWMol> expandQuery(AtomHandle<RWMol> atom,
+                              Atom::QUERYATOM_QUERY *what) {
+  RWMol &mol = atom.mol();
+  const auto idx = atom->getIdx();
+  if (!atom->hasQuery()) {
+    QueryAtom atQueryAtom(*atom.descriptor());
+    constexpr bool updateLabel = false;
+    constexpr bool preserveProps = true;
+    mol.replaceAtom(idx, &atQueryAtom, updateLabel, preserveProps);
+  }
+  mol.getAtomWithIdx(idx)->expandQuery(what);
+  return MolHandle(mol).getAtomWithIdx(idx);
+}
+AtomHandle<RDMol> expandQuery(AtomHandle<RDMol> atom,
+                              Atom::QUERYATOM_QUERY *what) {
+  const std::unique_ptr<Atom::QUERYATOM_QUERY> owned(what);
+  RDMol &mol = atom.mol();
+  const auto idx = atom->getIdx();
+  if (!atom->hasQuery()) {
+    mol.setAtomQuery(idx, QueryOps::makeQueryOfAtom(mol, idx));
+  }
+  QueryOps::expandAtomQuery(mol, idx, detail::convertQuery(*owned));
+  return atom;
+}
+//! @}
 }  // namespace
 
 namespace MolOps {
@@ -62,7 +153,8 @@ unsigned int parseWhichString(const std::string &txt) {
   return res;
 }
 constexpr const char *conjugatedOrAromatic = "_conjugatedOrAromatic";
-void adjustConjugatedFiveRings(RWMol &mol) {
+template <class Mol>
+void adjustConjugatedFiveRings(const MolHandle<Mol> mol) {
   /*
    The idea here is to allow conjugated five-rings to match either aromatic or
    aliphatic rings
@@ -74,8 +166,9 @@ void adjustConjugatedFiveRings(RWMol &mol) {
 
   std::vector<Bond::BondType> bondTypesToModify = {
       Bond::BondType::SINGLE, Bond::BondType::DOUBLE, Bond::BondType::AROMATIC};
+  QueryReplacer<Mol> replacer(mol);
   if (!mol.getRingInfo()->isSymmSssr()) {
-    MolOps::symmetrizeSSSR(mol);
+    mol.symmetrizeSSSR();
   }
   for (auto ring : mol.getRingInfo()->bondRings()) {
     // only consider 5-rings with at least 3 conjugated bonds
@@ -96,8 +189,6 @@ void adjustConjugatedFiveRings(RWMol &mol) {
       continue;
     }
     // now make the adjustments
-    QueryBond qb;
-    qb.setQuery(makeSingleOrDoubleOrAromaticBondQuery());
     for (auto bi : ring) {
       const auto bond = mol.getBondWithIdx(bi);
       bond->getBeginAtom()->setProp(conjugatedOrAromatic, 1, true);
@@ -110,16 +201,19 @@ void adjustConjugatedFiveRings(RWMol &mol) {
                  "that already has a query"
               << std::endl;
         }
-        mol.replaceBond(bi, &qb);
+        replacer.replaceBond(bi, makeSingleOrDoubleOrAromaticBondQuery());
       }
     }
   }
 }
 
-bool isAromaticOrConjugated(const Atom &atom) {
-  return atom.getIsAromatic() || atom.hasProp(conjugatedOrAromatic);
+template <class Mol>
+bool isAromaticOrConjugated(const AtomHandle<Mol> atom) {
+  return atom->getIsAromatic() || atom->hasProp(conjugatedOrAromatic);
 }
-void adjustSingleBondsFromAromaticAtoms(RWMol &mol, bool toDegreeOneNeighbors,
+template <class Mol>
+void adjustSingleBondsFromAromaticAtoms(const MolHandle<Mol> mol,
+                                        bool toDegreeOneNeighbors,
                                         bool betweenAromaticAtoms) {
   /*
   The idea here is to allow single bonds coming from aromatic atoms to match
@@ -132,31 +226,42 @@ void adjustSingleBondsFromAromaticAtoms(RWMol &mol, bool toDegreeOneNeighbors,
   if (!toDegreeOneNeighbors && !betweenAromaticAtoms) {
     return;
   }
-  QueryBond qb;
-  qb.setQuery(makeSingleOrAromaticBondQuery());
+  QueryReplacer<Mol> replacer(mol);
   if (!mol.getRingInfo()->isSymmSssr()) {
-    MolOps::symmetrizeSSSR(mol);
+    mol.symmetrizeSSSR();
   }
   for (auto bond : mol.bonds()) {
     const auto bAt = bond->getBeginAtom();
     const auto eAt = bond->getEndAtom();
     if (!bond->hasQuery() && bond->getBondType() == Bond::BondType::SINGLE) {
-      auto bAtIsAromatic = isAromaticOrConjugated(*bAt);
-      auto eAtIsAromatic = isAromaticOrConjugated(*eAt);
+      auto bAtIsAromatic = isAromaticOrConjugated(bAt);
+      auto eAtIsAromatic = isAromaticOrConjugated(eAt);
 
       if (toDegreeOneNeighbors && (bAtIsAromatic ^ eAtIsAromatic)) {
         if ((bAtIsAromatic && eAt->getDegree() == 1) ||
             (eAtIsAromatic && bAt->getDegree() == 1)) {
-          mol.replaceBond(bond->getIdx(), &qb);
+          replacer.replaceBond(bond->getIdx(), makeSingleOrAromaticBondQuery());
         }
       } else if (betweenAromaticAtoms && bAtIsAromatic && eAtIsAromatic) {
-        mol.replaceBond(bond->getIdx(), &qb);
+        replacer.replaceBond(bond->getIdx(), makeSingleOrAromaticBondQuery());
       }
     }
   }
 }
 
-void setMDLAromaticity(RWMol &mol) {
+//! A query for a bond of a type or an aromatic one.
+Bond::QUERYBOND_QUERY *makeBondTypeOrAromaticQuery(Bond::BondType type) {
+  BOND_OR_QUERY *q = new BOND_OR_QUERY;
+  q->addChild(
+      QueryBond::QUERYBOND_QUERY::CHILD_TYPE(makeBondOrderEqualsQuery(type)));
+  q->addChild(QueryBond::QUERYBOND_QUERY::CHILD_TYPE(
+      makeBondOrderEqualsQuery(Bond::AROMATIC)));
+  q->setDescription("BondOr");
+  return q;
+}
+
+template <class Mol>
+void setMDLAromaticity(const MolHandle<Mol> mol) {
   /*
   The idea here is to make aromatic 5-rings that contain an "A" atom in the CTAB
   match both aromatic and aliphatic rings.
@@ -168,10 +273,11 @@ void setMDLAromaticity(RWMol &mol) {
 
   */
 
+  QueryReplacer<Mol> replacer(mol);
   // it would be simpler to use the substructure matcher for this, but we can't
   // use SubstructMatch in the core GraphMol lib
   if (!mol.getRingInfo()->isSymmSssr()) {
-    MolOps::symmetrizeSSSR(mol);
+    mol.symmetrizeSSSR();
   }
   for (auto ring : mol.getRingInfo()->atomRings()) {
     if (ring.size() != 5) {
@@ -232,43 +338,26 @@ void setMDLAromaticity(RWMol &mol) {
       ASSERT_INVARIANT(l1.size() == 2, "bad layer 1 size");
       ASSERT_INVARIANT(l2.size() == 2, "bad layer 2 size");
 
-      QueryBond qbSingleAromatic;
-      {
-        BOND_OR_QUERY *q = new BOND_OR_QUERY;
-        q->addChild(QueryBond::QUERYBOND_QUERY::CHILD_TYPE(
-            makeBondOrderEqualsQuery(Bond::SINGLE)));
-        q->addChild(QueryBond::QUERYBOND_QUERY::CHILD_TYPE(
-            makeBondOrderEqualsQuery(Bond::AROMATIC)));
-        q->setDescription("BondOr");
-        qbSingleAromatic.setQuery(q);
-      }
-      QueryBond qbDoubleAromatic;
-      {
-        BOND_OR_QUERY *q = new BOND_OR_QUERY;
-        q->addChild(QueryBond::QUERYBOND_QUERY::CHILD_TYPE(
-            makeBondOrderEqualsQuery(Bond::DOUBLE)));
-        q->addChild(QueryBond::QUERYBOND_QUERY::CHILD_TYPE(
-            makeBondOrderEqualsQuery(Bond::AROMATIC)));
-        q->setDescription("BondOr");
-        qbDoubleAromatic.setQuery(q);
-      }
       for (auto ai : l1) {
         // l0 - l1 bonds:
         auto bond = mol.getBondBetweenAtoms(ai, l0);
         ASSERT_INVARIANT(bond, "expected l0-l1 bond not found");
-        mol.replaceBond(bond->getIdx(), &qbSingleAromatic);
+        replacer.replaceBond(bond->getIdx(),
+                             makeBondTypeOrAromaticQuery(Bond::SINGLE));
         // l1 - l2 bonds:
         bond = mol.getBondBetweenAtoms(ai, l2[0]);
         if (!bond) {
           bond = mol.getBondBetweenAtoms(ai, l2[1]);
         }
         ASSERT_INVARIANT(bond, "expected l1-l2 bond not found");
-        mol.replaceBond(bond->getIdx(), &qbDoubleAromatic);
+        replacer.replaceBond(bond->getIdx(),
+                             makeBondTypeOrAromaticQuery(Bond::DOUBLE));
       }
       // l2 - l2 bond:
       auto bond = mol.getBondBetweenAtoms(l2[0], l2[1]);
       ASSERT_INVARIANT(bond, "expected l2-l2 bond not found");
-      mol.replaceBond(bond->getIdx(), &qbSingleAromatic);
+      replacer.replaceBond(bond->getIdx(),
+                           makeBondTypeOrAromaticQuery(Bond::SINGLE));
     }
   }
 }
@@ -344,7 +433,10 @@ ROMol *adjustQueryProperties(const ROMol &mol,
   return static_cast<ROMol *>(res);
 }
 
-void adjustQueryProperties(RWMol &mol, const AdjustQueryParameters *inParams) {
+namespace {
+template <class Mol>
+void adjustQueryPropertiesImpl(const MolHandle<Mol> mol,
+                               const AdjustQueryParameters *inParams) {
   AdjustQueryParameters params;
   if (inParams) {
     params = *inParams;
@@ -353,14 +445,13 @@ void adjustQueryProperties(RWMol &mol, const AdjustQueryParameters *inParams) {
 
   if (params.aromatizeIfPossible) {
     unsigned int failed;
-    sanitizeMol(mol, failed, SANITIZE_SYMMRINGS | SANITIZE_SETAROMATICITY);
+    mol.sanitizeMol(failed, SANITIZE_SYMMRINGS | SANITIZE_SETAROMATICITY);
   } else {
     if (!ringInfo->isSymmSssr()) {
-      MolOps::symmetrizeSSSR(mol);
+      mol.symmetrizeSSSR();
     }
   }
-  QueryAtom qaTmpl;
-  QueryBond qbTmpl;
+  QueryReplacer<Mol> replacer(mol);
 
   std::vector<int> origAtomicNums;
   origAtomicNums.reserve(mol.getNumAtoms());
@@ -376,10 +467,7 @@ void adjustQueryProperties(RWMol &mol, const AdjustQueryParameters *inParams) {
             ringInfo->numAtomRings(i)) &&
           !((params.makeAtomsGenericFlags & ADJUST_IGNOREMAPPED) &&
             isMapped(mol.getAtomWithIdx(i)))) {
-        qaTmpl.setQuery(makeAtomNullQuery());
-        constexpr bool updateLabel = false;
-        constexpr bool preserveProps = true;
-        mol.replaceAtom(i, &qaTmpl, updateLabel, preserveProps);
+        replacer.replaceAtom(i, makeAtomNullQuery());
       }
     }
   }  // end of makeAtomsGeneric
@@ -389,24 +477,20 @@ void adjustQueryProperties(RWMol &mol, const AdjustQueryParameters *inParams) {
             !ringInfo->numBondRings(i)) &&
           !((params.makeBondsGenericFlags & ADJUST_IGNORERINGS) &&
             ringInfo->numBondRings(i))) {
-        qbTmpl.setQuery(makeBondNullQuery());
         constexpr bool preserveProps = true;
-        mol.replaceBond(i, &qbTmpl, preserveProps);
+        replacer.replaceBond(i, makeBondNullQuery(), preserveProps);
       }
     }
   }  // end of makeBondsGeneric
   for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
-    auto *at = mol.getAtomWithIdx(i);
+    auto at = mol.getAtomWithIdx(i);
     // pull properties we need from the atom here, once we
     // create a query atom they may no longer be valid.
     auto nRings = ringInfo->numAtomRings(i);
     auto atomicNum = origAtomicNums[i];
     if (params.makeDummiesQueries && atomicNum == 0 && !at->hasQuery() &&
         !at->getIsotope()) {
-      qaTmpl.setQuery(makeAtomNullQuery());
-      constexpr bool updateLabel = false;
-      constexpr bool preserveProps = true;
-      mol.replaceAtom(i, &qaTmpl, updateLabel, preserveProps);
+      replacer.replaceAtom(i, makeAtomNullQuery());
       at = mol.getAtomWithIdx(i);
     }  // end of makeDummiesQueries
     if (params.adjustDegree &&
@@ -415,18 +499,7 @@ void adjustQueryProperties(RWMol &mol, const AdjustQueryParameters *inParams) {
         !((params.adjustDegreeFlags & ADJUST_IGNOREDUMMIES) && !atomicNum) &&
         !((params.adjustDegreeFlags & ADJUST_IGNORENONDUMMIES) && atomicNum) &&
         !((params.adjustDegreeFlags & ADJUST_IGNOREMAPPED) && isMapped(at))) {
-      QueryAtom *qa;
-      if (!at->hasQuery()) {
-        QueryAtom atQueryAtom(*at);
-        constexpr bool updateLabel = false;
-        constexpr bool preserveProps = true;
-        mol.replaceAtom(i, &atQueryAtom, updateLabel, preserveProps);
-        qa = static_cast<QueryAtom *>(mol.getAtomWithIdx(i));
-        at = static_cast<Atom *>(qa);
-      } else {
-        qa = static_cast<QueryAtom *>(at);
-      }
-      qa->expandQuery(makeAtomExplicitDegreeQuery(qa->getDegree()));
+      at = expandQuery(at, makeAtomExplicitDegreeQuery(at->getDegree()));
     }  // end of adjust degree
     if (params.adjustHeavyDegree &&
         !((params.adjustHeavyDegreeFlags & ADJUST_IGNORECHAINS) && !nRings) &&
@@ -437,19 +510,8 @@ void adjustQueryProperties(RWMol &mol, const AdjustQueryParameters *inParams) {
           atomicNum) &&
         !((params.adjustHeavyDegreeFlags & ADJUST_IGNOREMAPPED) &&
           isMapped(at))) {
-      QueryAtom *qa;
-      if (!at->hasQuery()) {
-        QueryAtom atQueryAtom(*at);
-        constexpr bool updateLabel = false;
-        constexpr bool preserveProps = true;
-        mol.replaceAtom(i, &atQueryAtom, updateLabel, preserveProps);
-        qa = static_cast<QueryAtom *>(mol.getAtomWithIdx(i));
-        at = static_cast<Atom *>(qa);
-      } else {
-        qa = static_cast<QueryAtom *>(at);
-      }
-      qa->expandQuery(makeAtomHeavyAtomDegreeQuery(qa->getTotalDegree() -
-                                                   qa->getTotalNumHs(true)));
+      at = expandQuery(at, makeAtomHeavyAtomDegreeQuery(
+                               at->getTotalDegree() - at->getTotalNumHs(true)));
     }  // end of adjust heavy degree
     if (params.adjustRingCount &&
         !((params.adjustRingCountFlags & ADJUST_IGNORECHAINS) && !nRings) &&
@@ -459,18 +521,7 @@ void adjustQueryProperties(RWMol &mol, const AdjustQueryParameters *inParams) {
           atomicNum) &&
         !((params.adjustRingCountFlags & ADJUST_IGNOREMAPPED) &&
           isMapped(at))) {
-      QueryAtom *qa;
-      if (!at->hasQuery()) {
-        QueryAtom atQueryAtom(*at);
-        constexpr bool updateLabel = false;
-        constexpr bool preserveProps = true;
-        mol.replaceAtom(i, &atQueryAtom, updateLabel, preserveProps);
-        qa = static_cast<QueryAtom *>(mol.getAtomWithIdx(i));
-        at = static_cast<Atom *>(qa);
-      } else {
-        qa = static_cast<QueryAtom *>(at);
-      }
-      qa->expandQuery(makeAtomInNRingsQuery(nRings));
+      at = expandQuery(at, makeAtomInNRingsQuery(nRings));
     }  // end of adjust ring count
     if (params.adjustRingChain &&
         !((params.adjustRingChainFlags & ADJUST_IGNORECHAINS) && !nRings) &&
@@ -480,22 +531,11 @@ void adjustQueryProperties(RWMol &mol, const AdjustQueryParameters *inParams) {
           atomicNum) &&
         !((params.adjustRingChainFlags & ADJUST_IGNOREMAPPED) &&
           isMapped(at))) {
-      QueryAtom *qa;
-      if (!at->hasQuery()) {
-        QueryAtom atQueryAtom(*at);
-        constexpr bool updateLabel = false;
-        constexpr bool preserveProps = true;
-        mol.replaceAtom(i, &atQueryAtom, updateLabel, preserveProps);
-        qa = static_cast<QueryAtom *>(mol.getAtomWithIdx(i));
-        at = static_cast<Atom *>(qa);
-      } else {
-        qa = static_cast<QueryAtom *>(at);
-      }
       ATOM_EQUALS_QUERY *nq = makeAtomInRingQuery();
       if (!nRings) {
         nq->setNegation(true);
       }
-      qa->expandQuery(nq);
+      at = expandQuery(at, nq);
     }  // end of adjust ring chain
   }  // end of loop over atoms
   if (params.useStereoCareForBonds) {
@@ -533,6 +573,14 @@ void adjustQueryProperties(RWMol &mol, const AdjustQueryParameters *inParams) {
       atom->clearProp(conjugatedOrAromatic);
     }
   }
+}
+}  // namespace
+
+void adjustQueryProperties(RWMol &mol, const AdjustQueryParameters *params) {
+  adjustQueryPropertiesImpl(MolHandle(mol), params);
+}
+void adjustQueryProperties(RDMol &mol, const AdjustQueryParameters *params) {
+  adjustQueryPropertiesImpl(MolHandle(mol), params);
 }
 }  // namespace MolOps
 }  // namespace RDKit

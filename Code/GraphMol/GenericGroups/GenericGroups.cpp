@@ -886,6 +886,12 @@ ROMol *adjustQueryPropertiesWithGenericGroups(
   return static_cast<ROMol *>(res);
 }
 
+void adjustQueryPropertiesWithGenericGroups(
+    RDMol &mol, const MolOps::AdjustQueryParameters *inParams) {
+  adjustQueryProperties(mol, inParams);
+  GenericGroups::setGenericQueriesFromProperties(mol);
+}
+
 template <class Mol>
 void convertGenericQueriesToSubstanceGroups(Shared::MolHandle<Mol> mol) {
   for (const auto atom : mol.atoms()) {

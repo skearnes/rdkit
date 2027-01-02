@@ -600,6 +600,10 @@ const static std::map<
 // search of generic groups
 RDKIT_GENERICGROUPS_EXPORT ROMol *adjustQueryPropertiesWithGenericGroups(
     const ROMol &mol, const MolOps::AdjustQueryParameters *inParams = nullptr);
+//! \overload
+/// modifies the molecule in place
+RDKIT_GENERICGROUPS_EXPORT void adjustQueryPropertiesWithGenericGroups(
+    RDMol &mol, const MolOps::AdjustQueryParameters *inParams = nullptr);
 
 //! returns false if any of the molecule's generic atoms are not satisfied in
 /// the current match

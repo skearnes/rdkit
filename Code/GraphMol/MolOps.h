@@ -580,6 +580,9 @@ RDKIT_GRAPHMOL_EXPORT ROMol *adjustQueryProperties(
 /// modifies the molecule in place
 RDKIT_GRAPHMOL_EXPORT void adjustQueryProperties(
     RWMol &mol, const AdjustQueryParameters *params = nullptr);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT void adjustQueryProperties(
+    RDMol &mol, const AdjustQueryParameters *params = nullptr);
 
 //! returns a copy of a molecule with the atoms renumbered
 /*!

@@ -24,6 +24,7 @@
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
 #include <GraphMol/SubstanceGroup.h>
+#include <GraphMol/rdmol_test_checks.h>
 #include <RDGeneral/Exceptions.h>
 
 #include <memory>
@@ -247,4 +248,25 @@ M  END
   }
   CHECK(numLabels == 2u * useAtomLabels + useSGroups);
   CHECK(numGroups == 2u - useSGroups);
+}
+
+TEST_CASE("adjustQueryPropertiesWithGenericGroups matches ROMol") {
+  auto params = MolOps::AdjustQueryParameters::noAdjustments();
+  params.adjustSingleBondsToDegreeOneNeighbors = true;
+  for (const char *smiles :
+       {"*c1ccccc1 |$ARY_p;;;;;;$|", "*C1CC1* |$Pol_p$|", "*c1ccccc1C"}) {
+    CAPTURE(smiles);
+    const auto mol = MolFromSmiles(smiles);
+    REQUIRE(mol);
+    for (const auto *parameters :
+         {static_cast<const MolOps::AdjustQueryParameters *>(nullptr),
+          static_cast<const MolOps::AdjustQueryParameters *>(&params)}) {
+      const std::unique_ptr<ROMol> expected(
+          GenericGroups::adjustQueryPropertiesWithGenericGroups(*mol,
+                                                                parameters));
+      auto actual = toRDMol(*mol);
+      GenericGroups::adjustQueryPropertiesWithGenericGroups(actual, parameters);
+      test::checkSame(*expected, actual);
+    }
+  }
 }
