@@ -39,14 +39,7 @@ using OptionalParams = std::optional<SubstructMatchParameters>;
 */
 std::vector<std::vector<int>> findMatches(
     MolHolder &mol, MolHolder &query, const SubstructMatchParameters &params) {
-  if (params.extraFinalCheck || params.extraAtomCheck ||
-      params.extraBondCheck) {
-    throw ValueErrorException(
-        "The functions set by setExtraFinalCheck, setExtraAtomCheckFunc, and "
-        "setExtraBondCheckFunc take v1 molecules, atoms, and bonds, so a "
-        "search of a v2 Mol cannot call them. Search ToV1() instead.");
-  }
-  const RDMolSubstructMatchParameters rdmolParams(params);
+  const auto rdmolParams = toRDMolParameters(params);
   return readMols({&mol, &query}, [&rdmolParams](
                                       const std::vector<const RDMol *> &mols) {
     std::vector<std::vector<int>> res;
