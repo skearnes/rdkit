@@ -156,6 +156,14 @@ RDKIT_GRAPHMOL_EXPORT std::vector<boost::shared_ptr<ROMol>> getMolFrags(
     std::vector<int> *frags = nullptr,
     std::vector<std::vector<int>> *fragsMolAtomMapping = nullptr,
     bool copyConformers = true);
+//! \overload
+/// Every fragment has the molecule's properties, where ROMol's drops them from
+/// some. Any contents of \c fragsMolAtomMapping on input will be cleared.
+RDKIT_GRAPHMOL_EXPORT std::vector<std::unique_ptr<RDMol>> getMolFrags(
+    const RDMol &mol, bool sanitizeFrags = true,
+    std::vector<int> *frags = nullptr,
+    std::vector<std::vector<int>> *fragsMolAtomMapping = nullptr,
+    bool copyConformers = true);
 
 //! splits a molecule into pieces based on labels assigned using a query
 /*!
@@ -590,6 +598,11 @@ RDKIT_GRAPHMOL_EXPORT void adjustQueryProperties(
 */
 RDKIT_GRAPHMOL_EXPORT ROMol *renumberAtoms(
     const ROMol &mol, const std::vector<unsigned int> &newOrder);
+//! \overload
+/// Keeps the molecule's substance groups and its properties, except computed
+/// ones, which ROMol's drops
+RDKIT_GRAPHMOL_EXPORT std::unique_ptr<RDMol> renumberAtoms(
+    const RDMol &mol, const std::vector<unsigned int> &newOrder);
 
 //! @}
 

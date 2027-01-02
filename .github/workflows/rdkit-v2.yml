@@ -47,6 +47,7 @@ jobs:
         testSubstructMatch substructTestCatch testGenericGroups
         graphmoltestPickler pickleTestsCatch
         testDescriptors descriptorsTestCatch descriptorsPyPortsTestCatch
+        testChemTransforms chemTransformsTestCatch
     steps:
       - uses: actions/checkout@v7
       # Const RDMol methods stay safe to call from several threads at once

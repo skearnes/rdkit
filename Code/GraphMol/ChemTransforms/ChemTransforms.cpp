@@ -14,6 +14,8 @@
 #include <RDGeneral/Exceptions.h>
 #include <GraphMol/RDKitBase.h>
 #include <GraphMol/Chirality.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
 #include <RDGeneral/BoostStartInclude.h>
 #include <boost/dynamic_bitset.hpp>
@@ -24,6 +26,7 @@
 #include <vector>
 #include <algorithm>
 #include <fstream>
+#include <memory>
 #include <ranges>
 #include <sstream>
 #include <GraphMol/SmilesParse/SmilesParse.h>
@@ -33,6 +36,8 @@
 #include <GraphMol/ChemTransforms/ChemTransforms.h>
 
 namespace RDKit {
+using Shared::MolHandle;
+
 namespace details {
 void updateSubMolConfs(const ROMol &mol, RWMol &res,
                        boost::dynamic_bitset<> &removedAtoms) {
@@ -864,12 +869,13 @@ ROMol *MurckoDecompose(const ROMol &mol) {
   return (ROMol *)res;
 }
 
-ROMol *combineMols(const ROMol &mol1, const ROMol &mol2,
-                   RDGeom::Point3D offset) {
-  auto *res = new RWMol(mol1);
-  int nAtoms1 = res->getNumAtoms();
-  res->insertMol(mol2);
-
+namespace {
+//! Gives the atoms of \c mol2, which follow those of \c mol1 in \c res, their
+//! positions plus \c offset, in the conformers whose IDs \c mol2 has.
+template <class Mol>
+void combineConformers(MolHandle<Mol> res, MolHandle<const Mol> mol1,
+                       MolHandle<const Mol> mol2, RDGeom::Point3D offset) {
+  const unsigned int nAtoms1 = mol1.getNumAtoms();
   // copy over coordinates
   if (mol1.getNumConformers() && mol2.getNumConformers()) {
     if (mol1.getNumConformers() != mol2.getNumConformers()) {
@@ -877,11 +883,11 @@ ROMol *combineMols(const ROMol &mol1, const ROMol &mol2,
           << "combineMols: molecules have unequal numbers of conformers"
           << std::endl;
     }
-    for (auto conf1It = res->beginConformers(); conf1It != res->endConformers();
+    for (auto conf1It = res.beginConformers(); conf1It != res.endConformers();
          ++conf1It) {
-      Conformer *conf1 = (*conf1It).get();
+      const auto conf1 = *conf1It;
       try {
-        const Conformer *conf2 = &mol2.getConformer(conf1->getId());
+        const auto conf2 = mol2.getConformer(conf1->getId());
         for (unsigned int i = 0; i < mol2.getNumAtoms(); ++i) {
           conf1->setAtomPos(i + nAtoms1, conf2->getAtomPos(i) + offset);
         }
@@ -891,8 +897,26 @@ ROMol *combineMols(const ROMol &mol1, const ROMol &mol2,
       }
     }
   }
+}
+}  // namespace
+
+ROMol *combineMols(const ROMol &mol1, const ROMol &mol2,
+                   RDGeom::Point3D offset) {
+  auto *res = new RWMol(mol1);
+  res->insertMol(mol2);
+  combineConformers<ROMol>(MolHandle<ROMol>(*res), MolHandle(mol1),
+                           MolHandle(mol2), offset);
   res->clearComputedProps(true);
   return (ROMol *)res;
+}
+std::unique_ptr<RDMol> combineMols(const RDMol &mol1, const RDMol &mol2,
+                                   RDGeom::Point3D offset) {
+  auto res = std::make_unique<RDMol>(mol1);
+  res->insertMol(mol2);
+  combineConformers<RDMol>(MolHandle(*res), MolHandle(mol1), MolHandle(mol2),
+                           offset);
+  res->clearComputedProps(true);
+  return res;
 }
 
 void addRecursiveQueries(

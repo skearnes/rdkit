@@ -80,10 +80,12 @@ class EditableConformerView {
  public:
   EditableConformerView(RDMol &mol, std::uint32_t index)
       : d_positions(mol.getConformerPositionsByIndex(index)),
+        d_id(mol.getConformerId(index)),
         d_is3D(mol.is3DConformerByIndex(index)) {}
 
   const EditableConformerView *operator->() const { return this; }
 
+  unsigned int getId() const { return d_id; }
   bool is3D() const { return d_is3D; }
   RDGeom::Point3D getAtomPos(unsigned int atomIdx) const {
     return ConformerView(d_positions, d_is3D).getAtomPos(atomIdx);
@@ -97,6 +99,7 @@ class EditableConformerView {
 
  private:
   double *d_positions;
+  std::uint32_t d_id;
   bool d_is3D;
 };
 
@@ -489,34 +492,16 @@ class MolHandle<Mol> {
     res.clearConformers();
     return res;
   }
-  //! A copy of each fragment, with \c atomMapping holding each fragment's
-  //! atom indices in the molecule. The copies have no conformers. As ROMol's
-  //! MolOps::getMolFrags does, a molecule with more than one fragment gives
-  //! copies without computed properties, which RDMol::removeAtom clears, or
-  //! the mark that stereochemistry is assigned.
+  //! A copy of each fragment, without conformers, with \c atomMapping holding
+  //! each fragment's atom indices in the molecule.
   std::vector<std::unique_ptr<RDMol>> fragmentCopies(
       std::vector<std::vector<int>> &atomMapping) const {
-    const auto &mol = constMol();
-    std::vector<int> fragmentOf;
-    const unsigned int numFragments = fragmentIndices(fragmentOf);
-    atomMapping.assign(numFragments, {});
-    for (atomindex_t atomIdx = 0; atomIdx < mol.getNumAtoms(); ++atomIdx) {
-      atomMapping[fragmentOf[atomIdx]].push_back(atomIdx);
-    }
-    std::vector<std::unique_ptr<RDMol>> res;
-    res.reserve(numFragments);
-    if (numFragments) {
-      auto copy = std::make_unique<RDMol>(mol);
-      copy->clearConformers();
-      splitFragments(std::move(copy), std::move(fragmentOf), 0, numFragments,
-                     res);
-    }
-    return res;
+    return MolOps::getMolFrags(constMol(), false, nullptr, &atomMapping, false);
   }
   //! The number of fragments.
   unsigned int numFragments() const {
     std::vector<int> fragmentOf;
-    return fragmentIndices(fragmentOf);
+    return MolOps::getMolFrags(constMol(), fragmentOf);
   }
 
   // Canonical ranks.
@@ -674,50 +659,6 @@ class MolHandle<Mol> {
       Mol &mol, const boost::dynamic_bitset<> &atomsInPlay,
       const boost::dynamic_bitset<> &bondsInPlay) {
     MolOps::details::KekulizeFragment(mol, atomsInPlay, bondsInPlay);
-  }
-
-  //! Appends to \c res each of the fragments in [first, last), which \c part
-  //! holds; \c fragmentOf gives the fragment of each of its atoms.
-  /*!
-    Halves the range until a part holds one fragment, so each atom is copied
-    once per halving rather than once per fragment.
-  */
-  static void splitFragments(std::unique_ptr<RDMol> part,
-                             std::vector<int> fragmentOf, int first, int last,
-                             std::vector<std::unique_ptr<RDMol>> &res) {
-    if (last - first == 1) {
-      res.push_back(std::move(part));
-      return;
-    }
-    const int middle = first + (last - first) / 2;
-    auto upper = std::make_unique<RDMol>(*part);
-    const auto keep = [&fragmentOf](RDMol &half, auto inHalf) {
-      std::vector<int> kept;
-      half.beginBatchEdit();
-      for (atomindex_t atomIdx = 0; atomIdx < fragmentOf.size(); ++atomIdx) {
-        if (inHalf(fragmentOf[atomIdx])) {
-          kept.push_back(fragmentOf[atomIdx]);
-        } else {
-          half.removeAtom(atomIdx);
-        }
-      }
-      half.commitBatchEdit();
-      return kept;
-    };
-    auto lowerFragmentOf =
-        keep(*part, [middle](int fragment) { return fragment < middle; });
-    auto upperFragmentOf =
-        keep(*upper, [middle](int fragment) { return fragment >= middle; });
-    splitFragments(std::move(part), std::move(lowerFragmentOf), first, middle,
-                   res);
-    splitFragments(std::move(upper), std::move(upperFragmentOf), middle, last,
-                   res);
-  }
-
-  //! Fills \c fragmentOf with each atom's fragment, numbered in the order of
-  //! the fragments' first atoms, and returns the number of fragments.
-  unsigned int fragmentIndices(std::vector<int> &fragmentOf) const {
-    return MolOps::getMolFrags(constMol(), fragmentOf);
   }
 
   Mol *d_mol;
@@ -1172,7 +1113,8 @@ class BondHandle<Mol>
   }
   //! The bond's contribution to the atom's valence.
   double getValenceContrib(AtomHandle<Mol> atom) const {
-    return bondData().getValenceContrib(atom.descriptor());
+    return 0.5 * constMol().getTwiceBondValenceContrib(descriptor(),
+                                                       atom.descriptor());
   }
   Bond::BondDir getBondDir() const { return bondData().getBondDir(); }
   bool getIsAromatic() const { return bondData().getIsAromatic(); }

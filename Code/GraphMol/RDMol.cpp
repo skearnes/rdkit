@@ -17,6 +17,7 @@
 #include <RDGeneral/Exceptions.h>
 #include <Query/EqualityQuery.h>
 
+#include <boost/algorithm/string/join.hpp>
 #include <boost/tokenizer.hpp>
 
 #include <algorithm>
@@ -25,6 +26,8 @@
 #include <functional>
 #include <limits>
 #include <numeric>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -224,6 +227,18 @@ void eraseMarked(Container &values, const boost::dynamic_bitset<> &removed) {
   values.erase(out, values.end());
 }
 
+//! Moves the element at each index in \c newOrder to that index's position in
+//! it. \c newOrder holds the index of every element once.
+template <typename Container>
+void reorder(Container &values, const std::vector<uint32_t> &newOrder) {
+  Container reordered;
+  reordered.reserve(values.size());
+  for (const uint32_t index : newOrder) {
+    reordered.push_back(std::move(values[index]));
+  }
+  values = std::move(reordered);
+}
+
 //! Marks a removed element in the result of indicesAfterRemoving.
 constexpr uint32_t removedElement = std::numeric_limits<uint32_t>::max();
 
@@ -334,6 +349,14 @@ void RDProperties::PropArray::removeElements(
   eraseMarked(d_states, removed);
   d_numSet = size() - static_cast<uint32_t>(std::count(
                           d_states.begin(), d_states.end(), State::UNSET));
+}
+
+void RDProperties::PropArray::reorderElements(
+    const std::vector<uint32_t> &newOrder) {
+  PRECONDITION(newOrder.size() == size(), "order size mismatch");
+  std::visit([&newOrder](auto &values) { reorder(values, newOrder); },
+             d_values);
+  reorder(d_states, newOrder);
 }
 
 void RDProperties::PropArray::convertToRDValue() {
@@ -912,6 +935,13 @@ bool isAtomDummy(const RDMol &mol, uint32_t atomIndex) {
 }
 }  // namespace QueryOps
 
+uint32_t RDMol::getTwiceBondValenceContrib(uint32_t bondIndex,
+                                           atomindex_t atomIndex) const {
+  return QueryOps::hasComplexBondTypeQuery(getBondQuery(bondIndex))
+             ? 0
+             : getBond(bondIndex).getTwiceValenceContrib(atomIndex);
+}
+
 int RDMol::calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
                                         bool checkIt) const {
   const AtomData &atom = getAtom(atomIndex);
@@ -925,8 +955,7 @@ int RDMol::calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
   if (getNumBonds() > 0) {
     auto [atomBondBegin, atomBondEnd] = getAtomBonds(atomIndex);
     for (; atomBondBegin != atomBondEnd; ++atomBondBegin) {
-      const BondData &bond = getBond(*atomBondBegin);
-      accumx2 += bond.getTwiceValenceContrib(atomIndex);
+      accumx2 += getTwiceBondValenceContrib(*atomBondBegin, atomIndex);
     }
   }
 
@@ -1633,6 +1662,76 @@ void insertStereoGroups(RDMol &mol, const StereoGroups &added,
   mol.setStereoGroups(std::move(res));
 }
 
+//! Renumbers the atoms in \c text, a list of numbers that holds
+//! \c numLeading others and then atom indices plus one. Returns nothing if one
+//! of the atoms is a removedElement in \c newIndices, and any other text as it
+//! is.
+std::optional<std::string> renumberedAtomList(
+    const std::string &text, size_t numLeading,
+    const std::vector<uint32_t> &newIndices) {
+  std::istringstream numbers(text);
+  std::string res;
+  bool removed = false;
+  size_t position = 0;
+  for (uint32_t number = 0; numbers >> number; ++position) {
+    if (position >= numLeading) {
+      if (number == 0 || number > newIndices.size()) {
+        return text;
+      }
+      number = newIndices[number - 1];
+      removed = removed || number == removedElement;
+      ++number;
+    }
+    res += (position ? " " : "") + std::to_string(number);
+  }
+  if (!numbers.eof()) {
+    return text;
+  }
+  return removed ? std::nullopt : std::optional(res);
+}
+
+//! Renumbers the atoms in the _MolFileBondEndPts of the bonds from
+//! \c firstBond on. None of the atoms can be a removed one.
+void renumberBondEndPts(RDMol &mol, uint32_t firstBond,
+                        const std::vector<uint32_t> &newIndices) {
+  std::string text;
+  for (uint32_t bond = firstBond, numBonds = mol.getNumBonds(); bond < numBonds;
+       ++bond) {
+    if (mol.getBondPropIfPresent(common_properties::_MolFileBondEndPts, bond,
+                                 text) &&
+        text.size() > 2 && text.front() == '(' && text.back() == ')') {
+      const auto atoms =
+          renumberedAtomList(text.substr(1, text.size() - 2), 1, newIndices);
+      mol.setSingleBondProp(common_properties::_MolFileBondEndPts, bond,
+                            "(" + atoms.value() + ")");
+    }
+  }
+}
+
+//! Renumbers the atoms in the molecule's link nodes and drops the nodes of
+//! removed atoms.
+void renumberLinkNodes(RDMol &mol, const std::vector<uint32_t> &newIndices) {
+  std::string text;
+  if (!mol.getMolPropIfPresent(common_properties::molFileLinkNodes, text)) {
+    return;
+  }
+  // Each node has its two repeat counts and its number of bonds, then the
+  // bonds' atoms.
+  std::istringstream nodes(text);
+  std::vector<std::string> kept;
+  for (std::string node; std::getline(nodes, node, '|');) {
+    if (auto renumbered = renumberedAtomList(node, 3, newIndices)) {
+      kept.push_back(std::move(*renumbered));
+    }
+  }
+  if (kept.empty() && !text.empty()) {
+    mol.clearMolPropIfPresent(common_properties::molFileLinkNodes);
+  } else {
+    mol.setMolProp(common_properties::molFileLinkNodes,
+                   boost::algorithm::join(kept, "|"));
+  }
+}
+
 }  // namespace
 
 AtomData &RDMol::addAtom() {
@@ -1809,6 +1908,12 @@ void RDMol::insertMol(const RDMol &other) {
       setBondQuery(bondOffset + bond,
                    std::unique_ptr<QUERYBOND_QUERY>(query->copy()));
     }
+  }
+  if (other.findProp(common_properties::_MolFileBondEndPts,
+                     RDProperties::Scope::BOND) != nullptr) {
+    std::vector<uint32_t> newIndices(numNewAtoms);
+    std::iota(newIndices.begin(), newIndices.end(), atomOffset);
+    renumberBondEndPts(*this, bondOffset, newIndices);
   }
 
   // addAtom puts atoms at the origin.
@@ -2252,11 +2357,106 @@ void RDMol::batchRemoveAtoms(const boost::dynamic_bitset<> &removed) {
     }
   }
 
+  renumberLinkNodes(*this, newIndices);
+
   eraseMarked(atomData, removed);
   // The removed atoms have no bonds, so the others' starts stay as they are,
   // and the final entry, past the mask, stays too.
   eraseMarked(atomBondStarts, removed);
   ringInfo.reset();
+}
+
+void RDMol::moveAtoms(const std::vector<uint32_t> &newOrder,
+                      const std::vector<uint32_t> &newIndices) {
+  const uint32_t numAtoms = getNumAtoms();
+  PRECONDITION(newOrder.size() == numAtoms && newIndices.size() == numAtoms,
+               "order size mismatch");
+  const auto renumber = [&newIndices](auto &indices) {
+    for (auto &index : indices) {
+      index = newIndices[index];
+    }
+  };
+
+  // Each atom's bonds keep their order, which chiral tags refer to.
+  std::vector<uint32_t> newStarts;
+  std::vector<uint32_t> newOtherAtoms;
+  std::vector<uint32_t> newBondIndices;
+  newStarts.reserve(numAtoms + 1);
+  newOtherAtoms.reserve(otherAtomIndices.size());
+  newBondIndices.reserve(bondDataIndices.size());
+  for (const uint32_t atom : newOrder) {
+    newStarts.push_back(newBondIndices.size());
+    for (uint32_t i = atomBondStarts[atom]; i < atomBondStarts[atom + 1]; ++i) {
+      newOtherAtoms.push_back(newIndices[otherAtomIndices[i]]);
+      newBondIndices.push_back(bondDataIndices[i]);
+    }
+  }
+  newStarts.push_back(newBondIndices.size());
+  atomBondStarts = std::move(newStarts);
+  otherAtomIndices = std::move(newOtherAtoms);
+  bondDataIndices = std::move(newBondIndices);
+
+  for (BondData &bond : bondData) {
+    bond.beginAtomIdx = newIndices[bond.beginAtomIdx];
+    bond.endAtomIdx = newIndices[bond.endAtomIdx];
+    if (bond.hasStereoAtoms()) {
+      renumber(bond.stereoAtoms);
+    }
+  }
+
+  reorder(atomData, newOrder);
+  if (!atomQueries.empty()) {
+    reorder(atomQueries, newOrder);
+  }
+  for (RDProperties::Property &property : properties) {
+    if (property.scope() == RDProperties::Scope::ATOM) {
+      property.d_arrayData.reorderElements(newOrder);
+    }
+  }
+
+  std::vector<double> newPositions(3 * size_t(numAtoms));
+  for (size_t conformer = 0; conformer < numConformers; ++conformer) {
+    double *positions =
+        conformerPositionData.data() + 3 * conformer * conformerAtomCapacity;
+    for (size_t atom = 0; atom < numAtoms; ++atom) {
+      std::copy_n(positions + 3 * size_t(newOrder[atom]), 3,
+                  newPositions.data() + 3 * atom);
+    }
+    std::ranges::copy(newPositions, positions);
+  }
+
+  for (auto &[mark, atoms] : atomBookmarks) {
+    renumber(atoms);
+  }
+  if (!monomerInfo.empty()) {
+    // Information on an index past the last atom keeps its index.
+    std::unordered_map<int, std::unique_ptr<AtomMonomerInfo>> renumbered;
+    for (auto &[index, info] : monomerInfo) {
+      const bool isAtom = index >= 0 && static_cast<uint32_t>(index) < numAtoms;
+      renumbered[isAtom ? static_cast<int>(newIndices[index]) : index] =
+          std::move(info);
+    }
+    monomerInfo = std::move(renumbered);
+  }
+  if (stereoGroups != nullptr) {
+    renumber(stereoGroups->atoms);
+  }
+  for (RDMolSubstanceGroup &group : substanceGroups) {
+    auto atoms = group.getAtoms();
+    renumber(atoms);
+    group.setAtoms(std::move(atoms));
+    auto parentAtoms = group.getParentAtoms();
+    renumber(parentAtoms);
+    group.setParentAtoms(std::move(parentAtoms));
+    for (auto &point : group.getAttachPoints()) {
+      point.aIdx = newIndices[point.aIdx];
+      if (point.lvIdx != -1) {
+        point.lvIdx = static_cast<int>(newIndices[point.lvIdx]);
+      }
+    }
+  }
+  renumberBondEndPts(*this, 0, newIndices);
+  renumberLinkNodes(*this, newIndices);
 }
 
 void RDMol::rollbackBatchEdit() {

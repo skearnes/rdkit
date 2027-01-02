@@ -1032,6 +1032,77 @@ unsigned int getMolFrags(const RDMol &mol, INT_VECT &mapping) {
   return numFrags;
 }
 
+namespace {
+//! Appends to \c res each of the fragments in [first, last), which \c part
+//! holds; \c fragmentOf gives the fragment of each of its atoms.
+/*!
+  Halves the range until a part holds one fragment, so each atom is copied
+  once per halving rather than once per fragment.
+*/
+void splitFragments(std::unique_ptr<RDMol> part, INT_VECT fragmentOf, int first,
+                    int last, std::vector<std::unique_ptr<RDMol>> &res) {
+  if (last - first == 1) {
+    res.push_back(std::move(part));
+    return;
+  }
+  const int middle = first + (last - first) / 2;
+  auto upper = std::make_unique<RDMol>(*part);
+  const auto keep = [&fragmentOf](RDMol &half, auto inHalf) {
+    INT_VECT kept;
+    half.beginBatchEdit();
+    for (atomindex_t atomIdx = 0; atomIdx < fragmentOf.size(); ++atomIdx) {
+      if (inHalf(fragmentOf[atomIdx])) {
+        kept.push_back(fragmentOf[atomIdx]);
+      } else {
+        half.removeAtom(atomIdx);
+      }
+    }
+    half.commitBatchEdit();
+    return kept;
+  };
+  auto lowerFragmentOf =
+      keep(*part, [middle](int fragment) { return fragment < middle; });
+  auto upperFragmentOf =
+      keep(*upper, [middle](int fragment) { return fragment >= middle; });
+  splitFragments(std::move(part), std::move(lowerFragmentOf), first, middle,
+                 res);
+  splitFragments(std::move(upper), std::move(upperFragmentOf), middle, last,
+                 res);
+}
+}  // namespace
+
+std::vector<std::unique_ptr<RDMol>> getMolFrags(
+    const RDMol &mol, bool sanitizeFrags, INT_VECT *frags,
+    VECT_INT_VECT *fragsMolAtomMapping, bool copyConformers) {
+  INT_VECT fragmentOf;
+  const unsigned int numFragments = getMolFrags(mol, fragmentOf);
+  if (frags) {
+    *frags = fragmentOf;
+  }
+  if (fragsMolAtomMapping) {
+    fragsMolAtomMapping->assign(numFragments, {});
+    for (unsigned int idx = 0; idx < mol.getNumAtoms(); ++idx) {
+      (*fragsMolAtomMapping)[fragmentOf[idx]].push_back(idx);
+    }
+  }
+  std::vector<std::unique_ptr<RDMol>> res;
+  if (!numFragments) {
+    return res;
+  }
+  res.reserve(numFragments);
+  auto copy = std::make_unique<RDMol>(mol);
+  if (!copyConformers) {
+    copy->clearConformers();
+  }
+  splitFragments(std::move(copy), std::move(fragmentOf), 0, numFragments, res);
+  if (sanitizeFrags) {
+    for (auto &frag : res) {
+      sanitizeMol(*frag);
+    }
+  }
+  return res;
+}
+
 template <class Mol>
 unsigned int getMolFrags(MolHandle<Mol> mol, VECT_INT_VECT &frags) {
   frags.clear();

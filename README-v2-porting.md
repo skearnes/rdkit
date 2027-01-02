@@ -70,6 +70,17 @@ Functions that only read a molecule store nothing on it. `GetDistanceMatrix`, `G
 False
 ```
 
+`GetMolFrags`, `RenumberAtoms`, and `CombineMols` return new molecules and keep more than v1's. `RenumberAtoms` keeps the molecule's substance groups and its properties, except computed ones. Every fragment has the molecule's properties, which v1 drops from fragments of one atom:
+
+```pycon
+>>> salt = ChemV2.MolFromSmiles("CC(=O)[O-].[Na+]")
+>>> salt.SetProp("_Name", "sodium acetate")
+>>> [(ChemV2.MolToSmiles(fragment), fragment.GetProp("_Name")) for fragment in ChemV2.GetMolFrags(salt, asMols=True)]
+[('CC(=O)[O-]', 'sodium acetate'), ('[Na+]', 'sodium acetate')]
+>>> ChemV2.MolToSmiles(ChemV2.RenumberAtoms(salt, [4, 3, 1, 2, 0]), canonical=False)
+'[Na+].[O-]C(=O)C'
+```
+
 ## Hydrogens
 
 v1 gives an atom two hydrogen counts, explicit (stored) and implicit (computed), and a `noImplicit` flag that turns the computed one off. v2 gives it one count of hydrogens outside the graph, either computed or fixed:

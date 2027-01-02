@@ -12,6 +12,7 @@
 #define _RD_CHEMTRANSFORMS_H__
 
 #include <boost/smart_ptr.hpp>
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -20,6 +21,7 @@
 
 namespace RDKit {
 class ROMol;
+class RDMol;
 typedef boost::shared_ptr<ROMol> ROMOL_SPTR;
 
 //! \brief Returns a copy of an ROMol with the atoms and bonds that
@@ -204,6 +206,10 @@ RDKIT_CHEMTRANSFORMS_EXPORT ROMol *MurckoDecompose(const ROMol &mol);
 */
 RDKIT_CHEMTRANSFORMS_EXPORT ROMol *combineMols(
     const ROMol &mol1, const ROMol &mol2,
+    RDGeom::Point3D offset = RDGeom::Point3D(0, 0, 0));
+//! \overload
+RDKIT_CHEMTRANSFORMS_EXPORT std::unique_ptr<RDMol> combineMols(
+    const RDMol &mol1, const RDMol &mol2,
     RDGeom::Point3D offset = RDGeom::Point3D(0, 0, 0));
 
 //! \brief Adds named recursive queries to a molecule's atoms based on atom

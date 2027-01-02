@@ -264,6 +264,8 @@ class BondData {
   bool getIsConjugated() const { return isConjugated; }
   void setIsConjugated(bool value) { isConjugated = value; }
 
+  //! Twice what a bond of this type adds to the atom's valence. A bond's query
+  //! can change that: see RDMol::getTwiceBondValenceContrib.
   uint32_t getTwiceValenceContrib(const atomindex_t atomIndex) const {
     if (atomIndex != beginAtomIdx && atomIndex != endAtomIdx) {
       return 0;
@@ -278,10 +280,10 @@ class BondData {
     return getTwiceBondType(BondType(bondType));
   }
 
+  //! Half of getTwiceValenceContrib.
   double getValenceContrib(const atomindex_t atomIndex) const {
     return 0.5 * getTwiceValenceContrib(atomIndex);
   }
-
 
   void clearStereoAtoms() {
     stereoAtoms[0] = atomindex_t(-1);
@@ -696,6 +698,9 @@ class RDKIT_GRAPHMOL_EXPORT PropArray {
   void appendElement();
   //! Removes the elements set in \c removed, which has one bit per element.
   void removeElements(const boost::dynamic_bitset<> &removed);
+  //! Moves the element at each index in \c newOrder to that index's position
+  //! in it. \c newOrder holds the index of every element once.
+  void reorderElements(const std::vector<uint32_t> &newOrder);
 
   //! Stores the values as RDValues, if they are not already.
   void convertToRDValue();
@@ -1530,6 +1535,10 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   bool hasBondQuery(uint32_t bondIndex) const {
     return getBondQuery(bondIndex) != nullptr;
   }
+  //! Returns twice what the bond adds to the atom's valence. A bond whose query
+  //! allows for other bond types adds nothing, as in v1.
+  uint32_t getTwiceBondValenceContrib(uint32_t bondIndex,
+                                      atomindex_t atomIndex) const;
 
   //! Returns the atom's monomer info, or nullptr if it has none.
   const AtomMonomerInfo *getAtomMonomerInfo(atomindex_t atomIndex) const {
@@ -1591,6 +1600,15 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
     of \c other itself are not copied.
   */
   void insertMol(const RDMol &other);
+  //! Renumbers the atoms. MolOps::renumberAtoms returns a renumbered copy.
+  /*!
+    Everything that refers to atoms by index is updated, and the molecule's own
+    computed properties are cleared. Bonds keep their indices.
+
+    \param newOrder the current index of the atom to go at each new index.
+      Throws ValueErrorException unless it holds each index once.
+  */
+  void renumberAtoms(const std::vector<unsigned int> &newOrder);
   //! Add a new bond to the molecule between the atoms with the given indices.
   //! If updateAromaticity is true, the atoms will be marked as aromatic if the
   //! bond is aromatic.
@@ -1707,6 +1725,11 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   void batchRemoveBonds(const boost::dynamic_bitset<> &removed);
   //! Removes the atoms set in \c removed, which have no bonds.
   void batchRemoveAtoms(const boost::dynamic_bitset<> &removed);
+  //! Moves each atom's data as renumberAtoms does, except that the ring
+  //! information and the atoms' ring stereo properties keep their indices.
+  //! \c newIndices holds the new index of each atom.
+  void moveAtoms(const std::vector<uint32_t> &newOrder,
+                 const std::vector<uint32_t> &newIndices);
 
   //! Returns the number of atoms or of bonds, for \c scope.
   uint32_t numElements(RDProperties::Scope scope) const {
