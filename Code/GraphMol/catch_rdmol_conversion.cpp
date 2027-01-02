@@ -9,6 +9,7 @@
 //
 #include <catch2/catch_all.hpp>
 
+#include <GraphMol/FileParsers/FileParsers.h>
 #include <GraphMol/MacroAtomInfo.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/MonomerInfo.h>
@@ -27,8 +28,12 @@
 #include <GraphMol/StereoGroup.h>
 #include <GraphMol/SubstanceGroup.h>
 #include <GraphMol/test_fixtures.h>
+#include <RDGeneral/BadFileException.h>
 
 #include <algorithm>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <future>
 #include <map>
 #include <memory>
@@ -38,6 +43,7 @@
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <typeinfo>
 #include <utility>
 #include <vector>
 
@@ -1228,6 +1234,171 @@ TEST_CASE("RDMolFromSmiles fails as MolFromSmiles does") {
     CHECK_THROWS_AS(v2::SmilesParse::RDMolFromSmiles("CN(C)(C)C"),
                     AtomValenceException);
   }
+}
+
+namespace {
+
+//! The text of every mol file and SD file record in a directory of test data
+//! and the directories in it, with the file it is from.
+std::vector<std::pair<std::string, std::string>> molBlocks(
+    const std::string &relative) {
+  const auto root = std::filesystem::path(std::getenv("RDBASE")) /
+                    "Code/GraphMol/FileParsers" / relative;
+  std::vector<std::filesystem::path> paths;
+  for (const auto &entry :
+       std::filesystem::recursive_directory_iterator(root)) {
+    const auto extension = entry.path().extension();
+    if (extension == ".mol" || extension == ".sdf") {
+      paths.push_back(entry.path());
+    }
+  }
+  std::ranges::sort(paths);
+  std::vector<std::pair<std::string, std::string>> res;
+  for (const auto &path : paths) {
+    std::ifstream stream(path);
+    std::string block;
+    std::string line;
+    const auto add = [&] {
+      if (!block.empty()) {
+        res.emplace_back(path.filename().string(), std::move(block));
+      }
+      block.clear();
+    };
+    while (std::getline(stream, line)) {
+      if (line.starts_with("$$$$")) {
+        add();
+      } else {
+        block += line + '\n';
+      }
+    }
+    add();
+  }
+  return res;
+}
+
+//! Returns what \c read returns, or null and the error it throws.
+template <class Read>
+auto moleculeOrError(Read &&read) {
+  std::pair<decltype(read()), std::string> res;
+  try {
+    res.first = read();
+  } catch (const std::exception &error) {
+    res.second = std::string(typeid(error).name()) + ": " + error.what();
+  }
+  return res;
+}
+
+//! Checks that an RDMol read with v2's functions is what v1 reads without
+//! legacy modes.
+void checkSameRead(RWMol &expected, const RDMol &actual) {
+  // Without sanitization, v1's explicit valences omit the hydrogens that come
+  // from the atoms' valence fields.
+  for (auto atom : expected.atoms()) {
+    if (atom->getNoImplicit() && !atom->needsUpdatePropertyCache()) {
+      atom->calcExplicitValence(false);
+    }
+  }
+  // RDMol's stereo perception stores no _potentialStereo.
+  expected.clearProp("_potentialStereo");
+  checkSame(expected, actual);
+  const RWMol back = toRWMol(actual);
+  for (const Atom *atom : expected.atoms()) {
+    CHECK(describeQuery(back.getAtomWithIdx(atom->getIdx())) ==
+          describeQuery(atom));
+  }
+  for (const Bond *bond : expected.bonds()) {
+    CHECK(describeQuery(back.getBondWithIdx(bond->getIdx())) ==
+          describeQuery(bond));
+  }
+}
+
+}  // namespace
+
+//! RDMolFromMolBlock finds rings and perceives stereo without legacy modes,
+//! whatever ROMol's switches say, and otherwise matches ROMol's parser.
+TEST_CASE("RDMolFromMolBlock matches MolFromMolBlock without legacy modes") {
+  const RDLog::LogStateSetter quiet;
+  const std::string directory = GENERATE("test_data", "sgroup_test_data");
+  const auto [sanitize, removeHs, strictParsing, expandAttachmentPoints] =
+      GENERATE(table<bool, bool, bool, bool>({{true, true, true, false},
+                                              {true, false, false, false},
+                                              {false, false, true, true},
+                                              {true, true, false, true}}));
+  CAPTURE(sanitize, removeHs, strictParsing, expandAttachmentPoints);
+  v2::FileParsers::MolFileParserParams params;
+  params.sanitize = sanitize;
+  params.removeHs = removeHs;
+  params.strictParsing = strictParsing;
+  params.expandAttachmentPoints = expandAttachmentPoints;
+  size_t read = 0;
+  for (const auto &[name, block] : molBlocks(directory)) {
+    INFO(name);
+    const auto [expected, expectedError] = [&] {
+      UseLegacyStereoPerceptionFixture stereo(false);
+      UseLegacyRingFindingFixture rings;
+      MolOps::setUseLegacyRingFinding(false);
+      return moleculeOrError(
+          [&] { return v2::FileParsers::MolFromMolBlock(block, params); });
+    }();
+    for (const bool legacy : {false, true}) {
+      INFO("legacy modes " << legacy);
+      UseLegacyStereoPerceptionFixture stereo(legacy);
+      UseLegacyRingFindingFixture rings;
+      MolOps::setUseLegacyRingFinding(legacy);
+      const auto [actual, actualError] = moleculeOrError(
+          [&] { return v2::FileParsers::RDMolFromMolBlock(block, params); });
+      CHECK(actualError == expectedError);
+      REQUIRE((actual != nullptr) == (expected != nullptr));
+      if (expected) {
+        checkSameRead(*expected, *actual);
+        ++read;
+      }
+    }
+  }
+  CHECK(read > 0);
+}
+
+TEST_CASE("RDMolFromMolDataStream leaves the stream as v1's does") {
+  const std::string block = R"CTAB(first
+     RDKit          2D
+
+  2  1  0  0  0  0  0  0  0  0999 V2000
+    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0
+    1.5000    0.0000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0
+  1  2  1  0
+M  END
+)CTAB";
+  std::istringstream stream(block + block + block);
+  unsigned int line = 0;
+  const auto first = v2::FileParsers::RDMolFromMolDataStream(stream, line);
+  REQUIRE(first);
+  CHECK(first->getNumAtoms() == 2);
+  CHECK(line == 8);
+  const auto second = v2::FileParsers::MolFromMolDataStream(stream, line);
+  REQUIRE(second);
+  CHECK(second->getNumAtoms() == 2);
+  CHECK(line == 16);
+  REQUIRE(v2::FileParsers::RDMolFromMolDataStream(stream, line));
+  CHECK_FALSE(v2::FileParsers::RDMolFromMolDataStream(stream, line));
+}
+
+TEST_CASE("RDMolFromMolFile matches MolFromMolFile") {
+  const auto path = std::string(std::getenv("RDBASE")) +
+                    "/Code/GraphMol/FileParsers/test_data/"
+                    "ChiralityAndBondDir1a.mol";
+  UseLegacyStereoPerceptionFixture newStereo(false);
+  for (const bool sanitize : {true, false}) {
+    CAPTURE(sanitize);
+    v2::FileParsers::MolFileParserParams params;
+    params.sanitize = sanitize;
+    const auto expected = v2::FileParsers::MolFromMolFile(path, params);
+    const auto actual = v2::FileParsers::RDMolFromMolFile(path, params);
+    REQUIRE(expected);
+    REQUIRE(actual);
+    checkSameRead(*expected, *actual);
+  }
+  CHECK_THROWS_AS(v2::FileParsers::RDMolFromMolFile(path + ".missing"),
+                  BadFileException);
 }
 
 TEST_CASE("RDMolFromSmarts matches MolFromSmarts") {

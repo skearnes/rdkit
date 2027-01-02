@@ -1962,6 +1962,88 @@ class TestParsing(unittest.TestCase):
           self.assertIsNone(ChemV2.MolFromSmiles(smi))
       self.assertEqual(ChemV2.MolFromSmiles("CC |foo|", params).GetNumAtoms(), 2)
 
+  MOL_BLOCK_SMILES = [
+    "C[C@H](F)Cl |&1:1|",
+    "[H]C([H])[C@@H](F)/C=C/C",
+    "CCO |SgD:2:PieceName:Value::::|",
+    "c1ccccc1[N+](=O)[O-]",
+    "[13CH3][C@@H](C#N)C=CC",
+    "CO* |$;;Q_e$|",
+  ]
+
+  def mol_blocks(self):
+    """Yields each molecule's V2000 and V3000 blocks, flat and with 3D coordinates."""
+    generator = random.Random(0xF00D)
+    for smi in STEREO_SMILES + SMILES + self.MOL_BLOCK_SMILES:
+      params = ChemV1.SmilesParserParams()
+      params.removeHs = False
+      mol = ChemV1.MolFromSmiles(smi, params)
+      flat = ChemV1.Mol(mol)
+      rdDepictor.Compute2DCoords(flat)
+      add_random_conformer(mol, generator, 0, is_3d=True)
+      for molecule, force_v3000 in itertools.product((flat, mol), (False, True)):
+        yield smi, ChemV1.MolToMolBlock(molecule, forceV3000=force_v3000)
+
+  def test_mol_from_mol_block_matches_v1(self):
+    for (smi, block), (sanitize, remove_hs), legacy in itertools.product(
+        self.mol_blocks(), ((True, True), (True, False), (False, False)), (False, True)):
+      with self.subTest(smiles=smi, sanitize=sanitize, removeHs=remove_hs, legacy=legacy):
+        with legacy_stereo(False):
+          expected = ChemV1.MolFromMolBlock(block, sanitize=sanitize, removeHs=remove_hs)
+        with legacy_stereo(legacy):
+          mol = ChemV2.MolFromMolBlock(block, sanitize=sanitize, removeHs=remove_hs)
+        self.assertIsInstance(mol, ChemV2.Mol)
+        v1 = mol.ToV1()
+        self.assertEqual(describe_stereo(v1), describe_stereo(expected))
+        self.assertEqual(atom_props(v1), atom_props(expected))
+        self.assertEqual(ChemV1.MolToCXSmiles(v1), ChemV1.MolToCXSmiles(expected))
+
+  def test_mol_from_mol_block_takes_bytes(self):
+    block = ChemV1.MolToMolBlock(ChemV1.MolFromSmiles("CCO"))
+    self.assertEqual(ChemV2.MolToSmiles(ChemV2.MolFromMolBlock(block.encode())), "CCO")
+
+  def test_mol_from_mol_block_failures_match_v1(self):
+    block = ChemV1.MolToMolBlock(ChemV1.MolFromSmiles("CCO"))
+    bad_valence = ChemV1.MolFromSmiles("CN(C)(C)C", sanitize=False)
+    blocks = (
+      ("empty", ""),
+      ("cut off", block[:len(block) // 2]),
+      ("bad version", block.replace("V2000", "V2001")),
+      ("bad valence", ChemV1.MolToMolBlock(bad_valence, kekulize=False)),
+    )
+    options = ({}, {"sanitize": False}, {"strictParsing": False})
+    read = set()
+    with rdBase.BlockLogs():
+      for (name, text), kwargs in itertools.product(blocks, options):
+        with self.subTest(block=name, **kwargs):
+          expected = ChemV1.MolFromMolBlock(text, **kwargs)
+          self.assertEqual(ChemV2.MolFromMolBlock(text, **kwargs) is None, expected is None)
+          if expected is not None:
+            read.add((name, *kwargs))
+    self.assertEqual(read, {("bad version", "strictParsing"), ("bad valence", "sanitize")})
+
+  def test_mol_from_mol_block_logs_why_it_failed(self):
+    self.addCleanup(rdBase.LogToCppStreams)
+    rdBase.LogToPythonLogger()
+    with self.assertLogs("rdkit", logging.WARNING) as logs:
+      self.assertIsNone(ChemV2.MolFromMolBlock("name\n\n\n0"))
+    self.assertIn("Counts line too short", "".join(logs.output))
+
+  def test_mol_from_mol_file_matches_v1(self):
+    with tempfile.TemporaryDirectory() as directory:
+      filename = os.path.join(directory, "test.mol")
+      ChemV1.MolToMolFile(ChemV1.MolFromSmiles("C[C@H](F)Cl"), filename)
+      for kwargs in ({}, {"sanitize": False}, {"removeHs": False}, {"strictParsing": False}):
+        with self.subTest(**kwargs):
+          with legacy_stereo(False):
+            expected = ChemV1.MolFromMolFile(filename, **kwargs)
+          self.assertEqual(ChemV2.MolToSmiles(ChemV2.MolFromMolFile(filename, **kwargs)),
+                           ChemV1.MolToSmiles(expected))
+      missing = os.path.join(directory, "missing.mol")
+      for module in (ChemV1, ChemV2):
+        with self.assertRaisesRegex(OSError, f"Bad input file {re.escape(missing)}"):
+          module.MolFromMolFile(missing)
+
   def test_queries(self):
     for smi in ("C~C", "CO* |$;;star_e$|", "CC* |$;;Q_e$|"):
       with self.subTest(smiles=smi):
