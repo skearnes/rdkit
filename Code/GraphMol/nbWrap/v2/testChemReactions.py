@@ -152,7 +152,7 @@ class TestRunning(ReactionTestCase):
             getter(2)
         with self.assertRaisesRegex(module.ChemicalReactionParserException, "reaction"):
           module.ReactionFromSmarts("CC")
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(module.ChemicalReactionParserException, "premature EOF"):
           module.ReactionFromRxnBlock("nothing")
         self.assertIsNone(module.ReactionFromRxnFile("missing.rxn"))
 
