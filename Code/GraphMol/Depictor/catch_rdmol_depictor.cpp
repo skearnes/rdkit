@@ -219,11 +219,15 @@ TEST_CASE("Computing 2D coordinates changes nothing else of an RDMol") {
     params.sanitize = false;
     std::unique_ptr<RWMol> mol(SmilesToMol(smiles, params));
     REQUIRE(mol);
-    // neither rings nor stereo have been found
+    // the parser finds rings and stereo even if it doesn't sanitize
+    mol->getRingInfo()->reset();
+    mol->clearProp(common_properties::_StereochemDone);
     mol->clearConformers();
     mol->updatePropertyCache(false);
 
     auto actual = toRDMol(*mol);
+    REQUIRE(!actual.getRingInfo().isInitialized());
+    REQUIRE(!actual.getIsStereochemDone());
     RDDepict::compute2DCoordsMimicDistMat(actual);
     actual.clearConformers();
     test::checkSame(*mol, actual);

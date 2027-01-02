@@ -24,7 +24,9 @@
 #include <GraphMol/test_fixtures.h>
 #include <RDGeneral/Exceptions.h>
 
+#include <algorithm>
 #include <memory>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -627,6 +629,23 @@ TEST_CASE("Reactions of RDMols are drawn as ROMols' are") {
       };
       compare(v1->getReactants(), rxn.getReactants());
       compare(v1->getProducts(), rxn.getProducts());
+
+      // the templates are side by side
+      double right = -spacing;
+      for (const auto *templates : {&rxn.getReactants(), &rxn.getProducts()}) {
+        for (const auto &mol : *templates) {
+          const std::span positions(mol->getConformerPositions(),
+                                    3 * mol->getNumAtoms());
+          double minX = positions[0];
+          double maxX = positions[0];
+          for (size_t i = 0; i < positions.size(); i += 3) {
+            minX = std::min(minX, positions[i]);
+            maxX = std::max(maxX, positions[i]);
+          }
+          CHECK((minX + maxX) / 2 > right);
+          right = maxX;
+        }
+      }
     }
   }
 }
