@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2012-2021 Greg Landrum
+//  Copyright (C) 2012-2026 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -14,21 +14,24 @@
 #include <GraphMol/Subgraphs/Subgraphs.h>
 #include "MolDescriptors.h"
 #include "ConnectivityDescriptors.h"
+#include "DescriptorTemplates.h"
 
 namespace RDKit {
+using Shared::AtomHandle;
+using Shared::MolHandle;
 namespace Descriptors {
 namespace detail {
-void hkDeltas(const ROMol &mol, std::vector<double> &deltas, bool force) {
+template <class Mol>
+void hkDeltas(MolHandle<Mol> mol, std::vector<double> &deltas, bool force) {
   PRECONDITION(deltas.size() >= mol.getNumAtoms(), "bad vector size");
-  if (!force && mol.hasProp(common_properties::_connectivityHKDeltas)) {
-    mol.getProp(common_properties::_connectivityHKDeltas, deltas);
-    return;
+  if constexpr (storesResults<Mol>) {
+    if (!force && mol.hasProp(common_properties::_connectivityHKDeltas)) {
+      mol.mol().getProp(common_properties::_connectivityHKDeltas, deltas);
+      return;
+    }
   }
   const PeriodicTable *tbl = PeriodicTable::getTable();
-  ROMol::VERTEX_ITER atBegin, atEnd;
-  boost::tie(atBegin, atEnd) = mol.getVertices();
-  while (atBegin != atEnd) {
-    const Atom *at = mol[*atBegin];
+  for (const auto at : mol.atoms()) {
     unsigned int n = at->getAtomicNum();
     if (n <= 1) {
       deltas[at->getIdx()] = 0;
@@ -42,33 +45,40 @@ void hkDeltas(const ROMol &mol, std::vector<double> &deltas, bool force) {
     if (deltas[at->getIdx()] != 0.0) {
       deltas[at->getIdx()] = 1. / sqrt(deltas[at->getIdx()]);
     }
-    ++atBegin;
   }
-  mol.setProp(common_properties::_connectivityHKDeltas, deltas, true);
+  if constexpr (storesResults<Mol>) {
+    mol.mol().setProp(common_properties::_connectivityHKDeltas, deltas, true);
+  }
 }
 
-void nVals(const ROMol &mol, std::vector<double> &nVs, bool force) {
+template <class Mol>
+void nVals(MolHandle<Mol> mol, std::vector<double> &nVs, bool force) {
   PRECONDITION(nVs.size() >= mol.getNumAtoms(), "bad vector size");
-  if (!force && mol.hasProp(common_properties::_connectivityNVals)) {
-    mol.getProp(common_properties::_connectivityNVals, nVs);
-    return;
+  if constexpr (storesResults<Mol>) {
+    if (!force && mol.hasProp(common_properties::_connectivityNVals)) {
+      mol.mol().getProp(common_properties::_connectivityNVals, nVs);
+      return;
+    }
   }
   const PeriodicTable *tbl = PeriodicTable::getTable();
-  ROMol::VERTEX_ITER atBegin, atEnd;
-  boost::tie(atBegin, atEnd) = mol.getVertices();
-  while (atBegin != atEnd) {
-    const Atom *at = mol[*atBegin];
+  for (const auto at : mol.atoms()) {
     double v = tbl->getNouterElecs(at->getAtomicNum()) - at->getTotalNumHs();
     if (v != 0.0) {
       v = 1. / sqrt(v);
     }
     nVs[at->getIdx()] = v;
-    ++atBegin;
   }
-  mol.setProp(common_properties::_connectivityNVals, nVs, true);
+  if constexpr (storesResults<Mol>) {
+    mol.mol().setProp(common_properties::_connectivityNVals, nVs, true);
+  }
 }
 
-double getAlpha(const Atom &atom, bool &found) {
+void hkDeltas(const ROMol &mol, std::vector<double> &deltas, bool force) {
+  hkDeltas(MolHandle(mol), deltas, force);
+}
+
+template <class Mol>
+double getAlpha(const AtomHandle<Mol> atom, bool &found) {
   double res = 0.0;
   found = false;
   switch (atom.getAtomicNum()) {
@@ -166,10 +176,12 @@ double getAlpha(const Atom &atom, bool &found) {
 }
 }  // namespace detail
 
-double calcChiNv(const ROMol &mol, unsigned int n, bool force) {
+namespace {
+template <class Mol>
+double calcChiNv(MolHandle<Mol> mol, unsigned int n, bool force) {
   std::vector<double> hkDs(mol.getNumAtoms());
   detail::hkDeltas(mol, hkDs, force);
-  PATH_LIST ps = findAllPathsOfLengthN(mol, n + 1, false);
+  PATH_LIST ps = findAllPathsOfLengthN(mol.mol(), n + 1, false);
   double res = 0.0;
   for (const auto &p : ps) {
     TEST_ASSERT(p.size() == n + 1);
@@ -185,10 +197,11 @@ double calcChiNv(const ROMol &mol, unsigned int n, bool force) {
   }
   return res;
 }
-double calcChiNn(const ROMol &mol, unsigned int n, bool force) {
+template <class Mol>
+double calcChiNn(MolHandle<Mol> mol, unsigned int n, bool force) {
   std::vector<double> nVs(mol.getNumAtoms());
   detail::nVals(mol, nVs, force);
-  PATH_LIST ps = findAllPathsOfLengthN(mol, n + 1, false);
+  PATH_LIST ps = findAllPathsOfLengthN(mol.mol(), n + 1, false);
   double res = 0.0;
   for (const auto &p : ps) {
     TEST_ASSERT(p.size() == n + 1);
@@ -206,81 +219,81 @@ double calcChiNn(const ROMol &mol, unsigned int n, bool force) {
   return res;
 }
 
-double calcChi0v(const ROMol &mol, bool force) {
+template <class Mol>
+double calcChi0v(MolHandle<Mol> mol, bool force) {
   std::vector<double> hkDs(mol.getNumAtoms());
   detail::hkDeltas(mol, hkDs, force);
   return std::accumulate(hkDs.begin(), hkDs.end(), 0.0);
-};
-double calcChi1v(const ROMol &mol, bool force) {
+}
+template <class Mol>
+double calcChi1v(MolHandle<Mol> mol, bool force) {
   std::vector<double> hkDs(mol.getNumAtoms());
   detail::hkDeltas(mol, hkDs, force);
 
   double res = 0.0;
-  ROMol::EDGE_ITER firstB, lastB;
-  boost::tie(firstB, lastB) = mol.getEdges();
-  while (firstB != lastB) {
-    const Bond *bond = mol[*firstB];
+  for (const auto bond : mol.bonds()) {
     res += hkDs[bond->getBeginAtomIdx()] * hkDs[bond->getEndAtomIdx()];
-    ++firstB;
   }
   return res;
-};
-double calcChi2v(const ROMol &mol, bool force) {
+}
+template <class Mol>
+double calcChi2v(MolHandle<Mol> mol, bool force) {
   return calcChiNv(mol, 2, force);
-};
-double calcChi3v(const ROMol &mol, bool force) {
+}
+template <class Mol>
+double calcChi3v(MolHandle<Mol> mol, bool force) {
   return calcChiNv(mol, 3, force);
-};
-double calcChi4v(const ROMol &mol, bool force) {
+}
+template <class Mol>
+double calcChi4v(MolHandle<Mol> mol, bool force) {
   return calcChiNv(mol, 4, force);
-};
+}
 
-double calcChi0n(const ROMol &mol, bool force) {
+template <class Mol>
+double calcChi0n(MolHandle<Mol> mol, bool force) {
   std::vector<double> nVs(mol.getNumAtoms());
   detail::nVals(mol, nVs, force);
   return std::accumulate(nVs.begin(), nVs.end(), 0.0);
-};
-double calcChi1n(const ROMol &mol, bool force) {
+}
+template <class Mol>
+double calcChi1n(MolHandle<Mol> mol, bool force) {
   std::vector<double> nVs(mol.getNumAtoms());
   detail::nVals(mol, nVs, force);
 
   double res = 0.0;
-  ROMol::EDGE_ITER firstB, lastB;
-  boost::tie(firstB, lastB) = mol.getEdges();
-  while (firstB != lastB) {
-    const Bond *bond = mol[*firstB];
+  for (const auto bond : mol.bonds()) {
     res += nVs[bond->getBeginAtomIdx()] * nVs[bond->getEndAtomIdx()];
-    ++firstB;
   }
   return res;
-};
-double calcChi2n(const ROMol &mol, bool force) {
+}
+template <class Mol>
+double calcChi2n(MolHandle<Mol> mol, bool force) {
   return calcChiNn(mol, 2, force);
-};
-double calcChi3n(const ROMol &mol, bool force) {
+}
+template <class Mol>
+double calcChi3n(MolHandle<Mol> mol, bool force) {
   return calcChiNn(mol, 3, force);
-};
-double calcChi4n(const ROMol &mol, bool force) {
+}
+template <class Mol>
+double calcChi4n(MolHandle<Mol> mol, bool force) {
   return calcChiNn(mol, 4, force);
-};
+}
 
-double calcHallKierAlpha(const ROMol &mol, std::vector<double> *atomContribs) {
+template <class Mol>
+double calcHallKierAlpha(MolHandle<Mol> mol,
+                         std::vector<double> *atomContribs) {
   PRECONDITION(!atomContribs || atomContribs->size() >= mol.getNumAtoms(),
                "bad atomContribs vector");
   const PeriodicTable *tbl = PeriodicTable::getTable();
   double alphaSum = 0.0;
   double rC = tbl->getRb0(6);
-  ROMol::VERTEX_ITER atBegin, atEnd;
-  boost::tie(atBegin, atEnd) = mol.getVertices();
-  while (atBegin != atEnd) {
-    const Atom *at = mol[*atBegin];
-    ++atBegin;
+  for (const auto at : mol.atoms()) {
     unsigned int n = at->getAtomicNum();
     if (!n) {
       continue;
     }
     bool found;
-    double alpha = detail::getAlpha(*(at), found);
+    double alpha = detail::getAlpha(at, found);
     if (!found) {
       double rA = tbl->getRb0(n);
       alpha = rA / rC - 1.0;
@@ -291,9 +304,8 @@ double calcHallKierAlpha(const ROMol &mol, std::vector<double> *atomContribs) {
     }
   }
   return alphaSum;
-};
+}
 
-namespace {
 double kappa1Helper(double P1, double A, double alpha) {
   double denom = P1 + alpha;
   double kappa = 0.0;
@@ -322,42 +334,149 @@ double kappa3Helper(double P3, int A, double alpha) {
   }
   return kappa;
 }
-}  // end of anonymous namespace
 
-double calcKappa1(const ROMol &mol) {
+template <class Mol>
+double calcKappa1(MolHandle<Mol> mol) {
   double P1 = mol.getNumBonds();
-  double A = mol.getNumHeavyAtoms();
-  double alpha = calcHallKierAlpha(mol);
+  double A = mol.mol().getNumHeavyAtoms();
+  double alpha = calcHallKierAlpha(mol, nullptr);
   double kappa = kappa1Helper(P1, A, alpha);
   return kappa;
 }
-double calcKappa2(const ROMol &mol) {
-  PATH_LIST ps = findAllPathsOfLengthN(mol, 2);
+template <class Mol>
+double calcKappa2(MolHandle<Mol> mol) {
+  PATH_LIST ps = findAllPathsOfLengthN(mol.mol(), 2);
   double P2 = ps.size();
-  double A = mol.getNumHeavyAtoms();
-  double alpha = calcHallKierAlpha(mol);
+  double A = mol.mol().getNumHeavyAtoms();
+  double alpha = calcHallKierAlpha(mol, nullptr);
   double kappa = kappa2Helper(P2, A, alpha);
   return kappa;
 }
-double calcKappa3(const ROMol &mol) {
-  double P3 = findAllPathsOfLengthN(mol, 3).size();
-  int A = mol.getNumHeavyAtoms();
-  double alpha = calcHallKierAlpha(mol);
+template <class Mol>
+double calcKappa3(MolHandle<Mol> mol) {
+  double P3 = findAllPathsOfLengthN(mol.mol(), 3).size();
+  int A = mol.mol().getNumHeavyAtoms();
+  double alpha = calcHallKierAlpha(mol, nullptr);
   double kappa = kappa3Helper(P3, A, alpha);
   return kappa;
 }
-double calcPhi(const ROMol &mol) {
-  if (!mol.getNumHeavyAtoms()) {
+template <class Mol>
+double calcPhi(MolHandle<Mol> mol) {
+  if (!mol.mol().getNumHeavyAtoms()) {
     return 0.0;
   }
-  auto alpha = calcHallKierAlpha(mol);
+  auto alpha = calcHallKierAlpha(mol, nullptr);
   auto P1 = mol.getNumBonds();
-  auto A = mol.getNumHeavyAtoms();
+  auto A = mol.mol().getNumHeavyAtoms();
   auto kappa1 = kappa1Helper(P1, A, alpha);
-  auto P2 = findAllPathsOfLengthN(mol, 2).size();
+  auto P2 = findAllPathsOfLengthN(mol.mol(), 2).size();
   auto kappa2 = kappa2Helper(P2, A, alpha);
   auto Phi = kappa1 * kappa2 / A;
   return Phi;
 }
+}  // end of anonymous namespace
+
+double calcChi0v(const ROMol &mol, bool force) {
+  return calcChi0v(MolHandle(mol), force);
+}
+double calcChi0v(const RDMol &mol, bool force) {
+  return calcChi0v(MolHandle(mol), force);
+}
+
+double calcChi1v(const ROMol &mol, bool force) {
+  return calcChi1v(MolHandle(mol), force);
+}
+double calcChi1v(const RDMol &mol, bool force) {
+  return calcChi1v(MolHandle(mol), force);
+}
+
+double calcChi2v(const ROMol &mol, bool force) {
+  return calcChi2v(MolHandle(mol), force);
+}
+double calcChi2v(const RDMol &mol, bool force) {
+  return calcChi2v(MolHandle(mol), force);
+}
+
+double calcChi3v(const ROMol &mol, bool force) {
+  return calcChi3v(MolHandle(mol), force);
+}
+double calcChi3v(const RDMol &mol, bool force) {
+  return calcChi3v(MolHandle(mol), force);
+}
+
+double calcChi4v(const ROMol &mol, bool force) {
+  return calcChi4v(MolHandle(mol), force);
+}
+double calcChi4v(const RDMol &mol, bool force) {
+  return calcChi4v(MolHandle(mol), force);
+}
+
+double calcChiNv(const ROMol &mol, unsigned int n, bool force) {
+  return calcChiNv(MolHandle(mol), n, force);
+}
+double calcChiNv(const RDMol &mol, unsigned int n, bool force) {
+  return calcChiNv(MolHandle(mol), n, force);
+}
+
+double calcChi0n(const ROMol &mol, bool force) {
+  return calcChi0n(MolHandle(mol), force);
+}
+double calcChi0n(const RDMol &mol, bool force) {
+  return calcChi0n(MolHandle(mol), force);
+}
+
+double calcChi1n(const ROMol &mol, bool force) {
+  return calcChi1n(MolHandle(mol), force);
+}
+double calcChi1n(const RDMol &mol, bool force) {
+  return calcChi1n(MolHandle(mol), force);
+}
+
+double calcChi2n(const ROMol &mol, bool force) {
+  return calcChi2n(MolHandle(mol), force);
+}
+double calcChi2n(const RDMol &mol, bool force) {
+  return calcChi2n(MolHandle(mol), force);
+}
+
+double calcChi3n(const ROMol &mol, bool force) {
+  return calcChi3n(MolHandle(mol), force);
+}
+double calcChi3n(const RDMol &mol, bool force) {
+  return calcChi3n(MolHandle(mol), force);
+}
+
+double calcChi4n(const ROMol &mol, bool force) {
+  return calcChi4n(MolHandle(mol), force);
+}
+double calcChi4n(const RDMol &mol, bool force) {
+  return calcChi4n(MolHandle(mol), force);
+}
+
+double calcChiNn(const ROMol &mol, unsigned int n, bool force) {
+  return calcChiNn(MolHandle(mol), n, force);
+}
+double calcChiNn(const RDMol &mol, unsigned int n, bool force) {
+  return calcChiNn(MolHandle(mol), n, force);
+}
+
+double calcHallKierAlpha(const ROMol &mol, std::vector<double> *atomContribs) {
+  return calcHallKierAlpha(MolHandle(mol), atomContribs);
+}
+double calcHallKierAlpha(const RDMol &mol, std::vector<double> *atomContribs) {
+  return calcHallKierAlpha(MolHandle(mol), atomContribs);
+}
+
+double calcKappa1(const ROMol &mol) { return calcKappa1(MolHandle(mol)); }
+double calcKappa1(const RDMol &mol) { return calcKappa1(MolHandle(mol)); }
+
+double calcKappa2(const ROMol &mol) { return calcKappa2(MolHandle(mol)); }
+double calcKappa2(const RDMol &mol) { return calcKappa2(MolHandle(mol)); }
+
+double calcKappa3(const ROMol &mol) { return calcKappa3(MolHandle(mol)); }
+double calcKappa3(const RDMol &mol) { return calcKappa3(MolHandle(mol)); }
+
+double calcPhi(const ROMol &mol) { return calcPhi(MolHandle(mol)); }
+double calcPhi(const RDMol &mol) { return calcPhi(MolHandle(mol)); }
 }  // end of namespace Descriptors
 }  // namespace RDKit

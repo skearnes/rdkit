@@ -9,6 +9,7 @@
 //
 #include <GraphMol/GraphMol.h>
 #include <GraphMol/MolOps.h>
+#include "DescriptorTemplates.h"
 #include "GraphDescriptors.h"
 #include <ML/InfoTheory/InfoGainFuncs.h>
 
@@ -24,9 +25,12 @@
 #endif
 
 namespace RDKit {
+using Shared::MolHandle;
 namespace Descriptors {
 
-double calcChi0(const ROMol &mol) {
+namespace {
+template <class Mol>
+double calcChi0(MolHandle<Mol> mol) {
   double res = 0.0;
   for (const auto atom : mol.atoms()) {
     auto deg = atom->getDegree();
@@ -37,7 +41,8 @@ double calcChi0(const ROMol &mol) {
   return res;
 }
 
-double calcChi1(const ROMol &mol) {
+template <class Mol>
+double calcChi1(MolHandle<Mol> mol) {
   double res = 0.0;
   for (const auto bond : mol.bonds()) {
     auto c1 =
@@ -49,14 +54,15 @@ double calcChi1(const ROMol &mol) {
   return res;
 }
 
-double calcBalabanJ(const ROMol &mol, const double *distMat) {
+template <class Mol>
+double calcBalabanJ(MolHandle<Mol> mol, const double *distMat) {
   const unsigned int nAts = mol.getNumAtoms();
   if (!nAts) {
     return 0.0;
   }
+  std::vector<double> matrix;
   const double *dMat =
-      distMat ? distMat
-              : MolOps::getDistanceMat(mol, true, false, true, "Balaban");
+      distMat ? distMat : detail::getDistanceMat(mol, true, "Balaban", matrix);
 
   // column sums, accumulated row by row as the python code does
   std::vector<double> s(nAts, 0.0);
@@ -90,7 +96,8 @@ double calcBalabanJ(const ROMol &mol, const double *distMat) {
   return 0.0;
 }
 
-double calcBertzCT(const ROMol &mol, unsigned int cutoff,
+template <class Mol>
+double calcBertzCT(MolHandle<Mol> mol, unsigned int cutoff,
                    const double *distMat) {
   const unsigned int numAtoms = mol.getNumAtoms();
   if (numAtoms < 2) {
@@ -132,9 +139,9 @@ double calcBertzCT(const ROMol &mol, unsigned int cutoff,
   };
 
   // symmetry classes from the bond-order weighted distance matrix
+  std::vector<double> matrix;
   const double *bdMat =
-      distMat ? distMat
-              : MolOps::getDistanceMat(mol, true, false, true, "Balaban");
+      distMat ? distMat : detail::getDistanceMat(mol, true, "Balaban", matrix);
   std::vector<std::vector<std::string>> keysSeen;
   std::vector<int> symClasses(numAtoms, 0);
   char buf[64];
@@ -221,6 +228,29 @@ double calcBertzCT(const ROMol &mol, unsigned int cutoff,
   double atomTypeIE = numAtoms * RDInfoTheory::InfoEntropy(atomTypeVals);
   return atomTypeIE + connectionIE;
 }
+}  // namespace
+
+double calcChi0(const ROMol &mol) { return calcChi0(MolHandle(mol)); }
+double calcChi0(const RDMol &mol) { return calcChi0(MolHandle(mol)); }
+
+double calcChi1(const ROMol &mol) { return calcChi1(MolHandle(mol)); }
+double calcChi1(const RDMol &mol) { return calcChi1(MolHandle(mol)); }
+
+double calcBalabanJ(const ROMol &mol, const double *distMat) {
+  return calcBalabanJ(MolHandle(mol), distMat);
+}
+double calcBalabanJ(const RDMol &mol, const double *distMat) {
+  return calcBalabanJ(MolHandle(mol), distMat);
+}
+
+double calcBertzCT(const ROMol &mol, unsigned int cutoff,
+                   const double *distMat) {
+  return calcBertzCT(MolHandle(mol), cutoff, distMat);
+}
+double calcBertzCT(const RDMol &mol, unsigned int cutoff,
+                   const double *distMat) {
+  return calcBertzCT(MolHandle(mol), cutoff, distMat);
+}
 
 #ifdef RDK_HAS_EIGEN3
   
@@ -239,15 +269,16 @@ std::vector<double> symmetricEigenvalues(std::vector<double> a,
   const auto &ev = solver.eigenvalues();
   return std::vector<double>(ev.data(), ev.data() + n);
 }
-}  // namespace
 
-double calcIpc(const ROMol &mol, bool avg, const double *distMat) {
+template <class Mol>
+double calcIpc(MolHandle<Mol> mol, bool avg, const double *distMat) {
   const unsigned int nAts = mol.getNumAtoms();
   // adjacency matrix from the topological distance matrix (distance == 1)
   std::vector<double> adj(nAts * nAts, 0.0);
   if (nAts) {
+    std::vector<double> matrix;
     const double *dMat =
-        distMat ? distMat : MolOps::getDistanceMat(mol, false, false, true);
+        distMat ? distMat : detail::getDistanceMat(mol, false, nullptr, matrix);
     for (unsigned int i = 0; i < nAts * nAts; ++i) {
       if (dMat[i] == 1.0) {
         adj[i] = 1.0;
@@ -283,8 +314,19 @@ double calcIpc(const ROMol &mol, bool avg, const double *distMat) {
   }
   return sum * RDInfoTheory::InfoEntropy(cPoly);
 }
+}  // namespace
+
+double calcIpc(const ROMol &mol, bool avg, const double *distMat) {
+  return calcIpc(MolHandle(mol), avg, distMat);
+}
+double calcIpc(const RDMol &mol, bool avg, const double *distMat) {
+  return calcIpc(MolHandle(mol), avg, distMat);
+}
 
 double calcAvgIpc(const ROMol &mol, const double *distMat) {
+  return calcIpc(mol, true, distMat);
+}
+double calcAvgIpc(const RDMol &mol, const double *distMat) {
   return calcIpc(mol, true, distMat);
 }
 #endif

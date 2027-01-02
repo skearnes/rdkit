@@ -390,7 +390,7 @@ rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels
 
 ## Descriptors
 
-`rdkit.V2.Chem.rdMolDescriptors` has v1's masses, formula, atom, bond, and ring counts, Labute and polar surface areas, and Crippen descriptors, under v1's names. v2 stores none of them on the molecule, so each call computes its result, and `force` has no effect:
+`rdkit.V2.Chem.rdMolDescriptors` has v1's masses, formula, atom, bond, and ring counts, surface areas, Crippen descriptors, connectivity and shape indices, EState indices, and partial charge extremes, under v1's names. v2 stores none of them on the molecule, so each call computes its result, and `force` has no effect:
 
 ```pycon
 >>> from rdkit.V2.Chem import rdMolDescriptors
@@ -399,6 +399,19 @@ rdkit.rdBase.ValueErrorException: the chirality options need CIPLabeler's labels
 ('C9H8O4', 2)
 >>> round(rdMolDescriptors.CalcTPSA(aspirin), 1)
 63.6
+>>> round(rdMolDescriptors.CalcChi1v(aspirin), 3), round(rdMolDescriptors.CalcKappa2(aspirin), 3)
+(3.617, 3.709)
+```
+
+These are not in v2: 3D descriptors, `CalcAUTOCORR2D`, `BCUT2D`, `GetAtomFeatures`, `CalcQED`, `CalcSAScore`, `CalcSPS`, the fragment descriptors, and `Properties`. v1's fingerprint functions in this module are not either; use `rdFingerprintGenerator`.
+
+`rdkit.V2.Chem.rdPartialCharges` has v1's `ComputeGasteigerCharges`, which stores the charges on the atoms as v1's does:
+
+```pycon
+>>> from rdkit.V2.Chem import rdPartialCharges
+>>> rdPartialCharges.ComputeGasteigerCharges(aspirin)
+>>> round(aspirin.GetAtomWithIdx(2).GetDoubleProp("_GasteigerCharge"), 3)
+-0.252
 ```
 
 ## 2D coordinates

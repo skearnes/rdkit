@@ -23,6 +23,7 @@
 namespace RDKit {
 class Atom;
 class ROMol;
+class RDMol;
 namespace Descriptors {
 
 /*!
@@ -34,6 +35,8 @@ namespace Descriptors {
  * @param mol the molecule of interest
  */
 RDKIT_DESCRIPTORS_EXPORT void calcOxidationNumbers(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT void calcOxidationNumbers(RDMol &mol);
 
 }  // end of namespace Descriptors
 }  // end of namespace RDKit

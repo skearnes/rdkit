@@ -1,5 +1,5 @@
 //
-//  Copyright (C) 2013 Greg Landrum
+//  Copyright (C) 2013-2026 Greg Landrum and other RDKit contributors
 //
 //   @@ All Rights Reserved @@
 //  This file is part of the RDKit.
@@ -8,15 +8,20 @@
 //  of the RDKit source tree.
 //
 
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/Descriptors/MolDescriptors.h>
 #include <GraphMol/Descriptors/Lipinski.h>
 #include <vector>
 #include <algorithm>
 
 namespace RDKit {
+using Shared::MolHandle;
 namespace Descriptors {
-std::vector<unsigned int> calcMQNs(const ROMol &mol, bool) {
+namespace {
+template <class Mol>
+std::vector<unsigned int> calcMQNs(MolHandle<Mol> mol) {
   // FIX: use force value to enable caching
   std::vector<unsigned int> res(42, 0);
 
@@ -26,11 +31,7 @@ std::vector<unsigned int> calcMQNs(const ROMol &mol, bool) {
   //       as the original paper on polarity counts
   //       since we're using different donor and acceptor
   //       definitions.
-  ROMol::VERTEX_ITER atBegin, atEnd;
-  boost::tie(atBegin, atEnd) = mol.getVertices();
-  while (atBegin != atEnd) {
-    const Atom *at = mol[*atBegin];
-    ++atBegin;
+  for (const auto at : mol.atoms()) {
     unsigned int nHs = at->getTotalNumHs();
     unsigned int nRings = mol.getRingInfo()->numAtomRings(at->getIdx());
     switch (at->getAtomicNum()) {
@@ -132,15 +133,12 @@ std::vector<unsigned int> calcMQNs(const ROMol &mol, bool) {
       }
     }
   }
-  res[11] = mol.getNumHeavyAtoms();
+  res[11] = mol.mol().getNumHeavyAtoms();
 
   // ---------------------------------------------------
   // bond counts:
   unsigned int nAromatic = 0;
-  ROMol::EDGE_ITER firstB, lastB;
-  boost::tie(firstB, lastB) = mol.getEdges();
-  while (firstB != lastB) {
-    const Bond *bond = mol[*firstB];
+  for (const auto bond : mol.bonds()) {
     if (bond->getIsAromatic()) {
       ++nAromatic;
     }
@@ -173,7 +171,6 @@ std::vector<unsigned int> calcMQNs(const ROMol &mol, bool) {
     if (nRings >= 2) {
       res[41]++;
     }
-    ++firstB;
   }
   // rather than do the work to kekulize the molecule, we cheat
   // by just dividing the number of aromatic bonds evenly among the
@@ -184,7 +181,7 @@ std::vector<unsigned int> calcMQNs(const ROMol &mol, bool) {
   if (nAromatic % 2) {
     res[15]++;
   }
-  res[18] = calcNumRotatableBonds(mol);
+  res[18] = calcNumRotatableBonds(mol.mol());
 
   // ---------------------------------------------------
   //  ring size counts
@@ -197,6 +194,14 @@ std::vector<unsigned int> calcMQNs(const ROMol &mol, bool) {
   }
 
   return res;
+}
+}  // namespace
+
+std::vector<unsigned int> calcMQNs(const ROMol &mol, bool) {
+  return calcMQNs(MolHandle(mol));
+}
+std::vector<unsigned int> calcMQNs(const RDMol &mol, bool) {
+  return calcMQNs(MolHandle(mol));
 }
 }  // end of namespace Descriptors
 }  // end of namespace RDKit

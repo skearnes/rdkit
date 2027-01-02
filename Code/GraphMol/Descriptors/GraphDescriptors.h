@@ -22,6 +22,7 @@
 
 namespace RDKit {
 class ROMol;
+class RDMol;
 namespace Descriptors {
 
 //! Chi0: From equations (1),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422,
@@ -30,11 +31,15 @@ namespace Descriptors {
   Uses the heavy-atom degree of each atom; atoms with degree 0 are skipped.
 */
 RDKIT_DESCRIPTORS_EXPORT double calcChi0(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcChi0(const RDMol &mol);
 const std::string chi0Version = "1.0.0";
 
 //! Chi1: From equations (1),(11) and (12) of Rev. Comp. Chem. vol 2, 367-422,
 //! (1991)
 RDKIT_DESCRIPTORS_EXPORT double calcChi1(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcChi1(const RDMol &mol);
 const std::string chi1Version = "1.0.0";
 
 //! Balaban's J value for a molecule
@@ -47,6 +52,9 @@ const std::string chi1Version = "1.0.0";
                  the molecule
 */
 RDKIT_DESCRIPTORS_EXPORT double calcBalabanJ(const ROMol &mol,
+                                             const double *distMat = nullptr);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcBalabanJ(const RDMol &mol,
                                              const double *distMat = nullptr);
 const std::string balabanJVersion = "1.0.0";
 
@@ -63,6 +71,10 @@ const std::string balabanJVersion = "1.0.0";
                  the molecule, when assigning the symmetry classes
 */
 RDKIT_DESCRIPTORS_EXPORT double calcBertzCT(const ROMol &mol,
+                                            unsigned int cutoff = 100,
+                                            const double *distMat = nullptr);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcBertzCT(const RDMol &mol,
                                             unsigned int cutoff = 100,
                                             const double *distMat = nullptr);
 const std::string bertzCTVersion = "2.0.0";
@@ -87,10 +99,16 @@ const std::string bertzCTVersion = "2.0.0";
 */
 RDKIT_DESCRIPTORS_EXPORT double calcIpc(const ROMol &mol, bool avg = false,
                                         const double *distMat = nullptr);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcIpc(const RDMol &mol, bool avg = false,
+                                        const double *distMat = nullptr);
 const std::string ipcVersion = "1.0.0";
 
 //! Average information content (Eq 7 of Bonchev & Trinajstic), see calcIpc()
 RDKIT_DESCRIPTORS_EXPORT double calcAvgIpc(const ROMol &mol,
+                                           const double *distMat = nullptr);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcAvgIpc(const RDMol &mol,
                                            const double *distMat = nullptr);
 const std::string avgIpcVersion = "1.0.0";
 #endif

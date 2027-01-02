@@ -364,7 +364,8 @@ double kappaHelper(double (*fn)(const RDKit::ROMol &, std::vector<double> *),
   return res;
 }
 double hkAlphaHelper(const RDKit::ROMol &mol, python::object atomContribs) {
-  return kappaHelper(RDKit::Descriptors::calcHallKierAlpha, mol, atomContribs);
+  return kappaHelper(romolOverload(RDKit::Descriptors::calcHallKierAlpha), mol,
+                     atomContribs);
 }
 
 [[deprecated(
@@ -1686,79 +1687,79 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       "From equations (5),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
       "(1991)";
   python::def(
-      "CalcChiNv", RDKit::Descriptors::calcChiNv,
+      "CalcChiNv", romolOverload(RDKit::Descriptors::calcChiNv),
       (python::arg("mol"), python::arg("n"), python::arg("force") = false));
   python::scope().attr("_CalcChiNv_version") = RDKit::Descriptors::chiNvVersion;
   docString =
       "From equations (5),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
       "(1991)";
-  python::def("CalcChi0v", RDKit::Descriptors::calcChi0v,
+  python::def("CalcChi0v", romolOverload(RDKit::Descriptors::calcChi0v),
               (python::arg("mol"), python::arg("force") = false));
   python::scope().attr("_CalcChi0v_version") = RDKit::Descriptors::chi0vVersion;
   docString =
       "From equations (5),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
       "(1991)";
-  python::def("CalcChi1v", RDKit::Descriptors::calcChi1v,
+  python::def("CalcChi1v", romolOverload(RDKit::Descriptors::calcChi1v),
               (python::arg("mol"), python::arg("force") = false));
   python::scope().attr("_CalcChi1v_version") = RDKit::Descriptors::chi1vVersion;
   docString =
       "From equations (5),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
       "(1991)";
-  python::def("CalcChi2v", RDKit::Descriptors::calcChi2v,
+  python::def("CalcChi2v", romolOverload(RDKit::Descriptors::calcChi2v),
               (python::arg("mol"), python::arg("force") = false));
   python::scope().attr("_CalcChi2v_version") = RDKit::Descriptors::chi2vVersion;
   docString =
       "From equations (5),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
       "(1991)";
-  python::def("CalcChi3v", RDKit::Descriptors::calcChi3v,
+  python::def("CalcChi3v", romolOverload(RDKit::Descriptors::calcChi3v),
               (python::arg("mol"), python::arg("force") = false));
   python::scope().attr("_CalcChi3v_version") = RDKit::Descriptors::chi3vVersion;
   docString =
       "From equations (5),(9) and (10) of Rev. Comp. Chem. vol 2, 367-422, "
       "(1991)";
-  python::def("CalcChi4v", RDKit::Descriptors::calcChi4v,
+  python::def("CalcChi4v", romolOverload(RDKit::Descriptors::calcChi4v),
               (python::arg("mol"), python::arg("force") = false));
   python::scope().attr("_CalcChi4v_version") = RDKit::Descriptors::chi4vVersion;
   docString =
       "Similar to ChiXv, but uses uses nVal instead of valence. This makes a "
       "big difference after we get out of the first row.";
   python::def(
-      "CalcChiNn", RDKit::Descriptors::calcChiNn,
+      "CalcChiNn", romolOverload(RDKit::Descriptors::calcChiNn),
       (python::arg("mol"), python::arg("n"), python::arg("force") = false));
   python::scope().attr("_CalcChiNn_version") = RDKit::Descriptors::chiNnVersion;
 
   docString =
       "Similar to ChiXv, but uses uses nVal instead of valence. This makes a "
       "big difference after we get out of the first row.";
-  python::def("CalcChi0n", RDKit::Descriptors::calcChi0n,
+  python::def("CalcChi0n", romolOverload(RDKit::Descriptors::calcChi0n),
               (python::arg("mol"), python::arg("force") = false));
   python::scope().attr("_CalcChi0n_version") = RDKit::Descriptors::chi0nVersion;
 
   docString =
       "Similar to ChiXv, but uses uses nVal instead of valence. This makes a "
       "big difference after we get out of the first row.";
-  python::def("CalcChi1n", RDKit::Descriptors::calcChi1n,
+  python::def("CalcChi1n", romolOverload(RDKit::Descriptors::calcChi1n),
               (python::arg("mol"), python::arg("force") = false));
   python::scope().attr("_CalcChi1n_version") = RDKit::Descriptors::chi1nVersion;
 
   docString =
       "Similar to ChiXv, but uses uses nVal instead of valence. This makes a "
       "big difference after we get out of the first row.";
-  python::def("CalcChi2n", RDKit::Descriptors::calcChi2n,
+  python::def("CalcChi2n", romolOverload(RDKit::Descriptors::calcChi2n),
               (python::arg("mol"), python::arg("force") = false));
   python::scope().attr("_CalcChi2n_version") = RDKit::Descriptors::chi2nVersion;
 
   docString =
       "Similar to ChiXv, but uses uses nVal instead of valence. This makes a "
       "big difference after we get out of the first row.";
-  python::def("CalcChi3n", RDKit::Descriptors::calcChi3n,
+  python::def("CalcChi3n", romolOverload(RDKit::Descriptors::calcChi3n),
               (python::arg("mol"), python::arg("force") = false));
   python::scope().attr("_CalcChi3n_version") = RDKit::Descriptors::chi3nVersion;
 
   docString =
       "Similar to ChiXv, but uses uses nVal instead of valence. This makes a "
       "big difference after we get out of the first row.";
-  python::def("CalcChi4n", RDKit::Descriptors::calcChi4n,
+  python::def("CalcChi4n", romolOverload(RDKit::Descriptors::calcChi4n),
               (python::arg("mol"), python::arg("force") = false));
   python::scope().attr("_CalcChi4n_version") = RDKit::Descriptors::chi4nVersion;
 
@@ -1778,7 +1779,7 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       "NOTE: Because hybridization is used to calculate this, results may "
       "differ from other implementations which have different conventions for "
       "assigning hybridization";
-  python::def("CalcKappa1", RDKit::Descriptors::calcKappa1,
+  python::def("CalcKappa1", romolOverload(RDKit::Descriptors::calcKappa1),
               (python::arg("mol")));
   python::scope().attr("_CalcKappa1_version") =
       RDKit::Descriptors::kappa1Version;
@@ -1787,7 +1788,7 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       "NOTE: Because hybridization is used to calculate this, results may "
       "differ from other implementations which have different conventions for "
       "assigning hybridization";
-  python::def("CalcKappa2", RDKit::Descriptors::calcKappa2,
+  python::def("CalcKappa2", romolOverload(RDKit::Descriptors::calcKappa2),
               (python::arg("mol")));
   python::scope().attr("_CalcKappa2_version") =
       RDKit::Descriptors::kappa2Version;
@@ -1797,7 +1798,7 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       "NOTE: Because hybridization is used to calculate this, results may "
       "differ from other implementations which have different conventions for "
       "assigning hybridization";
-  python::def("CalcKappa3", RDKit::Descriptors::calcKappa3,
+  python::def("CalcKappa3", romolOverload(RDKit::Descriptors::calcKappa3),
               (python::arg("mol")));
   python::scope().attr("_CalcKappa3_version") =
       RDKit::Descriptors::kappa3Version;
@@ -1806,7 +1807,8 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       "NOTE: Because hybridization is used to calculate this, results may "
       "differ from other implementations which have different conventions for "
       "assigning hybridization";
-  python::def("CalcPhi", RDKit::Descriptors::calcPhi, (python::arg("mol")));
+  python::def("CalcPhi", romolOverload(RDKit::Descriptors::calcPhi),
+              (python::arg("mol")));
   python::scope().attr("_CalcPhi_version") = RDKit::Descriptors::PhiVersion;
 
   docString = "Returns the MACCS keys for a molecule as an ExplicitBitVect";
@@ -2263,7 +2265,8 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
                     "Minimum Absolute EState index");
 
   python::def(
-      "CalcEStates", RDKit::Descriptors::calcEStates, python::arg("mol"),
+      "CalcEStates", romolOverload(RDKit::Descriptors::calcEStates),
+      python::arg("mol"),
       "Returns the maximum and minimum EState and absolute EState indices for the molecule (Hall, Mohney and Kier, "
       "JCICS 31, 76-81 (1991))");
 
@@ -2272,22 +2275,24 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
               "JCICS 31, 76-81 (1991))");
   python::scope().attr("_CalcEStateIndices_version") =
       RDKit::Descriptors::EStateIndicesVersion;
-  python::def("CalcMaxEStateIndex", RDKit::Descriptors::calcMaxEStateIndex,
+  python::def("CalcMaxEStateIndex",
+              romolOverload(RDKit::Descriptors::calcMaxEStateIndex),
               python::arg("mol"), "Returns the largest EState index");
   python::scope().attr("_CalcMaxEStateIndex_version") =
       RDKit::Descriptors::MaxEStateIndexVersion;
-  python::def("CalcMinEStateIndex", RDKit::Descriptors::calcMinEStateIndex,
+  python::def("CalcMinEStateIndex",
+              romolOverload(RDKit::Descriptors::calcMinEStateIndex),
               python::arg("mol"), "Returns the smallest EState index");
   python::scope().attr("_CalcMinEStateIndex_version") =
       RDKit::Descriptors::MinEStateIndexVersion;
   python::def("CalcMaxAbsEStateIndex",
-              RDKit::Descriptors::calcMaxAbsEStateIndex, python::arg("mol"),
-              "Returns the largest absolute EState index");
+              romolOverload(RDKit::Descriptors::calcMaxAbsEStateIndex),
+              python::arg("mol"), "Returns the largest absolute EState index");
   python::scope().attr("_CalcMaxAbsEStateIndex_version") =
       RDKit::Descriptors::MaxAbsEStateIndexVersion;
   python::def("CalcMinAbsEStateIndex",
-              RDKit::Descriptors::calcMinAbsEStateIndex, python::arg("mol"),
-              "Returns the smallest absolute EState index");
+              romolOverload(RDKit::Descriptors::calcMinAbsEStateIndex),
+              python::arg("mol"), "Returns the smallest absolute EState index");
   python::scope().attr("_CalcMinAbsEStateIndex_version") =
       RDKit::Descriptors::MinAbsEStateIndexVersion;
   python::def("CalcEState_VSA", CalcEState_VSAHelper,
@@ -2305,11 +2310,13 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
   python::scope().attr("_CalcVSA_EState_version") =
       RDKit::Descriptors::VSA_EStateVersion;
 
-  python::def("CalcChi0", RDKit::Descriptors::calcChi0, python::arg("mol"),
+  python::def("CalcChi0", romolOverload(RDKit::Descriptors::calcChi0),
+              python::arg("mol"),
               "From equations (1),(9) and (10) of Rev. Comp. Chem. vol 2, "
               "367-422, (1991)");
   python::scope().attr("_CalcChi0_version") = RDKit::Descriptors::chi0Version;
-  python::def("CalcChi1", RDKit::Descriptors::calcChi1, python::arg("mol"),
+  python::def("CalcChi1", romolOverload(RDKit::Descriptors::calcChi1),
+              python::arg("mol"),
               "From equations (1),(11) and (12) of Rev. Comp. Chem. vol 2, "
               "367-422, (1991)");
   python::scope().attr("_CalcChi1_version") = RDKit::Descriptors::chi1Version;
@@ -2347,19 +2354,20 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
   python::scope().attr("_CalcAvgIpc_version") =
       RDKit::Descriptors::avgIpcVersion;
 #endif
-  python::def("CalcHeavyAtomMolWt", RDKit::Descriptors::calcHeavyAtomMolWt,
+  python::def("CalcHeavyAtomMolWt",
+              romolOverload(RDKit::Descriptors::calcHeavyAtomMolWt),
               python::arg("mol"),
               "Returns the average molecular weight ignoring hydrogens");
   python::scope().attr("_CalcHeavyAtomMolWt_version") =
       RDKit::Descriptors::HeavyAtomMolWtVersion;
   python::def("CalcNumValenceElectrons",
-              RDKit::Descriptors::calcNumValenceElectrons, python::arg("mol"),
-              "Returns the number of valence electrons");
+              romolOverload(RDKit::Descriptors::calcNumValenceElectrons),
+              python::arg("mol"), "Returns the number of valence electrons");
   python::scope().attr("_CalcNumValenceElectrons_version") =
       RDKit::Descriptors::NumValenceElectronsVersion;
   python::def("CalcNumRadicalElectrons",
-              RDKit::Descriptors::calcNumRadicalElectrons, python::arg("mol"),
-              "Returns the number of radical electrons");
+              romolOverload(RDKit::Descriptors::calcNumRadicalElectrons),
+              python::arg("mol"), "Returns the number of radical electrons");
   python::scope().attr("_CalcNumRadicalElectrons_version") =
       RDKit::Descriptors::NumRadicalElectronsVersion;
 
@@ -2381,34 +2389,39 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
                     "Minimum Absolute partial charge");
 
   python::def(
-      "CalcPartialCharges", RDKit::Descriptors::calcPartialCharges,
-      python::arg("mol"),
+      "CalcPartialCharges",
+      romolOverload(RDKit::Descriptors::calcPartialCharges), python::arg("mol"),
       "Returns Computes max and min of Gasteiger partial charges and absolute partial charges"
       "molecule with no atoms return -500 for max and 500 for minimum charges");
 
-  python::def("CalcMaxPartialCharge", RDKit::Descriptors::calcMaxPartialCharge,
+  python::def("CalcMaxPartialCharge",
+              romolOverload(RDKit::Descriptors::calcMaxPartialCharge),
               python::arg("mol"),
               "Returns the largest Gasteiger partial charge (-500 for a "
               "molecule with no atoms)");
   python::scope().attr("_CalcMaxPartialCharge_version") =
       RDKit::Descriptors::MaxPartialChargeVersion;
-  python::def("CalcMinPartialCharge", RDKit::Descriptors::calcMinPartialCharge,
+  python::def("CalcMinPartialCharge",
+              romolOverload(RDKit::Descriptors::calcMinPartialCharge),
               python::arg("mol"),
               "Returns the smallest Gasteiger partial charge (500 for a "
               "molecule with no atoms)");
   python::scope().attr("_CalcMinPartialCharge_version") =
       RDKit::Descriptors::MinPartialChargeVersion;
   python::def("CalcMaxAbsPartialCharge",
-              RDKit::Descriptors::calcMaxAbsPartialCharge, python::arg("mol"),
+              romolOverload(RDKit::Descriptors::calcMaxAbsPartialCharge),
+              python::arg("mol"),
               "Returns the largest absolute Gasteiger partial charge");
   python::scope().attr("_CalcMaxAbsPartialCharge_version") =
       RDKit::Descriptors::MaxAbsPartialChargeVersion;
   python::def("CalcMinAbsPartialCharge",
-              RDKit::Descriptors::calcMinAbsPartialCharge, python::arg("mol"),
+              romolOverload(RDKit::Descriptors::calcMinAbsPartialCharge),
+              python::arg("mol"),
               "Returns the smallest absolute Gasteiger partial charge");
   python::scope().attr("_CalcMinAbsPartialCharge_version") =
       RDKit::Descriptors::MinAbsPartialChargeVersion;
-  python::def("CalcFpDensityMorgan", RDKit::Descriptors::calcFpDensityMorgan,
+  python::def("CalcFpDensityMorgan",
+              romolOverload(RDKit::Descriptors::calcFpDensityMorgan),
               (python::arg("mol"), python::arg("radius")),
               "Returns the number of distinct Morgan count fingerprint "
               "elements of the given radius per heavy atom");
@@ -2504,7 +2517,8 @@ BOOST_PYTHON_MODULE(rdMolDescriptors) {
       " property OxidationNumber on each atom.  Use Pauling"
       " electronegativities."
       "  This is experimental code, still under development.";
-  python::def("CalcOxidationNumbers", RDKit::Descriptors::calcOxidationNumbers,
+  python::def("CalcOxidationNumbers",
+              romolOverload(RDKit::Descriptors::calcOxidationNumbers),
               (python::arg("mol")), docString.c_str());
 
 #ifdef RDK_HAS_EIGEN3

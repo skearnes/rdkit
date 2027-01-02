@@ -10,6 +10,7 @@
 #include <GraphMol/GraphMol.h>
 #include <GraphMol/MolOps.h>
 #include <GraphMol/PeriodicTable.h>
+#include "DescriptorTemplates.h"
 #include "EState.h"
 #include "MolSurf.h"
 
@@ -17,6 +18,7 @@
 #include <cmath>
 
 namespace RDKit {
+using Shared::MolHandle;
 namespace Descriptors {
 
 // These default bins were chosen using the PP3K solubility data set so that
@@ -44,15 +46,16 @@ unsigned int principalQuantumNumber(unsigned int atNum) {
   return 7;
 }
 
-std::vector<double> labuteContribs(const ROMol &mol) {
+template <class Mol>
+std::vector<double> labuteContribs(const Mol &mol) {
   std::vector<double> Vi(mol.getNumAtoms(), 0.0);
   double hContrib = 0.0;
   getLabuteAtomContribs(mol, Vi, hContrib, true, true);
   return Vi;
 }
-}  // namespace
 
-std::vector<double> calcEStateIndices(const ROMol &mol) {
+template <class Mol>
+std::vector<double> calcEStateIndices(MolHandle<Mol> mol) {
   const unsigned int nAtoms = mol.getNumAtoms();
   std::vector<double> Is(nAtoms, 0.0);
   if (!nAtoms) {
@@ -70,9 +73,8 @@ std::vector<double> calcEStateIndices(const ROMol &mol) {
     }
   }
   const bool useBO = false;
-  const bool useAtomWts = false;
-  const bool force = true;
-  const double *dists = MolOps::getDistanceMat(mol, useBO, useAtomWts, force);
+  std::vector<double> matrix;
+  const double *dists = detail::getDistanceMat(mol, useBO, nullptr, matrix);
   std::vector<double> accum(nAtoms, 0.0);
   for (unsigned int i = 0; i < nAtoms; ++i) {
     for (unsigned int j = i + 1; j < nAtoms; ++j) {
@@ -90,7 +92,8 @@ std::vector<double> calcEStateIndices(const ROMol &mol) {
   return accum;
 }
 
-EStates calcEStates(const ROMol &mol) {
+template <class Mol>
+EStates calcEStates(MolHandle<Mol> mol) {
   auto estates = calcEStateIndices(mol);
 
   if(estates.empty()) {
@@ -108,8 +111,9 @@ EStates calcEStates(const ROMol &mol) {
   }
   return res;
 }
-  
-double calcMaxEStateIndex(const ROMol &mol) {
+
+template <class Mol>
+double calcMaxEStateIndex(MolHandle<Mol> mol) {
   auto vals = calcEStateIndices(mol);
   if (vals.empty()) {
     return 0.0;
@@ -117,7 +121,8 @@ double calcMaxEStateIndex(const ROMol &mol) {
   return *std::max_element(vals.begin(), vals.end());
 }
 
-double calcMinEStateIndex(const ROMol &mol) {
+template <class Mol>
+double calcMinEStateIndex(MolHandle<Mol> mol) {
   auto vals = calcEStateIndices(mol);
   if (vals.empty()) {
     return 0.0;
@@ -125,7 +130,8 @@ double calcMinEStateIndex(const ROMol &mol) {
   return *std::min_element(vals.begin(), vals.end());
 }
 
-double calcMaxAbsEStateIndex(const ROMol &mol) {
+template <class Mol>
+double calcMaxAbsEStateIndex(MolHandle<Mol> mol) {
   auto vals = calcEStateIndices(mol);
   if (vals.empty()) {
     return 0.0;
@@ -137,7 +143,8 @@ double calcMaxAbsEStateIndex(const ROMol &mol) {
   return res;
 }
 
-double calcMinAbsEStateIndex(const ROMol &mol) {
+template <class Mol>
+double calcMinAbsEStateIndex(MolHandle<Mol> mol) {
   auto vals = calcEStateIndices(mol);
   if (vals.empty()) {
     return 0.0;
@@ -149,13 +156,14 @@ double calcMinAbsEStateIndex(const ROMol &mol) {
   return res;
 }
 
-std::vector<double> calcEState_VSA(const ROMol &mol,
+template <class Mol>
+std::vector<double> calcEState_VSA(MolHandle<Mol> mol,
                                    const std::vector<double> *bins) {
   if (!bins) {
     bins = &estateBins;
   }
   auto propContribs = calcEStateIndices(mol);
-  auto volContribs = labuteContribs(mol);
+  auto volContribs = labuteContribs(mol.mol());
   std::vector<double> res(bins->size() + 1, 0.0);
   for (unsigned int i = 0; i < propContribs.size(); ++i) {
     auto nbin = std::upper_bound(bins->begin(), bins->end(), propContribs[i]) -
@@ -165,13 +173,14 @@ std::vector<double> calcEState_VSA(const ROMol &mol,
   return res;
 }
 
-std::vector<double> calcVSA_EState(const ROMol &mol,
+template <class Mol>
+std::vector<double> calcVSA_EState(MolHandle<Mol> mol,
                                    const std::vector<double> *bins) {
   if (!bins) {
     bins = &vsaEStateBins;
   }
   auto propContribs = calcEStateIndices(mol);
-  auto volContribs = labuteContribs(mol);
+  auto volContribs = labuteContribs(mol.mol());
   std::vector<double> res(bins->size() + 1, 0.0);
   for (unsigned int i = 0; i < propContribs.size(); ++i) {
     auto nbin = std::upper_bound(bins->begin(), bins->end(), volContribs[i]) -
@@ -179,6 +188,63 @@ std::vector<double> calcVSA_EState(const ROMol &mol,
     res[nbin] += propContribs[i];
   }
   return res;
+}
+}  // namespace
+
+std::vector<double> calcEStateIndices(const ROMol &mol) {
+  return calcEStateIndices(MolHandle(mol));
+}
+std::vector<double> calcEStateIndices(const RDMol &mol) {
+  return calcEStateIndices(MolHandle(mol));
+}
+
+EStates calcEStates(const ROMol &mol) { return calcEStates(MolHandle(mol)); }
+EStates calcEStates(const RDMol &mol) { return calcEStates(MolHandle(mol)); }
+
+double calcMaxEStateIndex(const ROMol &mol) {
+  return calcMaxEStateIndex(MolHandle(mol));
+}
+double calcMaxEStateIndex(const RDMol &mol) {
+  return calcMaxEStateIndex(MolHandle(mol));
+}
+
+double calcMinEStateIndex(const ROMol &mol) {
+  return calcMinEStateIndex(MolHandle(mol));
+}
+double calcMinEStateIndex(const RDMol &mol) {
+  return calcMinEStateIndex(MolHandle(mol));
+}
+
+double calcMaxAbsEStateIndex(const ROMol &mol) {
+  return calcMaxAbsEStateIndex(MolHandle(mol));
+}
+double calcMaxAbsEStateIndex(const RDMol &mol) {
+  return calcMaxAbsEStateIndex(MolHandle(mol));
+}
+
+double calcMinAbsEStateIndex(const ROMol &mol) {
+  return calcMinAbsEStateIndex(MolHandle(mol));
+}
+double calcMinAbsEStateIndex(const RDMol &mol) {
+  return calcMinAbsEStateIndex(MolHandle(mol));
+}
+
+std::vector<double> calcEState_VSA(const ROMol &mol,
+                                   const std::vector<double> *bins) {
+  return calcEState_VSA(MolHandle(mol), bins);
+}
+std::vector<double> calcEState_VSA(const RDMol &mol,
+                                   const std::vector<double> *bins) {
+  return calcEState_VSA(MolHandle(mol), bins);
+}
+
+std::vector<double> calcVSA_EState(const ROMol &mol,
+                                   const std::vector<double> *bins) {
+  return calcVSA_EState(MolHandle(mol), bins);
+}
+std::vector<double> calcVSA_EState(const RDMol &mol,
+                                   const std::vector<double> *bins) {
+  return calcVSA_EState(MolHandle(mol), bins);
 }
 
 }  // namespace Descriptors

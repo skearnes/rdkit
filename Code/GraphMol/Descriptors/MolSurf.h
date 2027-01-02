@@ -133,12 +133,28 @@ const std::string SMR_VSAVersion = "1.0.0";
 const std::string PEOE_VSAVersion = "1.0.0";
 RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcSlogP_VSA(
     const ROMol &mol, std::vector<double> *bins = nullptr, bool force = false);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcSlogP_VSA(
+    const RDMol &mol, const std::vector<double> *bins = nullptr,
+    bool force = false);
 RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcSMR_VSA(
     const ROMol &mol, std::vector<double> *bins = nullptr, bool force = false);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcSMR_VSA(
+    const RDMol &mol, const std::vector<double> *bins = nullptr,
+    bool force = false);
 RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcPEOE_VSA(
     const ROMol &mol, std::vector<double> *bins = nullptr, bool force = false);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcPEOE_VSA(
+    const RDMol &mol, const std::vector<double> *bins = nullptr,
+    bool force = false);
 RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcCustomProp_VSA(
     const ROMol &mol, const std::string &customPropName,
+    const std::vector<double> &bins, bool force = false);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT std::vector<double> calcCustomProp_VSA(
+    const RDMol &mol, const std::string &customPropName,
     const std::vector<double> &bins, bool force = false);
 
 }  // end of namespace Descriptors

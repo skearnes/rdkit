@@ -22,19 +22,26 @@
 
 namespace RDKit {
 class ROMol;
+class RDMol;
 namespace Descriptors {
 
 //! The average molecular weight of the molecule ignoring hydrogens
 RDKIT_DESCRIPTORS_EXPORT double calcHeavyAtomMolWt(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcHeavyAtomMolWt(const RDMol &mol);
 const std::string HeavyAtomMolWtVersion = "1.0.0";
 
 //! The number of valence electrons the molecule has
 RDKIT_DESCRIPTORS_EXPORT int calcNumValenceElectrons(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT int calcNumValenceElectrons(const RDMol &mol);
 const std::string NumValenceElectronsVersion = "1.1.0";
 
 //! The number of radical electrons the molecule has (says nothing about spin
 //! state)
 RDKIT_DESCRIPTORS_EXPORT unsigned int calcNumRadicalElectrons(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT unsigned int calcNumRadicalElectrons(const RDMol &mol);
 const std::string NumRadicalElectronsVersion = "1.1.0";
 
 struct PartialCharges {
@@ -50,6 +57,8 @@ struct PartialCharges {
   A molecule with no atoms returns 500 and -500 for max and min partial charges
 */
 RDKIT_DESCRIPTORS_EXPORT PartialCharges calcPartialCharges(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT PartialCharges calcPartialCharges(const RDMol &mol);
 const std::string PartialChargeVersion = "1.0.0";
   
 //! The largest Gasteiger partial charge in the molecule
@@ -57,18 +66,26 @@ const std::string PartialChargeVersion = "1.0.0";
   a molecule with no atoms returns -500
 */
 RDKIT_DESCRIPTORS_EXPORT double calcMaxPartialCharge(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcMaxPartialCharge(const RDMol &mol);
 const std::string MaxPartialChargeVersion = "1.0.0";
 //! The smallest Gasteiger partial charge in the molecule
 /*!
   a molecule with no atoms returns 500
 */
 RDKIT_DESCRIPTORS_EXPORT double calcMinPartialCharge(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcMinPartialCharge(const RDMol &mol);
 const std::string MinPartialChargeVersion = "1.0.0";
 //! max(abs(MinPartialCharge), abs(MaxPartialCharge))
 RDKIT_DESCRIPTORS_EXPORT double calcMaxAbsPartialCharge(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcMaxAbsPartialCharge(const RDMol &mol);
 const std::string MaxAbsPartialChargeVersion = "1.0.0";
 //! min(abs(MinPartialCharge), abs(MaxPartialCharge))
 RDKIT_DESCRIPTORS_EXPORT double calcMinAbsPartialCharge(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcMinAbsPartialCharge(const RDMol &mol);
 const std::string MinAbsPartialChargeVersion = "1.0.0";
 
 //! Number of unique Morgan environments (unfolded count fingerprint with the
@@ -78,6 +95,9 @@ const std::string MinAbsPartialChargeVersion = "1.0.0";
   radius 1, 2 and 3. Molecules with no heavy atoms return 0.
 */
 RDKIT_DESCRIPTORS_EXPORT double calcFpDensityMorgan(const ROMol &mol,
+                                                    unsigned int radius);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcFpDensityMorgan(const RDMol &mol,
                                                     unsigned int radius);
 const std::string FpDensityMorganVersion = "1.0.0";
 
