@@ -9,8 +9,8 @@
 //
 /*! \file Handles.h
 
-  \brief The atoms and bonds of a Python v2 Mol, and how to read and change the
-  molecule through them.
+  \brief The atoms, bonds, and conformers of a Python v2 Mol, and how to read
+  and change the molecule through them.
 */
 #ifndef RD_V2_PYTHON_HANDLES_H
 #define RD_V2_PYTHON_HANDLES_H
@@ -19,7 +19,9 @@
 
 #include <GraphMol/RDMol.h>
 
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <stdexcept>
 #include <vector>
 
@@ -39,6 +41,10 @@ struct AtomHandle {
   bool isCurrent(const Removals &current) const {
     return removals.atoms == current.atoms;
   }
+  static constexpr const char *staleMessage =
+      "Atoms or bonds have been removed from the molecule since this atom or "
+      "bond was obtained from it, so its index may have changed. Get it from "
+      "the molecule again.";
 };
 
 //! A bond of a v2 Mol, held as AtomHandle holds an atom. Removing an atom
@@ -51,7 +57,41 @@ struct BondHandle {
   bool isCurrent(const Removals &current) const {
     return removals.atoms == current.atoms && removals.bonds == current.bonds;
   }
+  static constexpr const char *staleMessage = AtomHandle::staleMessage;
 };
+
+//! A conformer of a v2 Mol, held as AtomHandle holds an atom. The index names
+//! it because conformers can share an ID.
+struct ConformerHandle {
+  nanobind::object owner;
+  uint32_t index;
+  Removals removals;
+  //! Whether the conformer was made on its own rather than obtained from a
+  //! molecule. Its owner then gains the atoms it is given positions for.
+  bool standalone = false;
+
+  bool isCurrent(const Removals &current) const {
+    return removals.conformers == current.conformers;
+  }
+  static constexpr const char *staleMessage =
+      "Conformers have been removed from the molecule since this conformer was "
+      "obtained from it, so its index may have changed. Get it from the "
+      "molecule again.";
+};
+
+//! Returns whether two handles name the same index of the same Python
+//! molecule, as v1's atoms are equal when they are the same object. A stale
+//! handle does not equal a current one.
+template <class Handle>
+bool sameHandle(const Handle &handle, const Handle &other) {
+  return handle.owner.is(other.owner) && handle.index == other.index &&
+         handle.isCurrent(other.removals);
+}
+
+template <class Handle>
+std::size_t hashHandle(const Handle &handle) {
+  return std::hash<const void *>{}(handle.owner.ptr()) ^ handle.index;
+}
 
 //! Returns the holder of the handle's molecule. Needs the GIL.
 template <class Handle>
@@ -63,10 +103,7 @@ MolHolder &holderOf(const Handle &handle) {
 template <class Handle>
 void checkCurrent(const Handle &handle, const MolHolder &holder) {
   if (!handle.isCurrent(holder.removals)) {
-    throw std::runtime_error(
-        "Atoms or bonds have been removed from the molecule since this atom "
-        "or bond was obtained from it, so its index may have changed. Get it "
-        "from the molecule again.");
+    throw std::runtime_error(Handle::staleMessage);
   }
 }
 
@@ -87,8 +124,8 @@ auto readHandle(Handle &handle, F &&f) {
 //! Calls \c f with the molecule and index of each handle as readMols does,
 //! without releasing the GIL unless it has to wait. Throws if a handle is
 //! stale.
-template <class Handle, class F>
-auto readHandles(Handle &first, Handle &second, F &&f) {
+template <class First, class Second, class F>
+auto readHandles(First &first, Second &second, F &&f) {
   auto &firstHolder = holderOf(first);
   auto &secondHolder = holderOf(second);
   return readMols(

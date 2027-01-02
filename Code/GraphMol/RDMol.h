@@ -1482,6 +1482,8 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   }
   bool needsUpdatePropertyCache() const;
   void clearPropertyCache();
+  //! Returns whether any atom or bond has a query.
+  bool hasQuery() const;
 
   //! @}
 
@@ -1627,12 +1629,28 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   size_t getConformerAtomCapacity() const { return conformerAtomCapacity; }
   //! Return whether the conformer with the given ID is 3D.
   bool is3DConformer(uint32_t id) const;
+  //! Returns the index of the first conformer with ID \c id, or 0 if \c id is
+  //! negative. Throws ConformerException if there is no such conformer.
+  uint32_t findConformerIndex(int32_t id) const;
+  //! Returns the coordinates of the conformer at the given index, which reaches
+  //! every conformer even if several share an ID.
+  const double *getConformerPositionsByIndex(uint32_t index) const;
+  //! \overload
+  double *getConformerPositionsByIndex(uint32_t index);
+  //! Returns whether the conformer at the given index is 3D.
+  bool is3DConformerByIndex(uint32_t index) const;
+  //! Sets the ID of the conformer at the given index. Other conformers may have
+  //! the same ID. Throws ValueErrorException if it does not fit in an int32_t.
+  void setConformerId(uint32_t index, uint32_t id);
+  //! Sets whether the conformer at the given index is 3D.
+  void setConformerIs3D(uint32_t index, bool is3D);
   //! Remove all conformers.
   void clearConformers();
   //! Removes the first conformer with ID \c id, if there is one, keeping the
   //! others in order.
   void removeConformer(uint32_t id);
-  //! Adds a conformer and returns its ID, assigning one if \c id < 0.
+  //! Adds a conformer and returns its ID, assigning one if \c id < 0. The
+  //! positions may be those of one of this molecule's conformers.
   uint32_t addConformer(const double *positions, int32_t id = -1,
                         bool is3D = true);
   //! Adds an unset conformer and returns its ID and positions, assigning an
@@ -1815,10 +1833,6 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
                        uint32_t index);
   void clearSingleElementAllProps(RDProperties::Scope scope, uint32_t index,
                                   bool onlyComputed);
-
-  //! Gets the index of a conformer based on its ID, or throws
-  //! ConformerException if not found. Negative id returns index 0.
-  uint32_t findConformerIndex(int32_t id) const;
 
   int calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
                                    bool checkIt) const;

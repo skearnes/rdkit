@@ -24,6 +24,7 @@
 
 #include "Arrays.h"
 #include "AtomBond.h"
+#include "Conformers.h"
 #include "MolHolder.h"
 #include "Properties.h"
 #include "Substruct.h"
@@ -358,6 +359,9 @@ NB_MODULE(rdchem, m) {
   // exception translators, which v2's shared C++ exceptions go through.
   RDKit::python::addV1Types(m, "rdkit.Chem.rdchem",
                             {"AtomKekulizeException",
+                             "AtomMonomerInfo",
+                             "AtomMonomerType",
+                             "AtomPDBResidueInfo",
                              "AtomSanitizeException",
                              "AtomValenceException",
                              "BondDir",
@@ -379,6 +383,7 @@ NB_MODULE(rdchem, m) {
                              "SubstructMatchParameters"});
   auto mol = RDKit::python::defineMol(m);
   RDKit::python::defineAtomsAndBonds(m, mol);
+  RDKit::python::defineConformers(m, mol);
   RDKit::python::definePickling(mol);
   RDKit::python::defineEditing(mol);
   RDKit::python::defineArrays(mol);

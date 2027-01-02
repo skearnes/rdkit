@@ -421,11 +421,10 @@ RWMol toRWMol(const RDMol &mol) {
   }
 
   for (uint32_t index = 0; index < mol.getNumConformers(); ++index) {
-    const uint32_t id = mol.getConformerId(index);
-    const double *positions = mol.getConformerPositions(id);
+    const double *positions = mol.getConformerPositionsByIndex(index);
     auto conformer = std::make_unique<Conformer>(numAtoms);
-    conformer->setId(id);
-    conformer->set3D(mol.is3DConformer(id));
+    conformer->setId(mol.getConformerId(index));
+    conformer->set3D(mol.is3DConformerByIndex(index));
     for (uint32_t atom = 0; atom < numAtoms; ++atom) {
       conformer->setAtomPos(
           atom, RDGeom::Point3D(positions[3 * atom], positions[3 * atom + 1],

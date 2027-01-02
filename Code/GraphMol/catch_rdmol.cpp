@@ -1677,6 +1677,91 @@ TEST_CASE("Conformers") {
     double *res1 = mol.getConformerPositions(id1);
     CHECK(res1[0] == 2.0);
     CHECK(!mol.is3DConformer(id1));
+    CHECK(mol.findConformerIndex(3) == 0);
+    CHECK(mol.getConformerPositionsByIndex(1)[0] == 1.0);
+    CHECK(mol.is3DConformerByIndex(1));
+  }
+
+  SECTION("Adding an unset conformer returns its own positions") {
+    mol.addConformer(conf1.data(), 3);
+    const auto [id, positions] = mol.addConformer(3);
+    CHECK(id == 3);
+    CHECK(positions == mol.getConformerPositionsByIndex(1));
+  }
+
+  SECTION("Add a copy of one of the molecule's own conformers") {
+    mol.addConformer(conf0.data());
+    mol.addConformer(conf1.data());
+    // Adding a conformer moves the others once they fill the memory they have.
+    for (uint32_t i = 2; i < 10; ++i) {
+      mol.addConformer(mol.getConformerPositionsByIndex(i % 2));
+      const double *added = mol.getConformerPositionsByIndex(i);
+      CHECK(std::vector<double>(added, added + numDoublesInConf) ==
+            (i % 2 == 0 ? conf0 : conf1));
+    }
+  }
+
+  SECTION("Access by index") {
+    mol.addConformer(conf1.data(), 7);
+    mol.addConformer(conf0.data(), 4, false);
+    const RDMol &constMol = mol;
+    CHECK(constMol.getConformerPositionsByIndex(0)[0] == 2.0);
+    CHECK(constMol.getConformerPositionsByIndex(1)[0] == 1.0);
+    CHECK(mol.is3DConformerByIndex(0));
+    CHECK(!mol.is3DConformerByIndex(1));
+    CHECK(mol.findConformerIndex(4) == 1);
+    CHECK(mol.findConformerIndex(-1) == 0);
+    CHECK_THROWS_AS(mol.findConformerIndex(5), ConformerException);
+    CHECK_THROWS_AS(mol.getConformerPositionsByIndex(2), Invar::Invariant);
+    CHECK_THROWS_AS(constMol.getConformerPositionsByIndex(2), Invar::Invariant);
+    CHECK_THROWS_AS(mol.is3DConformerByIndex(2), Invar::Invariant);
+    CHECK_THROWS_AS(mol.setConformerId(2, 0), Invar::Invariant);
+    CHECK_THROWS_AS(mol.setConformerIs3D(2, true), Invar::Invariant);
+  }
+
+  SECTION("Set the ID and whether a conformer is 3D") {
+    // Without IDs of their own, conformers have no ID table to write to.
+    const bool ownIds = GENERATE(true, false);
+    CAPTURE(ownIds);
+    mol.addConformer(conf1.data(), ownIds ? 5 : 0);
+    mol.addConformer(conf0.data(), ownIds ? 6 : 1);
+    SECTION("ID") {
+      mol.setConformerId(1, 9);
+      CHECK(mol.getConformerId(0) == (ownIds ? 5 : 0));
+      CHECK(mol.getConformerId(1) == 9);
+      CHECK(mol.getConformerPositions(9)[0] == 1.0);
+      CHECK(mol.is3DConformer(9));
+      CHECK_THROWS_AS(mol.getConformerPositions(ownIds ? 6 : 1),
+                      ConformerException);
+      CHECK_THROWS_AS(mol.setConformerId(1, 3000000000u), ValueErrorException);
+      CHECK(mol.getConformerId(1) == 9);
+      CHECK(mol.addConformer(conf2.data()) == 10);
+    }
+    SECTION("3D flag") {
+      mol.setConformerIs3D(1, false);
+      CHECK(mol.is3DConformerByIndex(0));
+      CHECK(!mol.is3DConformerByIndex(1));
+      mol.setConformerIs3D(1, true);
+      CHECK(mol.is3DConformerByIndex(1));
+      CHECK(mol.getConformerId(0) == (ownIds ? 5 : 0));
+      CHECK(mol.getConformerId(1) == (ownIds ? 6 : 1));
+    }
+  }
+}
+
+TEST_CASE("Whether a molecule has a query") {
+  auto molPtr = basicMol();
+  RDMol &mol = *molPtr;
+  CHECK(!mol.hasQuery());
+  SECTION("on an atom") {
+    mol.setAtomQuery(1, std::make_unique<RDMol::QUERYATOM_QUERY>());
+    CHECK(mol.hasQuery());
+    mol.setAtomQuery(1, nullptr);
+    CHECK(!mol.hasQuery());
+  }
+  SECTION("on a bond") {
+    mol.setBondQuery(2, std::make_unique<RDMol::QUERYBOND_QUERY>());
+    CHECK(mol.hasQuery());
   }
 }
 

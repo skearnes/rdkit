@@ -10,25 +10,28 @@
 
 #include <nanobind/nanobind.h>
 #include <nanobind/stl/string.h>
+#include <nanobind/stl/unique_ptr.h>
 #include <nanobind/stl/vector.h>
 
 #include <GraphMol/Atom.h>
 #include <GraphMol/Bond.h>
+#include <GraphMol/MonomerInfo.h>
+#include <GraphMol/QueryAtom.h>
 #include <GraphMol/RDMolEnums.h>
 #include <GraphMol/RDMolAccess.h>
 #include <GraphMol/PeriodicTable.h>
 #include <GraphMol/RDMol.h>
 #include <GraphMol/RingInfo.h>
+#include <RDGeneral/Exceptions.h>
 
-#include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <limits>
 #include <string>
 #include <memory>
 #include <numeric>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "AtomBond.h"
@@ -43,20 +46,6 @@ namespace RDKit::python {
 namespace {
 
 using AtomEnums::NeighborType;
-
-// Two handles are equal when they name the same index of the same Python
-// molecule, as v1's atoms and bonds are equal when they are the same object. A
-// stale handle does not equal a current one.
-template <class Handle>
-bool sameHandle(const Handle &handle, const Handle &other) {
-  return handle.owner.is(other.owner) && handle.index == other.index &&
-         handle.isCurrent(other.removals);
-}
-
-template <class Handle>
-std::size_t hashHandle(const Handle &handle) {
-  return std::hash<const void *>{}(handle.owner.ptr()) ^ handle.index;
-}
 
 template <class Handle>
 uint32_t handleIndex(Handle &handle) {
@@ -120,6 +109,48 @@ bool matches(Handle &handle, Handle &other) {
       });
 }
 
+// RDKit's description of a query, or an empty string without one.
+std::string describeAtomQuery(AtomHandle &atom) {
+  return readHandle(atom, [](const RDMol &mol, uint32_t index) {
+    return RDKit::detail::qhelper(mol.getAtomQuery(index), 0);
+  });
+}
+
+std::string describeBondQuery(BondHandle &bond) {
+  return readHandle(bond, [](const RDMol &mol, uint32_t index) {
+    return RDKit::detail::qhelper(mol.getBondQuery(index), 0);
+  });
+}
+
+//! Returns the rings found already, or throws if their sizes are not those of
+//! the smallest rings.
+const RingInfo &smallestRings(const RDMol &mol) {
+  PRECONDITION(mol.getRingInfo().isSssrOrBetter(),
+               "ring sizes need the smallest set of smallest rings: call "
+               "GetSSSR or GetSymmSSSR first");
+  return mol.getRingInfo();
+}
+
+std::unique_ptr<AtomMonomerInfo> getMonomerInfo(AtomHandle &atom) {
+  return readHandle(atom, [](const RDMol &mol, uint32_t index) {
+    const auto *info = mol.getAtomMonomerInfo(index);
+    return std::unique_ptr<AtomMonomerInfo>(info ? info->copy() : nullptr);
+  });
+}
+
+void checkIsPDBResidue(const AtomMonomerInfo *info) {
+  if (info && info->getMonomerType() != AtomMonomerInfo::PDBRESIDUE) {
+    throw ValueErrorException("MonomerInfo is not a PDB Residue");
+  }
+}
+
+void setMonomerInfo(AtomHandle &atom, const AtomMonomerInfo *info) {
+  std::unique_ptr<AtomMonomerInfo> copy(info ? info->copy() : nullptr);
+  writeHandle(atom, [&copy](RDMol &mol, uint32_t index) {
+    mol.setAtomMonomerInfo(index, std::move(copy));
+  });
+}
+
 //! The indices of atoms or bonds, and the molecule's removals when they were
 //! read, which a handle needs from under the same lock.
 struct Indices {
@@ -162,10 +193,7 @@ RDMol copyAtom(AtomHandle &atom) {
 
 //! Makes \c self the only atom of a new v2 Mol.
 void initAtom(AtomHandle *self, RDMol &&mol) {
-  auto holder = std::make_unique<MolHolder>(std::move(mol));
-  auto owner = nb::cast(holder.get(), nb::rv_policy::take_ownership);
-  holder.release();
-  new (self) AtomHandle{std::move(owner), 0, {}};
+  new (self) AtomHandle{makeOwner(std::move(mol)), 0, {}};
 }
 
 void initAtomFromNumber(AtomHandle *self, uint8_t num) {
@@ -234,6 +262,7 @@ void defineAtom(nb::module_ &m) {
            })
       .def("GetIsAromatic", &atomField<&AtomData::getIsAromatic>)
       .def("GetIsotope", &atomField<&AtomData::getIsotope>)
+      .def("GetMass", &atomField<&AtomData::getMass>)
       .def("GetNumRadicalElectrons",
            &atomField<&AtomData::getNumRadicalElectrons>)
       .def("GetHybridization",
@@ -289,6 +318,14 @@ void defineAtom(nb::module_ &m) {
           },
           "Returns the valence, counting implicit hydrogens.")
       .def(
+          "HasValenceViolation",
+          [](AtomHandle &atom) {
+            return readHandle(atom, [](const RDMol &mol, uint32_t index) {
+              return mol.hasAtomValenceViolation(index);
+            });
+          },
+          "Returns whether the atom's valence or charge is not allowed.")
+      .def(
           "IsInRing",
           [](AtomHandle &atom) {
             return readHandle(atom, [](const RDMol &mol, uint32_t index) {
@@ -297,6 +334,17 @@ void defineAtom(nb::module_ &m) {
           },
           "Returns whether the atom is in a ring of those found already. "
           "Raises RuntimeError if none have been found.")
+      .def(
+          "IsInRingSize",
+          [](AtomHandle &atom, uint32_t size) {
+            return readHandle(atom, [size](const RDMol &mol, uint32_t index) {
+              return smallestRings(mol).isAtomInRingOfSize(index, size);
+            });
+          },
+          "size"_a,
+          "Returns whether the atom is in a ring of a size. Raises "
+          "RuntimeError unless GetSSSR, GetSymmSSSR, or sanitization has found "
+          "the rings.")
       .def(
           "GetTotalNumHs",
           [](AtomHandle &atom, bool includeNeighbors) {
@@ -334,8 +382,46 @@ void defineAtom(nb::module_ &m) {
             return makeHandles<BondHandle>(atom.owner, indices);
           },
           "Returns the atom's bonds.")
+      .def("GetMonomerInfo", &getMonomerInfo,
+           "Returns a copy of the atom's monomer information, or None. Changes "
+           "to the copy take effect with SetMonomerInfo.")
+      .def(
+          "GetPDBResidueInfo",
+          [](AtomHandle &atom) {
+            auto info = getMonomerInfo(atom);
+            checkIsPDBResidue(info.get());
+            return info;
+          },
+          "Returns a copy of the atom's PDB residue information, or None. "
+          "Changes to the copy take effect with SetPDBResidueInfo. Raises "
+          "ValueError for other monomer information.")
+      .def("SetMonomerInfo", &setMonomerInfo, "info"_a.none(),
+           "Gives the atom a copy of monomer information, or removes it for "
+           "None.")
+      .def(
+          "SetPDBResidueInfo",
+          [](AtomHandle &atom, const AtomMonomerInfo *info) {
+            checkIsPDBResidue(info);
+            setMonomerInfo(atom, info);
+          },
+          "info"_a.none(),
+          "Gives the atom a copy of PDB residue information, or removes it for "
+          "None. Raises ValueError for other monomer information.")
       .def("HasQuery", &hasQuery<Shared::AtomHandle, AtomHandle>,
            "Returns whether the atom has a query.")
+      .def("DescribeQuery", &describeAtomQuery,
+           "Returns a description of the atom's query for debugging, or an "
+           "empty string without one.")
+      .def(
+          "GetQueryType",
+          [](AtomHandle &atom) {
+            return readHandle(atom, [](const RDMol &mol, uint32_t index) {
+              const auto *query = mol.getAtomQuery(index);
+              return query ? query->getTypeLabel() : std::string();
+            });
+          },
+          "Returns the type of the atom's query, or an empty string without "
+          "one.")
       .def("Match", &matches<Shared::AtomHandle, AtomHandle>, "other"_a,
            "Returns whether another atom matches this atom's query, or this "
            "atom if it has no query. A recursive query raises ValueError, "
@@ -449,6 +535,30 @@ void defineBond(nb::module_ &m) {
       .def("GetIsAromatic", &bondField<&BondData::getIsAromatic>)
       .def("GetIsConjugated", &bondField<&BondData::getIsConjugated>)
       .def(
+          "GetBondTypeAsDouble",
+          [](BondHandle &bond) {
+            return readHandle(bond, [](const RDMol &mol, uint32_t index) {
+              return Shared::BondHandle<const RDMol>(mol, index)
+                  .getBondTypeAsDouble();
+            });
+          },
+          "Returns the bond's order, such as 1.5 for an aromatic bond.")
+      .def(
+          "GetValenceContrib",
+          [](BondHandle &bond, AtomHandle &at) {
+            return readHandles(
+                bond, at,
+                [](const RDMol &mol, uint32_t index, const RDMol &atomMol,
+                   uint32_t atom) {
+                  return &mol == &atomMol
+                             ? mol.getBond(index).getValenceContrib(atom)
+                             : 0.0;
+                });
+          },
+          "at"_a,
+          "Returns what the bond adds to an atom's valence, which is 0 for an "
+          "atom that it does not join.")
+      .def(
           "IsInRing",
           [](BondHandle &bond) {
             return readHandle(bond, [](const RDMol &mol, uint32_t index) {
@@ -457,10 +567,43 @@ void defineBond(nb::module_ &m) {
           },
           "Returns whether the bond is in a ring of those found already. "
           "Raises RuntimeError if none have been found.")
+      .def(
+          "IsInRingSize",
+          [](BondHandle &bond, uint32_t size) {
+            return readHandle(bond, [size](const RDMol &mol, uint32_t index) {
+              return smallestRings(mol).isBondInRingOfSize(index, size);
+            });
+          },
+          "size"_a,
+          "Returns whether the bond is in a ring of a size. Raises "
+          "RuntimeError unless GetSSSR, GetSymmSSSR, or sanitization has found "
+          "the rings.")
       .def("GetBeginAtom", &bondAtom<&BondData::getBeginAtomIdx>,
            "Returns the bond's first atom.")
       .def("GetEndAtom", &bondAtom<&BondData::getEndAtomIdx>,
            "Returns the bond's second atom.")
+      .def(
+          "GetOtherAtomIdx",
+          [](BondHandle &bond, uint32_t thisIdx) {
+            return readHandle(
+                bond, [thisIdx](const RDMol &mol, uint32_t index) {
+                  return mol.getBond(index).getOtherAtomIdx(thisIdx);
+                });
+          },
+          "thisIdx"_a,
+          "Returns the index of one of the bond's atoms, given the other's.")
+      .def(
+          "GetOtherAtom",
+          [](BondHandle &bond, AtomHandle &what) {
+            const uint32_t other =
+                readHandles(bond, what,
+                            [](const RDMol &mol, uint32_t index, const RDMol &,
+                               uint32_t atom) {
+                              return mol.getBond(index).getOtherAtomIdx(atom);
+                            });
+            return AtomHandle{bond.owner, other, bond.removals};
+          },
+          "what"_a, "Returns one of the bond's atoms, given the other.")
       .def("SetBondType",
            &setField<Bond::BondType, &BondData::setBondType, BondHandle>,
            "bT"_a)
@@ -474,6 +617,18 @@ void defineBond(nb::module_ &m) {
       .def("SetStereo", &setBondStereo, "what"_a,
            "Sets the bond's stereo. STEREOCIS and STEREOTRANS need the stereo "
            "atoms to be set first.")
+      .def(
+          "InvertChirality",
+          [](BondHandle &bond) {
+            return writeHandle(bond, [](RDMol &mol, uint32_t index) {
+              const Shared::BondHandle<RDMol> inverted(mol, index);
+              const auto before = inverted.getStereo();
+              inverted.invertChirality();
+              return inverted.getStereo() != before;
+            });
+          },
+          "Swaps an atropisomer bond's two configurations and returns whether "
+          "the bond has one.")
       .def("SetStereoAtoms", &setBondStereoAtoms, "bgnIdx"_a, "endIdx"_a,
            "Sets the neighbors of the bond's first and second atoms that its "
            "stereo refers to.")
@@ -493,6 +648,9 @@ void defineBond(nb::module_ &m) {
           "or an empty list without them.")
       .def("HasQuery", &hasQuery<Shared::BondHandle, BondHandle>,
            "Returns whether the bond has a query.")
+      .def("DescribeQuery", &describeBondQuery,
+           "Returns a description of the bond's query for debugging, or an "
+           "empty string without one.")
       .def("Match", &matches<Shared::BondHandle, BondHandle>, "what"_a,
            "Returns whether another bond matches this bond's query, or this "
            "bond if it has no query.");
@@ -557,6 +715,24 @@ void defineMolMethods(nb::class_<MolHolder> &mol) {
           },
           "Returns the molecule's atoms.")
       .def(
+          "GetAromaticAtoms",
+          [](MolHolder &self) {
+            const auto indices = readMol(
+                self,
+                [&self](const RDMol &rdmol) {
+                  Indices res{{}, self.removals};
+                  for (uint32_t i = 0; i < rdmol.getNumAtoms(); ++i) {
+                    if (rdmol.getAtom(i).getIsAromatic()) {
+                      res.values.push_back(i);
+                    }
+                  }
+                  return res;
+                },
+                false);
+            return makeHandles<AtomHandle>(ownerOf(self), indices);
+          },
+          "Returns the molecule's aromatic atoms.")
+      .def(
           "GetBonds",
           [](MolHolder &self) {
             const auto indices = readMol(
@@ -568,6 +744,14 @@ void defineMolMethods(nb::class_<MolHolder> &mol) {
             return makeHandles<BondHandle>(ownerOf(self), indices);
           },
           "Returns the molecule's bonds.")
+      .def(
+          "HasQuery",
+          [](MolHolder &self) {
+            return readMol(
+                self, [](const RDMol &rdmol) { return rdmol.hasQuery(); },
+                false);
+          },
+          "Returns whether any of the molecule's atoms or bonds has a query.")
       .def(
           "AddAtom",
           [](MolHolder &self, AtomHandle &atom) {
