@@ -60,6 +60,16 @@ SanitizeFlags.SANITIZE_NONE
 (6, 2)
 ```
 
+Functions that only read a molecule store nothing on it. `GetDistanceMatrix`, `Get3DDistanceMatrix`, and `GetAdjacencyMatrix` compute the matrix on each call, and `FindMesoCenters` returns its pairs without setting `_mesoOtherAtom`:
+
+```pycon
+>>> tartaric_acid = ChemV2.MolFromSmiles("OC(=O)[C@H](O)[C@H](O)C(=O)O")
+>>> ChemV2.FindMesoCenters(tartaric_acid)
+((3, 5),)
+>>> tartaric_acid.GetAtomWithIdx(3).HasProp("_mesoOtherAtom")
+False
+```
+
 ## Hydrogens
 
 v1 gives an atom two hydrogen counts, explicit (stored) and implicit (computed), and a `noImplicit` flag that turns the computed one off. v2 gives it one count of hydrogens outside the graph, either computed or fixed:

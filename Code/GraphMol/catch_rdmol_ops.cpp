@@ -13,6 +13,7 @@
 #include <catch2/catch_all.hpp>
 
 #include <GraphMol/Atropisomers.h>
+#include <GraphMol/Bridgeheads.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/Conformer.h>
 #include <GraphMol/FileParsers/FileParsers.h>
@@ -43,6 +44,7 @@
 #include <cstddef>
 #include <exception>
 #include <functional>
+#include <list>
 #include <map>
 #include <memory>
 #include <random>
@@ -3632,6 +3634,175 @@ TEST_CASE("get3DDistanceMat matches ROMol") {
                     "Can't find conformation with ID: 3");
   CHECK_THROWS_WITH(MolOps::get3DDistanceMat(toRDMol(*parse("CCO"))),
                     "No conformations available on the molecule");
+}
+
+namespace {
+
+//! Each problem's type, message, and atoms.
+using Problems = std::vector<
+    std::tuple<std::string, std::string, std::vector<unsigned int>>>;
+
+template <class Mol>
+Problems chemistryProblems(const Mol &mol, unsigned int sanitizeOps) {
+  Problems res;
+  for (const auto &problem :
+       MolOps::detectChemistryProblems(mol, sanitizeOps)) {
+    std::vector<unsigned int> atoms;
+    if (const auto *atom =
+            dynamic_cast<const AtomSanitizeException *>(problem.get())) {
+      atoms.push_back(atom->getAtomIdx());
+    } else if (const auto *kekulize =
+                   dynamic_cast<const KekulizeException *>(problem.get())) {
+      atoms = kekulize->getAtomIndices();
+    }
+    res.emplace_back(problem->getType(), problem->what(), atoms);
+  }
+  return res;
+}
+
+//! Checks that the functions that only read a molecule give RDMol's answers
+//! as ROMol's.
+void checkMoleculeQueries(const ROMol &mol) {
+  const RDMol rdmol = toRDMol(mol);
+  const unsigned int numAtoms = mol.getNumAtoms();
+  CHECK(MolOps::getFormalCharge(rdmol) == MolOps::getFormalCharge(mol));
+
+  boost::dynamic_bitset<> oddBonds(mol.getNumBonds());
+  for (unsigned int bond = 1; bond < mol.getNumBonds(); bond += 2) {
+    oddBonds.set(bond);
+  }
+  for (const bool useBO : {false, true}) {
+    for (const int emptyVal : {0, -3}) {
+      for (const auto *bonds :
+           {static_cast<const boost::dynamic_bitset<> *>(nullptr),
+            static_cast<const boost::dynamic_bitset<> *>(&oddBonds)}) {
+        INFO("useBO " << useBO << ", emptyVal " << emptyVal << ", all bonds "
+                      << !bonds);
+        const double *expected = MolOps::getAdjacencyMatrix(
+            mol, useBO, emptyVal, true, nullptr, bonds);
+        const auto actual =
+            MolOps::getAdjacencyMatrix(rdmol, useBO, emptyVal, bonds);
+        REQUIRE(actual.size() == std::size_t(numAtoms) * numAtoms);
+        CHECK(std::equal(actual.begin(), actual.end(), expected));
+      }
+    }
+  }
+
+  for (unsigned int end = 1; end < numAtoms; ++end) {
+    CHECK(MolOps::getShortestPath(rdmol, 0, end) ==
+          MolOps::getShortestPath(mol, 0, end));
+    CHECK(MolOps::getShortestPath(rdmol, end, end / 2) ==
+          MolOps::getShortestPath(mol, end, end / 2));
+  }
+
+  ROMol withRings(mol);
+  CHECK(MolOps::findBridgeheadAtoms(rdmol) ==
+        MolOps::findBridgeheadAtoms(withRings));
+  CHECK(MolOps::findBridgeheads(rdmol) == MolOps::findBridgeheads(withRings));
+  for (const auto atom : MolOps::findBridgeheadAtoms(rdmol)) {
+    CHECK(MolOps::findBridgeheadAtoms(rdmol, {atom}) ==
+          MolOps::findBridgeheadAtoms(withRings, {atom}));
+    CHECK(MolOps::findBridgeheads(rdmol, {atom}) ==
+          MolOps::findBridgeheads(withRings, {atom}));
+  }
+
+  for (const bool includeIsotopes : {false, true}) {
+    for (const bool includeAtomMaps : {false, true}) {
+      INFO("isotopes " << includeIsotopes << ", maps " << includeAtomMaps);
+      CHECK(
+          Chirality::findMesoCenters(rdmol, includeIsotopes, includeAtomMaps) ==
+          Chirality::findMesoCenters(mol, includeIsotopes, includeAtomMaps));
+    }
+  }
+
+  CHECK(chemistryProblems(rdmol, MolOps::SANITIZE_ALL) ==
+        chemistryProblems(mol, MolOps::SANITIZE_ALL));
+}
+
+}  // namespace
+
+TEST_CASE("molecule queries match ROMol on the corpus and ring examples") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  std::vector<std::string> smiles = corpus();
+  smiles.insert(smiles.end(), ringSmiles().begin(), ringSmiles().end());
+  for (const char *extra :
+       {"[Na+].[Cl-].CC(=O)[O-]", "C1CC2CCC1CC2", "C1CC2CCC1C2",
+        "OC(=O)[C@H](O)[C@@H](O)C(=O)O", "N[C@H]1CC[C@@H](O)CC1",
+        "OC(=O)[C@H](O)[C@H](O)C(=O)O", "C[C@H](F)[13CH2]C[C@H](F)C",
+        "C[C@H](F)[CH2:1]C[C@H](F)C", "O->[Fe]<-O", "C1C2CC3CC1CC(C2)C3"}) {
+    smiles.emplace_back(extra);
+  }
+  for (const auto &s : smiles) {
+    INFO(s);
+    const auto mol = parse(s);
+    REQUIRE(mol);
+    checkMoleculeQueries(*mol);
+  }
+}
+
+TEST_CASE("molecule queries match ROMol on the benchmark sets") {
+  UseLegacyStereoPerceptionFixture useLegacy(false);
+  for (const auto &[smiles, label] : benchSmiles()) {
+    INFO(label << ": " << smiles);
+    const auto mol = parse(smiles);
+    REQUIRE(mol);
+    checkMoleculeQueries(*mol);
+  }
+}
+
+TEST_CASE("shortest paths match ROMol at their edges") {
+  const auto mol = parse("CCO.N");
+  REQUIRE(mol);
+  const RDMol rdmol = toRDMol(*mol);
+  CHECK(MolOps::getShortestPath(rdmol, 2, 0) == std::list<int>{2, 1, 0});
+  CHECK(MolOps::getShortestPath(rdmol, 0, 3).empty());
+  CHECK_THROWS_AS(MolOps::getShortestPath(rdmol, 0, 4), Invar::Invariant);
+  CHECK_THROWS_AS(MolOps::getShortestPath(rdmol, -1, 0), Invar::Invariant);
+  CHECK_THROWS_AS(MolOps::getShortestPath(rdmol, 1, 1), Invar::Invariant);
+}
+
+TEST_CASE("chemistry problems match ROMol") {
+  unsigned int numProblems = 0;
+  for (const char *smiles :
+       {"CFC", "CN(C)(C)C.CO(C)C", "c1cccc1", "c1cccc1.CFC.c1ccc2cccc2c1",
+        "CN(=O)=O", "C[n]1cccc1", "cC", "c1ccccc1-c", "CC"}) {
+    SmilesParserParams params;
+    params.sanitize = false;
+    params.removeHs = false;
+    const std::unique_ptr<RWMol> mol(SmilesToMol(smiles, params));
+    REQUIRE(mol);
+    const RDMol rdmol = toRDMol(*mol);
+    for (const unsigned int sanitizeOps :
+         {static_cast<unsigned int>(MolOps::SANITIZE_ALL),
+          static_cast<unsigned int>(MolOps::SANITIZE_NONE),
+          static_cast<unsigned int>(MolOps::SANITIZE_PROPERTIES),
+          static_cast<unsigned int>(MolOps::SANITIZE_KEKULIZE),
+          static_cast<unsigned int>(MolOps::SANITIZE_CLEANUP |
+                                    MolOps::SANITIZE_PROPERTIES)}) {
+      INFO(smiles << ", operations " << sanitizeOps);
+      const auto actual = chemistryProblems(rdmol, sanitizeOps);
+      CHECK(actual == chemistryProblems(*mol, sanitizeOps));
+      numProblems += actual.size();
+    }
+  }
+  CHECK(numProblems > 10);
+}
+
+TEST_CASE("bridgeheads of a molecule without rings found") {
+  for (const char *smiles : {"C1CC2CCC1CC2", "C1CC2CCC1C2",
+                             "C1C2CC3CC1CC(C2)C3", "c1ccc2ccccc2c1"}) {
+    INFO(smiles);
+    const auto mol = parse(smiles);
+    REQUIRE(mol);
+    RDMol rdmol = toRDMol(*mol);
+    const auto bridgeheads = MolOps::findBridgeheads(rdmol);
+    const auto atoms = MolOps::findBridgeheadAtoms(rdmol);
+    rdmol.getRingInfo().reset();
+    const RDMol &withoutRings = rdmol;
+    CHECK(MolOps::findBridgeheads(withoutRings) == bridgeheads);
+    CHECK(MolOps::findBridgeheadAtoms(withoutRings) == atoms);
+    CHECK_FALSE(withoutRings.getRingInfo().isInitialized());
+  }
 }
 
 TEST_CASE("numPiElectrons matches ROMol") {

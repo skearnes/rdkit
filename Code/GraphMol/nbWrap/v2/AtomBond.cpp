@@ -796,6 +796,15 @@ void defineAtomsAndBonds(nb::module_ &m, nb::class_<MolHolder> &mol) {
   defineAtom(m);
   defineBond(m);
   defineMolMethods(mol);
+  m.def(
+      "GetNumPiElectrons",
+      [](AtomHandle &atom) {
+        return readHandle(atom, [](const RDMol &rdmol, uint32_t index) {
+          return numPiElectrons(rdmol, index);
+        });
+      },
+      "atom"_a,
+      "Returns the number of electrons the atom is using for pi bonding.");
 }
 
 }  // namespace RDKit::python

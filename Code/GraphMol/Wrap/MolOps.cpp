@@ -2330,8 +2330,9 @@ RETURNS:
 \n\
     - mol: the molecule to use\n\
 \n";
-    python::def("GetFormalCharge", &MolOps::getFormalCharge, docString.c_str(),
-                python::args("mol"));
+    python::def("GetFormalCharge",
+                (int (*)(const ROMol &))&MolOps::getFormalCharge,
+                docString.c_str(), python::args("mol"));
 
     // ------------------------------------------------------------------------
     docString =

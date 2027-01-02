@@ -17,6 +17,7 @@
 
 namespace RDKit {
 class ROMol;
+class RDMol;
 
 namespace MolOps {
 
@@ -55,6 +56,9 @@ struct RDKIT_GRAPHMOL_EXPORT Bridgehead {
  */
 RDKIT_GRAPHMOL_EXPORT std::vector<unsigned int> findBridgeheadAtoms(
     const ROMol &mol, const std::vector<unsigned int> &onlyWithAtoms = {});
+//! \overload
+RDKIT_GRAPHMOL_EXPORT std::vector<unsigned int> findBridgeheadAtoms(
+    const RDMol &mol, const std::vector<unsigned int> &onlyWithAtoms = {});
 //! finds bridgeheads in a molecule
 /*!
  *
@@ -70,6 +74,9 @@ RDKIT_GRAPHMOL_EXPORT std::vector<unsigned int> findBridgeheadAtoms(
  */
 RDKIT_GRAPHMOL_EXPORT std::vector<Bridgehead> findBridgeheads(
     ROMol &mol, const std::vector<unsigned int> &onlyWithAtoms = {});
+//! \overload
+RDKIT_GRAPHMOL_EXPORT std::vector<Bridgehead> findBridgeheads(
+    const RDMol &mol, const std::vector<unsigned int> &onlyWithAtoms = {});
 
 namespace details {
 // returns indices for all pairs of rings that share at least two bonds, along

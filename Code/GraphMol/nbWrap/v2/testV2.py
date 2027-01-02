@@ -747,6 +747,126 @@ class TestMolOps(unittest.TestCase):
     self.assertEqual(ChemV2.GetDistanceMatrix(ChemV2.Mol(ChemV1.Mol())).shape, (0, 0))
 
 
+def describe_problems(problems):
+  """Returns each chemistry problem's type, message, and atoms."""
+  return [(type(problem), problem.GetType(), problem.Message(),
+           problem.GetAtomIdx() if hasattr(problem, "GetAtomIdx") else problem.GetAtomIndices())
+          for problem in problems]
+
+
+def describe_bridgeheads(bridgeheads):
+  return [(bridgehead.atom1, bridgehead.atom2, list(bridgehead.ring1), list(bridgehead.ring2))
+          for bridgehead in bridgeheads]
+
+
+class TestMoleculeQueries(unittest.TestCase):
+
+  def test_match_v1(self):
+    for smi in SMILES + ["[Na+].[O-]C", "C1C2CC3CC1CC(C2)C3", "N#CC=C"]:
+      v1 = ChemV1.MolFromSmiles(smi)
+      mol = ChemV2.Mol(v1)
+      with self.subTest(smiles=smi):
+        self.assertEqual(ChemV2.GetFormalCharge(mol), ChemV1.GetFormalCharge(v1))
+        self.assertEqual(ChemV2.FindBridgeheadAtoms(mol), ChemV1.FindBridgeheadAtoms(v1))
+        self.assertEqual(describe_bridgeheads(ChemV2.FindBridgeheads(mol)),
+                         describe_bridgeheads(ChemV1.FindBridgeheads(v1)))
+        for end in range(1, v1.GetNumAtoms()):
+          self.assertEqual(ChemV2.GetShortestPath(mol, 0, end), ChemV1.GetShortestPath(v1, 0, end))
+        for name in ("CountAtomElec", "AtomHasConjugatedBond", "GetNumPiElectrons"):
+          self.assertEqual([getattr(ChemV2, name)(atom) for atom in mol.GetAtoms()],
+                           [getattr(ChemV1, name)(atom) for atom in v1.GetAtoms()], name)
+
+  def test_bridgeheads_with_atoms(self):
+    v1 = ChemV1.MolFromSmiles("C1CC2CCC1CC2")
+    mol = ChemV2.Mol(v1)
+    self.assertEqual(len(ChemV2.FindBridgeheadAtoms(mol)), 2)
+    for atom in range(mol.GetNumAtoms()):
+      with self.subTest(atom=atom):
+        self.assertEqual(ChemV2.FindBridgeheadAtoms(mol, [atom]),
+                         ChemV1.FindBridgeheadAtoms(v1, [atom]))
+        self.assertEqual(describe_bridgeheads(ChemV2.FindBridgeheads(mol, [atom])),
+                         describe_bridgeheads(ChemV1.FindBridgeheads(v1, [atom])))
+
+  def test_shortest_path_edges(self):
+    v1 = ChemV1.MolFromSmiles("CCO.N")
+    mol = ChemV2.Mol(v1)
+    self.assertEqual(ChemV2.GetShortestPath(mol, 2, 0), (2, 1, 0))
+    self.assertEqual(ChemV2.GetShortestPath(mol, 0, 3), ())
+    for args in ((0, 4), (4, 0), (-1, 0), (0, -1), (1, 1)):
+      with self.subTest(args=args):
+        actual = outcome(ChemV2.GetShortestPath, mol, *args)
+        expected = outcome(ChemV1.GetShortestPath, v1, *args)
+        self.assertIs(actual[0], expected[0])
+        self.assertTrue(issubclass(actual[0], Exception))
+
+  def test_adjacency_matrix_matches_v1(self):
+    for smi in SMILES:
+      v1 = ChemV1.MolFromSmiles(smi)
+      mol = ChemV2.Mol(v1)
+      for kwargs in ({}, {"useBO": True}, {"emptyVal": -3}, {"useBO": True, "emptyVal": 2}):
+        with self.subTest(smiles=smi, **kwargs):
+          actual = ChemV2.GetAdjacencyMatrix(mol, force=True, prefix="v2", **kwargs)
+          expected = ChemV1.GetAdjacencyMatrix(v1, force=True, **kwargs)
+          self.assertEqual(actual.dtype, expected.dtype)
+          np.testing.assert_array_equal(actual, expected)
+    self.assertEqual(ChemV2.GetAdjacencyMatrix(ChemV2.Mol()).shape, (0, 0))
+
+  def test_3d_distance_matrix_matches_v1(self):
+    v1 = with_conformers("CC(N)O", ids=(0, 7))
+    mol = ChemV2.Mol(v1)
+    for kwargs in ({}, {"confId": 7}, {"useAtomWts": True}):
+      with self.subTest(**kwargs):
+        np.testing.assert_array_equal(
+          ChemV2.Get3DDistanceMatrix(mol, force=True, prefix="v2", **kwargs),
+          ChemV1.Get3DDistanceMatrix(v1, force=True, **kwargs))
+    with self.assertRaisesRegex(ValueError, "Can't find conformation with ID: 3"):
+      ChemV2.Get3DDistanceMatrix(mol, confId=3)
+
+  def test_chemistry_problems_match_v1(self):
+    types = set()
+    for smi in ("CFC", "c1cccc1", "c1cccc1.CFC.C[n]1cccc1", "cC", "CN(=O)=O", "CCO"):
+      v1 = ChemV1.MolFromSmiles(smi, sanitize=False)
+      mol = ChemV2.Mol(v1)
+      for args in ((), (ChemV1.SANITIZE_PROPERTIES, ), (ChemV1.SANITIZE_KEKULIZE, )):
+        with self.subTest(smiles=smi, args=args):
+          actual = ChemV2.DetectChemistryProblems(mol, *args)
+          self.assertIsInstance(actual, tuple)
+          expected = ChemV1.DetectChemistryProblems(v1, *args)
+          self.assertEqual(describe_problems(actual), describe_problems(expected))
+          types.update(problem.GetType() for problem in actual)
+    self.assertEqual(types, {"AtomValenceException", "KekulizeException", "AtomKekulizeException"})
+
+  def test_meso_centers_match_v1(self):
+    self.addCleanup(ChemV1.SetUseLegacyStereoPerception, ChemV1.GetUseLegacyStereoPerception())
+    ChemV1.SetUseLegacyStereoPerception(False)
+    variants = ({}, {"includeIsotopes": False}, {"includeAtomMaps": True})
+    # Each molecule's number of pairs for each variant.
+    for smi, counts in (
+      ("OC(=O)[C@H](O)[C@H](O)C(=O)O", [1, 1, 1]),
+      ("OC(=O)[C@H](O)[C@@H](O)C(=O)O", [0, 0, 0]),
+      ("C[C@H](F)[13CH2]C[C@H](F)C", [0, 1, 0]),
+      ("C[C@H](F)[CH2:1]C[C@H](F)C", [1, 1, 0]),
+      ("N[C@H]1CC[C@@H](O)CC1", [1, 1, 1]),
+      ("C[C@H](N)C(=O)O", [0, 0, 0]),
+    ):
+      v1 = ChemV1.MolFromSmiles(smi)
+      mol = ChemV2.Mol(v1)
+      with self.subTest(smiles=smi):
+        actual = [ChemV2.FindMesoCenters(mol, **kwargs) for kwargs in variants]
+        self.assertEqual(actual, [ChemV1.FindMesoCenters(v1, **kwargs) for kwargs in variants])
+        self.assertEqual([len(pairs) for pairs in actual], counts)
+
+  def test_leave_the_molecule_unchanged(self):
+    mol = ChemV2.MolFromSmiles("OC(=O)[C@H](O)[C@@H](O)C(=O)O.C1CC2CCC1CC2", sanitize=False)
+    mol.UpdatePropertyCache()
+    before = mol.ToBinary()
+    for name in ("GetFormalCharge", "FindBridgeheadAtoms", "FindBridgeheads", "GetAdjacencyMatrix",
+                 "DetectChemistryProblems", "FindMesoCenters"):
+      with self.subTest(function=name):
+        getattr(ChemV2, name)(mol)
+        self.assertEqual(mol.ToBinary(), before)
+
+
 # Stereo inputs that the molecules in SMILES lack: ring stereo, a center whose
 # label comes from its double bonds' stereo, unspecified centers and double
 # bonds, a sulfoxide, and an atropisomer.

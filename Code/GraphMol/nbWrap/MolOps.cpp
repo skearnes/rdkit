@@ -2252,8 +2252,8 @@ RETURNS:
 \n\
     - mol: the molecule to use\n\
 \n";
-    m.def("GetFormalCharge", &MolOps::getFormalCharge, docString.c_str(),
-          "mol"_a);
+    m.def("GetFormalCharge", (int (*)(const ROMol &))&MolOps::getFormalCharge,
+          docString.c_str(), "mol"_a);
 
     // ------------------------------------------------------------------------
     docString =
@@ -3419,11 +3419,16 @@ ARGUMENTS:\n\
                 "first ring involved in the bridgehead")
         .def_ro("ring2", &MolOps::Bridgehead::ring2,
                 "second ring involved in the bridgehead");
-    m.def("FindBridgeheadAtoms", &MolOps::findBridgeheadAtoms, "mol"_a,
-          "onlyWithAtoms"_a = nb::list(),
+    m.def("FindBridgeheadAtoms",
+          nb::overload_cast<const ROMol &, const std::vector<unsigned int> &>(
+              &MolOps::findBridgeheadAtoms),
+          "mol"_a, "onlyWithAtoms"_a = nb::list(),
           "Find bridgehead atoms in a molecule");
-    m.def("FindBridgeheads", &MolOps::findBridgeheads, "mol"_a,
-          "onlyWithAtoms"_a = nb::list(), "Find bridgeheads in a molecule");
+    m.def("FindBridgeheads",
+          nb::overload_cast<ROMol &, const std::vector<unsigned int> &>(
+              &MolOps::findBridgeheads),
+          "mol"_a, "onlyWithAtoms"_a = nb::list(),
+          "Find bridgeheads in a molecule");
   }
 };
 
