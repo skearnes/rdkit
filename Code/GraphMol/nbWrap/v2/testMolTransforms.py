@@ -23,6 +23,8 @@ from rdkit.V2.Chem import rdMolTransforms as rdMolTransformsV2
 # The first four atoms of each are a chain.
 SMILES = ["CCCO", "CCCC(=O)[O-]", "OCCc1ccccc1", "CC(C)CN"]
 CONFORMER_IDS = (3, 1)
+# Functions that need Eigen.
+AXES = ("ComputePrincipalAxesAndMoments", "ComputePrincipalAxesAndMomentsFromGyrationMatrix")
 
 
 def make_molecules(smiles):
@@ -83,25 +85,24 @@ class TestMolTransforms(unittest.TestCase):
     for ignore_hs in (True, False):
       self.check_same_measurement("ComputeCentroid", ignoreHs=ignore_hs)
       self.check_same_measurement("ComputeCentroid", ignoreHs=ignore_hs, weights=weights)
-      for name in ("ComputePrincipalAxesAndMoments",
-                   "ComputePrincipalAxesAndMomentsFromGyrationMatrix"):
-        self.check_same_measurement(name, ignoreHs=ignore_hs)
       self.check_same_measurement("ComputeCanonicalTransform", ignoreHs=ignore_hs)
       self.check_same_measurement("ComputeCanonicalTransform", center=Point3D(1.0, 2.0, 3.0),
                                   normalizeCovar=True, ignoreHs=ignore_hs)
     self.check_same_measurement("ComputeCentroid")
     self.check_same_measurement("ComputeCanonicalTransform")
-    self.check_same_measurement("ComputePrincipalAxesAndMoments")
     self.check_same_measurement("GetBondLength", 0, 3)
     for unit in ("Rad", "Deg"):
       self.check_same_measurement(f"GetAngle{unit}", 0, 1, 2)
       self.check_same_measurement(f"GetDihedral{unit}", 0, 1, 2, 3)
 
-  def test_axes_take_weights(self):
+  @unittest.skipUnless(hasattr(rdMolTransformsV1, AXES[0]), "RDKit was built without Eigen")
+  def test_principal_axes_match_v1(self):
+    for name in AXES:
+      self.check_same_measurement(name)
+      self.check_same_measurement(name, ignoreHs=False)
     v1, mol = make_molecules("CCCO")
     weights = [1.0 + i % 3 for i in range(mol.GetNumAtoms())]
-    for name in ("ComputePrincipalAxesAndMoments",
-                 "ComputePrincipalAxesAndMomentsFromGyrationMatrix"):
+    for name in AXES:
       with self.subTest(name=name):
         expected = getattr(rdMolTransformsV1, name)(v1.GetConformer(), weights=weights)
         axes, moments = getattr(rdMolTransformsV2, name)(mol.GetConformer(), weights=weights)
