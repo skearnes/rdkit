@@ -24,7 +24,9 @@
 #include <cstring>
 #include <limits>
 #include <numeric>
+#include <string>
 #include <type_traits>
+#include <utility>
 
 namespace RDKit {
 
@@ -1502,6 +1504,12 @@ bool RDMol::needsUpdatePropertyCache() const {
   return false;
 }
 
+bool RDMol::hasQuery() const {
+  const auto isSet = [](const auto &query) { return query != nullptr; };
+  return std::ranges::any_of(atomQueries, isSet) ||
+         std::ranges::any_of(bondQueries, isSet);
+}
+
 void RDMol::clearPropertyCache() {
   for (uint32_t atomIndex = 0, numAtoms = getNumAtoms(); atomIndex < numAtoms;
        ++atomIndex) {
@@ -1786,7 +1794,7 @@ void RDMol::insertMol(const RDMol &other) {
     for (uint32_t i = 0; i < other.numConformers; ++i) {
       const uint32_t id = other.getConformerId(i);
       const std::vector<double> origin(3 * size_t(getNumAtoms()), 0.0);
-      addConformer(origin.data(), id, other.is3DConformer(id));
+      addConformer(origin.data(), id, other.is3DConformerByIndex(i));
     }
   }
   if (numConformers == other.numConformers) {
@@ -2387,27 +2395,36 @@ uint32_t RDMol::findConformerIndex(int32_t id) const {
 }
 
 const double *RDMol::getConformerPositions(int32_t id) const {
-  uint32_t index = findConformerIndex(id);
-  CHECK_INVARIANT(conformerAtomCapacity >= getNumAtoms(),
-                  "Conformer positions not allocated in getConformerPositions");
-  return conformerPositionData.data() +
-         size_t(3) * conformerAtomCapacity * index;
+  return getConformerPositionsByIndex(findConformerIndex(id));
 }
 
 double *RDMol::getConformerPositions(int32_t id) {
-  uint32_t index = findConformerIndex(id);
+  return getConformerPositionsByIndex(findConformerIndex(id));
+}
+
+bool RDMol::is3DConformer(uint32_t id) const {
+  return is3DConformerByIndex(findConformerIndex(id));
+}
+
+const double *RDMol::getConformerPositionsByIndex(uint32_t index) const {
+  URANGE_CHECK(index, numConformers);
   CHECK_INVARIANT(conformerAtomCapacity >= getNumAtoms(),
-                  "Conformer positions not allocated in getConformerPositions");
+                  "Conformer positions not allocated");
   return conformerPositionData.data() +
          size_t(3) * conformerAtomCapacity * index;
 }
 
-bool RDMol::is3DConformer(uint32_t id) const {
-  uint32_t index = findConformerIndex(id);
-  if (index == numConformers) {
-    throwIDNotFound(id);
-  }
-  return (conformerIdsAndFlags.size() == 0) || conformerIdsAndFlags[index].is3D;
+double *RDMol::getConformerPositionsByIndex(uint32_t index) {
+  URANGE_CHECK(index, numConformers);
+  CHECK_INVARIANT(conformerAtomCapacity >= getNumAtoms(),
+                  "Conformer positions not allocated");
+  return conformerPositionData.data() +
+         size_t(3) * conformerAtomCapacity * index;
+}
+
+bool RDMol::is3DConformerByIndex(uint32_t index) const {
+  URANGE_CHECK(index, numConformers);
+  return conformerIdsAndFlags.empty() || conformerIdsAndFlags[index].is3D;
 }
 
 void RDMol::clearConformers() {
@@ -2431,6 +2448,26 @@ static void expandConformerIdsAndFlags(
     confData.id = i;
     confData.is3D = true;
   }
+}
+
+void RDMol::setConformerId(uint32_t index, uint32_t id) {
+  URANGE_CHECK(index, numConformers);
+  if (!std::in_range<int32_t>(id)) {
+    throw ValueErrorException("conformer ID " + std::to_string(id) +
+                              " does not fit in an RDMol");
+  }
+  if (conformerIdsAndFlags.empty()) {
+    expandConformerIdsAndFlags(conformerIdsAndFlags, numConformers);
+  }
+  conformerIdsAndFlags[index].id = id;
+}
+
+void RDMol::setConformerIs3D(uint32_t index, bool is3D) {
+  URANGE_CHECK(index, numConformers);
+  if (conformerIdsAndFlags.empty()) {
+    expandConformerIdsAndFlags(conformerIdsAndFlags, numConformers);
+  }
+  conformerIdsAndFlags[index].is3D = is3D;
 }
 
 void RDMol::removeConformer(uint32_t id) {
@@ -2510,7 +2547,7 @@ uint32_t RDMol::addConformer(const double *positions, int32_t id, bool is3D) {
 
 std::pair<uint32_t, double *> RDMol::addConformer(int32_t id, bool is3D) {
   uint32_t gotId = addConformer(nullptr, id, is3D);
-  return {gotId, getConformerPositions(gotId)};
+  return {gotId, getConformerPositionsByIndex(numConformers - 1)};
 }
 
 void RDMol::allocateConformers(size_t newNumConformers, size_t newNumAtoms) {

@@ -213,10 +213,10 @@ void checkSame(const ROMol &expected, const RDMol &actual) {
   for (auto it = expected.beginConformers(); it != expected.endConformers();
        ++it, ++conformerIndex) {
     const Conformer &conformer = **it;
-    const uint32_t id = actual.getConformerId(conformerIndex);
-    CHECK(id == conformer.getId());
-    CHECK(actual.is3DConformer(id) == conformer.is3D());
-    const double *positions = actual.getConformerPositions(id);
+    CHECK(actual.getConformerId(conformerIndex) == conformer.getId());
+    CHECK(actual.is3DConformerByIndex(conformerIndex) == conformer.is3D());
+    const double *positions =
+        actual.getConformerPositionsByIndex(conformerIndex);
     for (uint32_t atom = 0; atom < expected.getNumAtoms(); ++atom) {
       const RDGeom::Point3D &position = conformer.getAtomPos(atom);
       CHECK(positions[3 * atom] == position.x);
@@ -529,6 +529,34 @@ TEST_CASE("Conformers keep their IDs and dimensionality") {
   CHECK(converted.getConformerId(1) == 9);
   CHECK(!converted.is3DConformer(9));
   roundTrip(*mol);
+}
+
+TEST_CASE("Conformers that share an ID stay separate") {
+  const std::unique_ptr<RWMol> mol(SmilesToMol("CO"));
+  REQUIRE(mol);
+  const bool firstIs3D = GENERATE(true, false);
+  for (uint32_t i = 0; i < 3; ++i) {
+    auto *conformer = new Conformer(2);
+    conformer->set3D((i % 2 == 0) == firstIs3D);
+    conformer->setAtomPos(0, RDGeom::Point3D(i, 1.0, 2.0));
+    conformer->setAtomPos(1, RDGeom::Point3D(3.0, i, 4.0));
+    mol->addConformer(conformer, false);
+  }
+  roundTrip(*mol);
+
+  SECTION("when inserted into another molecule") {
+    RWMol expected;
+    expected.insertMol(*mol);
+    RDMol actual;
+    actual.insertMol(toRDMol(*mol));
+    checkSame(expected, actual);
+  }
+  SECTION("when one is removed") {
+    RDMol actual = toRDMol(*mol);
+    mol->removeConformer(0);
+    actual.removeConformer(0);
+    checkSame(*mol, actual);
+  }
 }
 
 TEST_CASE("Substance groups keep their contents") {
