@@ -533,7 +533,7 @@ void defineBond(nb::module_ &m) {
                 [](const RDMol &mol, uint32_t index, const RDMol &atomMol,
                    uint32_t atom) {
                   return &mol == &atomMol
-                             ? mol.getBond(index).getValenceContrib(atom)
+                             ? 0.5 * mol.getTwiceBondValenceContrib(index, atom)
                              : 0.0;
                 });
           },

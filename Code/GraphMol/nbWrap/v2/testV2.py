@@ -175,8 +175,9 @@ class TestAtomsAndBonds(unittest.TestCase):
               self.assertEqual(actual.GetIdx(), expected.GetIdx())
 
   def test_bond_ends_match_v1(self):
-    smiles = ["CC", "C=O", "c1ccccc1", "N->[Pt]", "CC |H:0.0|"]
-    for v1 in map(ChemV1.MolFromSmiles, smiles):
+    mols = [ChemV1.MolFromSmiles(smi) for smi in ("CC", "C=O", "c1ccccc1", "N->[Pt]", "CC |H:0.0|")]
+    mols += [ChemV1.MolFromSmarts(smarts) for smarts in ("C-C", "CC", "[#6]-,=[#7]")]
+    for v1 in mols:
       mol = ChemV2.Mol(v1)
       for bond, expected in zip(mol.GetBonds(), v1.GetBonds()):
         for atom, v1_atom in zip(mol.GetAtoms(), v1.GetAtoms()):
@@ -865,6 +866,112 @@ class TestMoleculeQueries(unittest.TestCase):
       with self.subTest(function=name):
         getattr(ChemV2, name)(mol)
         self.assertEqual(mol.ToBinary(), before)
+
+
+class TestFragments(unittest.TestCase):
+  """Splitting, renumbering, and combining molecules."""
+
+  MIXTURES = ("CC(=O)[O-].[NH3+]C", "O.[Na+].C.[Cl-].c1ccccc1O.C[C@H](F)Cl", "CCO", "F/C=C/F.N.N")
+
+  def test_fragment_indices_match_v1(self):
+    for smi in self.MIXTURES:
+      v1 = ChemV1.MolFromSmiles(smi)
+      with self.subTest(smiles=smi):
+        self.assertEqual(ChemV2.GetMolFrags(ChemV2.Mol(v1)), ChemV1.GetMolFrags(v1))
+    self.assertEqual(ChemV2.GetMolFrags(ChemV2.Mol()), ())
+    self.assertEqual(ChemV2.GetMolFrags(ChemV2.Mol(), asMols=True), ())
+
+  def test_fragment_molecules_match_v1(self):
+    for smi in self.MIXTURES:
+      v1 = ChemV1.MolFromSmiles(smi)
+      mol = ChemV2.Mol(v1)
+      for sanitize in (True, False):
+        with self.subTest(smiles=smi, sanitize=sanitize):
+          lists = [], []
+          v1_lists = [], []
+          actual = ChemV2.GetMolFrags(mol, True, sanitize, *lists)
+          expected = ChemV1.GetMolFrags(v1, True, sanitize, *v1_lists)
+          self.assertIsInstance(actual, tuple)
+          self.assertTrue(all(isinstance(fragment, ChemV2.Mol) for fragment in actual))
+          self.assertEqual([ChemV2.MolToSmiles(fragment) for fragment in actual],
+                           [ChemV1.MolToSmiles(fragment) for fragment in expected])
+          self.assertEqual(lists, v1_lists)
+
+  def test_fragments_sanitize(self):
+    mol = ChemV2.MolFromSmiles("C.C1=CC=CC=C1", sanitize=False)
+    for sanitize in (False, True):
+      with self.subTest(sanitize=sanitize):
+        benzene = ChemV2.GetMolFrags(mol, asMols=True, sanitizeFrags=sanitize)[1]
+        self.assertEqual(benzene.GetBondWithIdx(0).GetIsAromatic(), sanitize)
+
+  def test_fragments_keep_properties_and_conformers(self):
+    v1 = with_conformers("CO.N", ids=(0, 7))
+    v1.SetProp("_Name", "mixture")
+    for fragment in ChemV2.GetMolFrags(ChemV2.Mol(v1), asMols=True):
+      self.assertEqual(fragment.GetProp("_Name"), "mixture")
+      self.assertEqual([conformer.GetId() for conformer in fragment.GetConformers()], [0, 7])
+
+  def test_fragment_lists_must_be_lists(self):
+    mol = ChemV2.MolFromSmiles("C.C")
+    for kwargs in ({"frags": ()}, {"fragsMolAtomMapping": 3}):
+      with self.subTest(**kwargs):
+        actual = outcome(ChemV2.GetMolFrags, mol, asMols=True, **kwargs)
+        self.assertTrue(issubclass(actual[0], Exception))
+
+  def test_renumber_atoms_matches_v1(self):
+    for smi in SMILES + list(self.MIXTURES):
+      v1 = ChemV1.MolFromSmiles(smi)
+      order = list(range(v1.GetNumAtoms()))[::-1]
+      with self.subTest(smiles=smi):
+        mol = ChemV2.RenumberAtoms(ChemV2.Mol(v1), order)
+        expected = ChemV1.RenumberAtoms(v1, order)
+        for canonical in (True, False):
+          self.assertEqual(ChemV2.MolToSmiles(mol, canonical=canonical),
+                           ChemV1.MolToSmiles(expected, canonical=canonical))
+
+  def test_renumber_atoms_keeps_properties(self):
+    mol = ChemV2.MolFromSmiles("CCO")
+    mol.SetProp("_Name", "ethanol")
+    mol.GetAtomWithIdx(2).SetProp("label", "oxygen")
+    renumbered = ChemV2.RenumberAtoms(mol, (2, 0, 1))
+    self.assertEqual(renumbered.GetProp("_Name"), "ethanol")
+    self.assertEqual(renumbered.GetAtomWithIdx(0).GetProp("label"), "oxygen")
+    self.assertEqual([atom.GetSymbol() for atom in mol.GetAtoms()], ["C", "C", "O"])
+
+  def test_renumber_atoms_rejects_other_orders(self):
+    mol = ChemV2.MolFromSmiles("CCO")
+    for order, message in (
+      ([0, 1], "one entry for each"),
+      ([0, 1, 2, 3], "one entry for each"),
+      ([], "one entry for each"),
+      ([0, 1, 3], "exceeds numAtoms"),
+      ([0, 1, 1], "duplicate indices"),
+    ):
+      with self.subTest(order=order):
+        with self.assertRaisesRegex(ValueError, message):
+          ChemV2.RenumberAtoms(mol, order)
+
+  def test_combine_mols_matches_v1(self):
+    first = with_conformers("CO", ids=(0, 7))
+    second = with_conformers("CCN", ids=(7, 0))
+    first.SetProp("_Name", "first")
+    second.SetProp("_Name", "second")
+    for args in ((), (None, ), (Point3D(10, -2, 0.5), )):
+      with self.subTest(args=args):
+        actual = ChemV2.CombineMols(ChemV2.Mol(first), ChemV2.Mol(second), *args)
+        expected = ChemV1.CombineMols(first, second, *args)
+        self.assertEqual(ChemV2.MolToSmiles(actual, canonical=False),
+                         ChemV1.MolToSmiles(expected, canonical=False))
+        self.assertEqual(actual.GetProp("_Name"), "first")
+        for conf_id in (0, 7):
+          np.testing.assert_array_equal(
+            actual.GetConformer(conf_id).GetPositions(),
+            expected.GetConformer(conf_id).GetPositions())
+
+  def test_combine_a_molecule_with_itself(self):
+    mol = ChemV2.MolFromSmiles("CO")
+    self.assertEqual(ChemV2.MolToSmiles(ChemV2.CombineMols(mol, mol)), "CO.CO")
+    self.assertEqual(mol.GetNumAtoms(), 2)
 
 
 # Stereo inputs that the molecules in SMILES lack: ring stereo, a center whose

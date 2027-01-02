@@ -17,7 +17,7 @@ set_target_properties(v2rdchem PROPERTIES OUTPUT_NAME rdchem)
 rdkit_nanobind_extension(v2rdmolops
                          rdmolops.cpp
                          DEST V2/Chem
-                         LINK_LIBRARIES GenericGroups GraphMol)
+                         LINK_LIBRARIES ChemTransforms GenericGroups GraphMol)
 set_target_properties(v2rdmolops PROPERTIES OUTPUT_NAME rdmolops)
 
 rdkit_nanobind_extension(v2rdmolfiles

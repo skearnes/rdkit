@@ -9,12 +9,14 @@
 //
 
 #include <nanobind/nanobind.h>
+#include <nanobind/stl/optional.h>
 #include <nanobind/stl/pair.h>
 #include <nanobind/stl/string.h>
 #include <nanobind/stl/unique_ptr.h>
 #include <nanobind/stl/vector.h>
 
 #include <GraphMol/Bridgeheads.h>
+#include <GraphMol/ChemTransforms/ChemTransforms.h>
 #include <GraphMol/Chirality.h>
 #include <GraphMol/GenericGroups/GenericGroups.h>
 #include <GraphMol/MolOps.h>
@@ -26,6 +28,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -629,6 +632,98 @@ void defineMoleculeQueries(nb::module_ &m) {
       "atom"_a, "Returns whether one of the atom's bonds is conjugated.");
 }
 
+//! Returns a tuple of each fragment's atom indices.
+nb::tuple indexTuples(const std::vector<std::vector<int>> &fragments) {
+  nb::list res;
+  for (const auto &atoms : fragments) {
+    res.append(newTuple(atoms));
+  }
+  return nb::tuple(res);
+}
+
+nb::tuple getMolFrags(MolHolder &holder, bool asMols, bool sanitizeFrags,
+                      const nb::object &frags,
+                      const nb::object &fragsMolAtomMapping) {
+  if (!asMols) {
+    return indexTuples(readMol(holder, [](const RDMol &mol) {
+      std::vector<std::vector<int>> atoms;
+      MolOps::getMolFrags(mol, atoms);
+      return atoms;
+    }));
+  }
+  nb::list fragsList;
+  if (!frags.is_none()) {
+    fragsList = nb::cast<nb::list>(frags);
+  }
+  nb::list mappingList;
+  if (!fragsMolAtomMapping.is_none()) {
+    mappingList = nb::cast<nb::list>(fragsMolAtomMapping);
+  }
+  std::vector<int> fragmentOf;
+  std::vector<std::vector<int>> mapping;
+  const auto mols =
+      readMol(holder, [sanitizeFrags, &fragmentOf, &mapping](const RDMol &mol) {
+        return MolOps::getMolFrags(mol, sanitizeFrags, &fragmentOf, &mapping);
+      });
+  for (const int fragment : fragmentOf) {
+    fragsList.append(fragment);
+  }
+  mappingList.extend(indexTuples(mapping));
+  nb::list res;
+  for (const auto &mol : mols) {
+    res.append(makeOwner(std::move(*mol)));
+  }
+  return nb::tuple(res);
+}
+
+MolHolder *renumberAtoms(MolHolder &holder, const nb::object &newOrder) {
+  const auto order = pythonObjectToVect<unsigned int>(newOrder);
+  return changedCopy(holder, [&order](RDMol &mol) {
+    if (!order || order->size() != mol.getNumAtoms()) {
+      throw ValueErrorException(
+          "newOrder must have one entry for each of the molecule's atoms");
+    }
+    mol.renumberAtoms(*order);
+  });
+}
+
+MolHolder *combineMolecules(MolHolder &mol1, MolHolder &mol2,
+                            const std::optional<RDGeom::Point3D> &offset) {
+  const auto origin = offset.value_or(RDGeom::Point3D(0, 0, 0));
+  const auto res = readMols({&mol1, &mol2},
+                            [origin](const std::vector<const RDMol *> &mols) {
+                              return combineMols(*mols[0], *mols[1], origin);
+                            });
+  return new MolHolder(std::move(*res));
+}
+
+//! Binds functions that split, renumber, and combine molecules.
+void defineFragments(nb::module_ &m) {
+  m.def("GetMolFrags", &getMolFrags, "mol"_a, "asMols"_a = false,
+        "sanitizeFrags"_a = true, "frags"_a = nb::none(),
+        "fragsMolAtomMapping"_a = nb::none(),
+        "Returns a tuple of the molecule's disconnected fragments, as v1's "
+        "GetMolFrags does: each a tuple of atom indices, or with asMols a new "
+        "molecule, sanitized unless sanitizeFrags is false.\n\n"
+        "With asMols, frags and fragsMolAtomMapping can be empty lists to "
+        "fill: frags with the index of each atom's fragment, and "
+        "fragsMolAtomMapping with a tuple of each fragment's atom indices. "
+        "Every fragment has the molecule's properties.");
+  m.def("RenumberAtoms", &renumberAtoms, "mol"_a, "newOrder"_a,
+        nb::rv_policy::take_ownership,
+        "Returns a copy of the molecule with its atoms in another order, as "
+        "v1's RenumberAtoms does.\n\n"
+        "newOrder holds the current index of the atom to go at each new index: "
+        "with [3, 2, 0, 1], atom 3 becomes atom 0. The copy keeps the "
+        "molecule's substance groups and its properties, except computed "
+        "ones.");
+  m.def("CombineMols", &combineMolecules, "mol1"_a, "mol2"_a,
+        "offset"_a = nb::none(), nb::rv_policy::take_ownership,
+        "Returns a new molecule with the atoms of mol1 and then those of mol2, "
+        "as v1's CombineMols does. offset, a Point3D, is added to the "
+        "positions of mol2's atoms.");
+}
+
 }  // namespace
 }  // namespace RDKit::python
 
@@ -648,4 +743,5 @@ NB_MODULE(rdmolops, m) {
   RDKit::python::defineGenericGroups(m);
   RDKit::python::defineMatrices(m);
   RDKit::python::defineMoleculeQueries(m);
+  RDKit::python::defineFragments(m);
 }
