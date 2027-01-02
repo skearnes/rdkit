@@ -283,13 +283,15 @@ void defineEditing(nb::class_<MolHolder> &mol) {
       .def(
           "InsertMol",
           [](MolHolder &self, MolHolder &other) {
-            writeMolFrom(
-                self, other, [&self](RDMol &rdmol, const RDMol &source) {
-                  const auto *groups = std::as_const(rdmol).getStereoGroups();
-                  rdmol.insertMol(source);
-                  self.removals.stereoGroups +=
-                      std::as_const(rdmol).getStereoGroups() != groups;
-                });
+            writeMolFrom(self, other,
+                         [&self](RDMol &rdmol, const RDMol &source) {
+                           // Inserting stereo groups can reorder the molecule's
+                           // own.
+                           const auto *added = source.getStereoGroups();
+                           self.removals.stereoGroups +=
+                               added && added->getNumGroups() > 0;
+                           rdmol.insertMol(source);
+                         });
           },
           "mol"_a,
           "Adds copies of another molecule's atoms, bonds, stereo groups, and "
