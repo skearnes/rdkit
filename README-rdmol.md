@@ -53,6 +53,7 @@ Removed:
 - `Code/GraphMol/RDMolPickler.cpp`: pickles, in a format of `RDMol`'s own ([#190](https://github.com/skearnes/rdkit/pull/190)).
 - `getConformerPositionsByIndex`, `is3DConformerByIndex`, `setConformerId`, `setConformerIs3D`, and a public `findConformerIndex`, since conformers can share an ID, and `hasQuery` for the molecule ([#197](https://github.com/skearnes/rdkit/pull/197)).
 - A `StereoGroups::addGroup` that copies a group, IDs included ([#200](https://github.com/skearnes/rdkit/pull/200)).
+- `renumberAtoms`, which renumbers the atoms in place, with everything that refers to them by index ([#NEXT](https://github.com/skearnes/rdkit/pull/NEXT)).
 
 ## Fixes
 

@@ -696,6 +696,9 @@ class RDKIT_GRAPHMOL_EXPORT PropArray {
   void appendElement();
   //! Removes the elements set in \c removed, which has one bit per element.
   void removeElements(const boost::dynamic_bitset<> &removed);
+  //! Moves the element at each index in \c newOrder to that index's position
+  //! in it. \c newOrder holds the index of every element once.
+  void reorderElements(const std::vector<uint32_t> &newOrder);
 
   //! Stores the values as RDValues, if they are not already.
   void convertToRDValue();
@@ -1591,6 +1594,15 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
     of \c other itself are not copied.
   */
   void insertMol(const RDMol &other);
+  //! Renumbers the atoms. MolOps::renumberAtoms returns a renumbered copy.
+  /*!
+    Everything that refers to atoms by index is updated, and the molecule's own
+    computed properties are cleared. Bonds keep their indices.
+
+    \param newOrder the current index of the atom to go at each new index.
+      Throws ValueErrorException unless it holds each index once.
+  */
+  void renumberAtoms(const std::vector<unsigned int> &newOrder);
   //! Add a new bond to the molecule between the atoms with the given indices.
   //! If updateAromaticity is true, the atoms will be marked as aromatic if the
   //! bond is aromatic.
@@ -1707,6 +1719,11 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   void batchRemoveBonds(const boost::dynamic_bitset<> &removed);
   //! Removes the atoms set in \c removed, which have no bonds.
   void batchRemoveAtoms(const boost::dynamic_bitset<> &removed);
+  //! Moves each atom's data as renumberAtoms does, except that the ring
+  //! information and the atoms' ring stereo properties keep their indices.
+  //! \c newIndices holds the new index of each atom.
+  void moveAtoms(const std::vector<uint32_t> &newOrder,
+                 const std::vector<uint32_t> &newIndices);
 
   //! Returns the number of atoms or of bonds, for \c scope.
   uint32_t numElements(RDProperties::Scope scope) const {

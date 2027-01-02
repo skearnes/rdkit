@@ -242,7 +242,7 @@ rdkit_catch_test(rdmolCatch catch_rdmol.cpp
         LINK_LIBRARIES GraphMol threadsTagCatch)
 
 rdkit_catch_test(rdmolConversionCatch catch_rdmol_conversion.cpp
-        LINK_LIBRARIES SmilesParse GraphMol threadsTagCatch)
+        LINK_LIBRARIES ChemTransforms SmilesParse GraphMol threadsTagCatch)
 
 rdkit_catch_test(rdmolOpsCatch catch_rdmol_ops.cpp
         LINK_LIBRARIES FileParsers SmilesParse GraphMol threadsTagCatch
