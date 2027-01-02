@@ -124,17 +124,19 @@ std::string join(const std::vector<unsigned int> &values) {
   return out.str();
 }
 
-//! ROMol's output order, which the writers store on the molecule.
-std::string v1Order(const ROMol &mol) {
+//! A writer's text, then the output order that it stored on an ROMol. Taking
+//! the text as an argument has the writer finish before the order is read.
+std::string withOrder(const std::string &text, const ROMol &mol) {
   std::vector<unsigned int> atoms;
   std::vector<unsigned int> bonds;
   mol.getPropIfPresent(common_properties::_smilesAtomOutputOrder, atoms);
   mol.getPropIfPresent(common_properties::_smilesBondOutputOrder, bonds);
-  return "|" + join(atoms) + "|" + join(bonds);
+  return text + "|" + join(atoms) + "|" + join(bonds);
 }
 
-std::string v2Order(const SmilesOutputOrder &order) {
-  return "|" + join(order.atoms) + "|" + join(order.bonds);
+//! A writer's text, then the output order that it gave for an RDMol.
+std::string withOrder(const std::string &text, const SmilesOutputOrder &order) {
+  return text + "|" + join(order.atoms) + "|" + join(order.bonds);
 }
 
 //! The function's result, or the text of the exception it throws. A failed
@@ -199,11 +201,11 @@ TEST_CASE("MolToSmiles matches ROMol") {
         RWMol mol(input);
         getRandomGenerator(42);
         const auto expected = resultOrError(
-            [&] { return MolToSmiles(mol, params) + v1Order(mol); });
+            [&] { return withOrder(MolToSmiles(mol, params), mol); });
         SmilesOutputOrder order;
         getRandomGenerator(42);
         const auto actual = resultOrError([&] {
-          return MolToSmiles(rdmol, params, &order) + v2Order(order);
+          return withOrder(MolToSmiles(rdmol, params, &order), order);
         });
         CHECK(actual == expected);
       }
@@ -258,15 +260,15 @@ TEST_CASE("MolFragmentToSmiles matches ROMol") {
         const auto *bondSyms = (variant & 2) ? &bondSymbols : nullptr;
         RWMol mol(input);
         const auto expected = resultOrError([&] {
-          return MolFragmentToSmiles(mol, params, atoms, bonds, atomSyms,
-                                     bondSyms) +
-                 v1Order(mol);
+          return withOrder(MolFragmentToSmiles(mol, params, atoms, bonds,
+                                               atomSyms, bondSyms),
+                           mol);
         });
         SmilesOutputOrder order;
         const auto actual = resultOrError([&] {
-          return MolFragmentToSmiles(rdmol, params, atoms, bonds, atomSyms,
-                                     bondSyms, &order) +
-                 v2Order(order);
+          return withOrder(MolFragmentToSmiles(rdmol, params, atoms, bonds,
+                                               atomSyms, bondSyms, &order),
+                           order);
         });
         CHECK(actual == expected);
       }
@@ -375,9 +377,9 @@ TEST_CASE("rootedAtAtom in each fragment") {
         params.rootedAtAtom = atomIdx;
         params.canonical = canonical;
         RWMol mol(*input);
-        const auto expected = MolToSmiles(mol, params) + v1Order(mol);
+        const auto expected = withOrder(MolToSmiles(mol, params), mol);
         SmilesOutputOrder order;
-        CHECK(MolToSmiles(rdmol, params, &order) + v2Order(order) == expected);
+        CHECK(withOrder(MolToSmiles(rdmol, params, &order), order) == expected);
       }
     }
   }
@@ -460,38 +462,6 @@ TEST_CASE("Writing leaves the input unchanged") {
   CHECK(MolToCXSmiles(toRWMol(rdmol)) == before);
   CHECK(rdmol.getPropList(true, true) == propsBefore);
   CHECK_FALSE(rdmol.getIsStereochemDone());
-}
-
-TEST_CASE("Query atoms and bonds raise") {
-  using Catch::Matchers::Message;
-  std::unique_ptr<RWMol> input(SmilesToMol("CCO"));
-  REQUIRE(input);
-  SECTION("atom") {
-    RDMol rdmol = toRDMol(*input);
-    auto query = std::make_unique<RDMol::QUERYATOM_QUERY>();
-    query->setDescription("AtomAtomicNum");
-    rdmol.setAtomQuery(1, std::move(query));
-    const auto message =
-        Message("RDMol's SMILES writer does not support query atoms");
-    CHECK_THROWS_MATCHES(MolToSmiles(rdmol), ValueErrorException, message);
-    CHECK_THROWS_MATCHES(MolFragmentToSmiles(rdmol, {}, {0, 1}),
-                         ValueErrorException, message);
-    CHECK_THROWS_MATCHES(MolToRandomSmilesVect(rdmol, 2), ValueErrorException,
-                         message);
-  }
-  SECTION("bond") {
-    RDMol rdmol = toRDMol(*input);
-    auto query = std::make_unique<RDMol::QUERYBOND_QUERY>();
-    query->setDescription("BondOrder");
-    rdmol.setBondQuery(0, std::move(query));
-    const auto message =
-        Message("RDMol's SMILES writer does not support query bonds");
-    CHECK_THROWS_MATCHES(MolToSmiles(rdmol), ValueErrorException, message);
-    CHECK_THROWS_MATCHES(MolFragmentToSmiles(rdmol, {}, {1, 2}),
-                         ValueErrorException, message);
-    CHECK_THROWS_MATCHES(MolToRandomSmilesVect(rdmol, 2), ValueErrorException,
-                         message);
-  }
 }
 
 TEST_CASE("Legacy stereo perception changes ROMol's output but not RDMol's") {

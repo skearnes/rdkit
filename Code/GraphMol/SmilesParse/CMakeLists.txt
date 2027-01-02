@@ -86,6 +86,9 @@ rdkit_catch_test(smartsTestCatch smarts_catch_tests.cpp LINK_LIBRARIES FileParse
 
 rdkit_catch_test(rdmolSmilesWriteCatch catch_rdmol_smiles_write.cpp
                  LINK_LIBRARIES SmilesParse threadsTagCatch SHARD_COUNT 4)
+rdkit_catch_test(rdmolSmartsWriteCatch catch_rdmol_smarts_write.cpp
+                 LINK_LIBRARIES SmilesParse FileParsers threadsTagCatch
+                 SHARD_COUNT 4)
 rdkit_catch_test(rdmolCXSmilesWriteCatch catch_rdmol_cxsmiles_write.cpp
                  LINK_LIBRARIES SmilesParse FileParsers Depictor threadsTagCatch
                  SHARD_COUNT 4)

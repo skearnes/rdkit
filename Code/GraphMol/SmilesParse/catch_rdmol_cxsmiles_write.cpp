@@ -41,13 +41,18 @@ namespace {
 
 using CX = SmilesWrite::CXSmilesFields;
 
-//! CXSMILES that together hold every extension the writer writes but joint
-//! ring atoms. CXSMILES with joint ring atoms, \c ~ bonds, or dummy atoms
-//! labeled star_e and the like parse to query atoms or bonds, which the writer
-//! rejects, so the inputs here have none.
+//! CXSMILES that together hold every extension the writer writes, and the
+//! labels, \c ~ bonds, and atom counts that parse to queries.
 const std::vector<std::string> &cxSmiles() {
   static const std::vector<std::string> smiles = {
       "C[C@H](F)Cl |a:1|",
+      "*CCCN* |$star_e;;;;;star_e$,Sg:n:4,1,2,3::hh|",
+      "*C* |$Q_e;;QH_p$|",
+      "*C* |$AH_p;;X_p$|",
+      "*C* |$XH_p;;M_p$|",
+      "*C[C@H](F)* |$MH_p;;;;$,&1:2|",
+      "C~C*",
+      "C1CC2CCC1CC2 |rb:0:2,3:*,u:1,s:4:2|",
       "C[C@H](F)Cl.C[C@@H](F)Br.CC.O |&1:1,o1:5|",
       "C[C@H](O)[C@H](F)[C@@H](C)F |o2:1,5,&1:3,SgD:4:atom_data:foo::::|",
       "C/C=C/C[C@H](O)[C@@H](C)F |a:6,o2:4,r,SgD:5:data_pt:4.5::::|",
@@ -185,17 +190,19 @@ std::string join(const std::vector<unsigned int> &values) {
   return out.str();
 }
 
-//! ROMol's output order, which MolFragmentToCXSmiles stores on the molecule.
-std::string v1Order(const ROMol &mol) {
+//! A writer's text, then the output order that it stored on an ROMol. Taking
+//! the text as an argument has the writer finish before the order is read.
+std::string withOrder(const std::string &text, const ROMol &mol) {
   std::vector<unsigned int> atoms;
   std::vector<unsigned int> bonds;
   mol.getPropIfPresent(common_properties::_smilesAtomOutputOrder, atoms);
   mol.getPropIfPresent(common_properties::_smilesBondOutputOrder, bonds);
-  return "|" + join(atoms) + "|" + join(bonds);
+  return text + "|" + join(atoms) + "|" + join(bonds);
 }
 
-std::string v2Order(const SmilesOutputOrder &order) {
-  return "|" + join(order.atoms) + "|" + join(order.bonds);
+//! A writer's text, then the output order that it gave for an RDMol.
+std::string withOrder(const std::string &text, const SmilesOutputOrder &order) {
+  return text + "|" + join(order.atoms) + "|" + join(order.bonds);
 }
 
 //! The function's result, or the text of the exception it throws. A failed
@@ -356,15 +363,15 @@ TEST_CASE("MolFragmentToCXSmiles matches ROMol") {
         const auto *bondSyms = (variant & 2) ? &bondSymbols : nullptr;
         RWMol mol(input);
         const auto expected = resultOrError([&] {
-          return MolFragmentToCXSmiles(mol, params, atoms, bonds, atomSyms,
-                                       bondSyms) +
-                 v1Order(mol);
+          return withOrder(MolFragmentToCXSmiles(mol, params, atoms, bonds,
+                                                 atomSyms, bondSyms),
+                           mol);
         });
         SmilesOutputOrder order;
         const auto actual = resultOrError([&] {
-          return MolFragmentToCXSmiles(rdmol, params, atoms, bonds, atomSyms,
-                                       bondSyms, &order) +
-                 v2Order(order);
+          return withOrder(MolFragmentToCXSmiles(rdmol, params, atoms, bonds,
+                                                 atomSyms, bondSyms, &order),
+                           order);
         });
         CHECK(actual == expected);
       }
@@ -471,33 +478,5 @@ TEST_CASE("Writing CXSMILES leaves the input unchanged") {
   for (std::uint32_t bondIdx = 0; bondIdx < rdmol.getNumBonds(); ++bondIdx) {
     CHECK(static_cast<int>(rdmol.getBond(bondIdx).getBondDir()) ==
           dirsBefore[bondIdx]);
-  }
-}
-
-TEST_CASE("Query atoms and bonds raise in the CXSMILES writer") {
-  using Catch::Matchers::Message;
-  std::unique_ptr<RWMol> input(SmilesToMol("CCO"));
-  REQUIRE(input);
-  SECTION("atom") {
-    RDMol rdmol = toRDMol(*input);
-    auto query = std::make_unique<RDMol::QUERYATOM_QUERY>();
-    query->setDescription("AtomAtomicNum");
-    rdmol.setAtomQuery(1, std::move(query));
-    const auto message =
-        Message("RDMol's SMILES writer does not support query atoms");
-    CHECK_THROWS_MATCHES(MolToCXSmiles(rdmol), ValueErrorException, message);
-    CHECK_THROWS_MATCHES(MolFragmentToCXSmiles(rdmol, {}, {0, 1}),
-                         ValueErrorException, message);
-  }
-  SECTION("bond") {
-    RDMol rdmol = toRDMol(*input);
-    auto query = std::make_unique<RDMol::QUERYBOND_QUERY>();
-    query->setDescription("BondOrder");
-    rdmol.setBondQuery(0, std::move(query));
-    const auto message =
-        Message("RDMol's SMILES writer does not support query bonds");
-    CHECK_THROWS_MATCHES(MolToCXSmiles(rdmol), ValueErrorException, message);
-    CHECK_THROWS_MATCHES(MolFragmentToCXSmiles(rdmol, {}, {1, 2}),
-                         ValueErrorException, message);
   }
 }
