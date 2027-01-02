@@ -304,6 +304,20 @@ RDKIT_GRAPHMOL_EXPORT double getIdealAngleBetweenLigands(const Atom *center,
                                                          const Atom *lig1,
                                                          const Atom *lig2);
 
+//! \name The functions above for the handles of a const molecule
+//! @{
+template <class Mol>
+Shared::AtomHandle<Mol> getChiralAcrossAtom(Shared::AtomHandle<Mol> center,
+                                            Shared::AtomHandle<Mol> qry);
+template <class Mol>
+Shared::AtomHandle<Mol> getTrigonalBipyramidalAxialAtom(
+    Shared::AtomHandle<Mol> center, int which = 0);
+template <class Mol>
+double getIdealAngleBetweenLigands(Shared::AtomHandle<Mol> center,
+                                   Shared::AtomHandle<Mol> lig1,
+                                   Shared::AtomHandle<Mol> lig2);
+//! @}
+
 RDKIT_GRAPHMOL_EXPORT unsigned int getMaxNbors(const Atom::ChiralType tag);
 
 //

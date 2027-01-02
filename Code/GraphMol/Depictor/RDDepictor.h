@@ -18,8 +18,9 @@
 #include <boost/smart_ptr.hpp>
 
 namespace RDKit {
+class RDMol;
 class ROMol;
-}
+}  // namespace RDKit
 
 namespace RDDepict {
 
@@ -107,6 +108,10 @@ struct RDKIT_DEPICTOR_EXPORT Compute2DCoordParameters {
 */
 RDKIT_DEPICTOR_EXPORT unsigned int compute2DCoords(
     RDKit::ROMol &mol, const Compute2DCoordParameters &params);
+//! An RDMol's coordinates never come from CoordGen, so preferCoordGen and
+//! Compute2DCoordParameters::forceRDKit have no effect.
+RDKIT_DEPICTOR_EXPORT unsigned int compute2DCoords(
+    RDKit::RDMol &mol, const Compute2DCoordParameters &params);
 
 //! \brief Generate 2D coordinates (a depiction) for a molecule
 /*!
@@ -147,6 +152,13 @@ RDKIT_DEPICTOR_EXPORT unsigned int compute2DCoords(
 */
 RDKIT_DEPICTOR_EXPORT unsigned int compute2DCoords(
     RDKit::ROMol &mol, const RDGeom::INT_POINT2D_MAP *coordMap = nullptr,
+    bool canonOrient = false, bool clearConfs = true,
+    unsigned int nFlipsPerSample = 0, unsigned int nSamples = 0,
+    int sampleSeed = 0, bool permuteDeg4Nodes = false, bool forceRDKit = false,
+    bool useRingTemplates = false);
+//! For an RDMol, \c forceRDKit has no effect.
+RDKIT_DEPICTOR_EXPORT unsigned int compute2DCoords(
+    RDKit::RDMol &mol, const RDGeom::INT_POINT2D_MAP *coordMap = nullptr,
     bool canonOrient = false, bool clearConfs = true,
     unsigned int nFlipsPerSample = 0, unsigned int nSamples = 0,
     int sampleSeed = 0, bool permuteDeg4Nodes = false, bool forceRDKit = false,
@@ -206,6 +218,13 @@ RDKIT_DEPICTOR_EXPORT unsigned int compute2DCoords(
 */
 RDKIT_DEPICTOR_EXPORT unsigned int compute2DCoordsMimicDistMat(
     RDKit::ROMol &mol, const DOUBLE_SMART_PTR *dmat = nullptr,
+    bool canonOrient = true, bool clearConfs = true, double weightDistMat = 0.5,
+    unsigned int nFlipsPerSample = 3, unsigned int nSamples = 100,
+    int sampleSeed = 25, bool permuteDeg4Nodes = true, bool forceRDKit = false);
+//! Changes only the RDMol's conformers: an ROMol also gets the rings and
+//! stereochemistry found on the way.
+RDKIT_DEPICTOR_EXPORT unsigned int compute2DCoordsMimicDistMat(
+    RDKit::RDMol &mol, const DOUBLE_SMART_PTR *dmat = nullptr,
     bool canonOrient = true, bool clearConfs = true, double weightDistMat = 0.5,
     unsigned int nFlipsPerSample = 3, unsigned int nSamples = 100,
     int sampleSeed = 25, bool permuteDeg4Nodes = true, bool forceRDKit = false);

@@ -26,6 +26,13 @@
 #include <queue>
 #include <vector>
 
+namespace RDKit::Shared {
+template <class Mol>
+class AtomHandle;
+template <class Mol>
+class MolHandle;
+}  // namespace RDKit::Shared
+
 namespace RDDepict {
 
 RDKIT_DEPICTOR_EXPORT extern double BOND_LEN;
@@ -410,6 +417,35 @@ RDKIT_DEPICTOR_EXPORT INT_PAIR_VECT findBondsPairsToPermuteDeg4(
   \return a 64-bit integer representing the atom's rank
 */
 RDKIT_DEPICTOR_EXPORT std::uint64_t getAtomDepictRank(const RDKit::Atom *at);
+
+//! \name The functions above for the handles of a const molecule
+//! @{
+template <class Mol>
+std::uint64_t getAtomDepictRank(RDKit::Shared::AtomHandle<Mol> at);
+template <class Mol>
+RDKit::INT_VECT setNbrOrder(unsigned int aid, const RDKit::INT_VECT &nbrs,
+                            RDKit::Shared::MolHandle<Mol> mol);
+template <class Mol>
+int pickFirstRingToEmbed(RDKit::Shared::MolHandle<Mol> mol,
+                         const RDKit::VECT_INT_VECT &fusedRings);
+template <class Mol>
+RDKit::VECT_INT_VECT findCoreRings(const RDKit::VECT_INT_VECT &fusedRings,
+                                   RDKit::INT_VECT &coreRingsIds,
+                                   RDKit::Shared::MolHandle<Mol> mol);
+template <class Mol>
+RDKit::INT_VECT getAllRotatableBonds(RDKit::Shared::MolHandle<Mol> mol);
+template <class Mol>
+RDKit::INT_VECT getRotatableBonds(RDKit::Shared::MolHandle<Mol> mol,
+                                  unsigned int aid1, unsigned int aid2);
+template <class Mol>
+bool isSpiroCenter(unsigned int aid, RDKit::Shared::MolHandle<Mol> mol);
+template <class Mol>
+void getNbrAtomAndBondIds(unsigned int aid, RDKit::Shared::MolHandle<Mol> mol,
+                          RDKit::INT_VECT &aids, RDKit::INT_VECT &bids);
+template <class Mol, class T>
+T rankAtomsByRank(RDKit::Shared::MolHandle<Mol> mol, const T &commAtms,
+                  bool ascending = true);
+//! @}
 
 RDKIT_DEPICTOR_EXPORT bool hasTerminalRGroupOrQueryHydrogen(
     const RDKit::ROMol &query);

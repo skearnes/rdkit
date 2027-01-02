@@ -18,9 +18,19 @@
 #include <boost/smart_ptr.hpp>
 #include <boost/dynamic_bitset.hpp>
 
+#include <concepts>
+#include <vector>
+
 namespace RDKit {
+class RDMol;
 class ROMol;
 class Bond;
+namespace Shared {
+template <class Mol>
+class BondHandle;
+template <class Mol>
+class MolHandle;
+}  // namespace Shared
 }  // namespace RDKit
 
 namespace RDDepict {
@@ -148,15 +158,20 @@ typedef INT_EATOM_MAP::const_iterator INT_EATOM_MAP_CI;
   - or by adding other embedded fragment
   - so at the end of the process  the whole molecule end up being one these
     embedded frag objects
+
+  Mol is ROMol, whose fragments EmbeddedFrag names, or RDMol.
 */
-class RDKIT_DEPICTOR_EXPORT EmbeddedFrag {
+template <class Mol>
+class EmbeddedFragOf {
+  using EmbeddedFrag = EmbeddedFragOf;
+
   // REVIEW: think about moving member functions up to global level and just
   // using
   // this class as a container
 
  public:
   //! Default constructor
-  EmbeddedFrag() {
+  EmbeddedFragOf() {
     d_eatoms.clear();
     d_attachPts.clear();
   }
@@ -165,7 +180,7 @@ class RDKIT_DEPICTOR_EXPORT EmbeddedFrag {
   /*!
     A single Embedded Atom with this atom ID is added and placed at the origin
   */
-  EmbeddedFrag(unsigned int aid, const RDKit::ROMol *mol);
+  EmbeddedFragOf(unsigned int aid, const Mol *mol);
 
   //! Constructor when the coordinates have been specified for a set of atoms
   /*!
@@ -180,8 +195,7 @@ class RDKIT_DEPICTOR_EXPORT EmbeddedFrag {
        this again depends on  atoms properly so that new neighbors can be added
        to them
   */
-  EmbeddedFrag(const RDKit::ROMol *mol,
-               const RDGeom::INT_POINT2D_MAP &coordMap);
+  EmbeddedFragOf(const Mol *mol, const RDGeom::INT_POINT2D_MAP &coordMap);
 
   //! Initializer from a set of fused rings
   /*!
@@ -191,8 +205,8 @@ class RDKIT_DEPICTOR_EXPORT EmbeddedFrag {
     \param useRingTemplates whether to use ring system templates for generating
       initial coordinates
   */
-  EmbeddedFrag(const RDKit::ROMol *mol, const RDKit::VECT_INT_VECT &fusedRings,
-               bool useRingTemplates);
+  EmbeddedFragOf(const Mol *mol, const RDKit::VECT_INT_VECT &fusedRings,
+                 bool useRingTemplates);
 
   //! Initializer for a cis/trans system using the double bond
   /*!
@@ -200,7 +214,9 @@ class RDKIT_DEPICTOR_EXPORT EmbeddedFrag {
     \param dblBond   the double bond that is involved in the cis/trans
     configuration
   */
-  explicit EmbeddedFrag(const RDKit::Bond *dblBond);
+  explicit EmbeddedFragOf(RDKit::Shared::BondHandle<const Mol> dblBond);
+  explicit EmbeddedFragOf(const RDKit::Bond *dblBond)
+    requires std::same_as<Mol, RDKit::ROMol>;
 
   //! Expand this embedded system by adding neighboring atoms or other embedded
   /// systems
@@ -264,7 +280,7 @@ class RDKIT_DEPICTOR_EXPORT EmbeddedFrag {
   bool isDone() { return d_done; }
 
   //! Get the molecule that this embedded fragment belongs to
-  const RDKit::ROMol *getMol() const { return dp_mol; }
+  const Mol *getMol() const { return dp_mol; }
 
   //! Find the common atom ids between this fragment and a second one
   RDKit::INT_VECT findCommonAtoms(const EmbeddedFrag &efrag2);
@@ -611,8 +627,17 @@ class RDKIT_DEPICTOR_EXPORT EmbeddedFrag {
   RDKit::INT_LIST d_attachPts;
 
   // pointer to the owning molecule
-  const RDKit::ROMol *dp_mol = nullptr;
+  const Mol *dp_mol = nullptr;
+
+  RDKit::Shared::MolHandle<const Mol> molecule() const;
+
+  //! MolOps::getDistanceMat of the molecule
+  const double *getDistances();
+  //! The distances, once computed, for an RDMol. An ROMol stores its own.
+  std::vector<double> d_distances;
 };
+
+using EmbeddedFrag = EmbeddedFragOf<RDKit::ROMol>;
 }  // namespace RDDepict
 
 #endif

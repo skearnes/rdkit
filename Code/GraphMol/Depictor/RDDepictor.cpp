@@ -21,7 +21,9 @@
 #include <GraphMol/Conformer.h>
 #include <GraphMol/Chirality.h>
 #include <cmath>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/MolOps.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/Rings.h>
 #include <GraphMol/QueryAtom.h>
 #include <Geometry/point.h>
@@ -36,6 +38,8 @@
 #include <limits>
 
 namespace RDDepict {
+using RDKit::Shared::AtomHandle;
+using RDKit::Shared::MolHandle;
 
 bool preferCoordGen = false;
 
@@ -44,10 +48,11 @@ namespace DepictorLocal {
 constexpr auto ISQRT2 = 0.707107;
 constexpr auto SQRT3_2 = 0.866025;
 
-std::vector<const RDKit::Atom *> getRankedAtomNeighbors(
-    const RDKit::ROMol &mol, const RDKit::Atom *atom,
+template <class Mol>
+std::vector<AtomHandle<Mol>> getRankedAtomNeighbors(
+    MolHandle<Mol> mol, AtomHandle<Mol> atom,
     const std::vector<std::uint64_t> &atomRanks) {
-  std::vector<const RDKit::Atom *> nbrs;
+  std::vector<AtomHandle<Mol>> nbrs;
   for (auto nbr : mol.atomNeighbors(atom)) {
     nbrs.push_back(nbr);
   }
@@ -58,8 +63,9 @@ std::vector<const RDKit::Atom *> getRankedAtomNeighbors(
   return nbrs;
 }
 
-void embedSquarePlanar(const RDKit::ROMol &mol, const RDKit::Atom *atom,
-                       std::list<EmbeddedFrag> &efrags,
+template <class Mol>
+void embedSquarePlanar(MolHandle<const Mol> mol, AtomHandle<const Mol> atom,
+                       std::list<EmbeddedFragOf<Mol>> &efrags,
                        const std::vector<std::uint64_t> &atomRanks) {
   static const RDGeom::Point2D idealPoints[] = {
       RDGeom::Point2D(ISQRT2 * BOND_LEN, ISQRT2 * BOND_LEN),
@@ -93,11 +99,12 @@ void embedSquarePlanar(const RDKit::ROMol &mol, const RDKit::Atom *atom,
       }
     }
   }
-  efrags.emplace_back(&mol, coordMap);
+  efrags.emplace_back(&mol.mol(), coordMap);
 }
 
-void embedTBP(const RDKit::ROMol &mol, const RDKit::Atom *atom,
-              std::list<EmbeddedFrag> &efrags,
+template <class Mol>
+void embedTBP(MolHandle<const Mol> mol, AtomHandle<const Mol> atom,
+              std::list<EmbeddedFragOf<Mol>> &efrags,
               const std::vector<std::uint64_t> &atomRanks) {
   static const RDGeom::Point2D idealPoints[] = {
       RDGeom::Point2D(0, BOND_LEN),                        // axial
@@ -115,9 +122,8 @@ void embedTBP(const RDKit::ROMol &mol, const RDKit::Atom *atom,
   auto nbrs = getRankedAtomNeighbors(mol, atom, atomRanks);
   RDGeom::INT_POINT2D_MAP coordMap;
   coordMap[atom->getIdx()] = RDGeom::Point2D(0., 0.);
-  const RDKit::Atom *axial1 =
-      RDKit::Chirality::getTrigonalBipyramidalAxialAtom(atom);
-  const RDKit::Atom *axial2 =
+  const auto axial1 = RDKit::Chirality::getTrigonalBipyramidalAxialAtom(atom);
+  const auto axial2 =
       RDKit::Chirality::getTrigonalBipyramidalAxialAtom(atom, -1);
   if (axial1) {
     coordMap[axial1->getIdx()] = idealPoints[0];
@@ -131,11 +137,12 @@ void embedTBP(const RDKit::ROMol &mol, const RDKit::Atom *atom,
       coordMap[nbr->getIdx()] = idealPoints[whichEq++];
     }
   }
-  efrags.emplace_back(&mol, coordMap);
+  efrags.emplace_back(&mol.mol(), coordMap);
 }
 
-void embedOctahedral(const RDKit::ROMol &mol, const RDKit::Atom *atom,
-                     std::list<EmbeddedFrag> &efrags,
+template <class Mol>
+void embedOctahedral(MolHandle<const Mol> mol, AtomHandle<const Mol> atom,
+                     std::list<EmbeddedFragOf<Mol>> &efrags,
                      const std::vector<std::uint64_t> &atomRanks) {
   static const RDGeom::Point2D idealPoints[] = {
       RDGeom::Point2D(0, BOND_LEN),                         // axial
@@ -152,8 +159,8 @@ void embedOctahedral(const RDKit::ROMol &mol, const RDKit::Atom *atom,
   auto nbrs = getRankedAtomNeighbors(mol, atom, atomRanks);
   RDGeom::INT_POINT2D_MAP coordMap;
   coordMap[atom->getIdx()] = RDGeom::Point2D(0., 0.);
-  const RDKit::Atom *axial1 = nullptr;
-  const RDKit::Atom *axial2 = nullptr;
+  AtomHandle<const Mol> axial1;
+  AtomHandle<const Mol> axial2;
   for (auto i = 0u; i < nbrs.size(); ++i) {
     bool all90 = true;
     for (auto j = i + 1; j < nbrs.size(); ++j) {
@@ -183,8 +190,8 @@ void embedOctahedral(const RDKit::ROMol &mol, const RDKit::Atom *atom,
   if (axial2) {
     coordMap[axial2->getIdx()] = idealPoints[1];
   }
-  const RDKit::Atom *refEqAtom1 = nullptr;
-  const RDKit::Atom *refEqAtom2 = nullptr;
+  AtomHandle<const Mol> refEqAtom1;
+  AtomHandle<const Mol> refEqAtom2;
   for (const auto nbr : nbrs) {
     if (nbr != axial1 && nbr != axial2) {
       if (!refEqAtom1) {
@@ -208,11 +215,12 @@ void embedOctahedral(const RDKit::ROMol &mol, const RDKit::Atom *atom,
       }
     }
   }
-  efrags.emplace_back(&mol, coordMap);
+  efrags.emplace_back(&mol.mol(), coordMap);
 }
 
-void embedNontetrahedralStereo(const RDKit::ROMol &mol,
-                               std::list<EmbeddedFrag> &efrags,
+template <class Mol>
+void embedNontetrahedralStereo(MolHandle<const Mol> mol,
+                               std::list<EmbeddedFragOf<Mol>> &efrags,
                                const std::vector<std::uint64_t> &atomRanks) {
   boost::dynamic_bitset<> consider(mol.getNumAtoms());
   for (const auto atm : mol.atoms()) {
@@ -244,9 +252,9 @@ void embedNontetrahedralStereo(const RDKit::ROMol &mol,
 }
 
 // arings: indices of atoms in rings
-void embedFusedSystems(const RDKit::ROMol &mol,
-                       const RDKit::VECT_INT_VECT &arings,
-                       std::list<EmbeddedFrag> &efrags,
+template <class Mol>
+void embedFusedSystems(const Mol &mol, const RDKit::VECT_INT_VECT &arings,
+                       std::list<EmbeddedFragOf<Mol>> &efrags,
                        const RDGeom::INT_POINT2D_MAP *coordMap,
                        bool useRingTemplates) {
   // embed all ring and fused ring systems
@@ -271,14 +279,15 @@ void embedFusedSystems(const RDKit::ROMol &mol,
       }
       allowRingTemplates = (coordMapAtoms.count() < 2);
     }
-    EmbeddedFrag efrag(&mol, frings, allowRingTemplates);
+    EmbeddedFragOf<Mol> efrag(&mol, frings, allowRingTemplates);
     efrag.setupNewNeighs();
     efrags.push_back(efrag);
   }
 }
 
-void embedCisTransSystems(const RDKit::ROMol &mol,
-                          std::list<EmbeddedFrag> &efrags) {
+template <class Mol>
+void embedCisTransSystems(MolHandle<const Mol> mol,
+                          std::list<EmbeddedFragOf<Mol>> &efrags) {
   for (auto bond : mol.bonds()) {
     // check if this bond is in a cis/trans double bond
     // and it is not a ring bond
@@ -293,15 +302,16 @@ void embedCisTransSystems(const RDKit::ROMol &mol,
             << std::endl;
         continue;
       }
-      EmbeddedFrag efrag(bond);
+      EmbeddedFragOf<Mol> efrag(bond);
       efrag.setupNewNeighs();
       efrags.push_back(efrag);
     }
   }
 }
 
-RDKit::INT_LIST getNonEmbeddedAtoms(const RDKit::ROMol &mol,
-                                    const std::list<EmbeddedFrag> &efrags) {
+template <class Mol>
+RDKit::INT_LIST getNonEmbeddedAtoms(
+    const Mol &mol, const std::list<EmbeddedFragOf<Mol>> &efrags) {
   RDKit::INT_LIST res;
   boost::dynamic_bitset<> done(mol.getNumAtoms());
   for (const auto &efrag : efrags) {
@@ -321,9 +331,10 @@ RDKit::INT_LIST getNonEmbeddedAtoms(const RDKit::ROMol &mol,
 // find the largest fragments that is not done yet (
 //  i.e. merged with the master fragments)
 // if do not find anything we return efrags.end()
-std::list<EmbeddedFrag>::iterator _findLargestFrag(
-    std::list<EmbeddedFrag> &efrags) {
-  std::list<EmbeddedFrag>::iterator mfri;
+template <class Mol>
+typename std::list<EmbeddedFragOf<Mol>>::iterator _findLargestFrag(
+    std::list<EmbeddedFragOf<Mol>> &efrags) {
+  typename std::list<EmbeddedFragOf<Mol>>::iterator mfri;
   int msiz = 0;
   for (auto efri = efrags.begin(); efri != efrags.end(); ++efri) {
     if ((!efri->isDone()) && (efri->Size() > msiz)) {
@@ -337,7 +348,8 @@ std::list<EmbeddedFrag>::iterator _findLargestFrag(
   return mfri;
 }
 
-void _shiftCoords(std::list<EmbeddedFrag> &efrags) {
+template <class Mol>
+void _shiftCoords(std::list<EmbeddedFragOf<Mol>> &efrags) {
   // shift the coordinates if there are multiple fragments
   // so that the fragments do not overlap each other
   if (efrags.empty()) {
@@ -390,14 +402,15 @@ struct ThetaBin {
 };
 }  // namespace DepictorLocal
 
-void computeInitialCoords(RDKit::ROMol &mol,
-                          const RDGeom::INT_POINT2D_MAP *coordMap,
-                          std::list<EmbeddedFrag> &efrags,
+template <class Mol>
+void computeInitialCoords(Mol &mol, const RDGeom::INT_POINT2D_MAP *coordMap,
+                          std::list<EmbeddedFragOf<Mol>> &efrags,
                           bool useRingTemplates) {
+  const MolHandle molecule(std::as_const(mol));
   std::vector<std::uint64_t> atomRanks;
   atomRanks.resize(mol.getNumAtoms());
   for (auto i = 0u; i < mol.getNumAtoms(); ++i) {
-    atomRanks[i] = getAtomDepictRank(mol.getAtomWithIdx(i));
+    atomRanks[i] = getAtomDepictRank(molecule.getAtomWithIdx(i));
   }
   RDKit::VECT_INT_VECT arings;
 
@@ -414,7 +427,7 @@ void computeInitialCoords(RDKit::ROMol &mol,
   bool preSpec = false;
   // first embed any atoms for which the coordinates have been specified.
   if ((coordMap) && (coordMap->size() > 1)) {
-    EmbeddedFrag efrag(&mol, *coordMap);
+    EmbeddedFragOf<Mol> efrag(&mol, *coordMap);
     // add this to the list of embedded fragments
     efrags.push_back(efrag);
     preSpec = true;
@@ -427,14 +440,14 @@ void computeInitialCoords(RDKit::ROMol &mol,
   }
 
   // do non-tetrahedral stereo
-  DepictorLocal::embedNontetrahedralStereo(mol, efrags, atomRanks);
+  DepictorLocal::embedNontetrahedralStereo(molecule, efrags, atomRanks);
 
   // deal with any cis/trans systems
-  DepictorLocal::embedCisTransSystems(mol, efrags);
+  DepictorLocal::embedCisTransSystems(molecule, efrags);
   // now get the atoms that are not yet embedded in either a cis/trans system
   // or a ring system (or simply the first atom)
   auto nratms = DepictorLocal::getNonEmbeddedAtoms(mol, efrags);
-  std::list<EmbeddedFrag>::iterator mri;
+  typename std::list<EmbeddedFragOf<Mol>>::iterator mri;
   if (preSpec) {
     // if the user specified coordinates on some of the atoms use that as
     // as the starting fragment and it should be at the beginning of the vector
@@ -462,7 +475,7 @@ void computeInitialCoords(RDKit::ROMol &mol,
           mnri = nri;
         }
       }
-      EmbeddedFrag efrag((*mnri), &mol);
+      EmbeddedFragOf<Mol> efrag((*mnri), &mol);
       nratms.erase(mnri);
       efrags.push_back(efrag);
       mri = efrags.end();
@@ -476,31 +489,30 @@ void computeInitialCoords(RDKit::ROMol &mol,
   // the molecule
 }
 
-unsigned int copyCoordinate(RDKit::ROMol &mol, std::list<EmbeddedFrag> &efrags,
+template <class Mol>
+unsigned int copyCoordinate(MolHandle<Mol> mol,
+                            std::list<EmbeddedFragOf<Mol>> &efrags,
                             bool clearConfs) {
-  // create a conformation to store the coordinates and add it to the molecule
-  auto *conf = new RDKit::Conformer(mol.getNumAtoms());
-  conf->set3D(false);
-  std::list<EmbeddedFrag>::iterator eri;
+  unsigned int confId = 0;
+  if (clearConfs) {
+    // clear all the conformation on the molecules and assign conf ID 0 to this
+    // conformation
+    mol.clearConformers();
+  } else {
+    // use the ID after the largest one on the molecule
+    for (auto conf = mol.beginConformers(); conf != mol.endConformers();
+         ++conf) {
+      confId = std::max(confId, (*conf)->getId() + 1);
+    }
+  }
+  // add a conformation to the molecule to store the coordinates
+  const auto conf = mol.addConformer(confId, false);
   for (const auto &efrag : efrags) {
     for (const auto &eai : efrag.GetEmbeddedAtoms()) {
       const auto &cr = eai.second.loc;
       RDGeom::Point3D fcr(cr.x, cr.y, 0.0);
       conf->setAtomPos(eai.first, fcr);
     }
-  }
-  unsigned int confId = 0;
-  if (clearConfs) {
-    // clear all the conformation on the molecules and assign conf ID 0 to this
-    // conformation
-    mol.clearConformers();
-    conf->setId(confId);
-    // conf ID has already been set in this case to 0 - not other
-    // confs on the molecule at this point
-    mol.addConformer(conf);
-  } else {
-    // let add conf assign a conformation ID for the conformation
-    confId = mol.addConformer(conf, true);
   }
   return confId;
 }
@@ -527,13 +539,13 @@ void loadDefaultRingSystemTemplates() {
   coordinate_templates.loadDefaultTemplates();
 }
 
-unsigned int compute2DCoords(RDKit::ROMol &mol,
-                             const RDGeom::INT_POINT2D_MAP *coordMap,
-                             bool canonOrient, bool clearConfs,
-                             unsigned int nFlipsPerSample,
-                             unsigned int nSamples, int sampleSeed,
-                             bool permuteDeg4Nodes, bool forceRDKit,
-                             bool useRingTemplates) {
+namespace {
+Compute2DCoordParameters makeParams(const RDGeom::INT_POINT2D_MAP *coordMap,
+                                    bool canonOrient, bool clearConfs,
+                                    unsigned int nFlipsPerSample,
+                                    unsigned int nSamples, int sampleSeed,
+                                    bool permuteDeg4Nodes, bool forceRDKit,
+                                    bool useRingTemplates) {
   Compute2DCoordParameters params;
   params.coordMap = coordMap;
   params.canonOrient = canonOrient;
@@ -544,7 +556,34 @@ unsigned int compute2DCoords(RDKit::ROMol &mol,
   params.permuteDeg4Nodes = permuteDeg4Nodes;
   params.forceRDKit = forceRDKit;
   params.useRingTemplates = useRingTemplates;
-  return compute2DCoords(mol, params);
+  return params;
+}
+}  // namespace
+
+unsigned int compute2DCoords(RDKit::ROMol &mol,
+                             const RDGeom::INT_POINT2D_MAP *coordMap,
+                             bool canonOrient, bool clearConfs,
+                             unsigned int nFlipsPerSample,
+                             unsigned int nSamples, int sampleSeed,
+                             bool permuteDeg4Nodes, bool forceRDKit,
+                             bool useRingTemplates) {
+  return compute2DCoords(
+      mol,
+      makeParams(coordMap, canonOrient, clearConfs, nFlipsPerSample, nSamples,
+                 sampleSeed, permuteDeg4Nodes, forceRDKit, useRingTemplates));
+}
+
+unsigned int compute2DCoords(RDKit::RDMol &mol,
+                             const RDGeom::INT_POINT2D_MAP *coordMap,
+                             bool canonOrient, bool clearConfs,
+                             unsigned int nFlipsPerSample,
+                             unsigned int nSamples, int sampleSeed,
+                             bool permuteDeg4Nodes, bool forceRDKit,
+                             bool useRingTemplates) {
+  return compute2DCoords(
+      mol,
+      makeParams(coordMap, canonOrient, clearConfs, nFlipsPerSample, nSamples,
+                 sampleSeed, permuteDeg4Nodes, forceRDKit, useRingTemplates));
 }
 
 //
@@ -560,26 +599,13 @@ unsigned int compute2DCoords(RDKit::ROMol &mol,
 //      3) add all atoms just merged/embedded to unfinished atom list
 //
 //
-unsigned int compute2DCoords(RDKit::ROMol &mol,
-                             const Compute2DCoordParameters &params) {
-  if (mol.needsUpdatePropertyCache()) {
-    mol.updatePropertyCache(false);
-  }
-#ifdef RDK_BUILD_COORDGEN_SUPPORT
-  // default to use CoordGen if we have it installed
-  if (!params.forceRDKit && preferCoordGen) {
-    RDKit::CoordGen::CoordGenParams coordgen_params;
-    if (params.coordMap) {
-      coordgen_params.coordMap = *params.coordMap;
-    }
-    auto cid = RDKit::CoordGen::addCoords(mol, &coordgen_params);
-    return cid;
-  };
-#endif
-
-  RDKit::ROMol cp(mol);
+namespace {
+template <class Mol>
+unsigned int compute2DCoordsImpl(Mol &mol,
+                                 const Compute2DCoordParameters &params) {
+  Mol cp(mol);
   // storage for pieces of a molecule/s that are embedded in 2D
-  std::list<EmbeddedFrag> efrags;
+  std::list<EmbeddedFragOf<Mol>> efrags;
   computeInitialCoords(cp, params.coordMap, efrags, params.useRingTemplates);
 
 #if 1
@@ -619,26 +645,88 @@ unsigned int compute2DCoords(RDKit::ROMol &mol,
   DepictorLocal::_shiftCoords(efrags);
 #endif
   // create a conformation on the molecule and copy the coordinates
-  auto cid = copyCoordinate(mol, efrags, params.clearConfs);
+  const MolHandle molecule(mol);
+  auto cid = copyCoordinate(molecule, efrags, params.clearConfs);
 
   // special case for a single-atom coordMap template
   if ((params.coordMap) && (params.coordMap->size() == 1)) {
-    auto &conf = mol.getConformer(cid);
+    const auto conf = molecule.editableConformer(cid);
     auto cRef = params.coordMap->begin();
-    const auto &confPos = conf.getAtomPos(cRef->first);
+    const auto confPos = conf->getAtomPos(cRef->first);
     auto refPos = cRef->second;
     refPos.x -= confPos.x;
     refPos.y -= confPos.y;
-    for (auto i = 0u; i < conf.getNumAtoms(); ++i) {
-      auto confPos = conf.getAtomPos(i);
+    for (auto i = 0u; i < mol.getNumAtoms(); ++i) {
+      RDGeom::Point3D confPos = conf->getAtomPos(i);
       confPos.x += refPos.x;
       confPos.y += refPos.y;
-      conf.setAtomPos(i, confPos);
+      conf->setAtomPos(i, confPos);
     }
   }
 
   return cid;
 }
+}  // namespace
+
+unsigned int compute2DCoords(RDKit::ROMol &mol,
+                             const Compute2DCoordParameters &params) {
+  if (mol.needsUpdatePropertyCache()) {
+    mol.updatePropertyCache(false);
+  }
+#ifdef RDK_BUILD_COORDGEN_SUPPORT
+  // default to use CoordGen if we have it installed
+  if (!params.forceRDKit && preferCoordGen) {
+    RDKit::CoordGen::CoordGenParams coordgen_params;
+    if (params.coordMap) {
+      coordgen_params.coordMap = *params.coordMap;
+    }
+    auto cid = RDKit::CoordGen::addCoords(mol, &coordgen_params);
+    return cid;
+  };
+#endif
+
+  return compute2DCoordsImpl(mol, params);
+}
+
+unsigned int compute2DCoords(RDKit::RDMol &mol,
+                             const Compute2DCoordParameters &params) {
+  if (mol.needsUpdatePropertyCache()) {
+    mol.updatePropertyCache(false);
+  }
+  return compute2DCoordsImpl(mol, params);
+}
+
+namespace {
+// Finds rings and perceives stereo on workingMol, and adds the conformer to
+// mol.
+template <class Mol>
+unsigned int compute2DCoordsMimicDistMatImpl(
+    Mol &mol, Mol &workingMol, const DOUBLE_SMART_PTR *dmat, bool canonOrient,
+    bool clearConfs, double weightDistMat, unsigned int nFlipsPerSample,
+    unsigned int nSamples, int sampleSeed, bool permuteDeg4Nodes) {
+  // storage for pieces of a molecule/s that are embedded in 2D
+  std::list<EmbeddedFragOf<Mol>> efrags;
+  computeInitialCoords(workingMol, nullptr, efrags, false);
+
+  // now perform random flips of rotatable bonds so that we can sample the space
+  // and try to mimic the distances in dmat
+  for (auto &eri : efrags) {
+    eri.randomSampleFlipsAndPermutations(nFlipsPerSample, nSamples, sampleSeed,
+                                         dmat, weightDistMat, permuteDeg4Nodes);
+  }
+  if (canonOrient && efrags.size()) {
+    // canonicalize the orientation of the fragment so that the
+    // longest axes fall along the x-axis etc.
+    for (auto &eri : efrags) {
+      eri.canonicalizeOrientation();
+    }
+  }
+
+  DepictorLocal::_shiftCoords(efrags);
+  // create a conformation on the molecule and copy the coordinates
+  return copyCoordinate(MolHandle(mol), efrags, clearConfs);
+}
+}  // namespace
 
 //! \brief Compute the 2D coordinates such that the interatom distances
 //!        mimic those in a distance matrix
@@ -686,28 +774,19 @@ unsigned int compute2DCoordsMimicDistMat(
     RDKit::ROMol &mol, const DOUBLE_SMART_PTR *dmat, bool canonOrient,
     bool clearConfs, double weightDistMat, unsigned int nFlipsPerSample,
     unsigned int nSamples, int sampleSeed, bool permuteDeg4Nodes, bool) {
-  // storage for pieces of a molecule/s that are embedded in 2D
-  std::list<EmbeddedFrag> efrags;
-  computeInitialCoords(mol, nullptr, efrags, false);
+  return compute2DCoordsMimicDistMatImpl(
+      mol, mol, dmat, canonOrient, clearConfs, weightDistMat, nFlipsPerSample,
+      nSamples, sampleSeed, permuteDeg4Nodes);
+}
 
-  // now perform random flips of rotatable bonds so that we can sample the space
-  // and try to mimic the distances in dmat
-  std::list<EmbeddedFrag>::iterator eri;
-  for (auto &eri : efrags) {
-    eri.randomSampleFlipsAndPermutations(nFlipsPerSample, nSamples, sampleSeed,
-                                         dmat, weightDistMat, permuteDeg4Nodes);
-  }
-  if (canonOrient && efrags.size()) {
-    // canonicalize the orientation of the fragment so that the
-    // longest axes fall along the x-axis etc.
-    for (auto &eri : efrags) {
-      eri.canonicalizeOrientation();
-    }
-  }
-
-  DepictorLocal::_shiftCoords(efrags);
-  // create a conformation on the molecule and copy the coordinates
-  return copyCoordinate(mol, efrags, clearConfs);
+unsigned int compute2DCoordsMimicDistMat(
+    RDKit::RDMol &mol, const DOUBLE_SMART_PTR *dmat, bool canonOrient,
+    bool clearConfs, double weightDistMat, unsigned int nFlipsPerSample,
+    unsigned int nSamples, int sampleSeed, bool permuteDeg4Nodes, bool) {
+  RDKit::RDMol workingMol(mol);
+  return compute2DCoordsMimicDistMatImpl(
+      mol, workingMol, dmat, canonOrient, clearConfs, weightDistMat,
+      nFlipsPerSample, nSamples, sampleSeed, permuteDeg4Nodes);
 }
 
 namespace {

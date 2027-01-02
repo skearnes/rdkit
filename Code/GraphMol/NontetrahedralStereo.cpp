@@ -11,6 +11,8 @@
 #include <RDGeneral/types.h>
 #include <RDGeneral/Invariant.h>
 #include <RDGeneral/RDLog.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -21,6 +23,10 @@
 namespace RDKit {
 
 namespace Chirality {
+
+using Shared::AtomHandle;
+using Shared::BondHandle;
+using Shared::detail::handleOf;
 
 constexpr unsigned char swap_squareplanar_table[4][6] = {
     // 0  0  0  1  1  2
@@ -245,18 +251,18 @@ constexpr unsigned char trigonalbipyramidal_axial[21][2] = {
     {2, 4}   // TB20
 };
 
-int isTrigonalBipyramidalAxialBond(const Atom *cen, const Bond *qry) {
+template <class Mol>
+int isTrigonalBipyramidalAxialBond(AtomHandle<Mol> cen, BondHandle<Mol> qry) {
   PRECONDITION(cen, "bad center pointer");
   PRECONDITION(qry, "bad query pointer");
   PRECONDITION(cen->hasOwningMol() && qry->hasOwningMol(), "no owning mol");
-  PRECONDITION(&cen->getOwningMol() == &qry->getOwningMol(),
+  PRECONDITION(&cen->mol() == &qry->mol(),
                "center and query must come from the same molecule");
   if (cen->getDegree() > 5 ||
       cen->getChiralTag() != Atom::CHI_TRIGONALBIPYRAMIDAL) {
     return false;
   }
-  unsigned int perm = 0;
-  cen->getPropIfPresent(RDKit::common_properties::_chiralPermutation, perm);
+  const unsigned int perm = cen->chiralPermutation();
   if (perm == 0 || perm > 20) {
     return 0;
   }
@@ -277,7 +283,12 @@ int isTrigonalBipyramidalAxialBond(const Atom *cen, const Bond *qry) {
   return 0;
 }
 
-int isTrigonalBipyramidalAxialAtom(const Atom *cen, const Atom *qry) {
+int isTrigonalBipyramidalAxialBond(const Atom *cen, const Bond *qry) {
+  return isTrigonalBipyramidalAxialBond(handleOf(cen), handleOf(qry));
+}
+
+template <class Mol>
+int isTrigonalBipyramidalAxialAtom(AtomHandle<Mol> cen, AtomHandle<Mol> qry) {
   PRECONDITION(cen, "bad center pointer");
   PRECONDITION(qry, "bad query pointer");
   PRECONDITION(cen->hasOwningMol(), "no owning mol");
@@ -287,6 +298,9 @@ int isTrigonalBipyramidalAxialAtom(const Atom *cen, const Atom *qry) {
     return 0;
   }
   return isTrigonalBipyramidalAxialBond(cen, bnd);
+}
+int isTrigonalBipyramidalAxialAtom(const Atom *cen, const Atom *qry) {
+  return isTrigonalBipyramidalAxialAtom(handleOf(cen), handleOf(qry));
 }
 
 unsigned int getMaxNbors(const Atom::ChiralType tag) {
@@ -311,23 +325,37 @@ unsigned int getMaxNbors(const Atom::ChiralType tag) {
   }
 }
 
-Bond *getChiralAcrossBond(const Atom *cen, const Bond *qry) {
+namespace {
+// The atom or bond of a handle, to change, or null for none.
+Atom *editable(AtomHandle<const ROMol> atom) {
+  return atom
+             ? atom->descriptor()->getOwningMol().getAtomWithIdx(atom->getIdx())
+             : nullptr;
+}
+Bond *editable(BondHandle<const ROMol> bond) {
+  return bond ? bond->descriptor()->getOwningMol().getBondBetweenAtoms(
+                    bond->getBeginAtomIdx(), bond->getEndAtomIdx())
+              : nullptr;
+}
+}  // namespace
+
+template <class Mol>
+BondHandle<Mol> getChiralAcrossBond(AtomHandle<Mol> cen, BondHandle<Mol> qry) {
   PRECONDITION(cen, "bad center pointer");
   PRECONDITION(qry, "bad query pointer");
   PRECONDITION(cen->hasOwningMol() && qry->hasOwningMol(), "no owning mol");
-  PRECONDITION(&cen->getOwningMol() == &qry->getOwningMol(),
+  PRECONDITION(&cen->mol() == &qry->mol(),
                "center and query must come from the same molecule");
 
   Atom::ChiralType tag = cen->getChiralTag();
-  unsigned int perm = 0;
-  cen->getPropIfPresent(common_properties::_chiralPermutation, perm);
+  const unsigned int perm = cen->chiralPermutation();
   if (!perm) {
     return nullptr;
   }
 
-  auto &mol = cen->getOwningMol();
+  const auto mol = cen->getOwningMol();
   unsigned int count = 0;
-  Bond *ref[6];
+  BondHandle<Mol> ref[6];
   int found = -1;
 
   unsigned int ref_max = getMaxNbors(tag);
@@ -375,8 +403,13 @@ Bond *getChiralAcrossBond(const Atom *cen, const Bond *qry) {
   return nullptr;
 }
 
+Bond *getChiralAcrossBond(const Atom *cen, const Bond *qry) {
+  return editable(getChiralAcrossBond(handleOf(cen), handleOf(qry)));
+}
+
 /* Alternate wrappers */
-Bond *getChiralAcrossBond(const Atom *cen, const Atom *qry) {
+template <class Mol>
+BondHandle<Mol> getChiralAcrossBond(AtomHandle<Mol> cen, AtomHandle<Mol> qry) {
   PRECONDITION(cen, "bad center pointer");
   PRECONDITION(qry, "bad query pointer");
   PRECONDITION(cen->hasOwningMol(), "no owning mol");
@@ -387,13 +420,17 @@ Bond *getChiralAcrossBond(const Atom *cen, const Atom *qry) {
   }
   return getChiralAcrossBond(cen, bnd);
 }
+Bond *getChiralAcrossBond(const Atom *cen, const Atom *qry) {
+  return editable(getChiralAcrossBond(handleOf(cen), handleOf(qry)));
+}
 
 Atom *getChiralAcrossAtom(const Atom *cen, const Bond *qry) {
   auto bnd = getChiralAcrossBond(cen, qry);
   return bnd ? bnd->getOtherAtom(cen) : nullptr;
 }
 
-Atom *getChiralAcrossAtom(const Atom *cen, const Atom *qry) {
+template <class Mol>
+AtomHandle<Mol> getChiralAcrossAtom(AtomHandle<Mol> cen, AtomHandle<Mol> qry) {
   PRECONDITION(cen, "bad center pointer");
   PRECONDITION(qry, "bad query pointer");
   PRECONDITION(cen->hasOwningMol(), "no owning mol");
@@ -403,18 +440,21 @@ Atom *getChiralAcrossAtom(const Atom *cen, const Atom *qry) {
     return nullptr;
   }
   bnd = getChiralAcrossBond(cen, bnd);
-  return bnd ? bnd->getOtherAtom(cen) : nullptr;
+  return bnd ? bnd->getOtherAtom(cen) : AtomHandle<Mol>();
+}
+Atom *getChiralAcrossAtom(const Atom *cen, const Atom *qry) {
+  return editable(getChiralAcrossAtom(handleOf(cen), handleOf(qry)));
 }
 
-double getIdealAngleBetweenLigands(const Atom *cen, const Atom *lig1,
-                                   const Atom *lig2) {
+template <class Mol>
+double getIdealAngleBetweenLigands(AtomHandle<Mol> cen, AtomHandle<Mol> lig1,
+                                   AtomHandle<Mol> lig2) {
   PRECONDITION(cen, "bad center pointer");
   PRECONDITION(lig1 && lig2, "bad ligand pointer");
   PRECONDITION(
       cen->hasOwningMol() && lig1->hasOwningMol() && lig2->hasOwningMol(),
       "no owning mol");
-  PRECONDITION(&cen->getOwningMol() == &lig1->getOwningMol() &&
-                   &cen->getOwningMol() == &lig2->getOwningMol(),
+  PRECONDITION(&cen->mol() == &lig1->mol() && &cen->mol() == &lig2->mol(),
                "center and ligands must come from the same molecule");
   auto tag = cen->getChiralTag();
   switch (tag) {
@@ -440,7 +480,15 @@ double getIdealAngleBetweenLigands(const Atom *cen, const Atom *lig1,
   }
 }
 
-Bond *getTrigonalBipyramidalAxialBond(const Atom *cen, int axial) {
+double getIdealAngleBetweenLigands(const Atom *cen, const Atom *lig1,
+                                   const Atom *lig2) {
+  return getIdealAngleBetweenLigands(handleOf(cen), handleOf(lig1),
+                                     handleOf(lig2));
+}
+
+template <class Mol>
+BondHandle<Mol> getTrigonalBipyramidalAxialBond(AtomHandle<Mol> cen,
+                                                int axial) {
   PRECONDITION(cen, "bad center pointer");
   PRECONDITION(cen->hasOwningMol(), "no owning mol");
   if (cen->getChiralTag() != RDKit::Atom::ChiralType::CHI_TRIGONALBIPYRAMIDAL ||
@@ -448,8 +496,7 @@ Bond *getTrigonalBipyramidalAxialBond(const Atom *cen, int axial) {
     return nullptr;
   }
 
-  unsigned int perm = 0;
-  cen->getPropIfPresent(RDKit::common_properties::_chiralPermutation, perm);
+  const unsigned int perm = cen->chiralPermutation();
   if (perm == 0 || perm > 20) {
     return nullptr;
   }
@@ -467,12 +514,34 @@ Bond *getTrigonalBipyramidalAxialBond(const Atom *cen, int axial) {
   return nullptr;
 }
 
-Atom *getTrigonalBipyramidalAxialAtom(const Atom *cen, int axial) {
+Bond *getTrigonalBipyramidalAxialBond(const Atom *cen, int axial) {
+  return editable(getTrigonalBipyramidalAxialBond(handleOf(cen), axial));
+}
+
+template <class Mol>
+AtomHandle<Mol> getTrigonalBipyramidalAxialAtom(AtomHandle<Mol> cen,
+                                                int axial) {
   PRECONDITION(cen, "bad center pointer");
   PRECONDITION(cen->hasOwningMol(), "no owning mol");
   auto bnd = getTrigonalBipyramidalAxialBond(cen, axial);
-  return bnd ? bnd->getOtherAtom(cen) : nullptr;
+  return bnd ? bnd->getOtherAtom(cen) : AtomHandle<Mol>();
 }
+Atom *getTrigonalBipyramidalAxialAtom(const Atom *cen, int axial) {
+  return editable(getTrigonalBipyramidalAxialAtom(handleOf(cen), axial));
+}
+
+// Other files call these through their declarations in Chirality.h.
+#define INSTANTIATE(Mol)                                              \
+  template RDKIT_GRAPHMOL_EXPORT AtomHandle<Mol> getChiralAcrossAtom( \
+      AtomHandle<Mol>, AtomHandle<Mol>);                              \
+  template RDKIT_GRAPHMOL_EXPORT double getIdealAngleBetweenLigands(  \
+      AtomHandle<Mol>, AtomHandle<Mol>, AtomHandle<Mol>);             \
+  template RDKIT_GRAPHMOL_EXPORT AtomHandle<Mol>                      \
+  getTrigonalBipyramidalAxialAtom(AtomHandle<Mol>, int);
+INSTANTIATE(const ROMol)
+INSTANTIATE(const RDMol)
+#undef INSTANTIATE
+
 bool hasNonTetrahedralStereo(const Atom *cen) {
   PRECONDITION(cen, "bad center pointer");
   if (!cen->hasOwningMol()) {

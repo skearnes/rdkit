@@ -24,22 +24,48 @@
 #include <ranges>
 #include <unordered_map>
 #include <unordered_set>
+#include <boost/config.hpp>
 #include <boost/functional/hash.hpp>
 #include <boost/range/adaptor/reversed.hpp>
 #include <boost/dynamic_bitset.hpp>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
 constexpr double NEIGH_RADIUS = 2.5;
 
 namespace RDDepict {
+using RDKit::Shared::AtomHandle;
+using RDKit::Shared::BondHandle;
+using RDKit::Shared::MolHandle;
+
 namespace {
 // returns the atomic degree to be used for coordinate generation
-unsigned int getDepictDegree(const RDKit::Atom *atom) {
+template <class Mol>
+unsigned int getDepictDegree(AtomHandle<Mol> atom) {
   PRECONDITION(atom, "no atom");
   return atom->getDegree();
 }
 }  // end of anonymous namespace
 
-EmbeddedFrag::EmbeddedFrag(unsigned int aid, const RDKit::ROMol *mol) {
+template <class Mol>
+MolHandle<const Mol> EmbeddedFragOf<Mol>::molecule() const {
+  return MolHandle<const Mol>(*dp_mol);
+}
+
+template <class Mol>
+const double *EmbeddedFragOf<Mol>::getDistances() {
+  if constexpr (std::same_as<Mol, RDKit::ROMol>) {
+    return RDKit::MolOps::getDistanceMat(*dp_mol);
+  } else {
+    if (d_distances.empty()) {
+      d_distances = RDKit::MolOps::getDistanceMat(*dp_mol);
+    }
+    return d_distances.data();
+  }
+}
+
+template <class Mol>
+EmbeddedFragOf<Mol>::EmbeddedFragOf(unsigned int aid, const Mol *mol) {
   PRECONDITION(mol, "");
   PRECONDITION(aid < mol->getNumAtoms(), "");
 
@@ -60,9 +86,10 @@ EmbeddedFrag::EmbeddedFrag(unsigned int aid, const RDKit::ROMol *mol) {
   this->updateNewNeighs(aid);
 }
 
-EmbeddedFrag::EmbeddedFrag(const RDKit::ROMol *mol,
-                           const RDKit::VECT_INT_VECT &fusedRings,
-                           bool useRingTemplates) {
+template <class Mol>
+EmbeddedFragOf<Mol>::EmbeddedFragOf(const Mol *mol,
+                                    const RDKit::VECT_INT_VECT &fusedRings,
+                                    bool useRingTemplates) {
   PRECONDITION(mol, "");
   dp_mol = mol;
   d_eatoms.clear();
@@ -71,8 +98,9 @@ EmbeddedFrag::EmbeddedFrag(const RDKit::ROMol *mol,
   d_done = false;
 }
 
-EmbeddedFrag::EmbeddedFrag(const RDKit::ROMol *mol,
-                           const RDGeom::INT_POINT2D_MAP &coordMap) {
+template <class Mol>
+EmbeddedFragOf<Mol>::EmbeddedFragOf(const Mol *mol,
+                                    const RDGeom::INT_POINT2D_MAP &coordMap) {
   // constructor of a case where the user specifies the coordinates for a
   // portion of the atoms in the molecule - we will use these coordinates
   // blindly without testing for any kind of correctness - user is GOD :)
@@ -102,11 +130,12 @@ EmbeddedFrag::EmbeddedFrag(const RDKit::ROMol *mol,
   this->setupAttachmentPoints();
 }
 
-void EmbeddedFrag::computeNbrsAndAng(unsigned int aid,
-                                     const RDKit::INT_VECT &doneNbrs) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::computeNbrsAndAng(unsigned int aid,
+                                            const RDKit::INT_VECT &doneNbrs) {
   //                                     const RDKit::ROMol *mol) {
   PRECONDITION(dp_mol, "");
-  PRECONDITION(aid < dp_mol->getNumAtoms(), "");
+  PRECONDITION(aid < molecule()->getNumAtoms(), "");
 
   PRECONDITION(doneNbrs.size() >= 3, "");
   // Consecutive bond directions bound gaps containing no other bond from aid.
@@ -151,8 +180,8 @@ void EmbeddedFrag::computeNbrsAndAng(unsigned int aid,
   //  ring. Bridged systems - don't even go there
   auto winner = anglePairs.back();
   for (const auto &pr : boost::adaptors::reverse(anglePairs)) {
-    if ((dp_mol->getRingInfo()->numAtomRings(pr.second.first) <= 1) &&
-        (dp_mol->getRingInfo()->numAtomRings(pr.second.second) <= 1)) {
+    if ((molecule()->getRingInfo()->numAtomRings(pr.second.first) <= 1) &&
+        (molecule()->getRingInfo()->numAtomRings(pr.second.second) <= 1)) {
       winner = pr;
       break;
     }
@@ -166,8 +195,14 @@ void EmbeddedFrag::computeNbrsAndAng(unsigned int aid,
   d_eatoms[aid].angle = 2 * M_PI - winner.first;
 }
 
+template <class Mol>
+EmbeddedFragOf<Mol>::EmbeddedFragOf(const RDKit::Bond *dblBond)
+  requires std::same_as<Mol, RDKit::ROMol>
+    : EmbeddedFragOf(RDKit::Shared::detail::handleOf(dblBond)) {}
+
 // constructor to embed a cis/trans system
-EmbeddedFrag::EmbeddedFrag(const RDKit::Bond *dblBond) {
+template <class Mol>
+EmbeddedFragOf<Mol>::EmbeddedFragOf(BondHandle<const Mol> dblBond) {
   // Earlier embedding a cis/trans system meant to assign coordinates to the
   // atoms on the double bond as well as the neighboring atoms connected by the
   // single bond for which the cis/trans code has been specified. this causes
@@ -183,7 +218,7 @@ EmbeddedFrag::EmbeddedFrag(const RDKit::Bond *dblBond) {
   PRECONDITION(stype > RDKit::Bond::STEREOANY, "");
   const auto &nbrAtms = dblBond->getStereoAtoms();
   PRECONDITION(nbrAtms.size() == 2, "");
-  dp_mol = &(dblBond->getOwningMol());
+  dp_mol = &(dblBond->mol());
 
   auto begAtm = dblBond->getBeginAtomIdx();
   auto endAtm = dblBond->getEndAtomIdx();
@@ -218,7 +253,9 @@ EmbeddedFrag::EmbeddedFrag(const RDKit::Bond *dblBond) {
   d_done = false;
 }
 
-int EmbeddedFrag::findNumNeigh(const RDGeom::Point2D &pt, double radius) {
+template <class Mol>
+int EmbeddedFragOf<Mol>::findNumNeigh(const RDGeom::Point2D &pt,
+                                      double radius) {
   // find the number of atoms in the current embedded system that are within
   // 'radius' of the specified point
   int res = 0;
@@ -231,15 +268,17 @@ int EmbeddedFrag::findNumNeigh(const RDGeom::Point2D &pt, double radius) {
   return res;
 }
 
-void EmbeddedFrag::updateNewNeighs(
+template <class Mol>
+void EmbeddedFragOf<Mol>::updateNewNeighs(
     unsigned int aid) {  //, const RDKit::ROMol *mol) {
   PRECONDITION(dp_mol, "");
 
   d_eatoms[aid].neighs.clear();
   RDKit::INT_VECT hIndices;
-  for (const auto nbr : dp_mol->atomNeighbors(dp_mol->getAtomWithIdx(aid))) {
+  for (const auto nbr :
+       molecule()->atomNeighbors(molecule()->getAtomWithIdx(aid))) {
     if (d_eatoms.find(nbr->getIdx()) == d_eatoms.end()) {
-      if (dp_mol->getAtomWithIdx(nbr->getIdx())->getAtomicNum() != 1) {
+      if (molecule()->getAtomWithIdx(nbr->getIdx())->getAtomicNum() != 1) {
         d_eatoms[aid].neighs.push_back(nbr->getIdx());
       } else {
         hIndices.push_back(nbr->getIdx());
@@ -249,16 +288,16 @@ void EmbeddedFrag::updateNewNeighs(
   d_eatoms[aid].neighs.insert(d_eatoms[aid].neighs.end(), hIndices.begin(),
                               hIndices.end());
 
-  auto deg = getDepictDegree(dp_mol->getAtomWithIdx(aid));
+  auto deg = getDepictDegree(molecule()->getAtomWithIdx(aid));
   // order the neighbors by their CIPranks, if the number is between > 0 but
   // less than 3
   if ((d_eatoms[aid].neighs.size() > 0) &&
       ((deg < 4) || (d_eatoms[aid].neighs.size() < 3))) {
-    d_eatoms[aid].neighs = rankAtomsByRank(*dp_mol, d_eatoms[aid].neighs);
+    d_eatoms[aid].neighs = rankAtomsByRank(molecule(), d_eatoms[aid].neighs);
   } else if ((deg >= 4) && (d_eatoms[aid].neighs.size() >= 3)) {
     // now if we have more more than 2 neighbors change the order so that atoms
     // with the highest rank fall on opposite sides of each other
-    d_eatoms[aid].neighs = setNbrOrder(aid, d_eatoms[aid].neighs, *dp_mol);
+    d_eatoms[aid].neighs = setNbrOrder(aid, d_eatoms[aid].neighs, molecule());
   }
 
   if (d_eatoms[aid].neighs.size() > 0) {
@@ -269,7 +308,8 @@ void EmbeddedFrag::updateNewNeighs(
   }
 }
 
-void EmbeddedFrag::setupNewNeighs() {  // const RDKit::ROMol *mol) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::setupNewNeighs() {  // const RDKit::ROMol *mol) {
   PRECONDITION(dp_mol, "");
 
   d_attachPts.clear();
@@ -277,14 +317,16 @@ void EmbeddedFrag::setupNewNeighs() {  // const RDKit::ROMol *mol) {
     this->updateNewNeighs(eci.first);
   }
   // arrange the d_attachPts so that they are traversed in the order of CIPRanks
-  d_attachPts = rankAtomsByRank(*dp_mol, d_attachPts);
+  d_attachPts = rankAtomsByRank(molecule(), d_attachPts);
 }
 
-int EmbeddedFrag::findNeighbor(
+template <class Mol>
+int EmbeddedFragOf<Mol>::findNeighbor(
     unsigned int aid) {  //, const RDKit::ROMol *mol) {
   PRECONDITION(dp_mol, "");
 
-  for (const auto nbr : dp_mol->atomNeighbors(dp_mol->getAtomWithIdx(aid))) {
+  for (const auto nbr :
+       molecule()->atomNeighbors(molecule()->getAtomWithIdx(aid))) {
     if (d_eatoms.find(nbr->getIdx()) != d_eatoms.end()) {
       return nbr->getIdx();
     }
@@ -292,7 +334,8 @@ int EmbeddedFrag::findNeighbor(
   return -1;
 }
 
-void EmbeddedFrag::setupAttachmentPoints() {
+template <class Mol>
+void EmbeddedFragOf<Mol>::setupAttachmentPoints() {
   // now for points that new atoms will be added to later on we need to do some
   // setup
   for (auto dai : d_attachPts) {
@@ -300,7 +343,7 @@ void EmbeddedFrag::setupAttachmentPoints() {
     RDKit::INT_VECT doneNbrs;
     const auto &enbrs = d_eatoms[dai].neighs;
     for (const auto nbrAtom :
-         dp_mol->atomNeighbors(dp_mol->getAtomWithIdx(dai))) {
+         molecule()->atomNeighbors(molecule()->getAtomWithIdx(dai))) {
       if (std::find(enbrs.begin(), enbrs.end(),
                     static_cast<int>(nbrAtom->getIdx())) == enbrs.end()) {
         // we found a neighbor that is part of this embedded system
@@ -331,8 +374,9 @@ void EmbeddedFrag::setupAttachmentPoints() {
 
 // check if the stereochemistry of the template matches the stereochemistry of
 // the molecule
-static bool checkStereoChemistry(const RDKit::ROMol &mol,
-                                 const RDKit::ROMol &template_mol,
+template <class RingSystemMol, class Mol>
+static bool checkStereoChemistry(MolHandle<RingSystemMol> mol,
+                                 MolHandle<Mol> template_mol,
                                  RDKit::MatchVectType match) {
   for (auto bond : mol.bonds()) {
     if (bond->getBondType() != RDKit::Bond::DOUBLE ||
@@ -413,11 +457,11 @@ static bool checkStereoChemistry(const RDKit::ROMol &mol,
       return false;
     }
 
-    const auto &conf = template_mol.getConformer();
-    const auto &atom1_loc = conf.getAtomPos(template_atom1);
-    const auto &atom2_loc = conf.getAtomPos(template_atom2);
-    const auto &atom1_neighbor_loc = conf.getAtomPos(template_atom1_neighbor1);
-    const auto &atom2_neighbor_loc = conf.getAtomPos(template_atom2_neighbor1);
+    const auto conf = template_mol.getConformer(-1);
+    const auto atom1_loc = conf->getAtomPos(template_atom1);
+    const auto atom2_loc = conf->getAtomPos(template_atom2);
+    const auto atom1_neighbor_loc = conf->getAtomPos(template_atom1_neighbor1);
+    const auto atom2_neighbor_loc = conf->getAtomPos(template_atom2_neighbor1);
     // check if the two neighbors are on the same side of the bond
     const auto v12 = atom1_neighbor_loc - atom1_loc;
     const auto v42 = atom2_neighbor_loc - atom1_loc;
@@ -436,33 +480,38 @@ static bool checkStereoChemistry(const RDKit::ROMol &mol,
   return true;
 }
 
-bool EmbeddedFrag::matchToTemplate(const RDKit::INT_VECT &ringSystemAtoms) {
-  CoordinateTemplates &coordinate_templates =
-      CoordinateTemplates::getRingSystemTemplates();
+template <class Mol>
+bool EmbeddedFragOf<Mol>::matchToTemplate(
+    const RDKit::INT_VECT &ringSystemAtoms) {
+  const auto coordinate_templates =
+      CoordinateTemplates::getRingSystemTemplates().getTemplates();
 
   // only look for an exact match to the ring system because our method of
   // completing rings from a template isn't reliably better than not using
   // a template at all
-  if (!coordinate_templates.hasTemplateOfSize(ringSystemAtoms.size())) {
+  const auto templates_of_size =
+      coordinate_templates->find(ringSystemAtoms.size());
+  if (templates_of_size == coordinate_templates->end()) {
     return false;
   }
 
   // make a mol out of the induced subgraph using the ring system atoms
-  RDKit::RWMol rs_mol(*dp_mol, true);
+  auto rs_mol = molecule().quickCopy();
+  const MolHandle rs_molecule(rs_mol);
 
-  boost::dynamic_bitset<> rs_atoms(dp_mol->getNumAtoms());
+  boost::dynamic_bitset<> rs_atoms(molecule()->getNumAtoms());
   for (auto aidx : ringSystemAtoms) {
     rs_atoms.set(aidx);
   }
 
   constexpr int DUMMY_ATOMIC_NUM = 200;
-  for (auto &at : rs_mol.atoms()) {
+  for (auto at : rs_molecule.atoms()) {
     if (!rs_atoms.test(at->getIdx())) {
       at->setAtomicNum(DUMMY_ATOMIC_NUM);
     }
   }
   auto numBonds = rs_mol.getNumBonds();
-  for (auto bnd : rs_mol.bonds()) {
+  for (auto bnd : rs_molecule.bonds()) {
     if (!rs_atoms.test(bnd->getBeginAtomIdx()) ||
         !rs_atoms.test(bnd->getEndAtomIdx())) {
       --numBonds;
@@ -471,9 +520,8 @@ bool EmbeddedFrag::matchToTemplate(const RDKit::INT_VECT &ringSystemAtoms) {
 
   // find template that this mol matches to, if any
   RDKit::MatchVectType match;
-  std::shared_ptr<RDKit::ROMol> template_mol(nullptr);
-  for (const auto &mol :
-       coordinate_templates.getMatchingTemplates(ringSystemAtoms.size())) {
+  std::shared_ptr<const Mol> template_mol(nullptr);
+  for (const auto &mol : templates_of_size->second.template get<Mol>()) {
     // To reduce how often we have to do substructure matches, check ring info
     // and bond count first
     if (mol->getNumBonds() != numBonds) {
@@ -483,10 +531,10 @@ bool EmbeddedFrag::matchToTemplate(const RDKit::INT_VECT &ringSystemAtoms) {
 #ifdef _MSC_VER
     // MSVC++ doesn't like implicitly capturing constexpr variables, this is a
     // bug
-    auto degreeCounts = [DUMMY_ATOMIC_NUM](const RDKit::ROMol &mol) {
+    auto degreeCounts = [DUMMY_ATOMIC_NUM](const auto &mol) {
 #else
     // clang generates warnings if you explicitly capture a constexpr variable
-    auto degreeCounts = [](const RDKit::ROMol &mol) {
+    auto degreeCounts = [](const auto &mol) {
 #endif
       std::array<int, 5> degrees_count({0, 0, 0, 0, 0});
       for (auto atom : mol.atoms()) {
@@ -506,14 +554,14 @@ bool EmbeddedFrag::matchToTemplate(const RDKit::INT_VECT &ringSystemAtoms) {
       }
       return degrees_count;
     };
-    if (degreeCounts(rs_mol) != degreeCounts(*mol)) {
+    if (degreeCounts(rs_molecule) != degreeCounts(MolHandle(*mol))) {
       continue;
     }
     RDKit::SubstructMatchParameters params;
     params.maxMatches = 1;
     auto matches = RDKit::SubstructMatch(rs_mol, *mol, params);
     if (!matches.empty()) {
-      if (checkStereoChemistry(rs_mol, *mol, matches[0])) {
+      if (checkStereoChemistry(rs_molecule, MolHandle(*mol), matches[0])) {
         match = matches[0];
         template_mol = mol;
         break;
@@ -525,9 +573,9 @@ bool EmbeddedFrag::matchToTemplate(const RDKit::INT_VECT &ringSystemAtoms) {
   }
 
   // copy over new coordinates
-  const auto &conf = template_mol->getConformer();
+  const auto conf = MolHandle(*template_mol).getConformer(-1);
   for (auto &[template_aidx, rs_aidx] : match) {
-    EmbeddedAtom new_at(rs_aidx, conf.getAtomPos(template_aidx));
+    EmbeddedAtom new_at(rs_aidx, conf->getAtomPos(template_aidx));
     new_at.df_fixed = true;
     d_eatoms.emplace(rs_aidx, new_at);
   }
@@ -538,7 +586,8 @@ bool EmbeddedFrag::matchToTemplate(const RDKit::INT_VECT &ringSystemAtoms) {
 
 // find any atoms in the ring that are in trans double bonds
 // and mirror them into the ring
-static void mirrorTransRingAtoms(const RDKit::ROMol &mol,
+template <class Mol>
+static void mirrorTransRingAtoms(MolHandle<Mol> mol,
                                  const RDKit::INT_VECT &ring,
                                  RDGeom::INT_POINT2D_MAP &coords) {
   // a nice place for C++23 generator coroutines...
@@ -601,8 +650,9 @@ static void mirrorTransRingAtoms(const RDKit::ROMol &mol,
 // NOTE: the individual rings in fusedRings must appear in traversal order.
 //    This is what is provided by the current ring-finding code.
 //
-void EmbeddedFrag::embedFusedRings(const RDKit::VECT_INT_VECT &fusedRings,
-                                   bool useRingTemplates) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::embedFusedRings(
+    const RDKit::VECT_INT_VECT &fusedRings, bool useRingTemplates) {
   PRECONDITION(dp_mol, "");
   // Look for a template for the whole system. Failing that simplify the system
   // to a set of core atoms and  look for a template for those. If that fails,
@@ -626,14 +676,14 @@ void EmbeddedFrag::embedFusedRings(const RDKit::VECT_INT_VECT &fusedRings,
 
   for (const auto &ring : fusedRings) {
     auto ring_coords = embedRing(ring);
-    mirrorTransRingAtoms(*dp_mol, ring, ring_coords);
+    mirrorTransRingAtoms(molecule(), ring, ring_coords);
     coords.push_back(ring_coords);
   }
   RDKit::INT_VECT doneRings;
 
   if (useRingTemplates) {
     RDKit::INT_VECT coreRingsIds;
-    auto coreRings = findCoreRings(fusedRings, coreRingsIds, *dp_mol);
+    auto coreRings = findCoreRings(fusedRings, coreRingsIds, molecule());
     if (coreRings.size() > 1 && coreRings.size() < fusedRings.size()) {
       // look for a template that matches the core ring system
       RDKit::Union(coreRings, funion);
@@ -649,7 +699,7 @@ void EmbeddedFrag::embedFusedRings(const RDKit::VECT_INT_VECT &fusedRings,
     // FIX for issue 197
     // find the ring with the max substituents
     // If there are multiple pick the largest
-    auto firstRingId = pickFirstRingToEmbed(*dp_mol, fusedRings);
+    auto firstRingId = pickFirstRingToEmbed(molecule(), fusedRings);
 
     this->initFromRingCoords(fusedRings[firstRingId], coords[firstRingId]);
     doneRings.push_back(firstRingId);
@@ -692,7 +742,8 @@ void EmbeddedFrag::embedFusedRings(const RDKit::VECT_INT_VECT &fusedRings,
   }
 }
 
-RDGeom::Transform2D EmbeddedFrag::computeOneAtomTrans(
+template <class Mol>
+RDGeom::Transform2D EmbeddedFragOf<Mol>::computeOneAtomTrans(
     unsigned int commAid, const EmbeddedFrag &other) {
   // find the coordinates for the same atom in the embedded system
   auto rcr = d_eatoms[commAid].loc;
@@ -726,7 +777,8 @@ RDGeom::Transform2D EmbeddedFrag::computeOneAtomTrans(
   return trans;
 }
 
-RDGeom::Transform2D EmbeddedFrag::computeTwoAtomTrans(
+template <class Mol>
+RDGeom::Transform2D EmbeddedFragOf<Mol>::computeTwoAtomTrans(
     unsigned int aid1, unsigned int aid2,
     const RDGeom::INT_POINT2D_MAP &nringCor) {
   CHECK_INVARIANT(d_eatoms.find(aid1) != d_eatoms.end(), "");
@@ -749,17 +801,19 @@ RDGeom::Transform2D EmbeddedFrag::computeTwoAtomTrans(
   return trans;
 }
 
-void EmbeddedFrag::Reflect(const RDGeom::Point2D &loc1,
-                           const RDGeom::Point2D &loc2) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::Reflect(const RDGeom::Point2D &loc1,
+                                  const RDGeom::Point2D &loc2) {
   for (auto &ei : d_eatoms) {
     ei.second.Reflect(loc1, loc2);
   }
 }
 
-void EmbeddedFrag::reflectIfNecessaryCisTrans(EmbeddedFrag &embFrag,
-                                              unsigned int ctCase,
-                                              unsigned int aid1,
-                                              unsigned int aid2) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::reflectIfNecessaryCisTrans(EmbeddedFrag &embFrag,
+                                                     unsigned int ctCase,
+                                                     unsigned int aid1,
+                                                     unsigned int aid2) {
   // ok this is a cis/trans case - we may have violated the cis/trans
   // specification
   // so lets try to correct it with a reflection
@@ -793,10 +847,11 @@ void EmbeddedFrag::reflectIfNecessaryCisTrans(EmbeddedFrag &embFrag,
   }
 }
 
-void EmbeddedFrag::reflectIfNecessaryThirdPt(EmbeddedFrag &embFrag,
-                                             unsigned int aid1,
-                                             unsigned int aid2,
-                                             unsigned int aid3) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::reflectIfNecessaryThirdPt(EmbeddedFrag &embFrag,
+                                                    unsigned int aid1,
+                                                    unsigned int aid2,
+                                                    unsigned int aid3) {
   const auto &pt1 = d_eatoms[aid1].loc;
   const auto &pt2 = d_eatoms[aid2].loc;
 
@@ -816,9 +871,10 @@ void EmbeddedFrag::reflectIfNecessaryThirdPt(EmbeddedFrag &embFrag,
   }
 }
 
-void EmbeddedFrag::reflectIfNecessaryDensity(EmbeddedFrag &embFrag,
-                                             unsigned int aid1,
-                                             unsigned int aid2) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::reflectIfNecessaryDensity(EmbeddedFrag &embFrag,
+                                                    unsigned int aid1,
+                                                    unsigned int aid2) {
   // ok we will do this the new way by measuring a density function
   const auto &pin1 = d_eatoms[aid1].loc;
   const auto &pin2 = d_eatoms[aid2].loc;
@@ -853,8 +909,9 @@ void EmbeddedFrag::reflectIfNecessaryDensity(EmbeddedFrag &embFrag,
   }
 }
 
-void EmbeddedFrag::initFromRingCoords(const RDKit::INT_VECT &ring,
-                                      const RDGeom::INT_POINT2D_MAP &nringMap) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::initFromRingCoords(
+    const RDKit::INT_VECT &ring, const RDGeom::INT_POINT2D_MAP &nringMap) {
   double largestAngle = M_PI * (1 - (2.0 / ring.size()));
   auto prev = ring.back();
   unsigned int cnt = 0;
@@ -874,8 +931,10 @@ void EmbeddedFrag::initFromRingCoords(const RDKit::INT_VECT &ring,
   d_eatoms[prev].nbr2 = ring.front();
 }
 
-void EmbeddedFrag::mergeRing(const EmbeddedFrag &embRing, unsigned int nCommon,
-                             const RDKit::INT_VECT &pinAtoms) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::mergeRing(const EmbeddedFrag &embRing,
+                                    unsigned int nCommon,
+                                    const RDKit::INT_VECT &pinAtoms) {
   const auto &oatoms = embRing.GetEmbeddedAtoms();
   for (const auto &ori : oatoms) {
     auto aid = ori.first;
@@ -904,7 +963,8 @@ void EmbeddedFrag::mergeRing(const EmbeddedFrag &embRing, unsigned int nCommon,
   }
 }
 
-void EmbeddedFrag::addNonRingAtom(unsigned int aid, unsigned int toAid) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::addNonRingAtom(unsigned int aid, unsigned int toAid) {
   // const RDKit::ROMol *mol) {
   PRECONDITION(dp_mol, "");
   // check that aid does not belong the embedded fragment yet
@@ -923,7 +983,9 @@ void EmbeddedFrag::addNonRingAtom(unsigned int aid, unsigned int toAid) {
   this->updateNewNeighs(aid);
 }
 
-void EmbeddedFrag::addAtomToAtomWithAng(unsigned int aid, unsigned int toAid) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::addAtomToAtomWithAng(unsigned int aid,
+                                               unsigned int toAid) {
   const auto &refAtom = d_eatoms[toAid];
   auto refLoc = refAtom.loc;
   RDGeom::Point2D origin(0.0, 0.0);
@@ -1000,8 +1062,9 @@ void EmbeddedFrag::addAtomToAtomWithAng(unsigned int aid, unsigned int toAid) {
   d_eatoms[aid] = eatm;
 }
 
-void EmbeddedFrag::addAtomToAtomWithNoAng(unsigned int aid,
-                                          unsigned int toAid) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::addAtomToAtomWithNoAng(unsigned int aid,
+                                                 unsigned int toAid) {
   PRECONDITION(dp_mol, "");
   const auto &refAtom = d_eatoms.at(toAid);
   PRECONDITION(refAtom.angle <= 0.0, "");
@@ -1026,7 +1089,7 @@ void EmbeddedFrag::addAtomToAtomWithNoAng(unsigned int aid,
   CHECK_INVARIANT(currLoc.lengthSq() > 1.0e-8, "");
 
   // find out what angle we want to add bond at
-  const auto atm = dp_mol->getAtomWithIdx(toAid);
+  const auto atm = molecule()->getAtomWithIdx(toAid);
   auto deg = getDepictDegree(atm);
 
   auto angle = computeSubAngle(deg, atm->getHybridization());
@@ -1091,7 +1154,9 @@ void EmbeddedFrag::addAtomToAtomWithNoAng(unsigned int aid,
   d_eatoms[aid] = eatm;
 }
 
-RDKit::INT_VECT EmbeddedFrag::findCommonAtoms(const EmbeddedFrag &efrag2) {
+template <class Mol>
+RDKit::INT_VECT EmbeddedFragOf<Mol>::findCommonAtoms(
+    const EmbeddedFrag &efrag2) {
   RDKit::INT_VECT res;
   for (auto eri1 : this->GetEmbeddedAtoms()) {
     for (auto eri2 : efrag2.GetEmbeddedAtoms()) {
@@ -1103,8 +1168,10 @@ RDKit::INT_VECT EmbeddedFrag::findCommonAtoms(const EmbeddedFrag &efrag2) {
   return res;
 }
 
-void EmbeddedFrag::mergeNoCommon(EmbeddedFrag &embObj, unsigned int toAid,
-                                 unsigned int nbrAid) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::mergeNoCommon(EmbeddedFrag &embObj,
+                                        unsigned int toAid,
+                                        unsigned int nbrAid) {
   // merge embObj to this fragment when there are no common atoms between the
   // two fragments
   PRECONDITION(dp_mol, "");
@@ -1119,8 +1186,9 @@ void EmbeddedFrag::mergeNoCommon(EmbeddedFrag &embObj, unsigned int toAid,
   this->mergeWithCommon(embObj, commAtms);
 }
 
-void EmbeddedFrag::mergeWithCommon(EmbeddedFrag &embObj,
-                                   RDKit::INT_VECT &commAtms) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::mergeWithCommon(EmbeddedFrag &embObj,
+                                          RDKit::INT_VECT &commAtms) {
   PRECONDITION(dp_mol, "");
   PRECONDITION(dp_mol == embObj.getMol(), "Molecule mismatch");
   PRECONDITION(commAtms.size() >= 1, "");
@@ -1243,7 +1311,8 @@ void EmbeddedFrag::mergeWithCommon(EmbeddedFrag &embObj,
   }
 }
 
-void EmbeddedFrag::mergeFragsWithComm(std::list<EmbeddedFrag> &efrags) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::mergeFragsWithComm(std::list<EmbeddedFrag> &efrags) {
   PRECONDITION(dp_mol, "");
   // first merge any fragments what share atoms in common
   auto nfri = efrags.end();
@@ -1276,8 +1345,9 @@ void EmbeddedFrag::mergeFragsWithComm(std::list<EmbeddedFrag> &efrags) {
   }
 }
 
-void EmbeddedFrag::expandEfrag(RDKit::INT_LIST &nratms,
-                               std::list<EmbeddedFrag> &efrags) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::expandEfrag(RDKit::INT_LIST &nratms,
+                                      std::list<EmbeddedFrag> &efrags) {
   PRECONDITION(dp_mol, "");
 
   // first merge any fragments that share atoms in common
@@ -1332,13 +1402,15 @@ void EmbeddedFrag::expandEfrag(RDKit::INT_LIST &nratms,
   }
 }
 
-void EmbeddedFrag::Transform(const RDGeom::Transform2D &trans) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::Transform(const RDGeom::Transform2D &trans) {
   for (auto &eri : d_eatoms) {
     eri.second.Transform(trans);
   }
 }
 
-void EmbeddedFrag::computeBox() {
+template <class Mol>
+void EmbeddedFragOf<Mol>::computeBox() {
   d_px = -1.0e8;
   d_nx = 1.0e8;
   d_py = -1.0e8;
@@ -1355,7 +1427,8 @@ void EmbeddedFrag::computeBox() {
   d_ny *= -1.0;
 }
 
-void EmbeddedFrag::canonicalizeOrientation() {
+template <class Mol>
+void EmbeddedFragOf<Mol>::canonicalizeOrientation() {
   // fix for issue 198
   // no need to canonicalize if we are dealing with a single atm
   if (d_eatoms.size() <= 1) {
@@ -1416,9 +1489,9 @@ void EmbeddedFrag::canonicalizeOrientation() {
   this->Transform(trans);
 }
 
+template <class Mol>
 void _recurseAtomOneSide(unsigned int endAid, unsigned int begAid,
-                         const RDKit::ROMol *mol, RDKit::INT_VECT &flipAids) {
-  PRECONDITION(mol, "");
+                         MolHandle<Mol> mol, RDKit::INT_VECT &flipAids) {
   flipAids.push_back(endAid);
   for (auto nbr : mol->atomNeighbors(mol->getAtomWithIdx(endAid))) {
     if (nbr->getIdx() != begAid &&
@@ -1430,9 +1503,9 @@ void _recurseAtomOneSide(unsigned int endAid, unsigned int begAid,
   return;
 }
 
-std::vector<std::span<const int>> _getRingsForSpiroCenter(
-    unsigned int spiroAid, const RDKit::ROMol *mol) {
-  PRECONDITION(mol, "");
+template <class Mol>
+std::vector<std::span<const int>> _getRingsForSpiroCenter(unsigned int spiroAid,
+                                                          MolHandle<Mol> mol) {
   std::vector<std::span<const int>> result;
   const auto &atomRings = mol->getRingInfo()->atomRings();
 
@@ -1470,10 +1543,12 @@ bool _pointOnSegment(const RDGeom::Point2D &a, const RDGeom::Point2D &b,
          point.y <= std::max(a.y, b.y) + SEGMENT_INTERSECTION_EPSILON;
 }
 
-bool _segmentsIntersect(const RDGeom::Point2D &a,
-                        const RDGeom::Point2D &b,
-                        const RDGeom::Point2D &c,
-                        const RDGeom::Point2D &d) {
+// findCollisions calls this for each pair of bonds. A compiler that sees a
+// caller for each molecule type does not inline it on its own.
+BOOST_FORCEINLINE bool _segmentsIntersect(const RDGeom::Point2D &a,
+                                          const RDGeom::Point2D &b,
+                                          const RDGeom::Point2D &c,
+                                          const RDGeom::Point2D &d) {
   // Axis-aligned bounding boxes are a cheap, geometry-safe prefilter: two
   // intersecting segments must have overlapping projections on both axes.
   if (std::max(a.x, b.x) + SEGMENT_INTERSECTION_EPSILON <
@@ -1516,9 +1591,10 @@ int _pairDIICompAscending(const PAIR_D_I_I &arg1, const PAIR_D_I_I &arg2) {
   return (arg1.first < arg2.first);
 }
 
+template <class Mol>
 PAIR_I_I _findFarthestPair(unsigned int beg1, unsigned int end1,
                            unsigned int beg2, unsigned int end2,
-                           const RDKit::ROMol &mol, const double *dmat) {
+                           MolHandle<Mol> mol, const double *dmat) {
   auto na = mol.getNumAtoms();
   auto d1 = dmat[beg1 * na + beg2];
   auto d2 = dmat[beg1 * na + end2];
@@ -1534,7 +1610,8 @@ PAIR_I_I _findFarthestPair(unsigned int beg1, unsigned int end1,
   return maxPr.second;
 }
 
-void EmbeddedFrag::computeDistMat(DOUBLE_SMART_PTR &dmat) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::computeDistMat(DOUBLE_SMART_PTR &dmat) {
   auto dmatPtr = dmat.get();
   for (auto efi = d_eatoms.begin(); efi != d_eatoms.end(); ++efi) {
     auto pti = efi->second.loc;
@@ -1551,7 +1628,8 @@ void EmbeddedFrag::computeDistMat(DOUBLE_SMART_PTR &dmat) {
   }
 }
 
-double EmbeddedFrag::mimicDistMatAndDensityCostFunc(
+template <class Mol>
+double EmbeddedFragOf<Mol>::mimicDistMatAndDensityCostFunc(
     const DOUBLE_SMART_PTR *dmat, double mimicDmatWt) {
   const double *ddata;
   if (dmat) {
@@ -1559,12 +1637,13 @@ double EmbeddedFrag::mimicDistMatAndDensityCostFunc(
   } else {
     ddata = nullptr;
   }
-  auto na = dp_mol->getNumAtoms();
+  auto na = molecule()->getNumAtoms();
   if (na < 2) {
     return 0;
   }
   auto dsize = na * (na - 1) / 2;
-  auto *ddata2D = new double[dsize];
+  // computeDistMat leaves the pairs with an atom outside the fragment at 0
+  auto *ddata2D = new double[dsize]();
   DOUBLE_SMART_PTR dmat2D(ddata2D);
   this->computeDistMat(dmat2D);
   double res1 = 0.0;
@@ -1608,8 +1687,9 @@ double EmbeddedFrag::mimicDistMatAndDensityCostFunc(
 //    and A that includes A. Lets call is Fa
 // 3. Similarly find the fragment Fb that includes B by breaking the bond CB
 // 4. Reflect Fb and Fa through "l"
-void EmbeddedFrag::permuteBonds(unsigned int aid, unsigned int aid1,
-                                unsigned int aid2) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::permuteBonds(unsigned int aid, unsigned int aid1,
+                                       unsigned int aid2) {
   PRECONDITION(dp_mol, "");
   auto rl1 = d_eatoms.at(aid).loc;
   auto rl2 = d_eatoms.at(aid1).loc + d_eatoms.at(aid2).loc;
@@ -1618,10 +1698,10 @@ void EmbeddedFrag::permuteBonds(unsigned int aid, unsigned int aid1,
   RDKit::INT_VECT fragA, fragB;
 
   // now find the fragment that contains aid1 but not aid
-  _recurseAtomOneSide(aid1, aid, dp_mol, fragA);
+  _recurseAtomOneSide(aid1, aid, molecule(), fragA);
 
   // now find the fragment that contains aid2 but not aid
-  _recurseAtomOneSide(aid2, aid, dp_mol, fragB);
+  _recurseAtomOneSide(aid2, aid, molecule(), fragB);
 
   // now just loop through these atoms and reflect them
   for (auto fi : fragA) {
@@ -1633,17 +1713,18 @@ void EmbeddedFrag::permuteBonds(unsigned int aid, unsigned int aid1,
   }
 }
 
-void EmbeddedFrag::randomSampleFlipsAndPermutations(
+template <class Mol>
+void EmbeddedFragOf<Mol>::randomSampleFlipsAndPermutations(
     unsigned int nBondsPerSample, unsigned int nSamples, int seed,
     const DOUBLE_SMART_PTR *dmat, double mimicDmatWt, bool permuteDeg4Nodes) {
   PRECONDITION(dp_mol, "");
 
-  const auto &allRotBonds = getAllRotatableBonds(*dp_mol);
+  const auto &allRotBonds = getAllRotatableBonds(molecule());
 
   // Filter to only include bonds where BOTH atoms are in this fragment
   RDKit::INT_VECT rotBonds;
   for (auto bid : allRotBonds) {
-    auto bond = dp_mol->getBondWithIdx(bid);
+    auto bond = molecule()->getBondWithIdx(bid);
     auto aid1 = bond->getBeginAtomIdx();
     auto aid2 = bond->getEndAtomIdx();
     if (d_eatoms.find(aid1) != d_eatoms.end() &&
@@ -1661,12 +1742,12 @@ void EmbeddedFrag::randomSampleFlipsAndPermutations(
   RDKit::VECT_INT_VECT deg4NbrBids, deg4NbrAids;
 
   if (permuteDeg4Nodes) {
-    for (const auto atom : dp_mol->atoms()) {
+    for (const auto atom : molecule()->atoms()) {
       auto caid = atom->getIdx();
       if ((getDepictDegree(atom) == 4) &&
-          (!(dp_mol->getRingInfo()->numAtomRings(caid)))) {
+          (!(molecule()->getRingInfo()->numAtomRings(caid)))) {
         RDKit::INT_VECT aids, bids;
-        getNbrAtomAndBondIds(caid, dp_mol, aids, bids);
+        getNbrAtomAndBondIds(caid, molecule(), aids, bids);
         // make sure all the atoms in aids are in this embeddedfrag and can be
         // perturbed
         bool allin = true;
@@ -1733,9 +1814,11 @@ void EmbeddedFrag::randomSampleFlipsAndPermutations(
         if (rval > 0.5) {
           fbi = 1;
         }
-        auto aid1 =
-            dp_mol->getBondWithIdx(bndPairs.at(fbi).first)->getOtherAtomIdx(ai);
-        auto aid2 = dp_mol->getBondWithIdx(bndPairs.at(fbi).second)
+        auto aid1 = molecule()
+                        ->getBondWithIdx(bndPairs.at(fbi).first)
+                        ->getOtherAtomIdx(ai);
+        auto aid2 = molecule()
+                        ->getBondWithIdx(bndPairs.at(fbi).second)
                         ->getOtherAtomIdx(ai);
         this->permuteBonds(ai, aid1, aid2);
       }
@@ -1757,9 +1840,9 @@ void EmbeddedFrag::randomSampleFlipsAndPermutations(
   }
 }
 
-std::vector<PAIR_I_I> EmbeddedFrag::findCollisions(const double *dmat,
-                                                   bool includeBonds,
-                                                   bool includeBondedAtoms) {
+template <class Mol>
+std::vector<PAIR_I_I> EmbeddedFragOf<Mol>::findCollisions(
+    const double *dmat, bool includeBonds, bool includeBondedAtoms) {
   // find a pair of atoms that are too close to each other
   std::vector<PAIR_I_I> res;
   for (auto &d_eatom : d_eatoms) {
@@ -1773,12 +1856,12 @@ std::vector<PAIR_I_I> EmbeddedFrag::findCollisions(const double *dmat,
   double atomTypeFactor1, atomTypeFactor2;
   for (auto efi = d_eatoms.begin(); efi != d_eatoms.end(); ++efi) {
     atomTypeFactor1 = 1.0;
-    if (dp_mol->getAtomWithIdx(efi->first)->getAtomicNum() != 6) {
+    if (molecule()->getAtomWithIdx(efi->first)->getAtomicNum() != 6) {
       atomTypeFactor1 = HETEROATOM_COLL_SCALE;
     }
     for (auto efj = d_eatoms.begin(); efj != efi; ++efj) {
       atomTypeFactor2 = 1.0;
-      if (dp_mol->getAtomWithIdx(efj->first)->getAtomicNum() != 6) {
+      if (molecule()->getAtomWithIdx(efj->first)->getAtomicNum() != 6) {
         atomTypeFactor2 = HETEROATOM_COLL_SCALE;
       }
       auto ptj = efj->second.loc;
@@ -1794,7 +1877,7 @@ std::vector<PAIR_I_I> EmbeddedFrag::findCollisions(const double *dmat,
       d2 /= (atomTypeFactor1 * atomTypeFactor2);
       if (d2 < colThres2 &&
           (includeBondedAtoms ||
-           !dp_mol->getBondBetweenAtoms(efi->first, efj->first))) {
+           !molecule()->getBondBetweenAtoms(efi->first, efj->first))) {
         PAIR_I_I cAids(efi->first, efj->first);
         res.push_back(cAids);
       }
@@ -1802,13 +1885,13 @@ std::vector<PAIR_I_I> EmbeddedFrag::findCollisions(const double *dmat,
   }
   if (includeBonds) {
     // now find bond collisions
-    for (const auto b1 : dp_mol->bonds()) {
+    for (const auto b1 : molecule()->bonds()) {
       auto bid1 = b1->getIdx();
       auto beg1 = b1->getBeginAtomIdx();
       auto end1 = b1->getEndAtomIdx();
       if ((d_eatoms.find(beg1) != d_eatoms.end()) &&
           (d_eatoms.find(end1) != d_eatoms.end())) {
-        for (const auto b2 : dp_mol->bonds()) {
+        for (const auto b2 : molecule()->bonds()) {
           if (b2->getIdx() <= bid1) {
             continue;
           }
@@ -1828,7 +1911,7 @@ std::vector<PAIR_I_I> EmbeddedFrag::findCollisions(const double *dmat,
               // two outer bonds on this path, so they will not themselves be
               // flipped; their adjacent bonds remain available as candidates.
               auto cAids =
-                  _findFarthestPair(beg1, end1, beg2, end2, *dp_mol, dmat);
+                  _findFarthestPair(beg1, end1, beg2, end2, molecule(), dmat);
               res.push_back(cAids);
             }
           }
@@ -1839,16 +1922,17 @@ std::vector<PAIR_I_I> EmbeddedFrag::findCollisions(const double *dmat,
   return res;
 }
 
-double EmbeddedFrag::totalDensity() {
+template <class Mol>
+double EmbeddedFragOf<Mol>::totalDensity() {
   return std::accumulate(
       d_eatoms.begin(), d_eatoms.end(), 0.0,
       [](double accum, auto &dea) { return dea.second.d_density + accum; });
 }
 
-void _recurseDegTwoRingAtoms(unsigned int aid, const RDKit::ROMol *mol,
+template <class Mol>
+void _recurseDegTwoRingAtoms(unsigned int aid, MolHandle<Mol> mol,
                              RDKit::INT_VECT &rPath,
                              RDKit::INT_INT_VECT_MAP &nbrMap) {
-  PRECONDITION(mol, "");
   // find all atoms along a path that have two ring atoms on them
   // aid is where will start looking and then we will recurse
   RDKit::INT_VECT nbrs;
@@ -1870,9 +1954,9 @@ void _recurseDegTwoRingAtoms(unsigned int aid, const RDKit::ROMol *mol,
   }
 }
 
+template <class Mol>
 unsigned int _anyNonRingBonds(unsigned int aid, RDKit::INT_LIST path,
-                              const RDKit::ROMol *mol) {
-  PRECONDITION(mol, "");
+                              MolHandle<Mol> mol) {
   // check if there are any non-ring bonds on the path starting at aid
   auto prev = aid;
   auto nOpen = 0u;
@@ -1887,14 +1971,15 @@ unsigned int _anyNonRingBonds(unsigned int aid, RDKit::INT_LIST path,
   return nOpen;
 }
 
-void EmbeddedFrag::flipAboutBond(unsigned int bondId, bool flipEnd) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::flipAboutBond(unsigned int bondId, bool flipEnd) {
   PRECONDITION(dp_mol, "");
-  PRECONDITION(bondId < dp_mol->getNumBonds(), "");
+  PRECONDITION(bondId < molecule()->getNumBonds(), "");
   // reflect all the atoms on one side of a bond using the bond as the mirror
-  const auto bond = dp_mol->getBondWithIdx(bondId);
+  const auto bond = molecule()->getBondWithIdx(bondId);
 
   // we should not be flip things around a ring bond
-  CHECK_INVARIANT(!(dp_mol->getRingInfo()->numBondRings(bondId)), "");
+  CHECK_INVARIANT(!(molecule()->getRingInfo()->numBondRings(bondId)), "");
 
   auto begAid = bond->getBeginAtomIdx();
   auto endAid = bond->getEndAtomIdx();
@@ -1909,7 +1994,7 @@ void EmbeddedFrag::flipAboutBond(unsigned int bondId, bool flipEnd) {
   // arbitrary choice here - find all atoms on one side of the bond
   // endAtom side - we will do this recursively
   RDKit::INT_VECT endSideAids;
-  _recurseAtomOneSide(endAid, begAid, dp_mol, endSideAids);
+  _recurseAtomOneSide(endAid, begAid, molecule(), endSideAids);
 
   // look for fixed atoms in the fragment:
   unsigned int nAtomsFixed = 0;
@@ -1952,13 +2037,14 @@ void EmbeddedFrag::flipAboutBond(unsigned int bondId, bool flipEnd) {
   }
 }
 
-void EmbeddedFrag::flipAboutSpiroCenter(unsigned int spiroAid) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::flipAboutSpiroCenter(unsigned int spiroAid) {
   PRECONDITION(dp_mol, "");
-  PRECONDITION(spiroAid < dp_mol->getNumAtoms(), "");
+  PRECONDITION(spiroAid < molecule()->getNumAtoms(), "");
   // Note: Caller validates spiroAid is a spiro center, no need to check again
 
   // Get the two rings
-  auto rings = _getRingsForSpiroCenter(spiroAid, dp_mol);
+  auto rings = _getRingsForSpiroCenter(spiroAid, molecule());
   CHECK_INVARIANT(rings.size() == 2, "");
 
   // Always flip the first ring
@@ -1969,7 +2055,8 @@ void EmbeddedFrag::flipAboutSpiroCenter(unsigned int spiroAid) {
   std::set<int> targetRingSet(targetRing.begin(), targetRing.end());
   std::vector<unsigned int> ringNeighbors;
 
-  for (auto nbr : dp_mol->atomNeighbors(dp_mol->getAtomWithIdx(spiroAid))) {
+  for (auto nbr :
+       molecule()->atomNeighbors(molecule()->getAtomWithIdx(spiroAid))) {
     unsigned int nbrIdx = nbr->getIdx();
     if (targetRingSet.contains(nbrIdx)) {
       ringNeighbors.push_back(nbrIdx);
@@ -1984,7 +2071,7 @@ void EmbeddedFrag::flipAboutSpiroCenter(unsigned int spiroAid) {
   // bond flip logic) Start from one neighbor - it will find the other neighbor
   // through the ring
   RDKit::INT_VECT atomsToFlip;
-  _recurseAtomOneSide(ringNeighbors[0], spiroAid, dp_mol, atomsToFlip);
+  _recurseAtomOneSide(ringNeighbors[0], spiroAid, molecule(), atomsToFlip);
 
   // Define reflection axis: through spiro center and midpoint of its two
   // neighbors
@@ -2008,16 +2095,16 @@ void EmbeddedFrag::flipAboutSpiroCenter(unsigned int spiroAid) {
   }
 }
 
-unsigned int _findDeg1Neighbor(const RDKit::ROMol *mol, unsigned int aid) {
-  PRECONDITION(mol, "");
+template <class Mol>
+unsigned int _findDeg1Neighbor(MolHandle<Mol> mol, unsigned int aid) {
   auto deg = getDepictDegree(mol->getAtomWithIdx(aid));
   CHECK_INVARIANT(deg == 1, "");
-  return *mol->getAtomNeighbors(mol->getAtomWithIdx(aid)).first;
+  return (*mol->atomNeighbors(mol->getAtomWithIdx(aid)).begin())->getIdx();
 }
 
-unsigned int _findClosestNeighbor(const RDKit::ROMol *mol, const double *dmat,
+template <class Mol>
+unsigned int _findClosestNeighbor(MolHandle<Mol> mol, const double *dmat,
                                   unsigned int aid1, unsigned int aid2) {
-  PRECONDITION(mol, "");
   unsigned int res = 0;
   double mdist = 1.e8;
   auto naid = aid1 * (mol->getNumAtoms());
@@ -2031,8 +2118,9 @@ unsigned int _findClosestNeighbor(const RDKit::ROMol *mol, const double *dmat,
   return res;
 }
 
-void EmbeddedFrag::openAngles(const double *dmat, unsigned int aid1,
-                              unsigned int aid2) {
+template <class Mol>
+void EmbeddedFragOf<Mol>::openAngles(const double *dmat, unsigned int aid1,
+                                     unsigned int aid2) {
   // Assuming that either aid1, and/or aid2 are degree 1 atoms, we will open up
   // the angles
   //
@@ -2051,8 +2139,8 @@ void EmbeddedFrag::openAngles(const double *dmat, unsigned int aid1,
 
   PRECONDITION(dp_mol, "");
   PRECONDITION(dmat, "");
-  auto deg1 = getDepictDegree(dp_mol->getAtomWithIdx(aid1));
-  auto deg2 = getDepictDegree(dp_mol->getAtomWithIdx(aid2));
+  auto deg1 = getDepictDegree(molecule()->getAtomWithIdx(aid1));
+  auto deg2 = getDepictDegree(molecule()->getAtomWithIdx(aid2));
   auto fixed1 = d_eatoms.at(aid1).df_fixed;
   auto fixed2 = d_eatoms.at(aid2).df_fixed;
   if ((deg1 > 1 || fixed1) && (deg2 > 1 || fixed2)) {
@@ -2062,16 +2150,16 @@ void EmbeddedFrag::openAngles(const double *dmat, unsigned int aid1,
   unsigned int aidB;
   int type = 0;
   if ((deg1 == 1 && !fixed1) && (deg2 == 1 && !fixed2)) {
-    aidA = _findDeg1Neighbor(dp_mol, aid1);
-    aidB = _findDeg1Neighbor(dp_mol, aid2);
+    aidA = _findDeg1Neighbor(molecule(), aid1);
+    aidB = _findDeg1Neighbor(molecule(), aid2);
     type = 1;
   } else if ((deg1 == 1 && !fixed1) && (deg2 > 1 || fixed2)) {
-    aidA = _findDeg1Neighbor(dp_mol, aid1);
-    aidB = _findClosestNeighbor(dp_mol, dmat, aidA, aid2);
+    aidA = _findDeg1Neighbor(molecule(), aid1);
+    aidB = _findClosestNeighbor(molecule(), dmat, aidA, aid2);
     type = 2;
   } else {
-    aidB = _findDeg1Neighbor(dp_mol, aid2);
-    aidA = _findClosestNeighbor(dp_mol, dmat, aidB, aid1);
+    aidB = _findDeg1Neighbor(molecule(), aid2);
+    aidA = _findClosestNeighbor(molecule(), dmat, aidB, aid1);
     type = 3;
   }
 
@@ -2112,11 +2200,12 @@ void EmbeddedFrag::openAngles(const double *dmat, unsigned int aid1,
   }
 }
 
-bool EmbeddedFrag::tryResolvingCollisionWithBondFlip(
+template <class Mol>
+bool EmbeddedFragOf<Mol>::tryResolvingCollisionWithBondFlip(
     const std::pair<unsigned int, unsigned int> &cAids, unsigned int ncols,
     double prevDensity, std::map<int, unsigned int> &doneBonds,
     const double *dmat) {
-  auto rotBonds = getRotatableBonds(*dp_mol, cAids.first, cAids.second);
+  auto rotBonds = getRotatableBonds(molecule(), cAids.first, cAids.second);
 
   for (auto ri : rotBonds) {
     auto doneBondsRiIt = doneBonds.find(ri);
@@ -2157,7 +2246,8 @@ bool EmbeddedFrag::tryResolvingCollisionWithBondFlip(
   return false;
 }
 
-bool EmbeddedFrag::tryResolvingCollisionWithSpiroFlip(
+template <class Mol>
+bool EmbeddedFragOf<Mol>::tryResolvingCollisionWithSpiroFlip(
     const std::pair<unsigned int, unsigned int> &cAids, unsigned int ncols,
     double prevDensity, std::map<int, unsigned int> &doneSpiros,
     const boost::dynamic_bitset<> &spiroCenters, const double *dmat) {
@@ -2205,11 +2295,12 @@ bool EmbeddedFrag::tryResolvingCollisionWithSpiroFlip(
   return false;
 }
 
-void EmbeddedFrag::removeCollisionsBondAndSpiroFlip() {
+template <class Mol>
+void EmbeddedFragOf<Mol>::removeCollisionsBondAndSpiroFlip() {
   // Pre-compute which atoms are spiro centers (expensive check, so cache it)
-  boost::dynamic_bitset<> spiroCenters(dp_mol->getNumAtoms());
-  for (unsigned int aid = 0; aid < dp_mol->getNumAtoms(); ++aid) {
-    if (isSpiroCenter(aid, dp_mol)) {
+  boost::dynamic_bitset<> spiroCenters(molecule()->getNumAtoms());
+  for (unsigned int aid = 0; aid < molecule()->getNumAtoms(); ++aid) {
+    if (isSpiroCenter(aid, molecule())) {
       spiroCenters.set(aid);
     }
   }
@@ -2218,7 +2309,7 @@ void EmbeddedFrag::removeCollisionsBondAndSpiroFlip() {
   // spiro centers along the shortest path between the colliding atoms. we will
   // limit the number of times we are going to do this since we may fall into
   // spiral where removing a collision may create a new one
-  auto dmat = RDKit::MolOps::getDistanceMat(*dp_mol);
+  auto dmat = getDistances();
   auto colls = this->findCollisions(dmat);
   std::map<int, unsigned int> doneBonds;
   std::map<int, unsigned int> doneSpiros;
@@ -2249,8 +2340,9 @@ void EmbeddedFrag::removeCollisionsBondAndSpiroFlip() {
   }
 }
 
-void EmbeddedFrag::removeCollisionsOpenAngles() {
-  auto dmat = RDKit::MolOps::getDistanceMat(*dp_mol);
+template <class Mol>
+void EmbeddedFragOf<Mol>::removeCollisionsOpenAngles() {
+  auto dmat = getDistances();
   // try opening up angles
   for (const auto &cpi : this->findCollisions(dmat, 0)) {
     // find out which of the two offending atoms we want to move
@@ -2259,8 +2351,9 @@ void EmbeddedFrag::removeCollisionsOpenAngles() {
   }
 }
 
-void EmbeddedFrag::removeCollisionsShortenBonds() {
-  auto dmat = RDKit::MolOps::getDistanceMat(*dp_mol);
+template <class Mol>
+void EmbeddedFragOf<Mol>::removeCollisionsShortenBonds() {
+  auto dmat = getDistances();
   // if there are still some collision points left - flipping rotatable bonds
   // and opening angles is not doing it - we will try two last things
   //  - if all the bonds between the colliding atoms are rings bonds,
@@ -2289,8 +2382,8 @@ void EmbeddedFrag::removeCollisionsShortenBonds() {
       ++iter;
       continue;
     }
-    auto deg1 = dp_mol->getAtomWithIdx(aid1)->getDegree();
-    auto deg2 = dp_mol->getAtomWithIdx(aid2)->getDegree();
+    auto deg1 = molecule()->getAtomWithIdx(aid1)->getDegree();
+    auto deg2 = molecule()->getAtomWithIdx(aid2)->getDegree();
     if (fixed1 || (deg2 > deg1 && !fixed2)) {
       // reverse the order
       std::swap(deg1, deg2);
@@ -2308,11 +2401,11 @@ void EmbeddedFrag::removeCollisionsShortenBonds() {
       CHECK_INVARIANT(path.front() == aid1, "bad path head");
       path.pop_front();
 
-      auto nOpen = _anyNonRingBonds(aid1, path, dp_mol);
+      auto nOpen = _anyNonRingBonds(aid1, path, molecule());
       if (nOpen > 0) {
         if (deg1 == 1) {
           auto loc = d_eatoms.at(aid1).loc;
-          auto aidA = _findDeg1Neighbor(dp_mol, aid1);
+          auto aidA = _findDeg1Neighbor(molecule(), aid1);
           loc -= d_eatoms[aidA].loc;
           loc *= .9;
           if (loc.length() > .75) {
@@ -2322,7 +2415,7 @@ void EmbeddedFrag::removeCollisionsShortenBonds() {
         }
         if (deg2 == 1 && !fixed2) {
           auto loc = d_eatoms.at(aid2).loc;
-          auto aidA = _findDeg1Neighbor(dp_mol, aid2);
+          auto aidA = _findDeg1Neighbor(molecule(), aid2);
           loc -= d_eatoms[aidA].loc;
           loc *= .9;
           if (loc.length() > .75) {
@@ -2335,9 +2428,9 @@ void EmbeddedFrag::removeCollisionsShortenBonds() {
         // lets hope that aids has only two ring bond on it
         RDKit::INT_VECT rPath;
         RDKit::INT_INT_VECT_MAP nbrMap;
-        _recurseDegTwoRingAtoms(aid1, dp_mol, rPath, nbrMap);
+        _recurseDegTwoRingAtoms(aid1, molecule(), rPath, nbrMap);
         if (rPath.size() == 0) {
-          _recurseDegTwoRingAtoms(aid2, dp_mol, rPath, nbrMap);
+          _recurseDegTwoRingAtoms(aid2, molecule(), rPath, nbrMap);
         }
         // now we will take each of the atoms in rPath and
         // "move them in" a little bit this is what "move them
@@ -2373,9 +2466,9 @@ void EmbeddedFrag::removeCollisionsShortenBonds() {
 // Path Angle Expansion Collision Resolution
 // ============================================================================
 
-std::vector<unsigned int> EmbeddedFrag::getAtomsOnSide(unsigned int center,
-                                                       unsigned int sideStart,
-                                                       unsigned int exclude) {
+template <class Mol>
+std::vector<unsigned int> EmbeddedFragOf<Mol>::getAtomsOnSide(
+    unsigned int center, unsigned int sideStart, unsigned int exclude) {
   //
   // Use BFS to collect all atoms on one side of a bond/angle.
   // Starting from sideStart, traverse the molecular graph without
@@ -2410,8 +2503,8 @@ std::vector<unsigned int> EmbeddedFrag::getAtomsOnSide(unsigned int center,
     }
 
     // Add neighbors to queue
-    auto atom = dp_mol->getAtomWithIdx(current);
-    for (const auto bond : dp_mol->atomBonds(atom)) {
+    auto atom = molecule()->getAtomWithIdx(current);
+    for (const auto bond : molecule()->atomBonds(atom)) {
       auto neighbor = bond->getOtherAtomIdx(current);
       if (!visited.count(neighbor)) {
         queue.push(neighbor);
@@ -2421,11 +2514,12 @@ std::vector<unsigned int> EmbeddedFrag::getAtomsOnSide(unsigned int center,
   return result;
 }
 
-bool EmbeddedFrag::openAngleByIncrement(unsigned int prevAtom,
-                                        unsigned int centerAtom,
-                                        unsigned int nextAtom,
-                                        double angleIncrement,
-                                        const double *dmat) {
+template <class Mol>
+bool EmbeddedFragOf<Mol>::openAngleByIncrement(unsigned int prevAtom,
+                                               unsigned int centerAtom,
+                                               unsigned int nextAtom,
+                                               double angleIncrement,
+                                               const double *dmat) {
   //
   // Open the angle at centerAtom by rotating one side.
   //
@@ -2521,7 +2615,8 @@ bool EmbeddedFrag::openAngleByIncrement(unsigned int prevAtom,
   return true;
 }
 
-void EmbeddedFrag::removeCollisionsPathAngleExpansion() {
+template <class Mol>
+void EmbeddedFragOf<Mol>::removeCollisionsPathAngleExpansion() {
   //
   // Path Angle Expansion collision resolution
   //
@@ -2548,7 +2643,7 @@ void EmbeddedFrag::removeCollisionsPathAngleExpansion() {
   // OPTIMIZATION: Pre-compute ring membership for each atom
   // Build a map: atom_id -> ring indices containing that atom
   std::unordered_map<int, std::unordered_set<int>> atomRings;
-  auto ringInfo = dp_mol->getRingInfo();
+  auto ringInfo = molecule()->getRingInfo();
   for (size_t ringIdx = 0; ringIdx < ringInfo->atomRings().size(); ++ringIdx) {
     const auto ring = ringInfo->atomRings()[ringIdx];
     for (auto atomId : ring) {
@@ -2556,7 +2651,7 @@ void EmbeddedFrag::removeCollisionsPathAngleExpansion() {
     }
   }
 
-  auto dmat = RDKit::MolOps::getDistanceMat(*dp_mol);
+  auto dmat = getDistances();
   // Earlier collision-resolution stages historically treat very short bonds
   // as collisions. Preserve that behavior there, but do not let a shortened
   // bond's own endpoints become an actionable clash for path expansion. Work
@@ -2699,7 +2794,7 @@ void EmbeddedFrag::removeCollisionsPathAngleExpansion() {
     }
 
     // OPTIMIZATION: Only recompute distance matrix after atom positions changed
-    dmat = RDKit::MolOps::getDistanceMat(*dp_mol);
+    dmat = getDistances();
 
     // Check if expansion helped or made things worse
     auto newColls = findPathAngleCollisions();
@@ -2718,7 +2813,7 @@ void EmbeddedFrag::removeCollisionsPathAngleExpansion() {
       skippedCollisions.insert(canonicalCollision(collision));
 
       // OPTIMIZATION: Only recompute if we reverted
-      dmat = RDKit::MolOps::getDistanceMat(*dp_mol);
+      dmat = getDistances();
       allColls = findPathAngleCollisions();
       colls = filterSkippedCollisions(allColls);
     } else {
@@ -2730,4 +2825,6 @@ void EmbeddedFrag::removeCollisionsPathAngleExpansion() {
   }
 }
 
+template class RDKIT_DEPICTOR_EXPORT EmbeddedFragOf<RDKit::ROMol>;
+template class RDKIT_DEPICTOR_EXPORT EmbeddedFragOf<RDKit::RDMol>;
 }  // namespace RDDepict
