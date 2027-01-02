@@ -12,11 +12,14 @@
 import contextlib
 import copy
 import gc
+import gzip
 import importlib
+import io
 import itertools
 import logging
 import multiprocessing
 import os
+import pathlib
 import pickle
 import random
 import re
@@ -2049,6 +2052,228 @@ class TestParsing(unittest.TestCase):
       with self.subTest(smiles=smi):
         self.assertEqual(ChemV1.MolToCXSmarts(ChemV2.MolFromSmiles(smi).ToV1()),
                          ChemV1.MolToCXSmarts(ChemV1.MolFromSmiles(smi)))
+
+
+SD_FILES = pathlib.Path(RDConfig.RDBaseDir) / "Code/GraphMol/FileParsers/test_data"
+
+
+def describe_record(mol):
+  """Returns a v1 or v2 molecule's stereo, atoms, CXSMILES, and properties, or None for None."""
+  if mol is None:
+    return None
+  if isinstance(mol, ChemV2.Mol):
+    mol = mol.ToV1()
+  return (describe_stereo(mol), atom_props(mol), ChemV1.MolToCXSmiles(mol), mol.GetPropsAsDict())
+
+
+def record_outcome(function):
+  """Returns describe_record of the function's result, or the error it raises."""
+  try:
+    res = function()
+  except Exception as error:
+    return type(error), str(error)
+  return res if isinstance(res, (str, int)) else describe_record(res)
+
+
+class TestSDFiles(unittest.TestCase):
+  """v2's SD file suppliers against v1's without legacy modes."""
+
+  FILES = ("NCI_aids_few", "good_bad_good_bad", "earlyEOF", "esters_end", "sdErrors1", "sdErrors2",
+           "sdErrors3", "sdErrors4", "SkipLines", "empty", "missingCR", "strictLax1", "strictLax2",
+           "BlankPropLines", "m_with_enh_stereo")
+  OPTIONS = ({}, {"sanitize": False}, {"removeHs": False}, {"strictParsing": False})
+
+  def setUp(self):
+    for context in (legacy_stereo(False), rdBase.BlockLogs()):
+      context.__enter__()
+      self.addCleanup(context.__exit__, None, None, None)
+
+  def records(self, count):
+    """Returns SD records named by number, every tenth of which cannot be sanitized."""
+    good = ChemV1.MolFromSmiles("CCO")
+    bad = ChemV1.MolFromSmiles("CN(C)(C)C", sanitize=False)
+    res = []
+    for i in range(count):
+      mol = bad if i % 10 == 9 else good
+      block = ChemV1.MolToMolBlock(mol, kekulize=False)
+      res.append(f"{block}>  <number>\n{i}\n\n$$$$\n")
+    return res
+
+  def read_all(self, supplier):
+    """Returns the outcome of every next(supplier) until it stops."""
+    res = []
+    while True:
+      try:
+        res.append(describe_record(next(supplier)))
+      except StopIteration:
+        return res
+
+  def test_suppliers_match_v1(self):
+    for name, options in itertools.product(self.FILES, self.OPTIONS):
+      path = str(SD_FILES / f"{name}.sdf")
+      for supplier in ("SDMolSupplier", "ForwardSDMolSupplier"):
+        with self.subTest(file=name, supplier=supplier, **options):
+          v1 = getattr(ChemV1, supplier)(path, **options)
+          v2 = getattr(ChemV2, supplier)(path, **options)
+          self.assertEqual(self.read_all(v2), self.read_all(v1))
+          self.assertEqual(v2.atEnd(), v1.atEnd())
+      with self.subTest(file=name, supplier="file object", **options):
+        with open(path, "rb") as v1_file, open(path, "rb") as v2_file:
+          v1 = ChemV1.ForwardSDMolSupplier(v1_file, **options)
+          v2 = ChemV2.ForwardSDMolSupplier(v2_file, **options)
+          self.assertEqual(self.read_all(v2), self.read_all(v1))
+          self.assertEqual(v2.GetEOFHitOnRead(), v1.GetEOFHitOnRead())
+
+  def test_random_access_matches_v1(self):
+    for name in self.FILES:
+      path = str(SD_FILES / f"{name}.sdf")
+      v1 = ChemV1.SDMolSupplier(path)
+      v2 = ChemV2.SDMolSupplier(path)
+      with self.subTest(file=name):
+        self.assertEqual(len(v2), len(v1))
+        for idx in range(-len(v1) - 1, len(v1) + 1):
+          self.assertEqual(record_outcome(lambda: v2[idx]), record_outcome(lambda: v1[idx]), idx)
+          self.assertEqual(v2.atEnd(), v1.atEnd())
+        for idx in range(len(v1) + 1):
+          self.assertEqual(record_outcome(lambda: v2.GetItemText(idx)),
+                           record_outcome(lambda: v1.GetItemText(idx)), idx)
+
+  def test_iterating_starts_over(self):
+    supplier = ChemV2.SDMolSupplier()
+    supplier.SetData("".join(self.records(3)))
+    self.assertIs(iter(supplier), supplier)
+    next(supplier)
+    self.assertEqual([mol.GetProp("number") for mol in supplier], ["0", "1", "2"])
+    self.assertTrue(supplier.atEnd())
+    supplier.reset()
+    self.assertFalse(supplier.atEnd())
+    self.assertEqual(next(supplier).GetProp("number"), "0")
+
+  def test_set_data(self):
+    data = "".join(self.records(2))
+    supplier = ChemV2.SDMolSupplier()
+    for text in (data, data.encode()):
+      supplier.SetData(text, removeHs=False)
+      self.assertEqual([mol.GetProp("number") for mol in supplier], ["0", "1"])
+
+  def test_set_stream_indices(self):
+    records = self.records(4)
+    starts = [0, *itertools.accumulate(map(len, records))]
+    supplier = ChemV2.SDMolSupplier()
+    supplier.SetData("".join(records))
+    supplier._SetStreamIndices([starts[1], starts[3]])
+    self.assertEqual(len(supplier), 2)
+    self.assertEqual([mol.GetProp("number") for mol in supplier], ["1", "3"])
+
+  def test_property_lists(self):
+    data = self.records(1)[0].replace("$$$$", ">  <atom.iprop.rank>\n3 n/a 1\n\n$$$$")
+    supplier = ChemV2.SDMolSupplier()
+    for process in (True, False):
+      supplier.SetData(data)
+      supplier.SetProcessPropertyLists(process)
+      self.assertEqual(supplier.GetProcessPropertyLists(), process)
+      ranks = [dict(atom.GetPropsAsDict()).get("rank") for atom in supplier[0].GetAtoms()]
+      self.assertEqual(ranks, [3, None, 1] if process else [None] * 3)
+      forward = ChemV2.ForwardSDMolSupplier(io.BytesIO(data.encode()))
+      forward.SetProcessPropertyLists(process)
+      self.assertEqual(forward.GetProcessPropertyLists(), process)
+      self.assertEqual(next(forward).GetAtomWithIdx(0).HasProp("rank"), process)
+
+  def test_opening(self):
+    path = SD_FILES / "esters_end.sdf"
+    for supplier in (ChemV2.SDMolSupplier, ChemV2.ForwardSDMolSupplier):
+      with self.subTest(supplier=supplier.__name__):
+        self.assertIsNotNone(next(supplier(path)))
+        with self.assertRaisesRegex(OSError, "Bad input file /missing.sdf"):
+          supplier("/missing.sdf")
+    with self.assertRaisesRegex(ValueError, "Need a binary mode file object"):
+      ChemV2.ForwardSDMolSupplier(io.StringIO(path.read_text()))
+
+  def test_closing(self):
+    path = str(SD_FILES / "esters_end.sdf")
+    for supplier in (ChemV2.SDMolSupplier(path), ChemV2.ForwardSDMolSupplier(path),
+                     ChemV2.ForwardSDMolSupplier(io.BytesIO("".join(self.records(2)).encode()))):
+      with supplier as opened:
+        self.assertIs(opened, supplier)
+        self.assertIsNotNone(next(opened))
+      with self.assertRaisesRegex(RuntimeError, "no stream"):
+        next(supplier)
+
+  def test_compressed_file(self):
+    data = io.BytesIO(gzip.compress("".join(self.records(3)).encode()))
+    with gzip.open(data) as file:
+      numbers = [mol.GetProp("number") for mol in ChemV2.ForwardSDMolSupplier(file)]
+    self.assertEqual(numbers, ["0", "1", "2"])
+
+  def test_error_in_python_file_raises(self):
+
+    class Failing(io.BytesIO):
+      """Fails to read past the first buffers."""
+
+      def read(self, size=-1):
+        if self.tell() > 2000:
+          raise OSError("disk failure")
+        return super().read(size)
+
+    supplier = ChemV2.ForwardSDMolSupplier(Failing("".join(self.records(20)).encode()))
+    read = 0
+    with self.assertRaisesRegex(OSError, "disk failure"):
+      for mol in supplier:
+        self.assertIsNotNone(mol)
+        read += 1
+    self.assertGreater(read, 0)
+    self.assertEqual(list(supplier), [])
+    with self.assertRaisesRegex(ValueError, "has no 'read' attribute"):
+      next(ChemV2.ForwardSDMolSupplier(5))
+
+  def test_threads_share_a_supplier(self):
+    count = 400
+    data = "".join(self.records(count)).encode()
+    compressed = gzip.compress(data)
+    expected = sorted(str(i) for i in range(count) if i % 10 != 9)
+
+    def read(supplier):
+      res = []
+      while True:
+        try:
+          mol = next(supplier)
+        except StopIteration:
+          return res
+        res.append(mol.GetProp("number") if mol is not None else None)
+
+    with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor(4) as pool:
+      path = os.path.join(directory, "test.sdf")
+      with open(path, "wb") as file:
+        file.write(data)
+      suppliers = {
+        "random access": ChemV2.SDMolSupplier(path),
+        "forward": ChemV2.ForwardSDMolSupplier(path),
+        # Reads with Python code, which lets go of the GIL.
+        "compressed": ChemV2.ForwardSDMolSupplier(gzip.open(io.BytesIO(compressed))),
+      }
+      for name, supplier in suppliers.items():
+        with self.subTest(supplier=name):
+          numbers = [n for part in pool.map(read, [supplier] * 4) for n in part]
+          self.assertEqual(sorted(n for n in numbers if n is not None), expected)
+          self.assertEqual(numbers.count(None), count // 10)
+      supplier = ChemV2.SDMolSupplier(path)
+      by_index = pool.map(lambda idx: supplier[idx], range(count))
+      for idx, mol in enumerate(by_index):
+        if idx % 10 == 9:
+          self.assertIsNone(mol)
+        else:
+          self.assertEqual(mol.GetProp("number"), str(idx))
+
+  def test_threads_log_to_python(self):
+    """A thread that logs a bad record to Python needs the GIL that others wait with."""
+    self.addCleanup(rdBase.LogToCppStreams)
+    rdBase.LogToPythonLogger()
+    rdBase.EnableLog("rdApp.error")
+    data = "".join(record for record in self.records(200)[9::10]) * 5
+    supplier = ChemV2.SDMolSupplier()
+    supplier.SetData(data)
+    with self.assertLogs("rdkit", logging.ERROR), ThreadPoolExecutor(4) as pool:
+      self.assertEqual(set(pool.map(lambda idx: supplier[idx], range(100))), {None})
 
 
 SMARTS = [

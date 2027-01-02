@@ -241,6 +241,9 @@ class RDKIT_FILEPARSERS_EXPORT ForwardSDMolSupplier : public MolSupplier {
   void init() override;
   void reset() override;
   std::unique_ptr<RWMol> next() override;
+  //! Reads the next record as next() does, but into an RDMol, as
+  //! RDMolFromMolDataStream reads a mol block.
+  virtual std::unique_ptr<RDMol> nextRDMol();
   std::shared_ptr<RWMol> nextShared() {
     return std::shared_ptr<RWMol>(this->next());
   };
@@ -263,13 +266,21 @@ class RDKIT_FILEPARSERS_EXPORT ForwardSDMolSupplier : public MolSupplier {
 
  protected:
   virtual void checkForEnd();
-  std::unique_ptr<RWMol> _next();
+  //! Reads the record at the stream's position, for an RWMol or an RDMol.
+  template <class Mol>
+  std::unique_ptr<Mol> _next();
   virtual void readMolProps(ROMol &);
   bool df_end = false;
   int d_line = 0;  // line number we are currently on
   MolFileParserParams d_params;
   bool df_processPropertyLists = true;
   bool df_eofHitOnRead = false;
+
+ private:
+  template <class Mol>
+  std::unique_ptr<Mol> nextRecord();
+  template <class Mol>
+  void readDataFields(Mol &mol);
 };
 // clang-format off
 static_assert(
@@ -390,9 +401,12 @@ class RDKIT_FILEPARSERS_EXPORT SDMolSupplier : public ForwardSDMolSupplier {
   void init() override;
   void reset() override;
   std::unique_ptr<RWMol> next() override;
+  std::unique_ptr<RDMol> nextRDMol() override;
   bool atEnd() override;
   void moveTo(unsigned int idx);
   std::unique_ptr<RWMol> operator[](unsigned int idx);
+  //! Returns the molecule that operator[] does, as an RDMol.
+  std::unique_ptr<RDMol> getRDMol(unsigned int idx);
   ///! \brief returns a shared pointer to the molecule at the given index.
   std::shared_ptr<RWMol> getShared(unsigned int idx);
   /*! \brief returns the text block for a particular item
@@ -427,6 +441,8 @@ class RDKIT_FILEPARSERS_EXPORT SDMolSupplier : public ForwardSDMolSupplier {
   bool getCaching() const { return d_cacheMolecules; }
 
  private:
+  template <class Mol>
+  std::unique_ptr<Mol> nextRecord();
   void checkForEnd() override;
   void peekCheckForEnd(char *bufPtr, char *bufEnd, std::streampos molStartPos);
   void buildIndexTo(unsigned int targetIdx);

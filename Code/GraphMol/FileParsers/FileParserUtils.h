@@ -110,13 +110,14 @@ inline void finishMolProcessing(RWMol *res, bool chiralityPossible,
 RDKIT_FILEPARSERS_EXPORT Atom *replaceAtomWithQueryAtom(RWMol *mol, Atom *atom);
 
 //! applies a particular property to the atoms as an atom property list
-template <typename T, typename U>
-void applyMolListProp(ROMol &mol, const std::string &pn,
+//! \c mol is an ROMol or an RDMol's handle.
+template <typename T, typename U, typename Mol>
+void applyMolListProp(Mol &mol, const std::string &pn,
                       const std::string &prefix,
                       const std::string &missingValueMarker, size_t nItems,
                       U getter) {
   std::string itempn = pn.substr(prefix.size());
-  std::string strVect = mol.getProp<std::string>(pn);
+  std::string strVect = mol.template getProp<std::string>(pn);
   std::vector<std::string> tokens;
   boost::split(tokens, strVect, boost::is_any_of(" \t\n"),
                boost::token_compress_on);
@@ -196,10 +197,10 @@ static constexpr size_t bondPropPrefixLength = bondPropPrefixView.length();
 static const std::string bondPropPrefix = std::string(bondPropPrefixView);
 
 //! if the property name matches our rules for atom property lists, we'll
-//! apply it to the atoms
-inline void processMolPropertyList(
-    ROMol &mol, const std::string &pn,
-    const std::string &missingValueMarker = "n/a") {
+//! apply it to the atoms. \c mol is an ROMol or an RDMol's handle.
+template <typename Mol>
+void processMolPropertyList(Mol &mol, const std::string &pn,
+                            const std::string &missingValueMarker = "n/a") {
   auto propSetter = [&](const std::string &propPrefix, auto getter,
                         size_t nItems) {
     std::string prefix = propPrefix + "prop.";
