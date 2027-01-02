@@ -55,6 +55,23 @@ inline std::pair<int, double> MMFFOptimizeMolecule(
   }
   return res;
 }
+//! \overload
+inline std::pair<int, double> MMFFOptimizeMolecule(
+    RDMol &mol, int maxIters = 1000, std::string mmffVariant = "MMFF94",
+    double nonBondedThresh = 10.0, int confId = -1,
+    bool ignoreInterfragInteractions = true) {
+  MMFF::MMFFMolProperties mmffMolProperties(mol, mmffVariant);
+  if (!mmffMolProperties.isValid()) {
+    return {-1, -1};
+  }
+  RDGeom::POINT3D_VECT positions;
+  const auto ff = MMFF::constructForceField(mol, positions, &mmffMolProperties,
+                                            nonBondedThresh, confId,
+                                            ignoreInterfragInteractions);
+  const auto res = ForceFieldsHelper::OptimizeMolecule(*ff, maxIters);
+  RDMolConformer(mol, confId).setPositions(positions);
+  return res;
+}
 
 //! Convenience function for optimizing all of a molecule's conformations using
 /// MMFF
@@ -97,6 +114,24 @@ inline void MMFFOptimizeMoleculeConfs(ROMol &mol,
       res[i] = std::make_pair(static_cast<int>(-1), static_cast<double>(-1));
     }
   }
+}
+//! \overload
+inline void MMFFOptimizeMoleculeConfs(RDMol &mol,
+                                      std::vector<std::pair<int, double>> &res,
+                                      int numThreads = 1, int maxIters = 1000,
+                                      std::string mmffVariant = "MMFF94",
+                                      double nonBondedThresh = 10.0,
+                                      bool ignoreInterfragInteractions = true) {
+  MMFF::MMFFMolProperties mmffMolProperties(mol, mmffVariant);
+  if (!mmffMolProperties.isValid()) {
+    res.assign(mol.getNumConformers(), {-1, -1});
+    return;
+  }
+  RDGeom::POINT3D_VECT positions;
+  const auto ff = MMFF::constructForceField(mol, positions, &mmffMolProperties,
+                                            nonBondedThresh, -1,
+                                            ignoreInterfragInteractions);
+  ForceFieldsHelper::OptimizeMoleculeConfs(mol, *ff, res, numThreads, maxIters);
 }
 }  // namespace MMFF
 }  // end of namespace RDKit

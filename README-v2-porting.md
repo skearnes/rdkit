@@ -463,7 +463,7 @@ These are not in v2: Open3DALIGN (`GetO3A` and the functions around it) and `Ran
 
 ## Force fields
 
-`rdkit.V2.Chem.rdForceFieldHelpers` has v1's functions for UFF and for empty force fields, which take v1's arguments and give v1's results. v2 has no embedding, so the conformers come from v1:
+`rdkit.V2.Chem.rdForceFieldHelpers` has v1's functions for UFF, MMFF, and empty force fields, which take v1's arguments and give v1's results. v2 has no embedding, so the conformers come from v1:
 
 ```pycon
 >>> from rdkit.V1.Chem import rdDistGeom
@@ -487,11 +487,12 @@ True
 
 These differ from v1:
 
-- The class is `rdForceFieldHelpers.ForceField`. It keeps its molecule alive, and raises `RuntimeError` once the molecule has gained or lost atoms or lost conformers.
+- The classes are `rdForceFieldHelpers.ForceField` and `rdForceFieldHelpers.MMFFMolProperties`.
+- A `ForceField` keeps its molecule alive, and raises `RuntimeError` once the molecule has gained or lost atoms or lost conformers.
 - It needs no `Initialize`. v1 needs it after `AddExtraPoint`, and when the conformer has moved, or `CalcEnergy` and `CalcGrad` use distances from its earlier positions (skearnes/rdkit#271).
 - `OptimizeMoleculeConfs` raises `ValueError` if the molecule has another number of atoms than the force field.
 
-These are not in v2: the functions for MMFF, apart from a force field's constraints.
+The MMFF functions change a molecule's aromaticity to MMFF's, as v1's do.
 
 ## Pickling
 

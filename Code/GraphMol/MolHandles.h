@@ -134,6 +134,7 @@ template <class Mol>
 bool isAtomDummy(const AtomHandle<Mol> &atom) {
   return atom.isAtomDummy();
 }
+using QueryFunctions::queryIsAtomInNRings;
 using QueryFunctions::queryIsAtomInRing;
 using QueryFunctions::queryIsBondInRing;
 template <class Mol>

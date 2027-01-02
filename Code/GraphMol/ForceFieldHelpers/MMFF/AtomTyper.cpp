@@ -9,7 +9,9 @@
 //  which is included in the file license.txt, found at the root
 //  of the RDKit source tree.
 //
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/RDKitBase.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/MolOps.h>
 #include <ForceField/MMFF/Nonbonded.h>
 #include <RDGeneral/Invariant.h>
@@ -19,8 +21,12 @@
 #include <GraphMol/QueryOps.h>
 #include "AtomTyper.h"
 #include <cstdarg>
+#include <utility>
 
 namespace RDKit {
+using Shared::AtomHandle;
+using Shared::BondHandle;
+using Shared::MolHandle;
 namespace MMFF {
 using namespace ForceFields::MMFF;
 namespace DefaultParameters {
@@ -103,6 +109,11 @@ const MMFFVdWCollection *getMMFFVdW() {
 }
 
 }  // namespace DefaultParameters
+
+template <class Mol>
+static bool isRingAromatic(MolHandle<Mol> mol,
+                           std::span<const int> ringIndxVect);
+
 class RingMembership {
  public:
   RingMembership() {};
@@ -124,12 +135,15 @@ class RingMembershipSize {
 
  public:
   static const std::uint32_t IS_AROMATIC_BIT;
-  RingMembershipSize(const ROMol &mol);
-  bool isAtomInAromaticRingOfSize(const Atom *atom,
+  template <class Mol>
+  explicit RingMembershipSize(MolHandle<Mol> mol);
+  template <class Mol>
+  bool isAtomInAromaticRingOfSize(AtomHandle<Mol> atom,
                                   const unsigned int ringSize) const;
-  bool areAtomsInSameAromaticRing(const Atom *atom1, const Atom *atom2) const;
+  template <class Mol>
   bool areAtomsInSameRingOfSize(const unsigned int ringSize,
-                                const unsigned int numAtoms, ...) const;
+                                AtomHandle<Mol> atom1,
+                                AtomHandle<Mol> atom2) const;
 
  private:
   RingSizeMembershipMap d_ringSizeMembershipMap;
@@ -137,7 +151,8 @@ class RingMembershipSize {
 
 const std::uint32_t RingMembershipSize::IS_AROMATIC_BIT = (1u << 31);
 
-RingMembershipSize::RingMembershipSize(const ROMol &mol) {
+template <class Mol>
+RingMembershipSize::RingMembershipSize(MolHandle<Mol> mol) {
   static const unsigned int MAX_NUM_RINGS = (0xFFFFFFFF >> 1);
   const RingInfo *ringInfo = mol.getRingInfo();
   const auto atomRings = ringInfo->atomRings();
@@ -171,8 +186,9 @@ RingMembershipSize::RingMembershipSize(const ROMol &mol) {
 }
 
 // returns true if the atom is in an aromatic ring of size ringSize
+template <class Mol>
 bool RingMembershipSize::isAtomInAromaticRingOfSize(
-    const Atom *atom, const unsigned int ringSize) const {
+    AtomHandle<Mol> atom, const unsigned int ringSize) const {
   auto it = d_ringSizeMembershipMap.find(ringSize);
   bool isAromatic = (it != d_ringSizeMembershipMap.end());
   if (isAromatic) {
@@ -186,62 +202,26 @@ bool RingMembershipSize::isAtomInAromaticRingOfSize(
   return isAromatic;
 }
 
-bool RingMembershipSize::areAtomsInSameAromaticRing(const Atom *atom1,
-                                                    const Atom *atom2) const {
-  bool areInSameAromaticRing = false;
-
-  for (auto it = d_ringSizeMembershipMap.begin();
-       !areInSameAromaticRing && (it != d_ringSizeMembershipMap.end()); ++it) {
-    std::vector<std::uint32_t> intersectVect;
-    auto it1 = it->second.find(atom1->getIdx());
-    auto it2 = it->second.find(atom2->getIdx());
-    if ((it1 != it->second.end()) && (it2 != it->second.end())) {
-      std::set_intersection(it1->second.getRingIdxSet().begin(),
-                            it1->second.getRingIdxSet().end(),
-                            it2->second.getRingIdxSet().begin(),
-                            it2->second.getRingIdxSet().end(),
-                            std::back_inserter(intersectVect));
-      for (std::vector<std::uint32_t>::const_iterator ivIt =
-               intersectVect.begin();
-           !areInSameAromaticRing && (ivIt != intersectVect.end()); ++ivIt) {
-        areInSameAromaticRing = *ivIt & IS_AROMATIC_BIT;
-      }
-    }
-  }
-
-  return areInSameAromaticRing;
-}
-
+// returns true if the atoms are in the same ring of size ringSize
+template <class Mol>
 bool RingMembershipSize::areAtomsInSameRingOfSize(const unsigned int ringSize,
-                                                  const unsigned int numAtoms,
-                                                  ...) const {
-  va_list atoms;
+                                                  AtomHandle<Mol> atom1,
+                                                  AtomHandle<Mol> atom2) const {
   bool areInSameRingOfSize = false;
 
   auto it = d_ringSizeMembershipMap.find(ringSize);
   if (it != d_ringSizeMembershipMap.end()) {
-    va_start(atoms, numAtoms);
-    unsigned int idx1 = va_arg(atoms, const Atom *)->getIdx();
-    auto it1 = it->second.find(idx1);
-    if (it1 != it->second.end()) {
-      std::set<std::uint32_t> commonSet = it1->second.getRingIdxSet();
-      for (unsigned int i = 1; !commonSet.empty() && (i < numAtoms); ++i) {
-        areInSameRingOfSize = false;
-        unsigned int idx2 = va_arg(atoms, const Atom *)->getIdx();
-        auto it2 = it->second.find(idx2);
-        if (it2 == it->second.end()) {
-          break;
-        }
-        std::set<std::uint32_t> intersect;
-        std::set_intersection(commonSet.begin(), commonSet.end(),
-                              it2->second.getRingIdxSet().begin(),
-                              it2->second.getRingIdxSet().end(),
-                              std::inserter(intersect, intersect.end()));
-        commonSet = intersect;
-        areInSameRingOfSize = !commonSet.empty();
-      }
+    auto it1 = it->second.find(atom1->getIdx());
+    auto it2 = it->second.find(atom2->getIdx());
+    if ((it1 != it->second.end()) && (it2 != it->second.end())) {
+      std::vector<std::uint32_t> intersect;
+      std::set_intersection(it1->second.getRingIdxSet().begin(),
+                            it1->second.getRingIdxSet().end(),
+                            it2->second.getRingIdxSet().begin(),
+                            it2->second.getRingIdxSet().end(),
+                            std::back_inserter(intersect));
+      areInSameRingOfSize = !intersect.empty();
     }
-    va_end(atoms);
   }
 
   return areInSameRingOfSize;
@@ -303,7 +283,9 @@ bool isAromaticAtomType(const unsigned int atomType) {
   return (aromaticTypes.find(atomType) != aromaticTypes.end());
 }
 
-bool isRingAromatic(const ROMol &mol, std::span<const int> ringIndxVect) {
+template <class Mol>
+static bool isRingAromatic(MolHandle<Mol> mol,
+                           std::span<const int> ringIndxVect) {
   bool isAromatic = true;
   for (unsigned int i = 0; isAromatic && (i + 1 < ringIndxVect.size()); ++i) {
     isAromatic = (mol.getBondBetweenAtoms(ringIndxVect[i], ringIndxVect[i + 1])
@@ -333,17 +315,16 @@ bool isAtomInAromaticRingOfSize(const Atom *atom, const unsigned int ringSize) {
 }
 
 // returns true if the atom is an N-oxide
-bool isAtomNOxide(const Atom *atom) {
+template <class Mol>
+static bool isAtomNOxide(AtomHandle<Mol> atom) {
   bool isNOxide = false;
-  const ROMol &mol = atom->getOwningMol();
-  ROMol::ADJ_ITER nbrIdx;
-  ROMol::ADJ_ITER endNbrs;
 
   if ((atom->getAtomicNum() == 7) && (atom->getTotalDegree() >= 3)) {
     // loop over neighbors
-    boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-    for (; (!isNOxide) && (nbrIdx != endNbrs); ++nbrIdx) {
-      const Atom *nbrAtom = mol[*nbrIdx];
+    for (const auto nbrAtom : atom->neighbors()) {
+      if (isNOxide) {
+        break;
+      }
       isNOxide =
           ((nbrAtom->getAtomicNum() == 8) && (nbrAtom->getTotalDegree() == 1));
     }
@@ -355,9 +336,11 @@ bool isAtomNOxide(const Atom *atom) {
 // if the angle formed by atoms with indexes idx1, idx2, idx3
 // is in a ring of {3,4} atoms returns 3 or 4, respectively;
 // otherwise it returns 0
-unsigned int isAngleInRingOfSize3or4(const ROMol &mol, const unsigned int idx1,
-                                     const unsigned int idx2,
-                                     const unsigned int idx3) {
+template <class Mol>
+static unsigned int isAngleInRingOfSize3or4(MolHandle<Mol> mol,
+                                            const unsigned int idx1,
+                                            const unsigned int idx2,
+                                            const unsigned int idx3) {
   unsigned int ringSize = 0;
 
   if (mol.getBondBetweenAtoms(idx1, idx2) &&
@@ -368,21 +351,15 @@ unsigned int isAngleInRingOfSize3or4(const ROMol &mol, const unsigned int idx1,
       std::set<unsigned int> s1;
       std::set<unsigned int> s2;
       std::vector<int> intersect;
-      ROMol::ADJ_ITER nbrIdx;
-      ROMol::ADJ_ITER endNbrs;
       unsigned int newIdx;
-      boost::tie(nbrIdx, endNbrs) =
-          mol.getAtomNeighbors(mol.getAtomWithIdx(idx1));
-      for (; nbrIdx != endNbrs; ++nbrIdx) {
-        newIdx = mol[*nbrIdx]->getIdx();
+      for (const auto nbrAtom : mol.atomNeighbors(mol.getAtomWithIdx(idx1))) {
+        newIdx = nbrAtom->getIdx();
         if (newIdx != idx2) {
           s1.insert(newIdx);
         }
       }
-      boost::tie(nbrIdx, endNbrs) =
-          mol.getAtomNeighbors(mol.getAtomWithIdx(idx3));
-      for (; nbrIdx != endNbrs; ++nbrIdx) {
-        newIdx = mol[*nbrIdx]->getIdx();
+      for (const auto nbrAtom : mol.atomNeighbors(mol.getAtomWithIdx(idx3))) {
+        newIdx = nbrAtom->getIdx();
         if (newIdx != idx2) {
           s2.insert(newIdx);
         }
@@ -401,11 +378,12 @@ unsigned int isAngleInRingOfSize3or4(const ROMol &mol, const unsigned int idx1,
 // if the dihedral angle formed by atoms with indexes idx1,
 // idx2, idx3, idx4 is in a ring of {4,5} atoms returns 4 or 5,
 // respectively; otherwise it returns 0
-unsigned int isTorsionInRingOfSize4or5(const ROMol &mol,
-                                       const unsigned int idx1,
-                                       const unsigned int idx2,
-                                       const unsigned int idx3,
-                                       const unsigned int idx4) {
+template <class Mol>
+static unsigned int isTorsionInRingOfSize4or5(MolHandle<Mol> mol,
+                                              const unsigned int idx1,
+                                              const unsigned int idx2,
+                                              const unsigned int idx3,
+                                              const unsigned int idx4) {
   unsigned int ringSize = 0;
 
   if (mol.getBondBetweenAtoms(idx1, idx2) &&
@@ -417,21 +395,15 @@ unsigned int isTorsionInRingOfSize4or5(const ROMol &mol,
       std::set<unsigned int> s1;
       std::set<unsigned int> s2;
       std::vector<int> intersect;
-      ROMol::ADJ_ITER nbrIdx;
-      ROMol::ADJ_ITER endNbrs;
       unsigned int newIdx;
-      boost::tie(nbrIdx, endNbrs) =
-          mol.getAtomNeighbors(mol.getAtomWithIdx(idx1));
-      for (; nbrIdx != endNbrs; ++nbrIdx) {
-        newIdx = mol[*nbrIdx]->getIdx();
+      for (const auto nbrAtom : mol.atomNeighbors(mol.getAtomWithIdx(idx1))) {
+        newIdx = nbrAtom->getIdx();
         if (newIdx != idx2) {
           s1.insert(newIdx);
         }
       }
-      boost::tie(nbrIdx, endNbrs) =
-          mol.getAtomNeighbors(mol.getAtomWithIdx(idx4));
-      for (; nbrIdx != endNbrs; ++nbrIdx) {
-        newIdx = mol[*nbrIdx]->getIdx();
+      for (const auto nbrAtom : mol.atomNeighbors(mol.getAtomWithIdx(idx4))) {
+        newIdx = nbrAtom->getIdx();
         if (newIdx != idx3) {
           s2.insert(newIdx);
         }
@@ -501,9 +473,33 @@ bool areAtomsInSameAromaticRing(const ROMol &mol, const unsigned int idx1,
   return areInSameAromatic;
 }
 
+bool isRingAromatic(const ROMol &mol, std::span<const int> ringIndxVect) {
+  return isRingAromatic(MolHandle(mol), ringIndxVect);
+}
+
+bool isAtomNOxide(const Atom *atom) {
+  return isAtomNOxide(AtomHandle<const ROMol>(atom->getOwningMol(), atom));
+}
+
+unsigned int isAngleInRingOfSize3or4(const ROMol &mol, const unsigned int idx1,
+                                     const unsigned int idx2,
+                                     const unsigned int idx3) {
+  return isAngleInRingOfSize3or4(MolHandle(mol), idx1, idx2, idx3);
+}
+
+unsigned int isTorsionInRingOfSize4or5(const ROMol &mol,
+                                       const unsigned int idx1,
+                                       const unsigned int idx2,
+                                       const unsigned int idx3,
+                                       const unsigned int idx4) {
+  return isTorsionInRingOfSize4or5(MolHandle(mol), idx1, idx2, idx3, idx4);
+}
+
 // sets the MMFF atomType for a heavy atom
+template <class Mol>
 void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
-                                             const Atom *atom) {
+                                             MolHandle<Mol> mol,
+                                             AtomHandle<Mol> atom) {
   unsigned int atomType = 0;
   unsigned int i;
   unsigned int j;
@@ -512,16 +508,9 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
   bool isAlphaOS = false;
   bool isBetaOS = false;
   bool isNSO2orNSO3orNCN = false;
-  const ROMol &mol = atom->getOwningMol();
-  RingInfo *ringInfo = mol.getRingInfo();
-  ROMol::ADJ_ITER nbrIdx;
-  ROMol::ADJ_ITER endNbrs;
-  ROMol::ADJ_ITER nbr2Idx;
-  ROMol::ADJ_ITER end2Nbrs;
-  ROMol::ADJ_ITER nbr3Idx;
-  ROMol::ADJ_ITER end3Nbrs;
-  std::vector<const Atom *> alphaHet;
-  std::vector<const Atom *> betaHet;
+  const RingInfo *ringInfo = mol.getRingInfo();
+  std::vector<AtomHandle<Mol>> alphaHet;
+  std::vector<AtomHandle<Mol>> betaHet;
 
   if (atom->getIsAromatic()) {
     if (rmSize.isAtomInAromaticRingOfSize(atom, 5)) {
@@ -529,9 +518,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
       // if ipso is carbon or nitrogen, find eventual alpha and beta heteroatoms
       if ((atom->getAtomicNum() == 6) || (atom->getAtomicNum() == 7)) {
         // loop over alpha neighbors
-        boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-        for (; nbrIdx != endNbrs; ++nbrIdx) {
-          const Atom *nbrAtom = mol[*nbrIdx];
+        for (const auto nbrAtom : mol.atomNeighbors(atom)) {
           // if the alpha neighbor is not in a 5-membered aromatic
           // ring, skip to the next neighbor
           if (!rmSize.isAtomInAromaticRingOfSize(nbrAtom, 5)) {
@@ -540,7 +527,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
           // if the alpha neighbor belongs to the same ring of ipso atom
           // and it is either oxygen, sulfur, or non-N-oxide trivalent nitrogen,
           // add it to the alpha atom vector
-          if (rmSize.areAtomsInSameRingOfSize(5, 2, atom, nbrAtom) &&
+          if (rmSize.areAtomsInSameRingOfSize(5, atom, nbrAtom) &&
               ((nbrAtom->getAtomicNum() == 8) ||
                (nbrAtom->getAtomicNum() == 16) ||
                ((nbrAtom->getAtomicNum() == 7) &&
@@ -549,9 +536,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
             alphaHet.push_back(nbrAtom);
           }
           // loop over beta neighbors
-          boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(nbrAtom);
-          for (; nbr2Idx != end2Nbrs; ++nbr2Idx) {
-            const Atom *nbr2Atom = mol[*nbr2Idx];
+          for (const auto nbr2Atom : mol.atomNeighbors(nbrAtom)) {
             // if we have gone back to the ipso atom, move on
             if (nbr2Atom->getIdx() == atom->getIdx()) {
               continue;
@@ -565,7 +550,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
             // and it is either oxygen, sulfur, or non-N-oxide trivalent
             // nitrogen,
             // add it to the beta atom vector
-            if (rmSize.areAtomsInSameRingOfSize(5, 2, atom, nbr2Atom) &&
+            if (rmSize.areAtomsInSameRingOfSize(5, atom, nbr2Atom) &&
                 ((nbr2Atom->getAtomicNum() == 8) ||
                  (nbr2Atom->getAtomicNum() == 16) ||
                  ((nbr2Atom->getAtomicNum() == 7) &&
@@ -589,8 +574,8 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
           // do alpha and beta heteroatoms belong to the same ring?
           for (i = 0; (!alphaOrBetaInSameRing) && (i < alphaHet.size()); ++i) {
             for (j = 0; (!alphaOrBetaInSameRing) && (j < betaHet.size()); ++j) {
-              alphaOrBetaInSameRing = rmSize.areAtomsInSameRingOfSize(
-                  5, 2, alphaHet[i], betaHet[j]);
+              alphaOrBetaInSameRing =
+                  rmSize.areAtomsInSameRingOfSize(5, alphaHet[i], betaHet[j]);
             }
           }
         }
@@ -610,9 +595,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
             unsigned int nFormalCharge = 0;
             unsigned int nInAromatic5Ring = 0;
             unsigned int nInAromatic6Ring = 0;
-            boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-            for (; nbrIdx != endNbrs; ++nbrIdx) {
-              const Atom *nbrAtom = mol[*nbrIdx];
+            for (const auto nbrAtom : mol.atomNeighbors(atom)) {
               if ((nbrAtom->getAtomicNum() == 7) &&
                   (nbrAtom->getTotalDegree() == 3)) {
                 ++nN;
@@ -645,15 +628,12 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
             // loop over neighbors
             // are all neighbors aromatic?
             // are all neighbors benzene carbons?
-            boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-            for (; nbrIdx != endNbrs; ++nbrIdx) {
-              const Atom *nbrAtom = mol[*nbrIdx];
-
+            for (const auto nbrAtom : mol.atomNeighbors(atom)) {
               if ((nbrAtom->getAtomicNum() != 6) ||
                   (!(ringInfo->isAtomInRingOfSize(nbrAtom->getIdx(), 6)))) {
                 surroundedByBenzeneC = false;
               }
-              if (rmSize.areAtomsInSameRingOfSize(5, 2, atom, nbrAtom) &&
+              if (rmSize.areAtomsInSameRingOfSize(5, atom, nbrAtom) &&
                   (!(nbrAtom->getIsAromatic()))) {
                 surroundedByArom = false;
               }
@@ -844,9 +824,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
           unsigned int nO = 0;
           unsigned int nS = 0;
           unsigned int doubleBondedElement = 0;
-          boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-          for (; nbrIdx != endNbrs; ++nbrIdx) {
-            const Atom *nbrAtom = mol[*nbrIdx];
+          for (const auto nbrAtom : mol.atomNeighbors(atom)) {
             // find if there is a double-bonded element
             if ((mol.getBondBetweenAtoms(nbrAtom->getIdx(), atom->getIdx()))
                     ->getBondType() == Bond::DOUBLE) {
@@ -973,9 +951,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
         // if the neighbor is phosphorus or sulfur
         // count the number of terminal oxygens bonded
         // to that phosphorus or sulfur atom
-        boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-        for (; nbrIdx != endNbrs; ++nbrIdx) {
-          const Atom *nbrAtom = mol[*nbrIdx];
+        for (const auto nbrAtom : mol.atomNeighbors(atom)) {
           // count how many terminal oxygen atoms
           // are bonded to ipso
           if ((nbrAtom->getAtomicNum() == 8) &&
@@ -987,9 +963,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
               ((nbrAtom->getAtomicNum() == 15) ||
                (nbrAtom->getAtomicNum() == 16))) {
             unsigned int nObondedToSP = 0;
-            boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(nbrAtom);
-            for (; nbr2Idx != end2Nbrs; ++nbr2Idx) {
-              const Atom *nbr2Atom = mol[*nbr2Idx];
+            for (const auto nbr2Atom : mol.atomNeighbors(nbrAtom)) {
               if ((nbr2Atom->getAtomicNum() == 8) &&
                   (nbr2Atom->getTotalDegree() == 1)) {
                 ++nObondedToSP;
@@ -1020,9 +994,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
           if ((atom->getValence(Atom::ValenceType::EXPLICIT) +
                atom->getNumImplicitHs()) >= 4) {
             bool doubleBondedCN = false;
-            boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-            for (; nbrIdx != endNbrs; ++nbrIdx) {
-              const Atom *nbrAtom = mol[*nbrIdx];
+            for (const auto nbrAtom : mol.atomNeighbors(atom)) {
               // find if there is a double-bonded nitrogen,
               // or a carbon which is not bonded to other
               // nitrogen atoms with 3 neighbors
@@ -1031,9 +1003,10 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
                 doubleBondedCN = ((nbrAtom->getAtomicNum() == 7) ||
                                   (nbrAtom->getAtomicNum() == 6));
                 if (nbrAtom->getAtomicNum() == 6) {
-                  boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(nbrAtom);
-                  for (; doubleBondedCN && (nbr2Idx != end2Nbrs); ++nbr2Idx) {
-                    const Atom *nbr2Atom = mol[*nbr2Idx];
+                  for (const auto nbr2Atom : mol.atomNeighbors(nbrAtom)) {
+                    if (!doubleBondedCN) {
+                      break;
+                    }
                     if (nbr2Atom->getIdx() == atom->getIdx()) {
                       continue;
                     }
@@ -1088,9 +1061,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
             unsigned int nObondedToC = 0;
             unsigned int nSbondedToC = 0;
             // loop over neighbors
-            boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-            for (; nbrIdx != endNbrs; ++nbrIdx) {
-              const Atom *nbrAtom = mol[*nbrIdx];
+            for (const auto nbrAtom : mol.atomNeighbors(atom)) {
               // if the neighbor is carbon
               if (nbrAtom->getAtomicNum() == 6) {
                 isNbrC = true;
@@ -1106,11 +1077,9 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
                 unsigned int nFormalCharge = 0;
                 unsigned int nInAromatic6Ring = 0;
                 // loop over carbon neighbors
-                boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(nbrAtom);
-                for (; nbr2Idx != end2Nbrs; ++nbr2Idx) {
-                  const Atom *nbr2Atom = mol[*nbr2Idx];
-                  const Bond *bond = mol.getBondBetweenAtoms(
-                      nbrAtom->getIdx(), nbr2Atom->getIdx());
+                for (const auto nbr2Atom : mol.atomNeighbors(nbrAtom)) {
+                  const auto bond = mol.getBondBetweenAtoms(nbrAtom->getIdx(),
+                                                            nbr2Atom->getIdx());
                   // check if we have oxygen or sulfur double-bonded to this
                   // carbon
                   if ((bond->getBondType() == Bond::DOUBLE) &&
@@ -1147,10 +1116,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
                     // count how many oxygens are bonded to this nitrogen
                     // with 3 neighbors
                     unsigned int nObondedToN3 = 0;
-                    boost::tie(nbr3Idx, end3Nbrs) =
-                        mol.getAtomNeighbors(nbr2Atom);
-                    for (; nbr3Idx != end3Nbrs; ++nbr3Idx) {
-                      const Atom *nbr3Atom = mol[*nbr3Idx];
+                    for (const auto nbr3Atom : mol.atomNeighbors(nbr2Atom)) {
                       if (nbr3Atom->getAtomicNum() == 8) {
                         ++nObondedToN3;
                       }
@@ -1213,20 +1179,15 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
                 unsigned int nObondedToN = 0;
                 unsigned int nSbondedToN = 0;
                 // loop over nitrogen neighbors
-                boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(nbrAtom);
-                for (; nbr2Idx != end2Nbrs; ++nbr2Idx) {
-                  const Atom *nbr2Atom = mol[*nbr2Idx];
-                  const Bond *bond = mol.getBondBetweenAtoms(
-                      nbrAtom->getIdx(), nbr2Atom->getIdx());
+                for (const auto nbr2Atom : mol.atomNeighbors(nbrAtom)) {
+                  const auto bond = mol.getBondBetweenAtoms(nbrAtom->getIdx(),
+                                                            nbr2Atom->getIdx());
                   // if the bond to nitrogen is double
                   if (bond->getBondType() == Bond::DOUBLE) {
                     // if the neighbor is carbon (N=N-C)
                     if (nbr2Atom->getAtomicNum() == 6) {
                       // loop over carbon neighbors
-                      boost::tie(nbr3Idx, end3Nbrs) =
-                          mol.getAtomNeighbors(nbr2Atom);
-                      for (; nbr3Idx != end3Nbrs; ++nbr3Idx) {
-                        const Atom *nbr3Atom = mol[*nbr3Idx];
+                      for (const auto nbr3Atom : mol.atomNeighbors(nbr2Atom)) {
                         // if the nitrogen neighbor to ipso is met, move on
                         if (nbr3Atom->getIdx() == nbrAtom->getIdx()) {
                           continue;
@@ -1332,9 +1293,10 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
                atom->getNumImplicitHs()) == 4) {
             // loop over neighbors
             bool isIsonitrile = false;
-            boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-            for (; (!isIsonitrile) && (nbrIdx != endNbrs); ++nbrIdx) {
-              const Atom *nbrAtom = mol[*nbrIdx];
+            for (const auto nbrAtom : mol.atomNeighbors(atom)) {
+              if (isIsonitrile) {
+                break;
+              }
               // if neighbor is triple-bonded
               isIsonitrile =
                   ((mol.getBondBetweenAtoms(atom->getIdx(), nbrAtom->getIdx()))
@@ -1357,9 +1319,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
             // loop over neighbors
             bool isNitroso = false;
             bool isImineOrAzo = false;
-            boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-            for (; nbrIdx != endNbrs; ++nbrIdx) {
-              const Atom *nbrAtom = mol[*nbrIdx];
+            for (const auto nbrAtom : mol.atomNeighbors(atom)) {
               // if the neighbor is double bonded (-N=)
               if ((mol.getBondBetweenAtoms(atom->getIdx(), nbrAtom->getIdx()))
                       ->getBondType() == Bond::DOUBLE) {
@@ -1392,17 +1352,16 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
                atom->getNumImplicitHs()) >= 2) {
             // loop over neighbors
             bool isNSO = false;
-            boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-            for (; (!isNSO) && (nbrIdx != endNbrs); ++nbrIdx) {
-              const Atom *nbrAtom = mol[*nbrIdx];
+            for (const auto nbrAtom : mol.atomNeighbors(atom)) {
+              if (isNSO) {
+                break;
+              }
               // if the neighbor is sulfur bonded to a single terminal oxygen
               if (nbrAtom->getAtomicNum() == 16) {
                 // loop over neighbors and count how many
                 // terminal oxygens are bonded to sulfur
                 unsigned int nTermObondedToS = 0;
-                boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(nbrAtom);
-                for (; nbr2Idx != end2Nbrs; ++nbr2Idx) {
-                  const Atom *nbr2Atom = mol[*nbr2Idx];
+                for (const auto nbr2Atom : mol.atomNeighbors(nbrAtom)) {
                   if ((nbr2Atom->getAtomicNum() == 8) &&
                       (nbr2Atom->getTotalDegree() == 1)) {
                     ++nTermObondedToS;
@@ -1442,9 +1401,10 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
         if (atom->getTotalDegree() == 1) {
           bool isNSP = false;
           bool isNAZT = false;
-          boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-          for (; (!isNSP) && (!isNAZT) && (nbrIdx != endNbrs); ++nbrIdx) {
-            const Atom *nbrAtom = mol[*nbrIdx];
+          for (const auto nbrAtom : mol.atomNeighbors(atom)) {
+            if (isNSP || isNAZT) {
+              break;
+            }
             // if ipso is triple-bonded to its only neighbor
             isNSP =
                 ((mol.getBondBetweenAtoms(atom->getIdx(), nbrAtom->getIdx()))
@@ -1453,9 +1413,10 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
             if ((nbrAtom->getAtomicNum() == 7) &&
                 (nbrAtom->getTotalDegree() == 2)) {
               // loop over nitrogen neighbors
-              boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(nbrAtom);
-              for (; (!isNAZT) && (nbr2Idx != end2Nbrs); ++nbr2Idx) {
-                const Atom *nbr2Atom = mol[*nbr2Idx];
+              for (const auto nbr2Atom : mol.atomNeighbors(nbrAtom)) {
+                if (isNAZT) {
+                  break;
+                }
                 // if another nitrogen with 2 neighbors, or a carbon
                 // with 3 neighbors is found, ipso is NAZT
                 isNAZT = (((nbr2Atom->getAtomicNum() == 7) &&
@@ -1504,9 +1465,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
           }
           // count how many hydrogens are bound to ipso
           unsigned int nHbondedToO = 0;
-          boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-          for (; nbrIdx != endNbrs; ++nbrIdx) {
-            const Atom *nbrAtom = mol[*nbrIdx];
+          for (const auto nbrAtom : mol.atomNeighbors(atom)) {
             if (nbrAtom->getAtomicNum() == 1) {
               ++nHbondedToO;
             }
@@ -1570,16 +1529,14 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
           bool isSulfoxideO = false;
           bool isPhosphateOrPerchlorateO = false;
           // loop over neighbors
-          boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-          for (; (nbrIdx != endNbrs) && (!isOxideOBondedToC) &&
-                 (!isOxideOBondedToN) && (!isOxideOBondedToH) &&
-                 (!isCarboxylateO) && (!isNitroO) && (!isNOxideO) &&
-                 (!isThioSulfinateO) && (!isSulfateO) &&
-                 (!isPhosphateOrPerchlorateO) && (!isCarbonylO) &&
-                 (!isNitrosoO) && (!isSulfoxideO);
-               ++nbrIdx) {
-            const Atom *nbrAtom = mol[*nbrIdx];
-            const Bond *bond =
+          for (const auto nbrAtom : mol.atomNeighbors(atom)) {
+            if (isOxideOBondedToC || isOxideOBondedToN || isOxideOBondedToH ||
+                isCarboxylateO || isNitroO || isNOxideO || isThioSulfinateO ||
+                isSulfateO || isPhosphateOrPerchlorateO || isCarbonylO ||
+                isNitrosoO || isSulfoxideO) {
+              break;
+            }
+            const auto bond =
                 mol.getBondBetweenAtoms(atom->getIdx(), nbrAtom->getIdx());
             // if the neighbor is carbon, nitrogen or sulfur
             if ((nbrAtom->getAtomicNum() == 6) ||
@@ -1588,9 +1545,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
               // count how many terminal oxygen/sulfur atoms
               // or secondary nitrogens
               // are bonded to the carbon or nitrogen neighbor of ipso
-              boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(nbrAtom);
-              for (; nbr2Idx != end2Nbrs; ++nbr2Idx) {
-                const Atom *nbr2Atom = mol[*nbr2Idx];
+              for (const auto nbr2Atom : mol.atomNeighbors(nbrAtom)) {
                 if ((nbr2Atom->getAtomicNum() == 7) &&
                     (nbr2Atom->getTotalDegree() == 2)) {
                   ++nNbondedToCorNorS;
@@ -1820,9 +1775,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
           unsigned int nSbondedToS = 0;
           bool isCDoubleBondedToS = false;
           // loop over neighbors
-          boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-          for (; nbrIdx != endNbrs; ++nbrIdx) {
-            const Atom *nbrAtom = mol[*nbrIdx];
+          for (const auto nbrAtom : mol.atomNeighbors(atom)) {
             // check if ipso sulfur is double-bonded to carbon
             if ((nbrAtom->getAtomicNum() == 6) &&
                 ((mol.getBondBetweenAtoms(atom->getIdx(), nbrAtom->getIdx()))
@@ -1873,9 +1826,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
         if (atom->getTotalDegree() == 2) {
           // loop over neighbors
           bool isODoubleBondedToS = false;
-          boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-          for (; nbrIdx != endNbrs; ++nbrIdx) {
-            const Atom *nbrAtom = mol[*nbrIdx];
+          for (const auto nbrAtom : mol.atomNeighbors(atom)) {
             // check if ipso sulfur is double-bonded to oxygen
             if ((nbrAtom->getAtomicNum() == 8) &&
                 ((mol.getBondBetweenAtoms(atom->getIdx(), nbrAtom->getIdx()))
@@ -1902,12 +1853,8 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
           bool isCDoubleBondedToS = false;
           // find the neighbor and count how many terminal sulfur
           // atoms are there, including ipso
-          boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-          for (; nbrIdx != endNbrs; ++nbrIdx) {
-            const Atom *nbrAtom = mol[*nbrIdx];
-            boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(nbrAtom);
-            for (; nbr2Idx != end2Nbrs; ++nbr2Idx) {
-              const Atom *nbr2Atom = mol[*nbr2Idx];
+          for (const auto nbrAtom : mol.atomNeighbors(atom)) {
+            for (const auto nbr2Atom : mol.atomNeighbors(nbrAtom)) {
               if ((nbr2Atom->getAtomicNum() == 16) &&
                   (nbr2Atom->getTotalDegree() == 1)) {
                 ++nTermSbondedToNbr;
@@ -1948,9 +1895,7 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
           // loop over neighbors and count the number
           // of bonded oxygens
           unsigned int nObondedToCl = 0;
-          boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-          for (; nbrIdx != endNbrs; ++nbrIdx) {
-            const Atom *nbrAtom = mol[*nbrIdx];
+          for (const auto nbrAtom : mol.atomNeighbors(atom)) {
             if (nbrAtom->getAtomicNum() == 8) {
               ++nObondedToCl;
             }
@@ -2079,24 +2024,17 @@ void MMFFMolProperties::setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
 }
 
 // finds the MMFF atomType for a hydrogen atom
-void MMFFMolProperties::setMMFFHydrogenType(const Atom *atom) {
+template <class Mol>
+void MMFFMolProperties::setMMFFHydrogenType(MolHandle<Mol> mol,
+                                            AtomHandle<Mol> atom) {
   unsigned int atomType = 0;
   bool isHOCCorHOCN = false;
   bool isHOCO = false;
   bool isHOP = false;
   bool isHOS = false;
-  const ROMol &mol = atom->getOwningMol();
-  ROMol::ADJ_ITER nbrIdx;
-  ROMol::ADJ_ITER endNbrs;
-  ROMol::ADJ_ITER nbr2Idx;
-  ROMol::ADJ_ITER end2Nbrs;
-  ROMol::ADJ_ITER nbr3Idx;
-  ROMol::ADJ_ITER end3Nbrs;
 
   // loop over neighbors (actually there can be only one)
-  boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-  for (; nbrIdx != endNbrs; ++nbrIdx) {
-    const Atom *nbrAtom = mol[*nbrIdx];
+  for (const auto nbrAtom : mol.atomNeighbors(atom)) {
     switch (nbrAtom->getAtomicNum()) {
       // carbon, silicon
       case 6:
@@ -2212,17 +2150,13 @@ void MMFFMolProperties::setMMFFHydrogenType(const Atom *atom) {
             // partner is bonded to sulfur. If none of these is found
             // it is either an alcohol or a generic hydroxyl hydrogen
             // loop over oxygen neighbors
-            boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(nbrAtom);
-            for (; nbr2Idx != end2Nbrs; ++nbr2Idx) {
-              const Atom *nbr2Atom = mol[*nbr2Idx];
+            for (const auto nbr2Atom : mol.atomNeighbors(nbrAtom)) {
               // if the neighbor of oxygen is carbon, loop over the carbon
               // neighbors
               if (nbr2Atom->getAtomicNum() == 6) {
-                boost::tie(nbr3Idx, end3Nbrs) = mol.getAtomNeighbors(nbr2Atom);
-                for (; nbr3Idx != end3Nbrs; ++nbr3Idx) {
-                  const Atom *nbr3Atom = mol[*nbr3Idx];
-                  const Bond *bond = mol.getBondBetweenAtoms(
-                      nbr2Atom->getIdx(), nbr3Atom->getIdx());
+                for (const auto nbr3Atom : mol.atomNeighbors(nbr2Atom)) {
+                  const auto bond = mol.getBondBetweenAtoms(nbr2Atom->getIdx(),
+                                                            nbr3Atom->getIdx());
                   // if the starting oxygen is met, move on
                   if (nbr3Atom->getIdx() == nbrAtom->getIdx()) {
                     continue;
@@ -2305,7 +2239,8 @@ void MMFFMolProperties::setMMFFHydrogenType(const Atom *atom) {
 // sanitizes molecule according to MMFF requirements
 // returns MolOps::SANITIZE_NONE on success, the flag
 // which caused trouble in case of failure
-unsigned int sanitizeMMFFMol(RWMol &mol) {
+template <class Mol>
+static unsigned int sanitizeMMFFMolImpl(Mol &mol) {
   unsigned int error = 0;
 
   try {
@@ -2318,20 +2253,28 @@ unsigned int sanitizeMMFFMol(RWMol &mol) {
                        MolOps::SANITIZE_SETHYBRIDIZATION |
                        MolOps::SANITIZE_CLEANUPCHIRALITY |
                        MolOps::SANITIZE_ADJUSTHS));
-    if (!(mol.hasProp(common_properties::_MMFFSanitized))) {
-      mol.setProp(common_properties::_MMFFSanitized, 1, true);
+    const MolHandle molecule(mol);
+    if (!(molecule.hasProp(common_properties::_MMFFSanitized))) {
+      molecule.setProp(common_properties::_MMFFSanitized, 1, true);
     }
   } catch (MolSanitizeException &) {
   }
 
   return error;
 }
+unsigned int sanitizeMMFFMol(RWMol &mol) { return sanitizeMMFFMolImpl(mol); }
+unsigned int sanitizeMMFFMol(RDMol &mol) { return sanitizeMMFFMolImpl(mol); }
 
-// constructs a MMFFMolProperties object for ROMol mol filled
+static RWMol &editable(ROMol &mol) { return static_cast<RWMol &>(mol); }
+static RDMol &editable(RDMol &mol) { return mol; }
+
+// constructs a MMFFMolProperties object for a molecule filled
 // with MMFF atom types, formal and partial charges
 // in case atom types are missing, d_valid is set to false,
 // charges are set to 0.0 and the force-field is unusable
-MMFFMolProperties::MMFFMolProperties(ROMol &mol, const std::string &mmffVariant,
+template <class Mol>
+MMFFMolProperties::MMFFMolProperties(MolHandle<Mol> molecule,
+                                     const std::string &mmffVariant,
                                      std::uint8_t verbosity,
                                      std::ostream &oStream)
     : d_valid(true),
@@ -2347,7 +2290,8 @@ MMFFMolProperties::MMFFMolProperties(ROMol &mol, const std::string &mmffVariant,
       d_dielModel(CONSTANT),
       d_verbosity(verbosity),
       d_oStream(&oStream),
-      d_MMFFAtomPropertiesPtrVect(mol.getNumAtoms()) {
+      d_MMFFAtomPropertiesPtrVect(molecule.getNumAtoms()) {
+  const MolHandle mol(std::as_const(molecule.mol()));
   if (MolOps::needsHs(mol)) {
     BOOST_LOG(rdWarningLog)
         << "Molecule does not have explicit Hs. Consider calling AddHs()"
@@ -2362,24 +2306,24 @@ MMFFMolProperties::MMFFMolProperties(ROMol &mol, const std::string &mmffVariant,
       }
     }
     if (isAromaticSet) {
-      MolOps::Kekulize((RWMol &)mol, true);
+      MolOps::Kekulize(editable(molecule.mol()), true);
     }
-    mol.setProp(common_properties::_MMFFSanitized, 1, true);
+    molecule.setProp(common_properties::_MMFFSanitized, 1, true);
   }
   for (unsigned int i = 0; i < mol.getNumAtoms(); ++i) {
     d_MMFFAtomPropertiesPtrVect[i] =
         MMFFAtomPropertiesPtr(new MMFFAtomProperties());
   }
-  MolOps::setMMFFAromaticity((RWMol &)mol);
+  MolOps::setMMFFAromaticity(editable(molecule.mol()));
   RingMembershipSize rmSize(mol);
   for (const auto atom : mol.atoms()) {
     if (atom->getAtomicNum() != 1) {
-      this->setMMFFHeavyAtomType(rmSize, atom);
+      this->setMMFFHeavyAtomType(rmSize, mol, atom);
     }
   }
   for (const auto atom : mol.atoms()) {
     if (atom->getAtomicNum() == 1) {
-      this->setMMFFHydrogenType(atom);
+      this->setMMFFHydrogenType(mol, atom);
     }
   }
   if (this->isValid()) {
@@ -2407,13 +2351,21 @@ MMFFMolProperties::MMFFMolProperties(ROMol &mol, const std::string &mmffVariant,
     }
   }
 }
+MMFFMolProperties::MMFFMolProperties(ROMol &mol, const std::string &mmffVariant,
+                                     std::uint8_t verbosity,
+                                     std::ostream &oStream)
+    : MMFFMolProperties(MolHandle(mol), mmffVariant, verbosity, oStream) {}
+MMFFMolProperties::MMFFMolProperties(RDMol &mol, const std::string &mmffVariant,
+                                     std::uint8_t verbosity,
+                                     std::ostream &oStream)
+    : MMFFMolProperties(MolHandle(mol), mmffVariant, verbosity, oStream) {}
 
 // returns the MMFF angle type of the angle formed
 // by atoms with indexes idx1, idx2, idx3
-unsigned int MMFFMolProperties::getMMFFAngleType(const ROMol &mol,
-                                                 const unsigned int idx1,
-                                                 const unsigned int idx2,
-                                                 const unsigned int idx3) const {
+template <class Mol>
+unsigned int MMFFMolProperties::getMMFFAngleType(
+    MolHandle<Mol> mol, const unsigned int idx1, const unsigned int idx2,
+    const unsigned int idx3) const {
   PRECONDITION(this->isValid(), "missing atom types - invalid force-field");
 
   // ftp://ftp.wiley.com/public/journals/jcc/suppmat/17/553/MMFF-III_AppendixA.html
@@ -2455,7 +2407,8 @@ unsigned int MMFFMolProperties::getMMFFAngleType(const ROMol &mol,
 }
 
 // returns the MMFF bond type of the bond
-unsigned int MMFFMolProperties::getMMFFBondType(const Bond *bond) const {
+template <class Mol>
+unsigned int MMFFMolProperties::getMMFFBondType(BondHandle<Mol> bond) const {
   PRECONDITION(this->isValid(), "missing atom types - invalid force-field");
   PRECONDITION(bond, "invalid bond");
 
@@ -2526,14 +2479,16 @@ unsigned int getMMFFStretchBendType(const unsigned int angleType,
 // torsion type, to be used only if parameters could not be found
 // (empirically found - this is not mentioned either in MMFF.IV
 // nor in MMFF.V)
+template <class Mol>
 const std::pair<unsigned int, unsigned int>
-MMFFMolProperties::getMMFFTorsionType(const ROMol &mol, const unsigned int idx1,
+MMFFMolProperties::getMMFFTorsionType(MolHandle<Mol> mol,
+                                      const unsigned int idx1,
                                       const unsigned int idx2,
                                       const unsigned int idx3,
                                       const unsigned int idx4) const {
   PRECONDITION(this->isValid(), "missing atom types - invalid force-field");
 
-  const Bond *bondJK = mol.getBondBetweenAtoms(idx2, idx3);
+  const auto bondJK = mol.getBondBetweenAtoms(idx2, idx3);
   unsigned int bondTypeIJ =
       this->getMMFFBondType(mol.getBondBetweenAtoms(idx1, idx2));
   unsigned int bondTypeJK = this->getMMFFBondType(bondJK);
@@ -2574,9 +2529,10 @@ MMFFMolProperties::getMMFFTorsionType(const ROMol &mol, const unsigned int idx1,
 // empirical rule to compute bond stretching parameters if
 // tabulated parameters could not be found. The returned
 // pointer to a MMFFBond object must be freed by the caller
+template <class Mol>
 const ForceFields::MMFF::MMFFBond *
-MMFFMolProperties::getMMFFBondStretchEmpiricalRuleParams(const ROMol &,
-                                                         const Bond *bond) const {
+MMFFMolProperties::getMMFFBondStretchEmpiricalRuleParams(
+    MolHandle<Mol>, BondHandle<Mol> bond) const {
   PRECONDITION(this->isValid(), "missing atom types - invalid force-field");
 
   const MMFFBond *mmffBndkParams;
@@ -2732,8 +2688,9 @@ MMFFMolProperties::getMMFFBondStretchEmpiricalRuleParams(const ROMol &,
 // empirical rule to compute angle bending parameters if
 // tabulated parameters could not be found. The returned
 // pointer to a MMFFAngle object must be freed by the caller
-const ForceFields::MMFF::MMFFAngle *getMMFFAngleBendEmpiricalRuleParams(
-    const ROMol &mol, const ForceFields::MMFF::MMFFAngle *oldMMFFAngleParams,
+template <class Mol>
+static const ForceFields::MMFF::MMFFAngle *getMMFFAngleBendEmpiricalRuleParams(
+    MolHandle<Mol> mol, const ForceFields::MMFF::MMFFAngle *oldMMFFAngleParams,
     const ForceFields::MMFF::MMFFProp *mmffPropParamsCentralAtom,
     const ForceFields::MMFF::MMFFBond *mmffBondParams1,
     const ForceFields::MMFF::MMFFBond *mmffBondParams2, unsigned int idx1,
@@ -2877,8 +2834,9 @@ const ForceFields::MMFF::MMFFAngle *getMMFFAngleBendEmpiricalRuleParams(
 // the indexes of the two central atoms J and K
 // idx2 and idx3 must be supplied. The returned pointer
 // to a MMFFTor object must be freed by the caller
+template <class Mol>
 const ForceFields::MMFF::MMFFTor *
-MMFFMolProperties::getMMFFTorsionEmpiricalRuleParams(const ROMol &mol,
+MMFFMolProperties::getMMFFTorsionEmpiricalRuleParams(MolHandle<Mol> mol,
                                                      unsigned int idx2,
                                                      unsigned int idx3) const {
   PRECONDITION(this->isValid(), "missing atom types - invalid force-field");
@@ -2890,7 +2848,7 @@ MMFFMolProperties::getMMFFTorsionEmpiricalRuleParams(const ROMol &mol,
   unsigned int kAtomType = this->getMMFFAtomType(idx3);
   const MMFFProp *jMMFFProp = (*mmffProp)(jAtomType);
   const MMFFProp *kMMFFProp = (*mmffProp)(kAtomType);
-  const Bond *bond = mol.getBondBetweenAtoms(idx2, idx3);
+  const auto bond = mol.getBondBetweenAtoms(idx2, idx3);
   double U[2] = {0.0, 0.0};
   double V[2] = {0.0, 0.0};
   double W[2] = {0.0, 0.0};
@@ -3069,7 +3027,8 @@ MMFFMolProperties::getMMFFTorsionEmpiricalRuleParams(const ROMol &mol,
 
 // populates the MMFFMolProperties object with MMFF
 // formal and partial charges
-void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
+template <class Mol>
+void MMFFMolProperties::computeMMFFCharges(MolHandle<Mol> mol) {
   PRECONDITION(this->isValid(), "missing atom types - invalid force-field");
 
   unsigned int idx;
@@ -3083,17 +3042,13 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
   double fChg = 0.0;
   boost::dynamic_bitset<> conjNBitVect(mol.getNumAtoms());
   const auto atomRings = mol.getRingInfo()->atomRings();
-  ROMol::ADJ_ITER nbrIdx;
-  ROMol::ADJ_ITER endNbrs;
-  ROMol::ADJ_ITER nbr2Idx;
-  ROMol::ADJ_ITER end2Nbrs;
   const MMFFPropCollection *mmffProp = DefaultParameters::getMMFFProp();
   const MMFFPBCICollection *mmffPBCI = DefaultParameters::getMMFFPBCI();
   const MMFFChgCollection *mmffChg = DefaultParameters::getMMFFChg();
 
   // We need to set formal charges upfront
   for (idx = 0; idx < mol.getNumAtoms(); ++idx) {
-    const Atom *atom = mol.getAtomWithIdx(idx);
+    const auto atom = mol.getAtomWithIdx(idx);
     atomType = this->getMMFFAtomType(idx);
     fChg = 0.0;
     switch (atomType) {
@@ -3105,9 +3060,7 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
         // SM
         // Anionic terminal sulfur
         // loop over neighbors
-        boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-        for (; nbrIdx != endNbrs; ++nbrIdx) {
-          const Atom *nbrAtom = mol[*nbrIdx];
+        for (const auto nbrAtom : mol.atomNeighbors(atom)) {
           nbrAtomType = this->getMMFFAtomType(nbrAtom->getIdx());
           // loop over neighbors of the neighbor
           // count how many terminal oxygen/sulfur atoms
@@ -3115,9 +3068,7 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
           // are bonded to the neighbor of ipso
           int nSecNbondedToNbr = 0;
           int nTermOSbondedToNbr = 0;
-          boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(nbrAtom);
-          for (; nbr2Idx != end2Nbrs; ++nbr2Idx) {
-            const Atom *nbr2Atom = mol[*nbr2Idx];
+          for (const auto nbr2Atom : mol.atomNeighbors(nbrAtom)) {
             // if it's nitrogen with 2 neighbors and it is not aromatic,
             // increment the counter of secondary nitrogens
             if ((nbr2Atom->getAtomicNum() == 7) &&
@@ -3281,10 +3232,8 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
               continue;
             }
             // loop over neighbors
-            boost::tie(nbrIdx, endNbrs) =
-                mol.getAtomNeighbors(mol.getAtomWithIdx(i));
-            for (; nbrIdx != endNbrs; ++nbrIdx) {
-              const Atom *nbrAtom = mol[*nbrIdx];
+            for (const auto nbrAtom :
+                 mol.atomNeighbors(mol.getAtomWithIdx(i))) {
               nbrAtomType = this->getMMFFAtomType(nbrAtom->getIdx());
               // if atom type is not 80 or 57, move on
               if ((nbrAtomType != 57) && (nbrAtomType != 80)) {
@@ -3294,9 +3243,7 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
               // if they are nitrogens of type 81, 55 or 56 and
               // they are not not marked as conjugated yet, do it
               // and increment the nConj counter by 1
-              boost::tie(nbr2Idx, end2Nbrs) = mol.getAtomNeighbors(nbrAtom);
-              for (; nbr2Idx != end2Nbrs; ++nbr2Idx) {
-                const Atom *nbr2Atom = mol[*nbr2Idx];
+              for (const auto nbr2Atom : mol.atomNeighbors(nbrAtom)) {
                 // if atom type is not 81, 55 or 56, move on
                 nbrAtomType = this->getMMFFAtomType(nbr2Atom->getIdx());
                 if ((nbrAtomType != 55) && (nbrAtomType != 56) &&
@@ -3323,9 +3270,7 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
 
       case 61:
         // loop over neighbors
-        boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-        for (; nbrIdx != endNbrs; ++nbrIdx) {
-          const Atom *nbrAtom = mol[*nbrIdx];
+        for (const auto nbrAtom : mol.atomNeighbors(atom)) {
           // if it is diazonium, set a +1 formal charge on
           // the secondary nitrogen
           if (this->getMMFFAtomType(nbrAtom->getIdx()) == 42) {
@@ -3424,7 +3369,7 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
   // See Halgren, T. MMFF.V, J. Comput. Chem. 1996, 17, 616-641
   // https://doi.org/10.1002/(SICI)1096-987X(199604)17:5/6<616::AID-JCC5>3.0.CO;2-X
   for (idx = 0; idx < mol.getNumAtoms(); ++idx) {
-    const Atom *atom = mol.getAtomWithIdx(idx);
+    const auto atom = mol.getAtomWithIdx(idx);
     atomType = this->getMMFFAtomType(idx);
     double q0 = this->getMMFFFormalCharge(idx);
     auto M = (double)((*mmffProp)(atomType)->crd);
@@ -3436,9 +3381,7 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
 
     if (isDoubleZero(v)) {
       // loop over neighbors
-      boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-      for (; nbrIdx != endNbrs; ++nbrIdx) {
-        const Atom *nbrAtom = mol[*nbrIdx];
+      for (const auto nbrAtom : mol.atomNeighbors(atom)) {
         nbrFormalCharge = this->getMMFFFormalCharge(nbrAtom->getIdx());
         // if neighbors have a negative formal charge, the latter
         // influences the charge on ipso
@@ -3450,9 +3393,7 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
     // there is a special case for anionic divalent nitrogen
     // with positively charged neighbor
     if (atomType == 62) {
-      boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-      for (; nbrIdx != endNbrs; ++nbrIdx) {
-        const Atom *nbrAtom = mol[*nbrIdx];
+      for (const auto nbrAtom : mol.atomNeighbors(atom)) {
         nbrFormalCharge = this->getMMFFFormalCharge(nbrAtom->getIdx());
         if (nbrFormalCharge > 0.0) {
           q0 -= (nbrFormalCharge / 2.0);
@@ -3460,10 +3401,8 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
       }
     }
     // loop over neighbors
-    boost::tie(nbrIdx, endNbrs) = mol.getAtomNeighbors(atom);
-    for (; nbrIdx != endNbrs; ++nbrIdx) {
-      const Atom *nbrAtom = mol[*nbrIdx];
-      const Bond *bond =
+    for (const auto nbrAtom : mol.atomNeighbors(atom)) {
+      const auto bond =
           mol.getBondBetweenAtoms(atom->getIdx(), nbrAtom->getIdx());
       // we need to determine the sign of bond charge
       // increments depending on the bonding relationship
@@ -3488,15 +3427,16 @@ void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
   }
 }
 
+template <class Mol>
 bool MMFFMolProperties::getMMFFBondStretchParams(
-    const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
+    MolHandle<Mol> mol, const unsigned int idx1, const unsigned int idx2,
     unsigned int &bondType, MMFFBond &mmffBondStretchParams) const {
   const MMFFBondCollection *mmffBond = DefaultParameters::getMMFFBond();
   bool res = false;
   if (isValid()) {
     unsigned int iAtomType = getMMFFAtomType(idx1);
     unsigned int jAtomType = getMMFFAtomType(idx2);
-    const Bond *bond = mol.getBondBetweenAtoms(idx1, idx2);
+    const auto bond = mol.getBondBetweenAtoms(idx1, idx2);
     if (bond) {
       bondType = getMMFFBondType(bond);
       bool areMMFFBondParamsEmpirical = false;
@@ -3518,8 +3458,9 @@ bool MMFFMolProperties::getMMFFBondStretchParams(
   return res;
 }
 
+template <class Mol>
 bool MMFFMolProperties::getMMFFAngleBendParams(
-    const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
+    MolHandle<Mol> mol, const unsigned int idx1, const unsigned int idx2,
     const unsigned int idx3, unsigned int &angleType,
     MMFFAngle &mmffAngleBendParams) const {
   bool res = false;
@@ -3564,8 +3505,9 @@ bool MMFFMolProperties::getMMFFAngleBendParams(
   return res;
 }
 
+template <class Mol>
 bool MMFFMolProperties::getMMFFStretchBendParams(
-    const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
+    MolHandle<Mol> mol, const unsigned int idx1, const unsigned int idx2,
     const unsigned int idx3, unsigned int &stretchBendType,
     MMFFStbn &mmffStretchBendParams, MMFFBond mmffBondStretchParams[2],
     MMFFAngle &mmffAngleBendParams) const {
@@ -3625,8 +3567,9 @@ bool MMFFMolProperties::getMMFFStretchBendParams(
   return res;
 }
 
+template <class Mol>
 bool MMFFMolProperties::getMMFFTorsionParams(
-    const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
+    MolHandle<Mol> mol, const unsigned int idx1, const unsigned int idx2,
     const unsigned int idx3, const unsigned int idx4, unsigned int &torsionType,
     MMFFTor &mmffTorsionParams) const {
   bool res = false;
@@ -3668,10 +3611,13 @@ bool MMFFMolProperties::getMMFFTorsionParams(
   return res;
 }
 
-bool MMFFMolProperties::getMMFFOopBendParams(
-    const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
-    const unsigned int idx3, const unsigned int idx4,
-    MMFFOop &mmffOopBendParams) const {
+template <class Mol>
+bool MMFFMolProperties::getMMFFOopBendParams(MolHandle<Mol> mol,
+                                             const unsigned int idx1,
+                                             const unsigned int idx2,
+                                             const unsigned int idx3,
+                                             const unsigned int idx4,
+                                             MMFFOop &mmffOopBendParams) const {
   bool res = false;
   if (isValid() && mol.getBondBetweenAtoms(idx1, idx2) &&
       mol.getBondBetweenAtoms(idx2, idx3) &&
@@ -3722,6 +3668,156 @@ bool MMFFMolProperties::getMMFFVdWParams(const unsigned int idx1,
     }
   }
   return res;
+}
+
+unsigned int MMFFMolProperties::getMMFFBondType(const Bond *bond) const {
+  PRECONDITION(bond, "invalid bond");
+  return getMMFFBondType(
+      BondHandle<const ROMol>(Shared::detail::owningMolOrEmpty(bond), bond));
+}
+unsigned int MMFFMolProperties::getMMFFBondType(
+    const RDMol &mol, const unsigned int bondIdx) const {
+  URANGE_CHECK(bondIdx, mol.getNumBonds());
+  return getMMFFBondType(MolHandle(mol).getBondWithIdx(bondIdx));
+}
+
+unsigned int MMFFMolProperties::getMMFFAngleType(
+    const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
+    const unsigned int idx3) const {
+  return getMMFFAngleType(MolHandle(mol), idx1, idx2, idx3);
+}
+unsigned int MMFFMolProperties::getMMFFAngleType(
+    const RDMol &mol, const unsigned int idx1, const unsigned int idx2,
+    const unsigned int idx3) const {
+  return getMMFFAngleType(MolHandle(mol), idx1, idx2, idx3);
+}
+
+const std::pair<unsigned int, unsigned int>
+MMFFMolProperties::getMMFFTorsionType(const ROMol &mol, const unsigned int idx1,
+                                      const unsigned int idx2,
+                                      const unsigned int idx3,
+                                      const unsigned int idx4) const {
+  return getMMFFTorsionType(MolHandle(mol), idx1, idx2, idx3, idx4);
+}
+const std::pair<unsigned int, unsigned int>
+MMFFMolProperties::getMMFFTorsionType(const RDMol &mol, const unsigned int idx1,
+                                      const unsigned int idx2,
+                                      const unsigned int idx3,
+                                      const unsigned int idx4) const {
+  return getMMFFTorsionType(MolHandle(mol), idx1, idx2, idx3, idx4);
+}
+
+void MMFFMolProperties::computeMMFFCharges(const ROMol &mol) {
+  computeMMFFCharges(MolHandle(mol));
+}
+void MMFFMolProperties::computeMMFFCharges(const RDMol &mol) {
+  computeMMFFCharges(MolHandle(mol));
+}
+
+bool MMFFMolProperties::getMMFFBondStretchParams(
+    const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
+    unsigned int &bondType, MMFFBond &mmffBondStretchParams) const {
+  return getMMFFBondStretchParams(MolHandle(mol), idx1, idx2, bondType,
+                                  mmffBondStretchParams);
+}
+bool MMFFMolProperties::getMMFFBondStretchParams(
+    const RDMol &mol, const unsigned int idx1, const unsigned int idx2,
+    unsigned int &bondType, MMFFBond &mmffBondStretchParams) const {
+  return getMMFFBondStretchParams(MolHandle(mol), idx1, idx2, bondType,
+                                  mmffBondStretchParams);
+}
+
+bool MMFFMolProperties::getMMFFAngleBendParams(
+    const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
+    const unsigned int idx3, unsigned int &angleType,
+    MMFFAngle &mmffAngleBendParams) const {
+  return getMMFFAngleBendParams(MolHandle(mol), idx1, idx2, idx3, angleType,
+                                mmffAngleBendParams);
+}
+bool MMFFMolProperties::getMMFFAngleBendParams(
+    const RDMol &mol, const unsigned int idx1, const unsigned int idx2,
+    const unsigned int idx3, unsigned int &angleType,
+    MMFFAngle &mmffAngleBendParams) const {
+  return getMMFFAngleBendParams(MolHandle(mol), idx1, idx2, idx3, angleType,
+                                mmffAngleBendParams);
+}
+
+bool MMFFMolProperties::getMMFFStretchBendParams(
+    const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
+    const unsigned int idx3, unsigned int &stretchBendType,
+    MMFFStbn &mmffStretchBendParams, MMFFBond mmffBondStretchParams[2],
+    MMFFAngle &mmffAngleBendParams) const {
+  return getMMFFStretchBendParams(MolHandle(mol), idx1, idx2, idx3,
+                                  stretchBendType, mmffStretchBendParams,
+                                  mmffBondStretchParams, mmffAngleBendParams);
+}
+bool MMFFMolProperties::getMMFFStretchBendParams(
+    const RDMol &mol, const unsigned int idx1, const unsigned int idx2,
+    const unsigned int idx3, unsigned int &stretchBendType,
+    MMFFStbn &mmffStretchBendParams, MMFFBond mmffBondStretchParams[2],
+    MMFFAngle &mmffAngleBendParams) const {
+  return getMMFFStretchBendParams(MolHandle(mol), idx1, idx2, idx3,
+                                  stretchBendType, mmffStretchBendParams,
+                                  mmffBondStretchParams, mmffAngleBendParams);
+}
+
+bool MMFFMolProperties::getMMFFTorsionParams(
+    const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
+    const unsigned int idx3, const unsigned int idx4, unsigned int &torsionType,
+    MMFFTor &mmffTorsionParams) const {
+  return getMMFFTorsionParams(MolHandle(mol), idx1, idx2, idx3, idx4,
+                              torsionType, mmffTorsionParams);
+}
+bool MMFFMolProperties::getMMFFTorsionParams(
+    const RDMol &mol, const unsigned int idx1, const unsigned int idx2,
+    const unsigned int idx3, const unsigned int idx4, unsigned int &torsionType,
+    MMFFTor &mmffTorsionParams) const {
+  return getMMFFTorsionParams(MolHandle(mol), idx1, idx2, idx3, idx4,
+                              torsionType, mmffTorsionParams);
+}
+
+bool MMFFMolProperties::getMMFFOopBendParams(const ROMol &mol,
+                                             const unsigned int idx1,
+                                             const unsigned int idx2,
+                                             const unsigned int idx3,
+                                             const unsigned int idx4,
+                                             MMFFOop &mmffOopBendParams) const {
+  return getMMFFOopBendParams(MolHandle(mol), idx1, idx2, idx3, idx4,
+                              mmffOopBendParams);
+}
+bool MMFFMolProperties::getMMFFOopBendParams(const RDMol &mol,
+                                             const unsigned int idx1,
+                                             const unsigned int idx2,
+                                             const unsigned int idx3,
+                                             const unsigned int idx4,
+                                             MMFFOop &mmffOopBendParams) const {
+  return getMMFFOopBendParams(MolHandle(mol), idx1, idx2, idx3, idx4,
+                              mmffOopBendParams);
+}
+
+const ForceFields::MMFF::MMFFBond *
+MMFFMolProperties::getMMFFBondStretchEmpiricalRuleParams(
+    const ROMol &mol, const Bond *bond) const {
+  return getMMFFBondStretchEmpiricalRuleParams(
+      MolHandle(mol), BondHandle<const ROMol>(mol, bond));
+}
+
+const ForceFields::MMFF::MMFFAngle *getMMFFAngleBendEmpiricalRuleParams(
+    const ROMol &mol, const ForceFields::MMFF::MMFFAngle *oldMMFFAngleParams,
+    const ForceFields::MMFF::MMFFProp *mmffPropParamsCentralAtom,
+    const ForceFields::MMFF::MMFFBond *mmffBondParams1,
+    const ForceFields::MMFF::MMFFBond *mmffBondParams2, unsigned int idx1,
+    unsigned int idx2, unsigned int idx3) {
+  return getMMFFAngleBendEmpiricalRuleParams(
+      MolHandle(mol), oldMMFFAngleParams, mmffPropParamsCentralAtom,
+      mmffBondParams1, mmffBondParams2, idx1, idx2, idx3);
+}
+
+const ForceFields::MMFF::MMFFTor *
+MMFFMolProperties::getMMFFTorsionEmpiricalRuleParams(const ROMol &mol,
+                                                     unsigned int idx2,
+                                                     unsigned int idx3) const {
+  return getMMFFTorsionEmpiricalRuleParams(MolHandle(mol), idx2, idx3);
 }
 }  // namespace MMFF
 }  // namespace RDKit

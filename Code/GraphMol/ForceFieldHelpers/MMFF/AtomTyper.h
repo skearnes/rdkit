@@ -25,8 +25,17 @@
 namespace RDKit {
 class ROMol;
 class RWMol;
+class RDMol;
 class Atom;
 class Bond;
+namespace Shared {
+template <class Mol>
+class AtomHandle;
+template <class Mol>
+class BondHandle;
+template <class Mol>
+class MolHandle;
+}  // namespace Shared
 
 namespace MMFF {
 
@@ -82,15 +91,32 @@ class RDKIT_FORCEFIELDHELPERS_EXPORT MMFFMolProperties {
   MMFFMolProperties(ROMol &mol, const std::string &mmffVariant = "MMFF94",
                     std::uint8_t verbosity = MMFF_VERBOSITY_NONE,
                     std::ostream &oStream = std::cout);
+  //! \overload
+  MMFFMolProperties(RDMol &mol, const std::string &mmffVariant = "MMFF94",
+                    std::uint8_t verbosity = MMFF_VERBOSITY_NONE,
+                    std::ostream &oStream = std::cout);
   ~MMFFMolProperties() = default;
   unsigned int getMMFFBondType(const Bond *bond) const;
+  //! \overload
+  unsigned int getMMFFBondType(const RDMol &mol,
+                               const unsigned int bondIdx) const;
   unsigned int getMMFFAngleType(const ROMol &mol, const unsigned int idx1,
+                                const unsigned int idx2,
+                                const unsigned int idx3) const;
+  //! \overload
+  unsigned int getMMFFAngleType(const RDMol &mol, const unsigned int idx1,
                                 const unsigned int idx2,
                                 const unsigned int idx3) const;
   const std::pair<unsigned int, unsigned int> getMMFFTorsionType(
       const ROMol &mol, const unsigned int idx1, const unsigned int idx2,
       const unsigned int idx3, const unsigned int idx4) const;
+  //! \overload
+  const std::pair<unsigned int, unsigned int> getMMFFTorsionType(
+      const RDMol &mol, const unsigned int idx1, const unsigned int idx2,
+      const unsigned int idx3, const unsigned int idx4) const;
   void computeMMFFCharges(const ROMol &mol);
+  //! \overload
+  void computeMMFFCharges(const RDMol &mol);
   const ForceFields::MMFF::MMFFTor *getMMFFTorsionEmpiricalRuleParams(
       const ROMol &mol, unsigned int idx2, unsigned int idx3) const;
   const ForceFields::MMFF::MMFFBond *getMMFFBondStretchEmpiricalRuleParams(
@@ -155,7 +181,16 @@ class RDKIT_FORCEFIELDHELPERS_EXPORT MMFFMolProperties {
   bool getMMFFBondStretchParams(const ROMol &mol, const unsigned int idx1,
                                 const unsigned int idx2, unsigned int &bondType,
                                 MMFFBond &mmffBondStretchParams) const;
+  //! \overload
+  bool getMMFFBondStretchParams(const RDMol &mol, const unsigned int idx1,
+                                const unsigned int idx2, unsigned int &bondType,
+                                MMFFBond &mmffBondStretchParams) const;
   bool getMMFFAngleBendParams(const ROMol &mol, const unsigned int idx1,
+                              const unsigned int idx2, const unsigned int idx3,
+                              unsigned int &angleType,
+                              MMFFAngle &mmffAngleBendParams) const;
+  //! \overload
+  bool getMMFFAngleBendParams(const RDMol &mol, const unsigned int idx1,
                               const unsigned int idx2, const unsigned int idx3,
                               unsigned int &angleType,
                               MMFFAngle &mmffAngleBendParams) const;
@@ -166,7 +201,20 @@ class RDKIT_FORCEFIELDHELPERS_EXPORT MMFFMolProperties {
                                 MMFFStbn &mmffStretchBendParams,
                                 MMFFBond mmffBondStretchParams[2],
                                 MMFFAngle &mmffAngleBendParams) const;
+  //! \overload
+  bool getMMFFStretchBendParams(const RDMol &mol, const unsigned int idx1,
+                                const unsigned int idx2,
+                                const unsigned int idx3,
+                                unsigned int &stretchBendType,
+                                MMFFStbn &mmffStretchBendParams,
+                                MMFFBond mmffBondStretchParams[2],
+                                MMFFAngle &mmffAngleBendParams) const;
   bool getMMFFTorsionParams(const ROMol &mol, const unsigned int idx1,
+                            const unsigned int idx2, const unsigned int idx3,
+                            const unsigned int idx4, unsigned int &torsionType,
+                            MMFFTor &mmffTorsionParams) const;
+  //! \overload
+  bool getMMFFTorsionParams(const RDMol &mol, const unsigned int idx1,
                             const unsigned int idx2, const unsigned int idx3,
                             const unsigned int idx4, unsigned int &torsionType,
                             MMFFTor &mmffTorsionParams) const;
@@ -174,12 +222,71 @@ class RDKIT_FORCEFIELDHELPERS_EXPORT MMFFMolProperties {
                             const unsigned int idx2, const unsigned int idx3,
                             const unsigned int idx4,
                             MMFFOop &mmffOopBendParams) const;
+  //! \overload
+  bool getMMFFOopBendParams(const RDMol &mol, const unsigned int idx1,
+                            const unsigned int idx2, const unsigned int idx3,
+                            const unsigned int idx4,
+                            MMFFOop &mmffOopBendParams) const;
   bool getMMFFVdWParams(const unsigned int idx1, const unsigned int idx2,
                         MMFFVdWRijstarEps &mmffVdWParams) const;
 
  private:
-  void setMMFFHeavyAtomType(const RingMembershipSize &rmSize, const Atom *atom);
-  void setMMFFHydrogenType(const Atom *atom);
+  template <class Mol>
+  MMFFMolProperties(Shared::MolHandle<Mol> mol, const std::string &mmffVariant,
+                    std::uint8_t verbosity, std::ostream &oStream);
+  template <class Mol>
+  unsigned int getMMFFAngleType(Shared::MolHandle<Mol> mol,
+                                const unsigned int idx1,
+                                const unsigned int idx2,
+                                const unsigned int idx3) const;
+  template <class Mol>
+  const std::pair<unsigned int, unsigned int> getMMFFTorsionType(
+      Shared::MolHandle<Mol> mol, const unsigned int idx1,
+      const unsigned int idx2, const unsigned int idx3,
+      const unsigned int idx4) const;
+  template <class Mol>
+  void computeMMFFCharges(Shared::MolHandle<Mol> mol);
+  template <class Mol>
+  bool getMMFFBondStretchParams(Shared::MolHandle<Mol> mol,
+                                const unsigned int idx1,
+                                const unsigned int idx2, unsigned int &bondType,
+                                MMFFBond &mmffBondStretchParams) const;
+  template <class Mol>
+  bool getMMFFAngleBendParams(Shared::MolHandle<Mol> mol,
+                              const unsigned int idx1, const unsigned int idx2,
+                              const unsigned int idx3, unsigned int &angleType,
+                              MMFFAngle &mmffAngleBendParams) const;
+  template <class Mol>
+  bool getMMFFStretchBendParams(
+      Shared::MolHandle<Mol> mol, const unsigned int idx1,
+      const unsigned int idx2, const unsigned int idx3,
+      unsigned int &stretchBendType, MMFFStbn &mmffStretchBendParams,
+      MMFFBond mmffBondStretchParams[2], MMFFAngle &mmffAngleBendParams) const;
+  template <class Mol>
+  bool getMMFFTorsionParams(Shared::MolHandle<Mol> mol, const unsigned int idx1,
+                            const unsigned int idx2, const unsigned int idx3,
+                            const unsigned int idx4, unsigned int &torsionType,
+                            MMFFTor &mmffTorsionParams) const;
+  template <class Mol>
+  bool getMMFFOopBendParams(Shared::MolHandle<Mol> mol, const unsigned int idx1,
+                            const unsigned int idx2, const unsigned int idx3,
+                            const unsigned int idx4,
+                            MMFFOop &mmffOopBendParams) const;
+  template <class Mol>
+  unsigned int getMMFFBondType(Shared::BondHandle<Mol> bond) const;
+  template <class Mol>
+  const ForceFields::MMFF::MMFFTor *getMMFFTorsionEmpiricalRuleParams(
+      Shared::MolHandle<Mol> mol, unsigned int idx2, unsigned int idx3) const;
+  template <class Mol>
+  const ForceFields::MMFF::MMFFBond *getMMFFBondStretchEmpiricalRuleParams(
+      Shared::MolHandle<Mol> mol, Shared::BondHandle<Mol> bond) const;
+  template <class Mol>
+  void setMMFFHeavyAtomType(const RingMembershipSize &rmSize,
+                            Shared::MolHandle<Mol> mol,
+                            Shared::AtomHandle<Mol> atom);
+  template <class Mol>
+  void setMMFFHydrogenType(Shared::MolHandle<Mol> mol,
+                           Shared::AtomHandle<Mol> atom);
   void setMMFFFormalCharge(const unsigned int idx, const double fChg) {
     URANGE_CHECK(idx, this->d_MMFFAtomPropertiesPtrVect.size());
 
@@ -223,6 +330,8 @@ RDKIT_FORCEFIELDHELPERS_EXPORT bool areAtomsInSameRingOfSize(
     const ROMol &mol, const unsigned int ringSize, const unsigned int numAtoms,
     ...);
 RDKIT_FORCEFIELDHELPERS_EXPORT unsigned int sanitizeMMFFMol(RWMol &mol);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT unsigned int sanitizeMMFFMol(RDMol &mol);
 RDKIT_FORCEFIELDHELPERS_EXPORT unsigned int getMMFFStretchBendType(
     const unsigned int angleType, const unsigned int bondType1,
     const unsigned int bondType2);

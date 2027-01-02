@@ -12,6 +12,8 @@
 import gc
 import itertools
 import math
+import subprocess
+import sys
 import unittest
 import weakref
 from concurrent.futures import ThreadPoolExecutor
@@ -26,6 +28,8 @@ from rdkit.V2.Chem import rdForceFieldHelpers as helpersV2
 
 CONFORMER_IDS = (7, 2, 4)
 SMILES = ["CCO", "CC(=O)[O-].[NH4+]", "CNC(=O)c1ccccc1", "CP(C)C", "*CC"]
+# without the dummy atom, which MMFF has no type for
+MMFF_SMILES = SMILES[:-1]
 
 
 def make_molecule(smiles):
@@ -60,9 +64,9 @@ class TestForceFieldHelpers(unittest.TestCase):
   def assert_close(self, actual, expected, tolerance=1e-8):
     np.testing.assert_allclose(actual, expected, rtol=tolerance, atol=tolerance)
 
-  def check_optimization(self, optimize, tolerance=1e-4):
+  def check_optimization(self, optimize, tolerance=1e-4, all_smiles=SMILES):
     """Checks that optimize(rdForceFieldHelpers, mol) does the same to v1 and v2 molecules."""
-    for smiles in SMILES:
+    for smiles in all_smiles:
       with self.subTest(smiles=smiles):
         mol = make_molecule(smiles)
         mol_v2 = ChemV2.Mol(mol)
@@ -381,17 +385,214 @@ class TestForceFieldHelpers(unittest.TestCase):
           getattr(helpersV2, name)(mol_v2, *([mol.GetNumAtoms()] * num_atoms))
     self.assertEqual(len(found), 5)
 
+  def test_mmff_optimization_matches_v1(self):
+    for kwargs in (
+      {},
+      {
+        "maxIters": 3
+      },
+      {
+        "mmffVariant": "MMFF94s",
+        "confId": 2,
+        "nonBondedThresh": 3.0
+      },
+      {
+        "ignoreInterfragInteractions": False
+      },
+    ):
+      with self.subTest(kwargs=kwargs):
+        self.check_optimization(lambda module, mol: module.MMFFOptimizeMolecule(mol, **kwargs),
+                                all_smiles=MMFF_SMILES)
+
+  def test_mmff_optimization_of_conformers_matches_v1(self):
+    for kwargs in (
+      {},
+      {
+        "maxIters": 3,
+        "mmffVariant": "MMFF94s"
+      },
+      {
+        "numThreads": 2,
+        "nonBondedThresh": 3.0,
+        "ignoreInterfragInteractions": False
+      },
+    ):
+      with self.subTest(kwargs=kwargs):
+        self.check_optimization(lambda module, mol: module.MMFFOptimizeMoleculeConfs(mol, **kwargs),
+                                all_smiles=MMFF_SMILES)
+
+  def test_mmff_force_field_matches_v1(self):
+    settings = (
+      ("SetMMFFVariant", "MMFF94s"),
+      ("SetMMFFDielectricModel", 2),
+      ("SetMMFFDielectricConstant", 4.0),
+      ("SetMMFFBondTerm", False),
+      ("SetMMFFAngleTerm", False),
+      ("SetMMFFStretchBendTerm", False),
+      ("SetMMFFOopTerm", False),
+      ("SetMMFFTorsionTerm", False),
+      ("SetMMFFVdWTerm", False),
+      ("SetMMFFEleTerm", False),
+    )
+    for smiles in MMFF_SMILES:
+      mol = make_molecule(smiles)
+      mol_v2 = ChemV2.Mol(mol)
+      energies = set()
+      for setting in (None, ) + settings:
+        for kwargs in ({}, {
+            "confId": 4,
+            "nonBondedThresh": 3.0,
+            "ignoreInterfragInteractions": False
+        }):
+          with self.subTest(smiles=smiles, setting=setting, kwargs=kwargs):
+            expected_props = helpersV1.MMFFGetMoleculeProperties(mol)
+            actual_props = helpersV2.MMFFGetMoleculeProperties(mol_v2)
+            if setting:
+              name, value = setting
+              getter = name.replace("Set", "Get")
+              self.assertNotEqual(getattr(actual_props, getter)(), value)
+              # each setting's default is what it is at first
+              getattr(actual_props, name)()
+              self.assertEqual(getattr(actual_props, getter)(), getattr(expected_props, getter)())
+              getattr(actual_props, name)(value)
+              getattr(expected_props, name)(value)
+              self.assertEqual(getattr(actual_props, getter)(), value)
+            expected = helpersV1.MMFFGetMoleculeForceField(mol, expected_props, **kwargs)
+            actual = helpersV2.MMFFGetMoleculeForceField(mol_v2, actual_props, **kwargs)
+            self.assert_close(actual.CalcEnergy(), expected.CalcEnergy())
+            self.assert_close(actual.CalcGrad(), expected.CalcGrad())
+            if not kwargs:
+              energies.add(round(actual.CalcEnergy(), 6))
+      self.assertGreater(len(energies), 5)
+
+  def test_mmff_force_field_keeps_its_settings(self):
+    mol = ChemV2.Mol(make_molecule("CCO"))
+    props = helpersV2.MMFFGetMoleculeProperties(mol)
+    field = helpersV2.MMFFGetMoleculeForceField(mol, props)
+    energy = field.CalcEnergy()
+    props.SetMMFFEleTerm(False)
+    del props
+    gc.collect()
+    self.assertEqual(field.CalcEnergy(), energy)
+    self.assertEqual(field.Minimize(maxIts=1000), 0)
+    self.assertLess(field.CalcEnergy(), energy)
+
+  def test_mmff_properties_match_v1(self):
+    found = set()
+    # MMFF scales the van der Waals parameters of the last one's deuterium and O
+    for smiles in ("CC(=O)NO", "OOSC", "C=CC=O", "[2H]OCC=O"):
+      mol = ChemV1.MolFromSmiles(smiles)
+      mol_v2 = ChemV2.MolFromSmiles(smiles)
+      for variant in ("MMFF94", "MMFF94s"):
+        props = helpersV1.MMFFGetMoleculeProperties(mol, mmffVariant=variant)
+        props_v2 = helpersV2.MMFFGetMoleculeProperties(mol_v2, mmffVariant=variant)
+        self.assertEqual(props_v2.GetMMFFVariant(), variant)
+        for name, num_atoms, needs_mol in (
+          ("GetMMFFAtomType", 1, False),
+          ("GetMMFFFormalCharge", 1, False),
+          ("GetMMFFPartialCharge", 1, False),
+          ("GetMMFFVdWParams", 2, False),
+          ("GetMMFFBondStretchParams", 2, True),
+          ("GetMMFFAngleBendParams", 3, True),
+          ("GetMMFFStretchBendParams", 3, True),
+          ("GetMMFFTorsionParams", 4, True),
+          ("GetMMFFOopBendParams", 4, True),
+        ):
+          for indices in itertools.permutations(range(mol.GetNumAtoms()), num_atoms):
+            with self.subTest(smiles=smiles, name=name, indices=indices):
+              expected = getattr(props, name)(*([mol] * needs_mol), *indices)
+              actual = getattr(props_v2, name)(*([mol_v2] * needs_mol), *indices)
+              self.assertIs(type(actual), type(expected))
+              if actual is not None:
+                found.add(name)
+                self.assert_close(actual, expected)
+          with self.assertRaisesRegex(RuntimeError, "Range Error"):
+            getattr(props_v2, name)(*([mol_v2] * needs_mol), *([mol.GetNumAtoms()] * num_atoms))
+    self.assertEqual(len(found), 9)
+
+  def test_mmff_changes_molecules_as_v1(self):
+    for smiles in ("c1ccccc1C", "O=c1cc[nH]cc1", "CCO"):
+      with self.subTest(smiles=smiles):
+        mol = make_molecule(smiles)
+        mol_v2 = ChemV2.Mol(mol)
+        self.assertTrue(helpersV2.MMFFHasAllMoleculeParams(mol_v2))
+        # a question leaves the molecule as it is
+        self.assertEqual([atom.GetIsAromatic() for atom in mol_v2.GetAtoms()],
+                         [atom.GetIsAromatic() for atom in mol.GetAtoms()])
+        helpersV1.MMFFGetMoleculeProperties(mol)
+        helpersV2.MMFFGetMoleculeProperties(mol_v2)
+        self.assertEqual([bond.GetBondType() for bond in mol_v2.GetBonds()],
+                         [bond.GetBondType() for bond in ChemV2.Mol(mol).GetBonds()])
+        self.assertEqual([atom.GetIsAromatic() for atom in mol_v2.GetAtoms()],
+                         [atom.GetIsAromatic() for atom in mol.GetAtoms()])
+
+  def test_mmff_sanitization_matches_v1(self):
+    for smiles, succeeds in (("C1=CC=CC=C1", True), ("CN(=O)=O", True), ("CC(C)(C)(C)C", False)):
+      with self.subTest(smiles=smiles):
+        mol = ChemV1.MolFromSmiles(smiles, sanitize=False)
+        mol_v2 = ChemV2.MolFromSmiles(smiles, sanitize=False)
+        result = helpersV2.MMFFSanitizeMolecule(mol_v2)
+        self.assertEqual(result, helpersV1.MMFFSanitizeMolecule(mol))
+        self.assertEqual(result == 0, succeeds)
+        if succeeds:
+          self.assertEqual(ChemV2.MolToSmiles(mol_v2), ChemV1.MolToSmiles(mol))
+
+  def test_molecules_without_mmff_types(self):
+    mol = ChemV2.Mol(make_molecule("*CC"))
+    before = positions(mol)
+    self.assertFalse(helpersV2.MMFFHasAllMoleculeParams(mol))
+    self.assertIsNone(helpersV2.MMFFGetMoleculeProperties(mol))
+    self.assertIsNone(helpersV2.MMFFGetMoleculeForceField(mol, None))
+    self.assertEqual(helpersV2.MMFFOptimizeMolecule(mol), -1)
+    self.assertEqual(helpersV2.MMFFOptimizeMoleculeConfs(mol), [(-1, -1.0)] * 3)
+    np.testing.assert_array_equal(positions(mol), before)
+
+  def test_mmff_properties_of_another_molecule(self):
+    mol = ChemV2.Mol(make_molecule("CCO"))
+    small = helpersV2.MMFFGetMoleculeProperties(ChemV2.MolFromSmiles("C"))
+    with self.assertRaisesRegex(RuntimeError, "Range Error"):
+      helpersV2.MMFFGetMoleculeForceField(mol, small)
+    with self.assertRaisesRegex(RuntimeError, "Range Error"):
+      small.GetMMFFBondStretchParams(mol, 1, 2)
+
+  def test_mmff_verbosity(self):
+    script = """
+import sys
+from rdkit.V2 import Chem
+from rdkit.V2.Chem import rdForceFieldHelpers as helpers
+mol = Chem.MolFromMolBlock(sys.stdin.read(), removeHs=False)
+props = helpers.MMFFGetMoleculeProperties(mol, mmffVerbosity=int(sys.argv[1]))
+helpers.MMFFGetMoleculeForceField(mol, props)
+"""
+    block = ChemV1.MolToMolBlock(make_molecule("CCO"))
+    outputs = [
+      subprocess.run([sys.executable, "-c", script, str(verbosity)], input=block,
+                     capture_output=True, text=True, check=True).stdout for verbosity in range(3)
+    ]
+    self.assertEqual(outputs[0], "")
+    self.assertIn("TOTAL BOND STRETCH ENERGY", outputs[1])
+    self.assertNotIn("A T O M   T Y P E S", outputs[1])
+    self.assertIn("A T O M   T Y P E S", outputs[2])
+
   def test_missing_conformers(self):
     mol = ChemV2.MolFromSmiles("CCO")
     with_conformers = ChemV2.Mol(make_molecule("CCO"))
+
+    def mmff_force_field(mol, **kwargs):
+      return helpersV2.MMFFGetMoleculeForceField(mol, helpersV2.MMFFGetMoleculeProperties(mol),
+                                                 **kwargs)
+
     for call in (helpersV2.UFFOptimizeMolecule, helpersV2.UFFGetMoleculeForceField,
-                 helpersV2.CreateEmptyForceFieldForMol):
+                 helpersV2.CreateEmptyForceFieldForMol, helpersV2.MMFFOptimizeMolecule,
+                 mmff_force_field):
       with self.assertRaisesRegex(ValueError, "No conformations available"):
         call(mol)
       with self.assertRaisesRegex(ValueError, "Can't find conformation with ID: 3"):
         call(with_conformers, confId=3)
     with self.assertRaisesRegex(ValueError, "No conformations available"):
       helpersV2.UFFOptimizeMoleculeConfs(mol)
+    with self.assertRaisesRegex(ValueError, "No conformations available"):
+      helpersV2.MMFFOptimizeMoleculeConfs(mol)
 
   def test_threads(self):
     mol = ChemV2.Mol(make_molecule("CNC(=O)c1ccccc1"))
@@ -414,6 +615,30 @@ class TestForceFieldHelpers(unittest.TestCase):
       list(executor.map(work, range(200)))
     for field in fields:
       self.assertEqual(field.Minimize(maxIts=1000), 0)
+
+  def test_mmff_threads(self):
+    mol = ChemV2.Mol(make_molecule("CNC(=O)c1ccccc1"))
+    props = helpersV2.MMFFGetMoleculeProperties(mol)
+
+    def work(idx):
+      # one molecule and its properties in several threads
+      match idx % 5:
+        case 0:
+          field = helpersV2.MMFFGetMoleculeForceField(mol, props, confId=CONFORMER_IDS[idx % 3])
+          self.assertTrue(math.isfinite(field.CalcEnergy()))
+        case 1:
+          props.SetMMFFEleTerm(idx % 2 == 0)
+          props.SetMMFFVariant("MMFF94s" if idx % 2 else "MMFF94")
+        case 2:
+          self.assertEqual(
+            helpersV2.MMFFGetMoleculeProperties(mol).GetMMFFAtomType(0), props.GetMMFFAtomType(0))
+        case 3:
+          self.assertEqual(len(helpersV2.MMFFOptimizeMoleculeConfs(mol, maxIters=2)), 3)
+        case 4:
+          self.assertIsNotNone(props.GetMMFFBondStretchParams(mol, 0, 1))
+
+    with ThreadPoolExecutor(8) as executor:
+      list(executor.map(work, range(200)))
 
 
 if __name__ == "__main__":

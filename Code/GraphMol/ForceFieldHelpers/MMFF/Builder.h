@@ -11,8 +11,10 @@
 #ifndef RD_MMFFBUILDER_H
 #define RD_MMFFBUILDER_H
 
+#include <memory>
 #include <vector>
 #include <string>
+#include <Geometry/point.h>
 #include <boost/shared_array.hpp>
 #include <boost/scoped_ptr.hpp>
 #ifdef RDK_BUILD_THREADSAFE_SSS
@@ -27,6 +29,7 @@ class ForceField;
 
 namespace RDKit {
 class ROMol;
+class RDMol;
 namespace MMFF {
 class MMFFMolProperties;
 
@@ -77,6 +80,38 @@ RDKIT_FORCEFIELDHELPERS_EXPORT ForceFields::ForceField *constructForceField(
     double nonBondedThresh = 100.0, int confId = -1,
     bool ignoreInterfragInteractions = true);
 
+//! Builds and returns a MMFF force field for an RDMol
+/*!
+  The force field moves the points of \c positions, not the conformer.
+  RDMolConformer's setPositions() moves the conformer there.
+
+  \param mol        the molecule to use
+  \param positions  set to the positions of the conformer's atoms. The force
+                    field refers to them, so they need to outlive it, and the
+                    vector must keep its size.
+  \param mmffMolProperties        pointer to a MMFFMolProperties object
+  \param nonBondedThresh  the threshold to be used in adding non-bonded terms
+                    to the force field. Any non-bonded contact whose current
+                    distance is greater than \c nonBondedThresh will not be
+                    included.
+  \param confId     the conformer's ID. -1 is the first conformer.
+  \param ignoreInterfragInteractions if true, nonbonded terms will not be added
+                                     between fragments
+*/
+RDKIT_FORCEFIELDHELPERS_EXPORT std::unique_ptr<ForceFields::ForceField>
+constructForceField(const RDMol &mol, RDGeom::POINT3D_VECT &positions,
+                    MMFFMolProperties *mmffMolProperties,
+                    double nonBondedThresh = 100.0, int confId = -1,
+                    bool ignoreInterfragInteractions = true);
+//! \overload
+/*!
+  Changes the molecule as the constructor of MMFFMolProperties does.
+*/
+RDKIT_FORCEFIELDHELPERS_EXPORT std::unique_ptr<ForceFields::ForceField>
+constructForceField(RDMol &mol, RDGeom::POINT3D_VECT &positions,
+                    double nonBondedThresh = 100.0, int confId = -1,
+                    bool ignoreInterfragInteractions = true);
+
 namespace Tools {
 class RDKIT_FORCEFIELDHELPERS_EXPORT DefaultTorsionBondSmarts {
  public:
@@ -107,20 +142,44 @@ RDKIT_FORCEFIELDHELPERS_EXPORT std::uint8_t getTwoBitCell(
     boost::shared_array<std::uint8_t> &res, unsigned int pos);
 RDKIT_FORCEFIELDHELPERS_EXPORT boost::shared_array<std::uint8_t>
 buildNeighborMatrix(const ROMol &mol);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT boost::shared_array<std::uint8_t>
+buildNeighborMatrix(const RDMol &mol);
 RDKIT_FORCEFIELDHELPERS_EXPORT void addBonds(
     const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+    ForceFields::ForceField *field);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addBonds(
+    const RDMol &mol, MMFFMolProperties *mmffMolProperties,
     ForceFields::ForceField *field);
 RDKIT_FORCEFIELDHELPERS_EXPORT void addAngles(
     const ROMol &mol, MMFFMolProperties *mmffMolProperties,
     ForceFields::ForceField *field);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addAngles(
+    const RDMol &mol, MMFFMolProperties *mmffMolProperties,
+    ForceFields::ForceField *field);
 RDKIT_FORCEFIELDHELPERS_EXPORT void addStretchBend(
     const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+    ForceFields::ForceField *field);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addStretchBend(
+    const RDMol &mol, MMFFMolProperties *mmffMolProperties,
     ForceFields::ForceField *field);
 RDKIT_FORCEFIELDHELPERS_EXPORT void addOop(const ROMol &mol,
                                            MMFFMolProperties *mmffMolProperties,
                                            ForceFields::ForceField *field);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addOop(const RDMol &mol,
+                                           MMFFMolProperties *mmffMolProperties,
+                                           ForceFields::ForceField *field);
 RDKIT_FORCEFIELDHELPERS_EXPORT void addTorsions(
     const ROMol &mol, MMFFMolProperties *mmffMolProperties,
+    ForceFields::ForceField *field,
+    const std::string &torsionBondSmarts = DefaultTorsionBondSmarts::string());
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addTorsions(
+    const RDMol &mol, MMFFMolProperties *mmffMolProperties,
     ForceFields::ForceField *field,
     const std::string &torsionBondSmarts = DefaultTorsionBondSmarts::string());
 RDKIT_FORCEFIELDHELPERS_EXPORT void addVdW(
@@ -128,8 +187,20 @@ RDKIT_FORCEFIELDHELPERS_EXPORT void addVdW(
     ForceFields::ForceField *field,
     boost::shared_array<std::uint8_t> neighborMatrix,
     double nonBondedThresh = 100.0, bool ignoreInterfragInteractions = true);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addVdW(
+    const RDMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
+    ForceFields::ForceField *field,
+    boost::shared_array<std::uint8_t> neighborMatrix,
+    double nonBondedThresh = 100.0, bool ignoreInterfragInteractions = true);
 RDKIT_FORCEFIELDHELPERS_EXPORT void addEle(
     const ROMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
+    ForceFields::ForceField *field,
+    boost::shared_array<std::uint8_t> neighborMatrix,
+    double nonBondedThresh = 100.0, bool ignoreInterfragInteractions = true);
+//! \overload
+RDKIT_FORCEFIELDHELPERS_EXPORT void addEle(
+    const RDMol &mol, int confId, MMFFMolProperties *mmffMolProperties,
     ForceFields::ForceField *field,
     boost::shared_array<std::uint8_t> neighborMatrix,
     double nonBondedThresh = 100.0, bool ignoreInterfragInteractions = true);
