@@ -28,6 +28,9 @@
 #include <GraphMol/GenericGroups/GenericGroups.h>
 #include <GraphMol/QueryOps.h>
 #include <GraphMol/Chirality.h>
+#include <GraphMol/MolAccess.h>
+#include <GraphMol/RDMolAccess.h>
+#include <GraphMol/RDMolConversion.h>
 
 #include <fstream>
 #include <RDGeneral/FileParseException.h>
@@ -3453,27 +3456,32 @@ bool ParseV2000CTAB(std::istream *inStream, unsigned int &line, RWMol *mol,
   return fileComplete;
 }
 
-void finishMolProcessing(
-    RWMol *res, bool chiralityPossible,
-    const RDKit::v2::FileParsers::MolFileParserParams &params) {
-  if (!res) {
-    return;
-  }
-  res->clearAllAtomBookmarks();
-  res->clearAllBondBookmarks();
+namespace {
+//! Turns what a CTAB says about attachment points, substitution, valence, and
+//! substance groups into the molecule's atoms, queries, and groups.
+void processCTABFlags(RWMol &mol,
+                      const v2::FileParsers::MolFileParserParams &params) {
+  mol.clearAllAtomBookmarks();
+  mol.clearAllBondBookmarks();
 
   if (params.expandAttachmentPoints) {
-    MolOps::expandAttachmentPoints(*res);
+    MolOps::expandAttachmentPoints(mol);
   }
 
   // calculate explicit valence on each atom:
-  for (auto atom : res->atoms()) {
+  for (auto atom : mol.atoms()) {
     atom->calcExplicitValence(false);
   }
 
   // postprocess mol file flags
-  ProcessMolProps(res);
+  ProcessMolProps(&mol);
+}
 
+//! Perceives stereo, and sanitizes and removes hydrogens as \c params says.
+template <class Mol>
+void finishParsedMol(Mol &res, bool chiralityPossible,
+                     const v2::FileParsers::MolFileParserParams &params) {
+  const Shared::MolHandle handle(res);
   // update the chirality and stereo-chemistry
   //
   // NOTE: we detect the stereochemistry before sanitizing/removing
@@ -3482,22 +3490,20 @@ void finishMolProcessing(
   // sign that chirality ever existed and makes us sad... so first
   // perceive chirality, then remove the Hs and sanitize.
   //
-  const Conformer &conf = res->getConformer();
-  if (chiralityPossible || conf.is3D()) {
-    if (!conf.is3D()) {
-      bool replaceExistingTags = true;
-      MolOps::assignChiralTypesFromBondDirs(*res, conf.getId(),
-                                            replaceExistingTags);
+  if (const bool is3D = handle.getConformer(-1)->is3D();
+      chiralityPossible || is3D) {
+    if (!is3D) {
+      MolOps::assignChiralTypesFromBondDirs(res);
     } else {
-      res->updatePropertyCache(false);
-      MolOps::assignChiralTypesFrom3D(*res, conf.getId(), true);
+      handle.updatePropertyCache(false);
+      MolOps::assignChiralTypesFrom3D(res);
     }
   }
 
   // now that atom stereochem has been perceived, the wedging
   // information is no longer needed, so we clear
   // single bond dir flags:
-  MolOps::clearSingleBondDirFlags(*res);
+  MolOps::clearSingleBondDirFlags(res);
 
   if (params.sanitize) {
     if (params.removeHs) {
@@ -3510,45 +3516,52 @@ void finishMolProcessing(
       // rings in bond stereo detection, and another in
       // sanitization's SSSR symmetrization).
       unsigned int failedOp = 0;
-      MolOps::sanitizeMol(*res, failedOp, MolOps::SANITIZE_CLEANUP);
-      MolOps::detectBondStereochemistry(*res);
-      MolOps::removeHs(*res);
+      MolOps::sanitizeMol(res, failedOp, MolOps::SANITIZE_CLEANUP);
+      MolOps::setDoubleBondNeighborDirections(res, handle.getConformer(-1));
+      MolOps::removeHs(res);
     } else {
-      MolOps::sanitizeMol(*res);
-      MolOps::detectBondStereochemistry(*res);
+      MolOps::sanitizeMol(res);
+      MolOps::setDoubleBondNeighborDirections(res, handle.getConformer(-1));
     }
 
-    MolOps::assignStereochemistry(*res, true, true, true);
+    MolOps::assignStereochemistry(res, true, true, true);
   } else {
-    MolOps::detectBondStereochemistry(*res);
+    MolOps::setDoubleBondNeighborDirections(res, handle.getConformer(-1));
   }
 
-  if (res->hasProp(common_properties::_NeedsQueryScan)) {
-    res->clearProp(common_properties::_NeedsQueryScan);
-    QueryOps::completeMolQueries(res);
+  if (handle.hasProp(common_properties::_NeedsQueryScan)) {
+    handle.clearProp(common_properties::_NeedsQueryScan);
+    QueryOps::completeMolQueries(&res);
   }
+}
+}  // namespace
+
+void finishMolProcessing(
+    RWMol *res, bool chiralityPossible,
+    const RDKit::v2::FileParsers::MolFileParserParams &params) {
+  if (!res) {
+    return;
+  }
+  processCTABFlags(*res, params);
+  finishParsedMol(*res, chiralityPossible, params);
 }
 }  // namespace FileParserUtils
 
 namespace v2 {
 namespace FileParsers {
-//------------------------------------------------
-//
-//  Read a molecule from a stream
-//
-//------------------------------------------------
-std::unique_ptr<RWMol> MolFromMolDataStream(std::istream &inStream,
-                                            unsigned int &line,
-                                            const MolFileParserParams &params) {
+namespace {
+//! Reads the header and the CTAB. The molecule is null at the end of the stream
+//! and for an unhandled feature.
+detail::ParsedMol parseMolDataStream(std::istream &inStream, unsigned int &line,
+                                     const MolFileParserParams &params) {
   std::string tempStr;
   bool fileComplete = false;
   bool chiralityPossible = false;
-  Utils::LocaleSwitcher ls;
   // mol name
   line++;
   tempStr = getLine(inStream);
   if (inStream.eof()) {
-    return nullptr;
+    return {};
   }
   auto res = std::make_unique<RWMol>();
   res->setProp(common_properties::_Name, tempStr);
@@ -3744,11 +3757,57 @@ std::unique_ptr<RWMol> MolFromMolDataStream(std::istream &inStream,
     throw FileParseException(errout.str());
   }
 
-  if (res) {
-    FileParserUtils::finishMolProcessing(res.get(), chiralityPossible, params);
+  return {std::move(res), chiralityPossible};
+}
+}  // namespace
+
+//------------------------------------------------
+//
+//  Read a molecule from a stream
+//
+//------------------------------------------------
+std::unique_ptr<RWMol> MolFromMolDataStream(std::istream &inStream,
+                                            unsigned int &line,
+                                            const MolFileParserParams &params) {
+  Utils::LocaleSwitcher ls;
+  auto parsed = parseMolDataStream(inStream, line, params);
+  FileParserUtils::finishMolProcessing(parsed.mol.get(),
+                                       parsed.chiralityPossible, params);
+  return std::move(parsed.mol);
+}
+std::unique_ptr<RDMol> RDMolFromMolDataStream(
+    std::istream &inStream, unsigned int &line,
+    const MolFileParserParams &params) {
+  const auto parsed = detail::parseUnsanitizedMol(inStream, line, params);
+  if (!parsed.mol) {
+    return nullptr;
+  }
+  auto res = std::make_unique<RDMol>(toRDMol(*parsed.mol));
+  detail::finishParsedMol(*res, parsed.chiralityPossible, params);
+  return res;
+}
+
+namespace detail {
+ParsedMol parseUnsanitizedMol(std::istream &inStream, unsigned int &line,
+                              const MolFileParserParams &params) {
+  Utils::LocaleSwitcher ls;
+  auto res = parseMolDataStream(inStream, line, params);
+  if (res.mol) {
+    FileParserUtils::processCTABFlags(*res.mol, params);
+    // ProcessMolProps reads the explicit valences and then sets hydrogens,
+    // which toRDMol needs them to count.
+    for (auto atom : res.mol->atoms()) {
+      atom->calcExplicitValence(false);
+    }
   }
   return res;
 }
+
+void finishParsedMol(RDMol &mol, bool chiralityPossible,
+                     const MolFileParserParams &params) {
+  FileParserUtils::finishParsedMol(mol, chiralityPossible, params);
+}
+}  // namespace detail
 
 //------------------------------------------------
 //
@@ -3761,26 +3820,41 @@ std::unique_ptr<RWMol> MolFromMolBlock(const std::string &molBlock,
   unsigned int line = 0;
   return MolFromMolDataStream(inStream, line, params);
 }
+std::unique_ptr<RDMol> RDMolFromMolBlock(const std::string &molBlock,
+                                         const MolFileParserParams &params) {
+  std::istringstream inStream(molBlock);
+  unsigned int line = 0;
+  return RDMolFromMolDataStream(inStream, line, params);
+}
 
 //------------------------------------------------
 //
 //  Read a molecule from a file
 //
 //------------------------------------------------
-std::unique_ptr<RWMol> MolFromMolFile(const std::string &fName,
-                                      const MolFileParserParams &params) {
+namespace {
+std::ifstream openMolFile(const std::string &fName) {
   std::ifstream inStream(fName.c_str());
   if (!inStream || (inStream.bad())) {
     std::ostringstream errout;
     errout << "Bad input file " << fName;
     throw BadFileException(errout.str());
   }
-  if (!inStream.eof()) {
-    unsigned int line = 0;
-    return MolFromMolDataStream(inStream, line, params);
-  } else {
-    return std::unique_ptr<RWMol>();
-  }
+  return inStream;
+}
+}  // namespace
+
+std::unique_ptr<RWMol> MolFromMolFile(const std::string &fName,
+                                      const MolFileParserParams &params) {
+  auto inStream = openMolFile(fName);
+  unsigned int line = 0;
+  return MolFromMolDataStream(inStream, line, params);
+}
+std::unique_ptr<RDMol> RDMolFromMolFile(const std::string &fName,
+                                        const MolFileParserParams &params) {
+  auto inStream = openMolFile(fName);
+  unsigned int line = 0;
+  return RDMolFromMolDataStream(inStream, line, params);
 }
 }  // namespace FileParsers
 }  // namespace v2

@@ -18,25 +18,32 @@
 #include <GraphMol/RDMol.h>
 #include <GraphMol/RDMolConversion.h>
 #include <GraphMol/new_canon.h>
+#include <GraphMol/FileParsers/FileParsers.h>
 #include <GraphMol/FileParsers/FileWriters.h>
 #include <GraphMol/RWMol.h>
 #include <GraphMol/SmilesParse/SmartsWrite.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <RDGeneral/Exceptions.h>
+#include <RDGeneral/FileParseException.h>
+#include <RDGeneral/RDLog.h>
 
 #include <boost/dynamic_bitset.hpp>
 
 #include <cstdint>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
 
 #include "MolHolder.h"
+#include "MolSuppliers.h"
+#include "Text.h"
 #include "V1Types.h"
 
 namespace nb = nanobind;
@@ -105,21 +112,19 @@ SetUseLegacyStereoPerception say.)DOC";
 void defineSmiles(nb::module_ &m) {
   m.def(
       "MolFromSmiles",
-      [](const std::string &smiles,
-         const RDKit::v1::SmilesParserParams &params) {
-        return molFromSmiles(smiles, fromV1(params));
+      [](const Text &smiles, const RDKit::v1::SmilesParserParams &params) {
+        return molFromSmiles(toString(smiles), fromV1(params));
       },
       "SMILES"_a, "params"_a, nb::rv_policy::take_ownership, molFromSmilesDoc);
   m.def(
       "MolFromSmiles",
-      [](const std::string &smiles, bool sanitize,
-         const Replacements &replacements) {
+      [](const Text &smiles, bool sanitize, const Replacements &replacements) {
         // As for v1, sanitize also decides whether hydrogens are removed.
         v2::SmilesParse::SmilesParserParams params;
         params.sanitize = sanitize;
         params.removeHs = sanitize;
         params.replacements = replacements;
-        return molFromSmiles(smiles, params);
+        return molFromSmiles(toString(smiles), params);
       },
       "SMILES"_a, "sanitize"_a = true, "replacements"_a = Replacements(),
       nb::rv_policy::take_ownership, molFromSmilesDoc);
@@ -155,18 +160,101 @@ void defineSmarts(nb::module_ &m) {
       "MolFromSmarts",
       // params is a copy, which another Python thread cannot change while the
       // GIL is released.
-      [](const std::string &smarts, RDKit::v1::SmartsParserParams params) {
-        return molFromSmarts([&] { return SmartsToMol(smarts, params); });
+      [](const Text &smarts, RDKit::v1::SmartsParserParams params) {
+        const std::string text = toString(smarts);
+        return molFromSmarts([&] { return SmartsToMol(text, params); });
       },
       "SMARTS"_a, "params"_a, nb::rv_policy::take_ownership, molFromSmartsDoc);
   m.def(
       "MolFromSmarts",
-      [](const std::string &smarts, bool mergeHs, Replacements replacements) {
+      [](const Text &smarts, bool mergeHs, Replacements replacements) {
+        const std::string text = toString(smarts);
         return molFromSmarts(
-            [&] { return SmartsToMol(smarts, 0, mergeHs, &replacements); });
+            [&] { return SmartsToMol(text, 0, mergeHs, &replacements); });
       },
       "SMARTS"_a, "mergeHs"_a = false, "replacements"_a = Replacements(),
       nb::rv_policy::take_ownership, molFromSmartsDoc);
+}
+
+//! Reads a mol block from \c stream as RDMolFromMolDataStream does, or returns
+//! null where v1's Python readers return None.
+/*!
+  As for molFromSmiles, an error in the parse or the sanitization gives null
+  and one in the conversion raises.
+*/
+MolHolder *molFromMolStream(
+    std::istream &stream, const v2::FileParsers::MolFileParserParams &params) {
+  nb::gil_scoped_release release;
+  v2::FileParsers::detail::ParsedMol parsed;
+  unsigned int line = 0;
+  try {
+    parsed = v2::FileParsers::detail::parseUnsanitizedMol(stream, line, params);
+  } catch (const FileParseException &e) {
+    BOOST_LOG(rdWarningLog) << e.what() << std::endl;
+    return nullptr;
+  } catch (...) {
+    return nullptr;
+  }
+  if (!parsed.mol) {
+    return nullptr;
+  }
+  RDMol converted = toRDMol(*parsed.mol);
+  try {
+    v2::FileParsers::detail::finishParsedMol(converted,
+                                             parsed.chiralityPossible, params);
+  } catch (...) {
+    return nullptr;
+  }
+  return new MolHolder(std::move(converted));
+}
+
+const char *molFromMolBlockDoc =
+    R"DOC(Returns a v2 Mol read from a mol block, or None on failure.
+
+Takes v1's MolFromMolBlock arguments. The block, a str or bytes, is parsed as
+v1's MolFromMolBlock parses it, so the result is None wherever v1's is, but the
+rings and the stereo are found without legacy modes, whatever v1's
+SetUseLegacyRingFinding and SetUseLegacyStereoPerception say.
+
+removeHs has no effect without sanitize. Without strictParsing, the parser
+accepts some blocks that break the format's rules.)DOC";
+
+const char *molFromMolFileDoc =
+    R"DOC(Returns a v2 Mol read from a mol file, or None on failure.
+
+Reads the file as MolFromMolBlock reads a block. A file that cannot be opened
+raises OSError, as in v1.)DOC";
+
+void defineMolBlockReaders(nb::module_ &m) {
+  m.def(
+      "MolFromMolBlock",
+      [](const Text &molBlock, bool sanitize, bool removeHs,
+         bool strictParsing) {
+        std::istringstream stream(toString(molBlock));
+        return molFromMolStream(stream, {.sanitize = sanitize,
+                                         .removeHs = removeHs,
+                                         .strictParsing = strictParsing});
+      },
+      "molBlock"_a, "sanitize"_a = true, "removeHs"_a = true,
+      "strictParsing"_a = true, nb::rv_policy::take_ownership,
+      molFromMolBlockDoc);
+  m.def(
+      "MolFromMolFile",
+      [](const std::string &molFileName, bool sanitize, bool removeHs,
+         bool strictParsing) {
+        std::ifstream stream(molFileName);
+        if (!stream) {
+          PyErr_SetString(PyExc_OSError,
+                          ("Bad input file " + molFileName).c_str());
+          throw nb::python_error();
+        }
+        return molFromMolStream(stream, {.sanitize = sanitize,
+                                         .removeHs = removeHs,
+                                         .strictParsing = strictParsing});
+      },
+      "molFileName"_a, "sanitize"_a = true, "removeHs"_a = true,
+      "strictParsing"_a = true, nb::rv_policy::take_ownership,
+      molFromMolFileDoc);
 }
 
 //! Returns the items of \c obj as indices, or none for None.
@@ -796,17 +884,19 @@ void defineMolBlockWriters(nb::module_ &m) {
 
 NB_MODULE(rdmolfiles, m) {
   m.doc() =
-      "RDKit v2's molecule parsers, SMILES, SMARTS, and mol block writers, and "
-      "canonical ranking, with v1's Python names.";
+      "RDKit v2's SMILES, SMARTS, mol block, and SD file readers, its writers, "
+      "and canonical ranking, with v1's Python names.";
   // registers v2's Mol
   nb::module_::import_("rdkit.V2.Chem.rdchem");
   RDKit::python::addV1Types(
       m, "rdkit.Chem.rdmolfiles",
-      {"BadFileException", "CXSmilesFields", "MolWriterParams",
-       "RestoreBondDirOption", "SmartsParserParams", "SmilesParserParams",
-       "SmilesWriteParams"});
+      {"BadFileException", "CXSmilesFields", "FileParseException",
+       "MolWriterParams", "RestoreBondDirOption", "SmartsParserParams",
+       "SmilesParserParams", "SmilesWriteParams"});
   RDKit::python::defineSmiles(m);
   RDKit::python::defineSmarts(m);
+  RDKit::python::defineMolBlockReaders(m);
+  RDKit::python::defineMolSuppliers(m);
   RDKit::python::defineRanking(m);
   RDKit::python::defineWriters(m);
   RDKit::python::defineSmartsWriters(m);
