@@ -33,7 +33,7 @@ Code that needs both versions names each. `rdkit.V1` is another name for `rdkit`
 
 ## Molecules
 
-`ChemV2.MolFromSmiles` parses with v1's parser, converts, and then sanitizes and perceives stereo without legacy modes, whatever `ChemV1.SetUseLegacyRingFinding` and `ChemV1.SetUseLegacyStereoPerception` say. `ChemV2.Mol` converts a `ChemV1.Mol` or copies a `ChemV2.Mol`, and `ToV1()` returns a new `ChemV1.Mol`. Atoms and bonds have most of v1's getters, under v1's names:
+`ChemV2.MolFromSmiles` parses with v1's parser, converts, and then sanitizes and perceives stereo without legacy modes, whatever `ChemV1.SetUseLegacyRingFinding` and `ChemV1.SetUseLegacyStereoPerception` say. `ChemV2.Mol` converts a `ChemV1.Mol` or copies a `ChemV2.Mol`, and `ToV1()` returns a new `ChemV1.Mol`. Atoms and bonds have most of v1's getters, under v1's names. There is no `HasOwningMol`, since every atom, bond, and conformer has a molecule:
 
 ```pycon
 >>> mol = ChemV2.MolFromSmiles("c1ccccc1O")
@@ -102,7 +102,7 @@ array([6, 6, 8], dtype=uint8)
 
 ## Conformers
 
-`ChemV2.Conformer` has v1's methods, apart from those for properties. As in v1, `AddConformer` copies a conformer and keeps its ID, even if another conformer has it, unless `assignId` is true:
+`ChemV2.Conformer` has v1's other methods, apart from those for properties. As in v1, `AddConformer` copies a conformer and keeps its ID, even if another conformer has it, unless `assignId` is true:
 
 ```pycon
 >>> mol.AddConformer(conf, assignId=True)
