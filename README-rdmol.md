@@ -53,7 +53,7 @@ Removed:
 - `Code/GraphMol/RDMolPickler.cpp`: pickles, in a format of `RDMol`'s own ([#190](https://github.com/skearnes/rdkit/pull/190)).
 - `getConformerPositionsByIndex`, `is3DConformerByIndex`, `setConformerId`, `setConformerIs3D`, and a public `findConformerIndex`, since conformers can share an ID, and `hasQuery` for the molecule ([#197](https://github.com/skearnes/rdkit/pull/197)).
 - A `StereoGroups::addGroup` that copies a group, IDs included ([#200](https://github.com/skearnes/rdkit/pull/200)).
-- `renumberAtoms`, which renumbers the atoms in place, with everything that refers to them by index ([#NEXT](https://github.com/skearnes/rdkit/pull/NEXT)).
+- `renumberAtoms`, which renumbers the atoms in place, with everything that refers to them by index ([#222](https://github.com/skearnes/rdkit/pull/222)).
 
 ## Fixes
 
@@ -65,8 +65,8 @@ Each has a test in one of the `catch_rdmol*.cpp` files.
 - Removing an atom without monomer information still renumbers the monomer information of the atoms after it (`2892e07a5`).
 - Copying one conformer by ID keeps its ID when the source has no explicit ID table (`d229e5d00`).
 - Dative, other, and three-center bonds contribute to valence as v1's `getBondTypeAsDouble` says (`3132c1da6`).
-- A bond whose query allows for other bond types, such as SMARTS's `-,=`, adds nothing to its atoms' valences, as in v1 ([#NEXT](https://github.com/skearnes/rdkit/pull/NEXT)).
-- As atoms are removed, inserted, or renumbered, the molecule's link nodes and the inserted bonds' `_MolFileBondEndPts` keep naming the right atoms, which v1 leaves stale ([#NEXT](https://github.com/skearnes/rdkit/pull/NEXT)).
+- A bond whose query allows for other bond types, such as SMARTS's `-,=`, adds nothing to its atoms' valences, as in v1 ([#222](https://github.com/skearnes/rdkit/pull/222)).
+- As atoms are removed, inserted, or renumbered, the molecule's link nodes and the inserted bonds' `_MolFileBondEndPts` keep naming the right atoms, which v1 leaves stale ([#222](https://github.com/skearnes/rdkit/pull/222)).
 - The implicit valence of an atom without a valence cache uses the explicit valence it computes (`4581313b6`).
 - An atom with a query and no computed valence counts no implicit hydrogens, as in v1, rather than raising (`31903c70c`).
 - `getAtomMapNum` ignores a cleared map number; removing an element of a property array updates its count of set elements; setting an element twice counts it once ([#129](https://github.com/skearnes/rdkit/pull/129)).
