@@ -345,6 +345,18 @@ void checkSame(const ROMol &expected, const RDMol &actual) {
   }
   CHECK(sorted(actual.getAtomBookmarks()) == expectedAtomBookmarks);
   CHECK(sorted(actual.getBondBookmarks()) == expectedBondBookmarks);
+
+  const RWMol converted = toRWMol(actual);
+  for (const Atom *atom : expected.atoms()) {
+    INFO("atom " << atom->getIdx());
+    CHECK(describeQuery(converted.getAtomWithIdx(atom->getIdx())) ==
+          describeQuery(atom));
+  }
+  for (const Bond *bond : expected.bonds()) {
+    INFO("bond " << bond->getIdx());
+    CHECK(describeQuery(converted.getBondWithIdx(bond->getIdx())) ==
+          describeQuery(bond));
+  }
 }
 
 //! Converts \c mol to an RDMol and back, checking each step.
@@ -1188,11 +1200,6 @@ TEST_CASE("RDMolFromSmiles matches MolFromSmiles without legacy modes") {
       const auto actual = v2::SmilesParse::RDMolFromSmiles(smiles, params);
       REQUIRE(actual);
       checkSame(*expected, *actual);
-      const RWMol back = toRWMol(*actual);
-      for (const Atom *atom : expected->atoms()) {
-        CHECK(describeQuery(back.getAtomWithIdx(atom->getIdx())) ==
-              describeQuery(atom));
-      }
     }
   }
 }
@@ -1636,6 +1643,21 @@ TEST_CASE("Combining places conformers by ID") {
     }
     INFO(ids1.size() << " and " << ids2.size() << " conformers");
     const std::unique_ptr<ROMol> expected(combineMols(*mol1, *mol2, offset));
-    checkSame(*expected, *combineMols(toRDMol(*mol1), toRDMol(*mol2), offset));
+    const auto actual = combineMols(toRDMol(*mol1), toRDMol(*mol2), offset);
+    checkSame(*expected, *actual);
+
+    for (const unsigned int id : ids1) {
+      if (std::ranges::find(ids2, id) == ids2.end()) {
+        continue;
+      }
+      const double *positions = actual->getConformerPositions(id);
+      for (unsigned int atom = 0; atom < mol2->getNumAtoms(); ++atom) {
+        const auto position = mol2->getConformer(id).getAtomPos(atom) + offset;
+        const size_t start = 3 * (mol1->getNumAtoms() + atom);
+        CHECK(positions[start] == position.x);
+        CHECK(positions[start + 1] == position.y);
+        CHECK(positions[start + 2] == position.z);
+      }
+    }
   }
 }

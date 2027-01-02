@@ -46,6 +46,7 @@ jobs:
         fileParsersCatchTest testSquiggleDoubleBonds
         testSubstructMatch substructTestCatch testGenericGroups
         graphmoltestPickler pickleTestsCatch
+        testChemTransforms chemTransformsTestCatch
     steps:
       - uses: actions/checkout@v7
       # Const RDMol methods stay safe to call from several threads at once
