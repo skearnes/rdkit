@@ -171,8 +171,9 @@ class TestAtomsAndBonds(unittest.TestCase):
               self.assertEqual(actual.GetIdx(), expected.GetIdx())
 
   def test_bond_ends_match_v1(self):
-    smiles = ["CC", "C=O", "c1ccccc1", "N->[Pt]", "CC |H:0.0|"]
-    for v1 in map(ChemV1.MolFromSmiles, smiles):
+    mols = [ChemV1.MolFromSmiles(smi) for smi in ("CC", "C=O", "c1ccccc1", "N->[Pt]", "CC |H:0.0|")]
+    mols += [ChemV1.MolFromSmarts(smarts) for smarts in ("C-C", "CC", "[#6]-,=[#7]")]
+    for v1 in mols:
       mol = ChemV2.Mol(v1)
       for bond, expected in zip(mol.GetBonds(), v1.GetBonds()):
         for atom, v1_atom in zip(mol.GetAtoms(), v1.GetAtoms()):

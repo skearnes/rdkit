@@ -1081,6 +1081,27 @@ TEST_CASE("Bond valence contributions match ROMol") {
   }
 }
 
+TEST_CASE("Molecules of queries sanitize as ROMol's do") {
+  const std::string smarts =
+      GENERATE("[#6][#7]", "C-,=N", "CC", "C-C", "[#6]~[#7]", "[#6]@[#7]",
+               "[#6]-&@[#7]", "[#6]!-[#7]", "[#6](=O)-,:[#8]",
+               "c1ccccc1-,=[#6]", "[#6]1:[#6]:[#6]:[#6]:[#6]:[#6]:1",
+               "C1=CC=CC=C1", "[C;R]~[#8,#7].[$(CO)]-,=[!#6]", "[NX3+]-,=C");
+  INFO(smarts);
+  const std::unique_ptr<RWMol> mol(SmartsToMol(smarts));
+  REQUIRE(mol);
+  RDMol rdmol = toRDMol(*mol);
+  for (const auto bond : mol->bonds()) {
+    for (const auto atom : mol->atoms()) {
+      CHECK(rdmol.getTwiceBondValenceContrib(bond->getIdx(), atom->getIdx()) ==
+            2 * bond->getValenceContrib(atom));
+    }
+  }
+  MolOps::sanitizeMol(*mol);
+  MolOps::sanitizeMol(rdmol);
+  checkSame(*mol, rdmol);
+}
+
 namespace {
 
 //! SMILES for RDMolFromSmiles: the corpus, NVIDIA's sets, and CXSMILES with
@@ -1277,6 +1298,8 @@ std::vector<std::pair<std::string, std::unique_ptr<RWMol>>> indexedMolecules() {
   std::vector<std::pair<std::string, std::unique_ptr<RWMol>>> res;
   const auto add = [&res](const std::string &name, RWMol *mol) -> RWMol & {
     REQUIRE(mol);
+    // RDMol's stereo perception stores no _potentialStereo.
+    mol->clearProp("_potentialStereo");
     mol->setProp(common_properties::_Name, name);
     mol->setProp("number", 3);
     mol->setProp("cached", 4, true);
@@ -1318,8 +1341,8 @@ std::vector<std::pair<std::string, std::unique_ptr<RWMol>>> indexedMolecules() {
   SubstanceGroup superatom(&withGroups, "SUP");
   superatom.setAtoms({5, 6});
   superatom.setParentAtoms({6});
-  superatom.setBonds({4});
-  superatom.addCState(4, RDGeom::Point3D(0.5, 0.5, 0));
+  superatom.setBonds({3});
+  superatom.addCState(3, RDGeom::Point3D(0.5, 0.5, 0));
   superatom.addAttachPoint(5, 3, "1");
   superatom.addAttachPoint(6, -1, "2");
   addSubstanceGroup(withGroups, superatom);
@@ -1351,6 +1374,18 @@ void restoreProperties(ROMol &mol, const ROMol &source) {
       mol.setProp(pair.key, rdvalue_cast<int>(pair.val));
     } else {
       mol.setProp(pair.key, source.getProp<std::string>(pair.key));
+    }
+  }
+}
+
+//! Stores the atoms' _ringStereoOtherAtom as renumbering an RDMol does: an int,
+//! as perception stores it, but computed.
+void markOtherAtomsComputed(ROMol &mol) {
+  for (auto atom : mol.atoms()) {
+    int other;
+    if (atom->getPropIfPresent(common_properties::_ringStereoOtherAtom,
+                               other)) {
+      atom->setProp(common_properties::_ringStereoOtherAtom, other, true);
     }
   }
 }
@@ -1394,6 +1429,9 @@ TEST_CASE("Fragments match ROMol's") {
     for (size_t i = 0; i < actual.size(); ++i) {
       INFO("fragment " << i);
       restoreProperties(*expected[i], *mol);
+      // v1's link nodes keep the whole molecule's indices.
+      expected[i]->clearProp(common_properties::molFileLinkNodes);
+      actual[i]->clearMolPropIfPresent(common_properties::molFileLinkNodes);
       checkSame(*expected[i], *actual[i]);
     }
     CHECK(pickleOf(rdmol) == before);
@@ -1412,7 +1450,12 @@ TEST_CASE("Renumbered atoms match ROMol's") {
   UseLegacyStereoPerceptionFixture useLegacy(false);
   std::mt19937 rng(23);
   for (const auto &[name, mol] : indexedMolecules()) {
-    mol->clearProp("cached");
+    // Neither type keeps the molecule's computed properties.
+    const bool stereoDone = mol->hasProp(common_properties::_StereochemDone);
+    mol->RDProps::clearComputedProps();
+    if (stereoDone) {
+      mol->setProp(common_properties::_StereochemDone, 1, true);
+    }
     std::vector<unsigned int> order(mol->getNumAtoms());
     std::iota(order.rbegin(), order.rend(), 0u);
     for (const bool shuffled : {false, true}) {
@@ -1423,13 +1466,12 @@ TEST_CASE("Renumbered atoms match ROMol's") {
       const std::unique_ptr<ROMol> expected(MolOps::renumberAtoms(*mol, order));
       const auto newIndices = inverse(order);
       restoreProperties(*expected, *mol);
-      if (mol->hasProp(common_properties::_StereochemDone)) {
+      markOtherAtomsComputed(*expected);
+      if (stereoDone) {
         expected->setProp(common_properties::_StereochemDone, 1, true);
       }
-      if (name.find("LN:") != std::string::npos) {
-        // Compared below.
-        expected->clearProp(common_properties::molFileLinkNodes);
-      }
+      // v1 has no link nodes here; a test below covers them.
+      expected->clearProp(common_properties::molFileLinkNodes);
       for (const SubstanceGroup &group : getSubstanceGroups(*mol)) {
         SubstanceGroup renumbered(group);
         renumbered.setOwningMol(expected.get());
@@ -1454,7 +1496,9 @@ TEST_CASE("Renumbered atoms match ROMol's") {
       auto actual = MolOps::renumberAtoms(rdmol, order);
       REQUIRE(actual);
       const auto back = MolOps::renumberAtoms(*actual, newIndices);
-      checkSame(*mol, *back);
+      ROMol original(*mol);
+      markOtherAtomsComputed(original);
+      checkSame(original, *back);
       actual->clearMolPropIfPresent(common_properties::molFileLinkNodes);
       checkSame(*expected, *actual);
     }
@@ -1497,6 +1541,41 @@ TEST_CASE("Renumbering moves bookmarks and atoms held as text") {
     CHECK(rdmol.getMolProp<std::string>(common_properties::molFileLinkNodes) ==
           other);
   }
+}
+
+TEST_CASE("Removing atoms updates link nodes") {
+  const std::unique_ptr<RWMol> mol(
+      SmilesToMol("CC.OCCC |LN:3:1.2.2.4,4:1.3.3.5|"));
+  REQUIRE(mol);
+  const RDMol rdmol = toRDMol(*mol);
+  const std::string_view name = common_properties::molFileLinkNodes;
+  REQUIRE(rdmol.getMolProp<std::string>(name) == "1 2 2 4 3 4 5|1 3 2 5 4 5 6");
+
+  RDMol shifted(rdmol);
+  shifted.removeAtom(0);
+  CHECK(shifted.getMolProp<std::string>(name) == "1 2 2 3 2 3 4|1 3 2 4 3 4 5");
+  shifted.removeAtom(4);
+  CHECK(shifted.getMolProp<std::string>(name) == "1 2 2 3 2 3 4");
+  shifted.removeAtom(2);
+  CHECK_FALSE(shifted.hasProp(name));
+
+  const auto fragments = MolOps::getMolFrags(rdmol);
+  REQUIRE(fragments.size() == 2);
+  CHECK_FALSE(fragments[0]->hasProp(name));
+  CHECK(fragments[1]->getMolProp<std::string>(name) ==
+        "1 2 2 2 1 2 3|1 3 2 3 2 3 4");
+}
+
+TEST_CASE("Inserted bonds keep their attachment points") {
+  const std::unique_ptr<RWMol> mol(
+      SmilesToMol("Cl*.C1=CC=CC=C1 |m:1:2.3.4.5.6.7|"));
+  REQUIRE(mol);
+  const RDMol rdmol = toRDMol(*mol);
+  const auto combined = combineMols(rdmol, rdmol);
+  const std::string_view name = common_properties::_MolFileBondEndPts;
+  CHECK(combined->getBondProp<std::string>(name, 0) == "(6 3 4 5 6 7 8)");
+  CHECK(combined->getBondProp<std::string>(name, rdmol.getNumBonds()) ==
+        "(6 11 12 13 14 15 16)");
 }
 
 TEST_CASE("Renumbering rejects what is not an order of the atoms") {

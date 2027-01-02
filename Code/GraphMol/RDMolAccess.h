@@ -1107,7 +1107,8 @@ class BondHandle<Mol>
   }
   //! The bond's contribution to the atom's valence.
   double getValenceContrib(AtomHandle<Mol> atom) const {
-    return bondData().getValenceContrib(atom.descriptor());
+    return 0.5 * constMol().getTwiceBondValenceContrib(descriptor(),
+                                                       atom.descriptor());
   }
   Bond::BondDir getBondDir() const { return bondData().getBondDir(); }
   bool getIsAromatic() const { return bondData().getIsAromatic(); }

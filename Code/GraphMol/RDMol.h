@@ -264,6 +264,8 @@ class BondData {
   bool getIsConjugated() const { return isConjugated; }
   void setIsConjugated(bool value) { isConjugated = value; }
 
+  //! Twice what a bond of this type adds to the atom's valence. A bond's query
+  //! can change that: see RDMol::getTwiceBondValenceContrib.
   uint32_t getTwiceValenceContrib(const atomindex_t atomIndex) const {
     if (atomIndex != beginAtomIdx && atomIndex != endAtomIdx) {
       return 0;
@@ -278,10 +280,10 @@ class BondData {
     return getTwiceBondType(BondType(bondType));
   }
 
+  //! Half of getTwiceValenceContrib.
   double getValenceContrib(const atomindex_t atomIndex) const {
     return 0.5 * getTwiceValenceContrib(atomIndex);
   }
-
 
   void clearStereoAtoms() {
     stereoAtoms[0] = atomindex_t(-1);
@@ -1533,6 +1535,10 @@ class RDKIT_GRAPHMOL_EXPORT RDMol {
   bool hasBondQuery(uint32_t bondIndex) const {
     return getBondQuery(bondIndex) != nullptr;
   }
+  //! Returns twice what the bond adds to the atom's valence. A bond whose query
+  //! allows for other bond types adds nothing, as in v1.
+  uint32_t getTwiceBondValenceContrib(uint32_t bondIndex,
+                                      atomindex_t atomIndex) const;
 
   //! Returns the atom's monomer info, or nullptr if it has none.
   const AtomMonomerInfo *getAtomMonomerInfo(atomindex_t atomIndex) const {

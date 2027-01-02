@@ -17,6 +17,7 @@
 #include <RDGeneral/Exceptions.h>
 #include <Query/EqualityQuery.h>
 
+#include <boost/algorithm/string/join.hpp>
 #include <boost/tokenizer.hpp>
 
 #include <algorithm>
@@ -25,6 +26,7 @@
 #include <functional>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <type_traits>
@@ -933,6 +935,13 @@ bool isAtomDummy(const RDMol &mol, uint32_t atomIndex) {
 }
 }  // namespace QueryOps
 
+uint32_t RDMol::getTwiceBondValenceContrib(uint32_t bondIndex,
+                                           atomindex_t atomIndex) const {
+  return QueryOps::hasComplexBondTypeQuery(getBondQuery(bondIndex))
+             ? 0
+             : getBond(bondIndex).getTwiceValenceContrib(atomIndex);
+}
+
 int RDMol::calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
                                         bool checkIt) const {
   const AtomData &atom = getAtom(atomIndex);
@@ -946,8 +955,7 @@ int RDMol::calculateAtomExplicitValence(atomindex_t atomIndex, bool strict,
   if (getNumBonds() > 0) {
     auto [atomBondBegin, atomBondEnd] = getAtomBonds(atomIndex);
     for (; atomBondBegin != atomBondEnd; ++atomBondBegin) {
-      const BondData &bond = getBond(*atomBondBegin);
-      accumx2 += bond.getTwiceValenceContrib(atomIndex);
+      accumx2 += getTwiceBondValenceContrib(*atomBondBegin, atomIndex);
     }
   }
 
@@ -1654,6 +1662,76 @@ void insertStereoGroups(RDMol &mol, const StereoGroups &added,
   mol.setStereoGroups(std::move(res));
 }
 
+//! Renumbers the atoms in \c text, a list of numbers that holds
+//! \c numLeading others and then atom indices plus one. Returns nothing if one
+//! of the atoms is a removedElement in \c newIndices, and any other text as it
+//! is.
+std::optional<std::string> renumberedAtomList(
+    const std::string &text, size_t numLeading,
+    const std::vector<uint32_t> &newIndices) {
+  std::istringstream numbers(text);
+  std::string res;
+  bool removed = false;
+  size_t position = 0;
+  for (uint32_t number = 0; numbers >> number; ++position) {
+    if (position >= numLeading) {
+      if (number == 0 || number > newIndices.size()) {
+        return text;
+      }
+      number = newIndices[number - 1];
+      removed = removed || number == removedElement;
+      ++number;
+    }
+    res += (position ? " " : "") + std::to_string(number);
+  }
+  if (!numbers.eof()) {
+    return text;
+  }
+  return removed ? std::nullopt : std::optional(res);
+}
+
+//! Renumbers the atoms in the _MolFileBondEndPts of the bonds from
+//! \c firstBond on. None of the atoms can be a removed one.
+void renumberBondEndPts(RDMol &mol, uint32_t firstBond,
+                        const std::vector<uint32_t> &newIndices) {
+  std::string text;
+  for (uint32_t bond = firstBond, numBonds = mol.getNumBonds(); bond < numBonds;
+       ++bond) {
+    if (mol.getBondPropIfPresent(common_properties::_MolFileBondEndPts, bond,
+                                 text) &&
+        text.size() > 2 && text.front() == '(' && text.back() == ')') {
+      const auto atoms =
+          renumberedAtomList(text.substr(1, text.size() - 2), 1, newIndices);
+      mol.setSingleBondProp(common_properties::_MolFileBondEndPts, bond,
+                            "(" + atoms.value() + ")");
+    }
+  }
+}
+
+//! Renumbers the atoms in the molecule's link nodes and drops the nodes of
+//! removed atoms.
+void renumberLinkNodes(RDMol &mol, const std::vector<uint32_t> &newIndices) {
+  std::string text;
+  if (!mol.getMolPropIfPresent(common_properties::molFileLinkNodes, text)) {
+    return;
+  }
+  // Each node has its two repeat counts and its number of bonds, then the
+  // bonds' atoms.
+  std::istringstream nodes(text);
+  std::vector<std::string> kept;
+  for (std::string node; std::getline(nodes, node, '|');) {
+    if (auto renumbered = renumberedAtomList(node, 3, newIndices)) {
+      kept.push_back(std::move(*renumbered));
+    }
+  }
+  if (kept.empty() && !text.empty()) {
+    mol.clearMolPropIfPresent(common_properties::molFileLinkNodes);
+  } else {
+    mol.setMolProp(common_properties::molFileLinkNodes,
+                   boost::algorithm::join(kept, "|"));
+  }
+}
+
 }  // namespace
 
 AtomData &RDMol::addAtom() {
@@ -1830,6 +1908,12 @@ void RDMol::insertMol(const RDMol &other) {
       setBondQuery(bondOffset + bond,
                    std::unique_ptr<QUERYBOND_QUERY>(query->copy()));
     }
+  }
+  if (other.findProp(common_properties::_MolFileBondEndPts,
+                     RDProperties::Scope::BOND) != nullptr) {
+    std::vector<uint32_t> newIndices(numNewAtoms);
+    std::iota(newIndices.begin(), newIndices.end(), atomOffset);
+    renumberBondEndPts(*this, bondOffset, newIndices);
   }
 
   // addAtom puts atoms at the origin.
@@ -2027,56 +2111,6 @@ void adjustMolFileBondEndPts(RDMol &mol, uint32_t bondIndex,
     sprop[sprop.length() - 1] = ')';
     mol.setSingleBondProp(common_properties::_MolFileBondEndPts, bondIndex,
                           sprop);
-  }
-}
-
-//! Renumbers the atoms in \c text, a list of numbers that holds
-//! \c numLeading others and then atom indices plus one. Returns any other text
-//! as it is.
-std::string renumberedAtomList(const std::string &text, size_t numLeading,
-                               const std::vector<uint32_t> &newIndices) {
-  std::istringstream numbers(text);
-  std::string res;
-  size_t position = 0;
-  for (uint32_t number = 0; numbers >> number; ++position) {
-    if (position >= numLeading) {
-      if (number == 0 || number > newIndices.size()) {
-        return text;
-      }
-      number = newIndices[number - 1] + 1;
-    }
-    res += (position ? " " : "") + std::to_string(number);
-  }
-  return numbers.eof() ? res : text;
-}
-
-//! Renumbers the atoms in the properties that hold them as text: bonds'
-//! _MolFileBondEndPts and the molecule's link nodes.
-void renumberAtomLists(RDMol &mol, const std::vector<uint32_t> &newIndices) {
-  std::string text;
-  for (uint32_t bond = 0, numBonds = mol.getNumBonds(); bond < numBonds;
-       ++bond) {
-    if (mol.getBondPropIfPresent(common_properties::_MolFileBondEndPts, bond,
-                                 text) &&
-        text.size() > 2 && text.front() == '(' && text.back() == ')') {
-      mol.setSingleBondProp(
-          common_properties::_MolFileBondEndPts, bond,
-          "(" +
-              renumberedAtomList(text.substr(1, text.size() - 2), 1,
-                                 newIndices) +
-              ")");
-    }
-  }
-  if (mol.getMolPropIfPresent(common_properties::molFileLinkNodes, text)) {
-    // Each node has its two repeat counts and its number of bonds, then the
-    // bonds' atoms.
-    std::istringstream nodes(text);
-    std::string renumbered;
-    for (std::string node; std::getline(nodes, node, '|');) {
-      renumbered += (renumbered.empty() ? "" : "|") +
-                    renumberedAtomList(node, 3, newIndices);
-    }
-    mol.setMolProp(common_properties::molFileLinkNodes, renumbered);
   }
 }
 
@@ -2323,6 +2357,8 @@ void RDMol::batchRemoveAtoms(const boost::dynamic_bitset<> &removed) {
     }
   }
 
+  renumberLinkNodes(*this, newIndices);
+
   eraseMarked(atomData, removed);
   // The removed atoms have no bonds, so the others' starts stay as they are,
   // and the final entry, past the mask, stays too.
@@ -2381,7 +2417,7 @@ void RDMol::moveAtoms(const std::vector<uint32_t> &newOrder,
   std::vector<double> newPositions(3 * size_t(numAtoms));
   for (size_t conformer = 0; conformer < numConformers; ++conformer) {
     double *positions =
-        &conformerPositionData[3 * conformer * conformerAtomCapacity];
+        conformerPositionData.data() + 3 * conformer * conformerAtomCapacity;
     for (size_t atom = 0; atom < numAtoms; ++atom) {
       std::copy_n(positions + 3 * size_t(newOrder[atom]), 3,
                   newPositions.data() + 3 * atom);
@@ -2419,7 +2455,8 @@ void RDMol::moveAtoms(const std::vector<uint32_t> &newOrder,
       }
     }
   }
-  renumberAtomLists(*this, newIndices);
+  renumberBondEndPts(*this, 0, newIndices);
+  renumberLinkNodes(*this, newIndices);
 }
 
 void RDMol::rollbackBatchEdit() {
