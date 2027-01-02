@@ -9,8 +9,8 @@
 //
 /*! \file Handles.h
 
-  \brief The atoms, bonds, and conformers of a Python v2 Mol, and how to read
-  and change the molecule through them.
+  \brief The atoms, bonds, conformers, and stereo groups of a Python v2 Mol, and
+  how to read and change the molecule through them.
 */
 #ifndef RD_V2_PYTHON_HANDLES_H
 #define RD_V2_PYTHON_HANDLES_H
@@ -22,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <vector>
 
@@ -79,6 +80,26 @@ struct ConformerHandle {
       "molecule again.";
 };
 
+//! A stereo group of a v2 Mol, held as AtomHandle holds an atom, or one that
+//! has been created for the molecule but is not part of it.
+struct StereoGroupHandle {
+  nanobind::object owner;
+  uint32_t index;
+  Removals removals;
+  //! Holds only the group, for one that is not part of the molecule.
+  std::optional<StereoGroups> created = std::nullopt;
+
+  bool isCurrent(const Removals &current) const {
+    return created ? removals.atoms == current.atoms &&
+                         removals.bonds == current.bonds
+                   : removals.stereoGroups == current.stereoGroups;
+  }
+  static constexpr const char *staleMessage =
+      "The molecule's stereo groups have been replaced or removed since this "
+      "one was obtained from it, or atoms or bonds have been removed since "
+      "this one was created. Get it from the molecule or create it again.";
+};
+
 //! Returns whether two handles name the same index of the same Python
 //! molecule, as v1's atoms are equal when they are the same object. A stale
 //! handle does not equal a current one.
@@ -91,6 +112,25 @@ bool sameHandle(const Handle &handle, const Handle &other) {
 template <class Handle>
 std::size_t hashHandle(const Handle &handle) {
   return std::hash<const void *>{}(handle.owner.ptr()) ^ handle.index;
+}
+
+//! The indices of atoms or bonds, and the molecule's removals when they were
+//! read, which a handle needs from under the same lock.
+struct Indices {
+  std::vector<uint32_t> values;
+  Removals removals;
+};
+
+//! Returns a handle for each index.
+template <class Handle>
+std::vector<Handle> makeHandles(const nanobind::object &owner,
+                                const Indices &indices) {
+  std::vector<Handle> res;
+  res.reserve(indices.values.size());
+  for (auto index : indices.values) {
+    res.push_back({owner, index, indices.removals});
+  }
+  return res;
 }
 
 //! Returns the holder of the handle's molecule. Needs the GIL.

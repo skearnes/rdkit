@@ -14,6 +14,7 @@
 #include <nanobind/stl/tuple.h>
 #include <nanobind/stl/vector.h>
 
+#include <GraphMol/Canon.h>
 #include <GraphMol/RDMol.h>
 #include <GraphMol/RDMolConversion.h>
 #include <GraphMol/new_canon.h>
@@ -250,6 +251,16 @@ std::vector<int> canonicalRankAtomsInFragment(
 }
 
 void defineRanking(nb::module_ &m) {
+  m.def(
+      "CanonicalizeEnhancedStereo",
+      [](MolHolder &holder) {
+        writeMol(holder,
+                 [](RDMol &mol) { Canon::canonicalizeEnhancedStereo(mol); });
+      },
+      "mol"_a,
+      "Inverts the stereo of each AND and OR stereo group whose lowest-ranked "
+      "atom or bond is clockwise, which leaves the group's meaning as it is, "
+      "and sorts its atoms and bonds by rank. Clears the groups' IDs.");
   m.def(
       "CanonicalRankAtoms",
       [](MolHolder &holder, bool breakTies, bool includeChirality,

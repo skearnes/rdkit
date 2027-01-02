@@ -31,12 +31,13 @@
 
 namespace RDKit::python {
 
-//! How many times atoms, bonds, and conformers have been removed from a
-//! molecule.
+//! How many times atoms, bonds, conformers, and stereo groups have been removed
+//! from a molecule, or its stereo groups reordered.
 struct Removals {
   std::uint64_t atoms = 0;
   std::uint64_t bonds = 0;
   std::uint64_t conformers = 0;
+  std::uint64_t stereoGroups = 0;
 };
 
 //! An RDMol shared with Python, with a lock that keeps writers from racing
@@ -59,15 +60,16 @@ struct MolHolder {
   std::shared_mutex lock;
 };
 
-//! Counts a removal if the molecule has fewer atoms, bonds, or conformers when
-//! this is destroyed than when it was made.
+//! Counts a removal if the molecule has fewer atoms, bonds, conformers, or
+//! stereo groups when this is destroyed than when it was made.
 class RemovalCounter {
  public:
   explicit RemovalCounter(MolHolder &holder)
       : d_holder(holder),
         d_numAtoms(holder.mol.getNumAtoms()),
         d_numBonds(holder.mol.getNumBonds()),
-        d_numConformers(holder.mol.getNumConformers()) {}
+        d_numConformers(holder.mol.getNumConformers()),
+        d_numStereoGroups(numStereoGroups(holder.mol)) {}
   RemovalCounter(const RemovalCounter &) = delete;
   RemovalCounter &operator=(const RemovalCounter &) = delete;
   ~RemovalCounter() {
@@ -75,13 +77,21 @@ class RemovalCounter {
     d_holder.removals.bonds += d_holder.mol.getNumBonds() < d_numBonds;
     d_holder.removals.conformers +=
         d_holder.mol.getNumConformers() < d_numConformers;
+    d_holder.removals.stereoGroups +=
+        numStereoGroups(d_holder.mol) < d_numStereoGroups;
   }
 
  private:
+  static std::uint32_t numStereoGroups(const RDMol &mol) {
+    const auto *groups = mol.getStereoGroups();
+    return groups ? groups->getNumGroups() : 0;
+  }
+
   MolHolder &d_holder;
   const std::uint32_t d_numAtoms;
   const std::uint32_t d_numBonds;
   const std::uint32_t d_numConformers;
+  const std::uint32_t d_numStereoGroups;
 };
 
 namespace detail {
@@ -152,7 +162,8 @@ auto readMols(const std::vector<MolHolder *> &holders, F &&f,
 /*!
   \c releaseGil works as for readMol. \c f must not touch Python objects, nor
   remove atoms, bonds, or conformers and add as many, which would not count as a
-  removal.
+  removal. If it replaces or reorders stereo groups without leaving fewer, it
+  has to count that in \c holder.removals.
 */
 template <class GilRelease, class F>
 auto writeMol(MolHolder &holder, F &&f, bool releaseGil = true) {

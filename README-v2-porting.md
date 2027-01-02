@@ -112,6 +112,20 @@ array([6, 6, 8], dtype=uint8)
 [[2.0, 1.4, 0.0], [2.0, -1.4, 0.0]]
 ```
 
+## Stereo groups
+
+Stereo groups have v1's methods and functions. A group from `GetStereoGroups` raises once the molecule's groups have been replaced or one has been removed, where v1's refers to freed memory:
+
+```pycon
+>>> mol = ChemV2.MolFromSmiles("C[C@H](F)[C@H](Cl)Br |o1:1|")
+>>> group = ChemV2.CreateStereoGroup(ChemV2.StereoGroupType.STEREO_AND, mol, [3])
+>>> mol.SetStereoGroups(mol.GetStereoGroups() + [group])
+>>> [[atom.GetIdx() for atom in group.GetAtoms()] for group in mol.GetStereoGroups()]
+[[1], [3]]
+```
+
+`SetStereoGroups` also raises for a group of another molecule's bonds, which v1 takes.
+
 ## Monomer information
 
 `GetMonomerInfo()` and `GetPDBResidueInfo()` return copies, where v1 returns the atom's own. Store a change with the setter:
@@ -292,4 +306,4 @@ v1's MolOps functions hold the GIL. v2's release it: calls that only read a mole
 
 ## Not bound yet
 
-Convert with `ToV1()` for conformers' properties, stereo and substance groups, parsing anything but SMILES and SMARTS, building and writing queries, and everything else outside the functions above.
+Convert with `ToV1()` for conformers' properties, substance groups, parsing anything but SMILES and SMARTS, building and writing queries, and everything else outside the functions above.
