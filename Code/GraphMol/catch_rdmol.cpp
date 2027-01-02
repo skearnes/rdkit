@@ -2424,6 +2424,36 @@ struct Counted {
 };
 }  // namespace
 
+TEST_CASE("A bond takes the properties of another") {
+  const bool preserveExisting = GENERATE(false, true);
+  const bool sameMol = GENERATE(false, true);
+  RDMol mol;
+  for (int i = 0; i < 3; ++i) {
+    mol.addAtom();
+  }
+  mol.addBond(0, 1, BondEnums::BondType::SINGLE);
+  mol.addBond(1, 2, BondEnums::BondType::SINGLE);
+  RDMol separate(mol);
+  RDMol &other = sameMol ? mol : separate;
+  mol.setSingleBondProp("kept", 0, 1);
+  mol.setSingleBondProp("replaced", 0, 2);
+  other.setSingleBondProp("replaced", 1, 3);
+  const bool computed = true;
+  other.setSingleBondProp("added", 1, std::string("value"), computed);
+
+  mol.updateBondProps(0, other, 1, preserveExisting);
+  CHECK(mol.hasBondProp("kept", 0) == preserveExisting);
+  CHECK(mol.getBondProp<int>("replaced", 0) == 3);
+  CHECK(mol.getBondProp<std::string>("added", 0) == "value");
+  CHECK(other.getBondProp<int>("replaced", 1) == 3);
+  mol.clearSingleBondAllProps(0, true);
+  CHECK(!mol.hasBondProp("added", 0));
+  CHECK(mol.hasBondProp("replaced", 0));
+
+  mol.updateBondProps(0, mol, 0);
+  CHECK(mol.hasBondProp("replaced", 0));
+}
+
 TEST_CASE("A property needs a name") {
   auto molPtr = basicMol();
   RDMol &mol = *molPtr;

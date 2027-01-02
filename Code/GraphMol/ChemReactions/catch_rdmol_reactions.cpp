@@ -15,11 +15,14 @@
 #include <GraphMol/ChemReactions/ReactionUtils.h>
 #include <GraphMol/MolPickler.h>
 #include <GraphMol/MonomerInfo.h>
+#include <GraphMol/QueryBond.h>
+#include <GraphMol/QueryOps.h>
 #include <GraphMol/RDMolConversion.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/SmilesParse/SmilesWrite.h>
 #include <GraphMol/rdmol_test_checks.h>
 #include <GraphMol/test_fixtures.h>
+#include <RDGeneral/Exceptions.h>
 
 #include <memory>
 #include <string>
@@ -114,7 +117,24 @@ struct Setup {
   }
 };
 
-Setup setUp(const Example &example, bool implicitProperties = false) {
+RWMol *parseSmiles(const char *smiles) { return SmilesToMol(smiles); }
+RWMol *parseSmarts(const char *smarts) { return SmartsToMol(smarts); }
+
+//! Parses a SMILES, and gives each atom and bond a query.
+RWMol *parseToQueries(const char *smiles) {
+  RWMol *res = SmilesToMol(smiles);
+  for (unsigned int i = 0; i < res->getNumAtoms(); ++i) {
+    QueryOps::replaceAtomWithQueryAtom(res, res->getAtomWithIdx(i));
+  }
+  for (unsigned int i = 0; i < res->getNumBonds(); ++i) {
+    QueryBond bond(*res->getBondWithIdx(i));
+    res->replaceBond(i, &bond);
+  }
+  return res;
+}
+
+Setup setUp(const Example &example, bool implicitProperties = false,
+            RWMol *(*parse)(const char *) = parseSmiles) {
   Setup res;
   res.v1.reset(RxnSmartsToChemicalReaction(example.reaction));
   REQUIRE(res.v1);
@@ -123,7 +143,7 @@ Setup setUp(const Example &example, bool implicitProperties = false) {
   res.v1->initReactantMatchers(silent);
   res.rxn = toRDMolReaction(*res.v1);
   for (const char *smiles : example.reactants) {
-    ROMOL_SPTR mol(SmilesToMol(smiles));
+    ROMOL_SPTR mol(parse(smiles));
     REQUIRE(mol);
     res.v1Reactants.push_back(mol);
     res.reactants.push_back(toRDMol(*mol));
@@ -236,6 +256,50 @@ TEST_CASE("Products keep the residues of RDMols") {
   CHECK(!product.getAtomMonomerInfo(1));
 }
 
+TEST_CASE("Products keep the queries of RDMols") {
+  const auto check = [](const Example &example, RWMol *(*parse)(const char *)) {
+    INFO(example.reaction << ", reactant " << example.reactants[0]);
+    const auto setup = setUp(example, false, parse);
+    const auto products = setup.rxn.runReactants(setup.pointers());
+    CHECK(!products.empty());
+    checkSameProducts(setup.v1->runReactants(setup.v1Reactants), products);
+  };
+  UseLegacyStereoPerceptionFixture useLegacy(GENERATE(true, false));
+  // Bonds that the products take from their reactants lose the stereo,
+  // direction, and conjugation.
+  check({"[C:1][O:2]>>[C:1][N:2]", {"CCOC"}}, parseToQueries);
+  check({"[C:1]=[C:2]>>[C:1]~[C:2]", {"C/C=C/C"}}, parseToQueries);
+  check({"[C:1]=[C:2][C:3]>>[C:1]~[C:2]", {"C/C=C/C"}}, parseToQueries);
+  check({"[C:1]-[O:2]>>[C:1]~[O:2]", {"CO"}}, [](const char *smiles) {
+    RWMol *res = parseToQueries(smiles);
+    res->getBondWithIdx(0)->setBondDir(Bond::BondDir::BEGINWEDGE);
+    return res;
+  });
+  check({"[C:1]=[C:2]-[C:3]=[C:4]>>[C:1]=[C:2]~[C:3]=[C:4]", {"C=CC=C"}},
+        parseToQueries);
+  // an aromatic bond between atoms that are not aromatic
+  check({"[C:1]-[Br:2]>>[C:1]-[Cl:2]", {"[Br]-C-C:C-C"}}, parseSmarts);
+}
+
+TEST_CASE("Side chains of RDMols take the lowest bookmark") {
+  const auto setup = setUp({"[C:5][O:6]>>[C:5][N:6]", {"CCOC"}});
+  const auto expected = setup.v1->runReactants(setup.v1Reactants);
+  const auto actual = setup.rxn.runReactants(setup.pointers());
+  REQUIRE(!expected.empty());
+  REQUIRE(actual.size() == expected.size());
+  for (const int mark : {9, 3}) {
+    for (const auto atom : expected[0][0]->atoms()) {
+      expected[0][0]->setAtomBookmark(atom, mark);
+      actual[0][0]->setAtomBookmark(atom->getIdx(), mark);
+    }
+  }
+  const std::unique_ptr<ROMol> sideChains(
+      reduceProductToSideChains(expected[0][0]));
+  const auto rdmolSideChains = reduceProductToSideChains(*actual[0][0]);
+  checkSameProduct(*sideChains, *rdmolSideChains);
+  CHECK(MolToSmiles(*rdmolSideChains).find("[*:3]") != std::string::npos);
+}
+
 TEST_CASE("RDMols react in place as ROMols do") {
   UseLegacyStereoPerceptionFixture useLegacy(false);
   const bool removeUnmatchedAtoms = GENERATE(true, false);
@@ -277,6 +341,16 @@ TEST_CASE("RDMols react in place as ROMols do") {
       checkSameProduct(expected, actual);
     }
   }
+}
+
+TEST_CASE("Atoms of RDMols that gain a bond in place lose their valences") {
+  auto setup = setUp({"([C:1].[O:2])>>[C:1][O:2]", {"CC.O"}});
+  RDMol &mol = setup.reactants[0];
+  REQUIRE(!mol.needsUpdatePropertyCache());
+  REQUIRE(setup.rxn.runReactant(mol));
+  CHECK(mol.getAtom(0).needsUpdatePropertyCache());
+  CHECK(!mol.getAtom(1).needsUpdatePropertyCache());
+  CHECK(mol.getAtom(2).needsUpdatePropertyCache());
 }
 
 TEST_CASE("RDMolReaction rejects what ChemicalReaction does") {
@@ -464,6 +538,19 @@ TEST_CASE("Removing the unmapped templates of a reaction of RDMols") {
   rxn.removeAgentTemplates(keep ? &actual : nullptr);
   CHECK(rxn.getNumAgentTemplates() == 0);
   check(expected, actual);
+}
+
+TEST_CASE("Converting a reaction keeps its substructure parameters") {
+  const std::unique_ptr<ChemicalReaction> v1(
+      RxnSmartsToChemicalReaction("[C:1][O:2]>>[C:1][N:2]"));
+  REQUIRE(v1);
+  CHECK(!toRDMolReaction(*v1).getSubstructParams().useChirality);
+  v1->getSubstructParams().useChirality = true;
+  CHECK(toRDMolReaction(*v1).getSubstructParams().useChirality);
+
+  v1->getSubstructParams().extraFinalCheck =
+      [](const ROMol &, std::span<const unsigned int>) { return true; };
+  CHECK_THROWS_AS(toRDMolReaction(*v1), ValueErrorException);
 }
 
 TEST_CASE("Copies of a reaction of RDMols have their own templates") {
