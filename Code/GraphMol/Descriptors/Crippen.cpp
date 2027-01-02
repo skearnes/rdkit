@@ -9,12 +9,17 @@
 //
 #include <RDGeneral/Invariant.h>
 #include <GraphMol/GraphMol.h>
+#include <GraphMol/MolAccess.h>
 #include <GraphMol/MolOps.h>
+#include <GraphMol/RDMolAccess.h>
 #include <GraphMol/SmilesParse/SmilesParse.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
 #include "MolDescriptors.h"
 #include "Crippen.h"
+#include <memory>
+#include <optional>
 #include <sstream>
+#include <type_traits>
 #include <RDGeneral/StreamOps.h>
 #include <boost/lexical_cast.hpp>
 #include <boost/dynamic_bitset.hpp>
@@ -28,10 +33,45 @@ typedef boost::tokenizer<boost::char_separator<char>> tokenizer;
 #include <RDGeneral/BoostEndInclude.h>
 
 namespace RDKit {
+using Shared::MolHandle;
 namespace Descriptors {
 extern const std::string defaultParamData;
 
-void getCrippenAtomContribs(const ROMol &mol, std::vector<double> &logpContribs,
+namespace {
+//! Whether the functions store their results on a const \c Mol, and return the
+//! stored ones unless forced to calculate them.
+template <class Mol>
+constexpr bool storesResults = std::is_same_v<std::remove_const_t<Mol>, ROMol>;
+
+//! The default parameters' patterns, in order, for an RDMol.
+const std::vector<std::unique_ptr<const RDMol>> &rdmolPatterns() {
+  static const auto patterns = [] {
+    std::vector<std::unique_ptr<const RDMol>> res;
+    for (const auto &param : *CrippenParamCollection::getParams()) {
+      res.push_back(v2::SmilesParse::RDMolFromSmarts(param.smarts));
+    }
+    return res;
+  }();
+  return patterns;
+}
+
+//! Every match of the pattern of \c param, one of the default parameters.
+std::vector<MatchVectType> findMatches(const ROMol &mol,
+                                       const CrippenParams &param) {
+  std::vector<MatchVectType> matches;
+  SubstructMatch(mol, *(param.dp_pattern.get()), matches, false, true);
+  return matches;
+}
+std::vector<MatchVectType> findMatches(const RDMol &mol,
+                                       const CrippenParams &param) {
+  SubstructMatchParameters ps;
+  ps.uniquify = false;
+  return SubstructMatch(mol, *rdmolPatterns()[param.idx], ps);
+}
+
+template <class Mol>
+void getCrippenAtomContribs(MolHandle<Mol> mol,
+                            std::vector<double> &logpContribs,
                             std::vector<double> &mrContribs, bool force,
                             std::vector<unsigned int> *atomTypes,
                             std::vector<std::string> *atomTypeLabels) {
@@ -42,15 +82,17 @@ void getCrippenAtomContribs(const ROMol &mol, std::vector<double> &logpContribs,
                "bad atomTypes vector");
   PRECONDITION((!atomTypeLabels || atomTypeLabels->size() == mol.getNumAtoms()),
                "bad atomTypeLabels vector");
-  if (!force && mol.hasProp(common_properties::_crippenLogPContribs)) {
-    std::vector<double> tmpVect1, tmpVect2;
-    mol.getProp(common_properties::_crippenLogPContribs, tmpVect1);
-    mol.getProp(common_properties::_crippenMRContribs, tmpVect2);
-    if (tmpVect1.size() == mol.getNumAtoms() &&
-        tmpVect2.size() == mol.getNumAtoms()) {
-      logpContribs = tmpVect1;
-      mrContribs = tmpVect2;
-      return;
+  if constexpr (storesResults<Mol>) {
+    if (!force && mol.hasProp(common_properties::_crippenLogPContribs)) {
+      std::vector<double> tmpVect1, tmpVect2;
+      mol.mol().getProp(common_properties::_crippenLogPContribs, tmpVect1);
+      mol.mol().getProp(common_properties::_crippenMRContribs, tmpVect2);
+      if (tmpVect1.size() == mol.getNumAtoms() &&
+          tmpVect2.size() == mol.getNumAtoms()) {
+        logpContribs = tmpVect1;
+        mrContribs = tmpVect2;
+        return;
+      }
     }
   }
 
@@ -58,8 +100,7 @@ void getCrippenAtomContribs(const ROMol &mol, std::vector<double> &logpContribs,
   atomNeeded.set();
   const CrippenParamCollection *params = CrippenParamCollection::getParams();
   for (const auto &param : *params) {
-    std::vector<MatchVectType> matches;
-    SubstructMatch(mol, *(param.dp_pattern.get()), matches, false, true);
+    const auto matches = findMatches(mol, param);
     for (std::vector<MatchVectType>::const_iterator matchIt = matches.begin();
          matchIt != matches.end(); ++matchIt) {
       int idx = (*matchIt)[0].second;
@@ -80,26 +121,35 @@ void getCrippenAtomContribs(const ROMol &mol, std::vector<double> &logpContribs,
       break;
     }
   }
-  mol.setProp(common_properties::_crippenLogPContribs, logpContribs, true);
-  mol.setProp(common_properties::_crippenMRContribs, mrContribs, true);
+  if constexpr (storesResults<Mol>) {
+    mol.mol().setProp(common_properties::_crippenLogPContribs, logpContribs,
+                      true);
+    mol.mol().setProp(common_properties::_crippenMRContribs, mrContribs, true);
+  }
 }
-void calcCrippenDescriptors(const ROMol &mol, double &logp, double &mr,
+
+template <class Mol>
+void calcCrippenDescriptors(MolHandle<Mol> mol, double &logp, double &mr,
                             bool includeHs, bool force) {
-  if (!force && mol.hasProp(common_properties::_crippenLogP)) {
-    mol.getProp(common_properties::_crippenLogP, logp);
-    mol.getProp(common_properties::_crippenMR, mr);
-    return;
+  if constexpr (storesResults<Mol>) {
+    if (!force && mol.hasProp(common_properties::_crippenLogP)) {
+      mol.mol().getProp(common_properties::_crippenLogP, logp);
+      mol.mol().getProp(common_properties::_crippenMR, mr);
+      return;
+    }
   }
 
-  // this isn't as bad as it looks, we aren't actually going
-  // to harm the molecule in any way!
-  auto *workMol = const_cast<ROMol *>(&mol);
+  std::optional<decltype(mol.editableCopy())> withHs;
+  const Mol *workMol = &mol.mol();
   if (includeHs) {
-    workMol = MolOps::addHs(mol, false, false);
+    withHs = mol.editableCopy();
+    MolOps::addHs(*withHs, false, false);
+    workMol = &*withHs;
   }
   std::vector<double> logpContribs(workMol->getNumAtoms());
   std::vector<double> mrContribs(workMol->getNumAtoms());
-  getCrippenAtomContribs(*workMol, logpContribs, mrContribs, force);
+  getCrippenAtomContribs(MolHandle(*workMol), logpContribs, mrContribs, force,
+                         nullptr, nullptr);
   logp = 0.0;
   for (std::vector<double>::const_iterator iter = logpContribs.begin();
        iter != logpContribs.end(); ++iter) {
@@ -111,21 +161,54 @@ void calcCrippenDescriptors(const ROMol &mol, double &logp, double &mr,
     mr += *iter;
   }
 
-  if (includeHs) {
-    delete workMol;
+  if constexpr (storesResults<Mol>) {
+    mol.mol().setProp(common_properties::_crippenLogP, logp, true);
+    mol.mol().setProp(common_properties::_crippenMR, mr, true);
   }
+}
+}  // namespace
 
-  mol.setProp(common_properties::_crippenLogP, logp, true);
-  mol.setProp(common_properties::_crippenMR, mr, true);
-};
+void getCrippenAtomContribs(const ROMol &mol, std::vector<double> &logpContribs,
+                            std::vector<double> &mrContribs, bool force,
+                            std::vector<unsigned int> *atomTypes,
+                            std::vector<std::string> *atomTypeLabels) {
+  getCrippenAtomContribs(MolHandle(mol), logpContribs, mrContribs, force,
+                         atomTypes, atomTypeLabels);
+}
+void getCrippenAtomContribs(const RDMol &mol, std::vector<double> &logpContribs,
+                            std::vector<double> &mrContribs, bool force,
+                            std::vector<unsigned int> *atomTypes,
+                            std::vector<std::string> *atomTypeLabels) {
+  getCrippenAtomContribs(MolHandle(mol), logpContribs, mrContribs, force,
+                         atomTypes, atomTypeLabels);
+}
+
+void calcCrippenDescriptors(const ROMol &mol, double &logp, double &mr,
+                            bool includeHs, bool force) {
+  calcCrippenDescriptors(MolHandle(mol), logp, mr, includeHs, force);
+}
+void calcCrippenDescriptors(const RDMol &mol, double &logp, double &mr,
+                            bool includeHs, bool force) {
+  calcCrippenDescriptors(MolHandle(mol), logp, mr, includeHs, force);
+}
 
 double calcClogP(const ROMol &mol) {
   double clogp, mr;
   calcCrippenDescriptors(mol, clogp, mr);
   return clogp;
 }
+double calcClogP(const RDMol &mol) {
+  double clogp, mr;
+  calcCrippenDescriptors(mol, clogp, mr);
+  return clogp;
+}
 
 double calcMR(const ROMol &mol) {
+  double clogp, mr;
+  calcCrippenDescriptors(mol, clogp, mr);
+  return mr;
+}
+double calcMR(const RDMol &mol) {
   double clogp, mr;
   calcCrippenDescriptors(mol, clogp, mr);
   return mr;

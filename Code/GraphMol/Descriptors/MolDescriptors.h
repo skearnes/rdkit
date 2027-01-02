@@ -26,6 +26,7 @@
 #include <GraphMol/Descriptors/SpacialScore.h>
 
 namespace RDKit {
+class RDMol;
 class ROMol;
 namespace Descriptors {
 /*!
@@ -40,6 +41,9 @@ namespace Descriptors {
 RDKIT_DESCRIPTORS_EXPORT extern const std::string amwVersion;
 RDKIT_DESCRIPTORS_EXPORT double calcAMW(const ROMol &mol,
                                         bool onlyHeavy = false);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcAMW(const RDMol &mol,
+                                        bool onlyHeavy = false);
 /*!
   Calculates a molecule's number of heavy (non-hydrogen) atoms
 
@@ -49,6 +53,8 @@ RDKIT_DESCRIPTORS_EXPORT double calcAMW(const ROMol &mol,
 */
 RDKIT_DESCRIPTORS_EXPORT extern const std::string NumHeavyAtomsVersion;
 RDKIT_DESCRIPTORS_EXPORT unsigned int calcNumHeavyAtoms(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT unsigned int calcNumHeavyAtoms(const RDMol &mol);
 /*!
   Calculates a molecule's number of atoms
 
@@ -58,6 +64,8 @@ RDKIT_DESCRIPTORS_EXPORT unsigned int calcNumHeavyAtoms(const ROMol &mol);
 */
 RDKIT_DESCRIPTORS_EXPORT extern const std::string NumAtomsVersion;
 RDKIT_DESCRIPTORS_EXPORT unsigned int calcNumAtoms(const ROMol &mol);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT unsigned int calcNumAtoms(const RDMol &mol);
 /*!
   Calculates a molecule's exact molecular weight
 
@@ -69,6 +77,9 @@ RDKIT_DESCRIPTORS_EXPORT unsigned int calcNumAtoms(const ROMol &mol);
 */
 RDKIT_DESCRIPTORS_EXPORT extern const std::string exactmwVersion;
 RDKIT_DESCRIPTORS_EXPORT double calcExactMW(const ROMol &mol,
+                                            bool onlyHeavy = false);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT double calcExactMW(const RDMol &mol,
                                             bool onlyHeavy = false);
 /*!
   Calculates a molecule's formula
@@ -84,6 +95,10 @@ RDKIT_DESCRIPTORS_EXPORT double calcExactMW(const ROMol &mol,
 */
 RDKIT_DESCRIPTORS_EXPORT std::string calcMolFormula(
     const ROMol &mol, bool separateIsotopes = false,
+    bool abbreviateHIsotopes = true);
+//! \overload
+RDKIT_DESCRIPTORS_EXPORT std::string calcMolFormula(
+    const RDMol &mol, bool separateIsotopes = false,
     bool abbreviateHIsotopes = true);
 
 }  // end of namespace Descriptors

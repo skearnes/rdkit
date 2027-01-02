@@ -1601,6 +1601,9 @@ RDKIT_GRAPHMOL_EXPORT void dativeBondsToHaptic(RWMol &mol);
 */
 RDKIT_GRAPHMOL_EXPORT double getAvgMolWt(const ROMol &mol,
                                          bool onlyHeavy = false);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT double getAvgMolWt(const RDMol &mol,
+                                         bool onlyHeavy = false);
 /*!
   Calculates a molecule's exact molecular weight
 
@@ -1611,6 +1614,9 @@ RDKIT_GRAPHMOL_EXPORT double getAvgMolWt(const ROMol &mol,
   \return the exact MW
 */
 RDKIT_GRAPHMOL_EXPORT double getExactMolWt(const ROMol &mol,
+                                           bool onlyHeavy = false);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT double getExactMolWt(const RDMol &mol,
                                            bool onlyHeavy = false);
 
 /*!
@@ -1627,6 +1633,10 @@ RDKIT_GRAPHMOL_EXPORT double getExactMolWt(const ROMol &mol,
 */
 RDKIT_GRAPHMOL_EXPORT std::string getMolFormula(
     const ROMol &mol, bool separateIsotopes = false,
+    bool abbreviateHIsotopes = true);
+//! \overload
+RDKIT_GRAPHMOL_EXPORT std::string getMolFormula(
+    const RDMol &mol, bool separateIsotopes = false,
     bool abbreviateHIsotopes = true);
 
 namespace details {
