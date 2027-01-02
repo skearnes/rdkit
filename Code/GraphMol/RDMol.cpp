@@ -1476,6 +1476,19 @@ void RDMol::copyElementProps(RDProperties::Scope scope, uint32_t index,
   }
 }
 
+void RDMol::updateBondProps(uint32_t bondIndex, const RDMol &other,
+                            uint32_t otherIndex, bool preserveExisting) {
+  URANGE_CHECK(bondIndex, getNumBonds());
+  URANGE_CHECK(otherIndex, other.getNumBonds());
+  if (&other == this && bondIndex == otherIndex) {
+    return;
+  }
+  if (!preserveExisting) {
+    clearSingleElementAllProps(RDProperties::Scope::BOND, bondIndex, false);
+  }
+  copyElementProps(RDProperties::Scope::BOND, bondIndex, other, otherIndex);
+}
+
 RDProperties::Property &RDMol::addEmptyProp(std::string_view name,
                                             RDProperties::Scope scope,
                                             RDProperties::PropertyType family) {

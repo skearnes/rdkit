@@ -39,11 +39,13 @@
 #include <GraphMol/RDKitBase.h>
 #include <RDGeneral/RDProps.h>
 #include <GraphMol/Substruct/SubstructMatch.h>
+#include <memory>
 #include <string_view>
 #include <vector>
 
 namespace RDKit {
 class ReactionPickler;
+class RDMol;
 
 //! used to indicate an error in the chemical reaction engine
 class RDKIT_CHEMREACTIONS_EXPORT ChemicalReactionException
@@ -378,6 +380,99 @@ class RDKIT_CHEMREACTIONS_EXPORT ChemicalReaction : public RDProps {
   SubstructMatchParameters d_substructParams;
 };
 
+#ifndef SWIG
+//! A chemical reaction whose templates, reactants, and products are RDMols.
+/*!
+  The members do what ChemicalReaction's do. Running a reaction only reads its
+  reactants, so they are passed as pointers to const.
+*/
+class RDKIT_CHEMREACTIONS_EXPORT RDMolReaction : public RDProps {
+ public:
+  using Templates = std::vector<std::shared_ptr<RDMol>>;
+
+  RDMolReaction() = default;
+  //! Copies the templates too.
+  RDMolReaction(const RDMolReaction &other);
+  RDMolReaction &operator=(const RDMolReaction &other);
+  RDMolReaction(RDMolReaction &&other) = default;
+  RDMolReaction &operator=(RDMolReaction &&other) = default;
+  ~RDMolReaction() = default;
+
+  //! Adds a template and returns how many of its kind there are.
+  unsigned int addReactantTemplate(std::shared_ptr<RDMol> mol);
+  //! \overload
+  unsigned int addAgentTemplate(std::shared_ptr<RDMol> mol);
+  //! \overload
+  unsigned int addProductTemplate(std::shared_ptr<RDMol> mol);
+
+  //! See ChemicalReaction::removeUnmappedReactantTemplates.
+  void removeUnmappedReactantTemplates(double thresholdUnmappedAtoms = 0.2,
+                                       bool moveToAgentTemplates = true,
+                                       Templates *targetVector = nullptr);
+  //! See ChemicalReaction::removeUnmappedProductTemplates.
+  void removeUnmappedProductTemplates(double thresholdUnmappedAtoms = 0.2,
+                                      bool moveToAgentTemplates = true,
+                                      Templates *targetVector = nullptr);
+  //! Removes the agent templates, adding them to \c targetVector if given.
+  void removeAgentTemplates(Templates *targetVector = nullptr);
+
+  //! See ChemicalReaction::runReactants.
+  std::vector<Templates> runReactants(
+      const std::vector<const RDMol *> &reactants,
+      unsigned int maxProducts = 1000) const;
+  //! Runs a single reactant against a single reactant template.
+  std::vector<Templates> runReactant(const RDMol *reactant,
+                                     unsigned int reactantTemplateIdx) const;
+  //! Runs a single reactant in place. See ChemicalReaction::runReactant.
+  bool runReactant(RDMol &reactant, bool removeUnmatchedAtoms = true) const;
+
+  const Templates &getReactants() const { return d_reactantTemplates; }
+  const Templates &getAgents() const { return d_agentTemplates; }
+  const Templates &getProducts() const { return d_productTemplates; }
+  unsigned int getNumReactantTemplates() const {
+    return rdcast<unsigned int>(d_reactantTemplates.size());
+  }
+  unsigned int getNumProductTemplates() const {
+    return rdcast<unsigned int>(d_productTemplates.size());
+  }
+  unsigned int getNumAgentTemplates() const {
+    return rdcast<unsigned int>(d_agentTemplates.size());
+  }
+
+  //! Validates the reaction and notes on the atoms of the product templates
+  //! what their queries say about the products. Call it after adding templates
+  //! and before running the reaction.
+  void initReactantMatchers(bool silent = false);
+  bool isInitialized() const { return !df_needsInit; }
+  //! See ChemicalReaction::validate. This leaves the templates unchanged.
+  bool validate(unsigned int &numWarnings, unsigned int &numErrors,
+                bool silent = false) const;
+
+  //! See ChemicalReaction::getImplicitPropertiesFlag.
+  bool getImplicitPropertiesFlag() const { return df_implicitProperties; }
+  void setImplicitPropertiesFlag(bool val) { df_implicitProperties = val; }
+
+  const RDMolSubstructMatchParameters &getSubstructParams() const {
+    return d_substructParams;
+  }
+  RDMolSubstructMatchParameters &getSubstructParams() {
+    return d_substructParams;
+  }
+
+ private:
+  bool df_needsInit{true};
+  bool df_implicitProperties{false};
+  Templates d_reactantTemplates, d_productTemplates, d_agentTemplates;
+  RDMolSubstructMatchParameters d_substructParams;
+};
+
+//! Copies a reaction, converting its templates with toRDMol.
+//! \throws ValueErrorException if the reaction's substructure parameters have
+//! functions, which take an ROMol's atoms and bonds.
+RDKIT_CHEMREACTIONS_EXPORT RDMolReaction
+toRDMolReaction(const ChemicalReaction &rxn);
+#endif
+
 //! tests whether or not the molecule has a substructure match
 //! to the reaction's reactants
 //! the \c which argument is used to return which of the reactants
@@ -391,6 +486,18 @@ RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeReactantOfReaction(
 //! \overload
 RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeReactantOfReaction(
     const ChemicalReaction &rxn, const ROMol &mol);
+#ifndef SWIG
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeReactantOfReaction(
+    const RDMolReaction &rxn, const RDMol &mol,
+    std::vector<unsigned int> &which, bool stopAtFirstMatch = false);
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeReactantOfReaction(
+    const RDMolReaction &rxn, const RDMol &mol, unsigned int &which);
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeReactantOfReaction(
+    const RDMolReaction &rxn, const RDMol &mol);
+#endif
 
 //! tests whether or not the molecule has a substructure match
 //! to the reaction's products
@@ -405,6 +512,18 @@ RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeProductOfReaction(
 //! \overload
 RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeProductOfReaction(
     const ChemicalReaction &rxn, const ROMol &mol);
+#ifndef SWIG
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeProductOfReaction(
+    const RDMolReaction &rxn, const RDMol &mol,
+    std::vector<unsigned int> &which, bool stopAtFirstMatch = false);
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeProductOfReaction(
+    const RDMolReaction &rxn, const RDMol &mol, unsigned int &which);
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeProductOfReaction(
+    const RDMolReaction &rxn, const RDMol &mol);
+#endif
 
 //! tests whether or not the molecule has a substructure match
 //! to any of the reaction's agents
@@ -416,6 +535,14 @@ RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeAgentOfReaction(
 //! \overload
 RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeAgentOfReaction(
     const ChemicalReaction &rxn, const ROMol &mol);
+#ifndef SWIG
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeAgentOfReaction(
+    const RDMolReaction &rxn, const RDMol &mol, unsigned int &which);
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeAgentOfReaction(
+    const RDMolReaction &rxn, const RDMol &mol);
+#endif
 
 //! returns indices of the atoms in each reactant that are changed
 //! in the reaction
@@ -445,6 +572,11 @@ RDKIT_CHEMREACTIONS_EXPORT bool isMoleculeAgentOfReaction(
  */
 RDKIT_CHEMREACTIONS_EXPORT VECT_INT_VECT
 getReactingAtoms(const ChemicalReaction &rxn, bool mappedAtomsOnly = false);
+#ifndef SWIG
+//! \overload
+RDKIT_CHEMREACTIONS_EXPORT VECT_INT_VECT
+getReactingAtoms(const RDMolReaction &rxn, bool mappedAtomsOnly = false);
+#endif
 
 //! add the recursive queries to the reactants of a reaction
 /*!

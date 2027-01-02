@@ -2985,7 +2985,10 @@ void GetMolFileBondStereoInfo(
       MolHandle<Mol>::ConformerRef, int &, bool &);                           \
   template RDKIT_GRAPHMOL_EXPORT void GetMolFileBondStereoInfo(               \
       BondHandle<Mol>, const std::map<int, std::unique_ptr<WedgeInfoBase>> &, \
-      MolHandle<Mol>::ConformerRef, Bond::BondDir &, bool &);
+      MolHandle<Mol>::ConformerRef, Bond::BondDir &, bool &);                 \
+  template RDKIT_GRAPHMOL_EXPORT bool hasStereoBondDir(BondHandle<Mol>);      \
+  template RDKIT_GRAPHMOL_EXPORT BondHandle<Mol> getNeighboringDirectedBond(  \
+      MolHandle<Mol>, AtomHandle<Mol>);
 INSTANTIATE(ROMol)
 INSTANTIATE(const ROMol)
 INSTANTIATE(RDMol)
